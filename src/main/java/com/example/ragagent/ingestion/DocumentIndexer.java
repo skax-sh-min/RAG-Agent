@@ -131,13 +131,25 @@ public class DocumentIndexer {
      * Indexes one document. Every registry write it makes is already durable (see this class's javadoc).
      */
     public DocumentInfo index(IndexRequest req) throws IOException {
-        log.info("[INDEX] 시작: {} (version={})", req.filename(), req.version());
-        long t0 = System.currentTimeMillis();
-
         // §10.8.4 — syncDirectory() already hashed this file during detection; reuse it instead
         // of re-reading the whole file. Interactive single-upload requests still compute fresh.
         String sha256 = req.precomputedSha256() != null ? req.precomputedSha256() : computeSha256(req.path());
         String docId = documentId(req.filename(), sha256, req.version());
+        try (DocumentWriteLocks.Lease lease = writeLocks.tryAcquire(docId)) {
+            if (lease == null) throw new IllegalStateException("문서 색인 작업이 이미 진행 중입니다: " + req.filename());
+            Files.createDirectories(dataDir);
+            Path stage = Files.createTempDirectory(dataDir, ".indexing-");
+            try {
+                return index(req, sha256, docId, stage);
+            } finally {
+                deleteImagesQuietly(stage);
+            }
+        }
+    }
+
+    private DocumentInfo index(IndexRequest req, String sha256, String docId, Path stage) throws IOException {
+        log.info("[INDEX] 시작: {} (version={})", req.filename(), req.version());
+        long t0 = System.currentTimeMillis();
         String legacyId = req.filename() + "_" + sha256.substring(0, 8);
         String staleDocId = req.staleDocId();
         if (staleDocId == null && !docId.equals(legacyId)
@@ -147,9 +159,9 @@ public class DocumentIndexer {
         }
         String imageId = imageId(sha256);
         String docType = inferDocType(req.filename());
-        Path imagesDir = dataDir.resolve("images").resolve(imageId);
-        Path rawMdPath = dataDir.resolve("converted").resolve(docId + ".md");
-        Path correctedMdPath = dataDir.resolve("converted").resolve(docId + "_corrected.md");
+        Path imagesDir = stage.resolve("images").resolve(imageId);
+        Path rawMdPath = stage.resolve("converted").resolve(docId + ".md");
+        Path correctedMdPath = stage.resolve("converted").resolve(docId + "_corrected.md");
         log.debug("[INDEX] docId={}, imageId={}, type={}, sha256={}", docId, imageId, docType, sha256);
 
         // Preserve tags on operator re-index / directory sync (those paths carry no tag input):
@@ -171,12 +183,10 @@ public class DocumentIndexer {
         // "user intentionally cleared it via this upload" case to respect like there is for tags
         // above — so it is always carried forward, for both a same-content re-index/resync (docId
         // unchanged) and a content-update (staleDocId points at the row that still has it).
+        var existing = docRegistry.findByDocId(docId, DocRegistry.SHARED);
         String preservedDisplayName = docRegistry.findByDocId(priorDocId, DocRegistry.SHARED)
                 .map(DocRegistry.DocRegistryEntry::displayName)
                 .orElse(null);
-
-        // Delete before conversion so newly created images/MD files are not immediately removed
-        deleteExistingVectorsAndFiles(DocRegistry.SHARED, docId, req.version());
 
         String lower = req.filename().toLowerCase();
         log.debug("[INDEX] {} 문서 로드 중...", req.filename());
@@ -312,7 +322,10 @@ public class DocumentIndexer {
         // springDocIds=[]는 "MD는 준비됐지만 색인은 아직 완료되지 않음"을 뜻하며, 청킹이 끝까지
         // 성공하면 아래 최종 docRegistry.put()이 같은 docId를 실제 값으로 덮어쓴다. 스캔 PDF는
         // MD 파일을 만들지 않으므로(reindexFromMd 미지원 대상) 자동으로 제외된다.
-        if (Files.exists(rawMdPath) || Files.exists(correctedMdPath)) {
+        boolean hasSuccessfulIndex = existing.filter(row -> row.chunks() > 0).isPresent()
+                || staleDocId != null;
+        if (!hasSuccessfulIndex && (Files.exists(rawMdPath) || Files.exists(correctedMdPath))) {
+            publishConverted(imagesDir, rawMdPath, correctedMdPath);
             docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                     sha256, req.version(), Instant.now().toString(), 0, List.of(), List.of(),
                     null, preservedDisplayName));
@@ -327,6 +340,7 @@ public class DocumentIndexer {
         List<Document> chunks = chunkSplitter.splitDocuments(
             rawDocs, req.filename(), props.chunkSizeSafe(), usedOverlap, props.minChunkSizeSafe(),
             props.embeddingSafe().maxChunkChars(), granular);
+        if (chunks.isEmpty()) throw new DocumentIndexingException("색인할 청크가 없습니다: " + req.filename());
         log.debug("[INDEX] {} 청크 분할 완료 → {}개 (chunkSize={}, overlap={}, minChunkSize={}, granular={})",
             req.filename(), chunks.size(), props.chunkSizeSafe(), usedOverlap, props.minChunkSizeSafe(), granular);
         req.onProgress().accept(IndexingProgressEvent.of("chunking", 0, chunks.size(), req.filename(),
@@ -345,12 +359,18 @@ public class DocumentIndexer {
         enriched = enriched.stream().map(SearchTextBuilder::precompute).toList();
 
         log.debug("[INDEX] {} 벡터 스토어 저장 중 ({}개 청크)...", req.filename(), enriched.size());
-        vectorStore.add(DocRegistry.SHARED, req.version(), enriched, (done, total) ->
-                req.onProgress().accept(IndexingProgressEvent.of("storing", done, total,
-                        req.filename(), "벡터 DB 저장 중...")));
-        keywordRepo.indexChunks(enriched);   // populate FTS keyword index
-
         List<String> docIds = enriched.stream().map(Document::getId).toList();
+        try {
+            vectorStore.add(DocRegistry.SHARED, req.version(), enriched, (done, total) ->
+                    req.onProgress().accept(IndexingProgressEvent.of("storing", done, total,
+                            req.filename(), "벡터 DB 저장 중...")));
+            keywordRepo.indexChunks(enriched);
+            publishConverted(imagesDir, rawMdPath, correctedMdPath);
+        } catch (IOException | RuntimeException e) {
+            cleanupFailedGeneration(req.version(), docIds, e);
+            throw e;
+        }
+
         DocRegistry.DocRegistryEntry entry = new DocRegistry.DocRegistryEntry(
                 sha256, req.version(), Instant.now().toString(), tagged.size(), docIds, List.of(),
                 usedOverlap, preservedDisplayName);
@@ -361,6 +381,7 @@ public class DocumentIndexer {
         docRegistry.updateTags(docId, DocRegistry.SHARED,
                 com.example.ragagent.model.TagUtils.toMetaValue(effectiveTags));
 
+        existing.ifPresent(row -> deleteChunkGeneration(req.version(), row.springDocIds()));
         if (staleDocId != null) {
             log.debug("[INDEX] {} 구버전 삭제: {}", req.filename(), staleDocId);
             deleteArtifacts(DocRegistry.SHARED, staleDocId, req.version());
@@ -853,9 +874,45 @@ public class DocumentIndexer {
         return result;
     }
 
-    private void deleteExistingVectorsAndFiles(String userId, String docId, String version) {
-        deleteExistingVectorsOnly(userId, docId, version);
-        deleteDocFiles(userId, docId);
+    private void publishConverted(Path imagesDir, Path... markdownFiles) throws IOException {
+        if (Files.isDirectory(imagesDir)) {
+            Path destination = Files.createDirectories(dataDir.resolve("images").resolve(imagesDir.getFileName()));
+            try (var files = Files.list(imagesDir)) {
+                for (Path file : files.toList()) {
+                    Path target = destination.resolve(file.getFileName());
+                    try {
+                        Files.copy(file, target);
+                    } catch (java.nio.file.FileAlreadyExistsException ignored) {
+                        // Content-identical originals share these paths. Do not overwrite another document's images.
+                    }
+                }
+            }
+        }
+        for (Path file : markdownFiles) {
+            if (!Files.exists(file)) continue;
+            Path destination = Files.createDirectories(dataDir.resolve("converted"));
+            Files.move(file, destination.resolve(file.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private void cleanupFailedGeneration(String version, List<String> ids, Exception failure) {
+        try {
+            vectorStore.deleteByDocIds(DocRegistry.SHARED, version, ids);
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+        try {
+            keywordRepo.deleteBySpringDocIds(ids);
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    private void deleteChunkGeneration(String version, List<String> ids) {
+        if (ids.isEmpty()) return;
+        vectorStore.deleteByDocIds(DocRegistry.SHARED, version, ids);
+        keywordRepo.deleteBySpringDocIds(ids);
+        if (questionReuseService != null) questionReuseService.markChunksDeleted(ids);
     }
 
     private void deleteExistingVectorsOnly(String userId, String docId, String version) {

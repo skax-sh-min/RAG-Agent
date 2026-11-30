@@ -218,6 +218,37 @@ class DocumentIndexerTest {
     }
 
     @Test
+    void failingSameFileReuploadPreservesSuccessfulGeneration() throws IOException {
+        Path file = Files.writeString(tmpDir.resolve("guide.txt"), "source");
+        IndexRequest request = IndexRequest.single(file, "guide.txt", "latest", "u", e -> {});
+        DocumentInfo first = indexer.index(request);
+        var existing = docRegistry.findByDocId(first.docId(), DocRegistry.SHARED).orElseThrow();
+        Path md = tmpDir.resolve("converted").resolve(first.docId() + ".md");
+        Path corrected = tmpDir.resolve("converted").resolve(first.docId() + "_corrected.md");
+        Files.writeString(md, "manually edited raw");
+        Files.writeString(corrected, "manually edited corrected");
+        when(correctionService.correct(any(), any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any(), any()))
+                .thenThrow(new IllegalStateException("conversion failed"))
+                .thenAnswer(inv -> {
+                    Files.writeString(inv.getArgument(2), "new corrected");
+                    return "new corrected";
+                });
+        doThrow(new IllegalStateException("embedding failed"))
+                .when(vectorStore).add(eq(DocRegistry.SHARED), eq("latest"), any(), any());
+
+        for (String failure : List.of("conversion failed", "embedding failed")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> indexer.index(request))
+                    .isInstanceOf(IllegalStateException.class).hasMessage(failure);
+            assertThat(docRegistry.findByDocId(first.docId(), DocRegistry.SHARED)).contains(existing);
+            assertThat(keywordRepo.search("latest", "테스트", 5))
+                    .extracting(Document::getId).containsExactlyElementsOf(existing.springDocIds());
+            assertThat(Files.readString(md)).isEqualTo("manually edited raw");
+            assertThat(Files.readString(corrected)).isEqualTo("manually edited corrected");
+        }
+        verify(vectorStore, never()).deleteByDocIds(DocRegistry.SHARED, "latest", existing.springDocIds());
+    }
+
+    @Test
     @DisplayName("index — MD 교정 후 청킹 실패 시에도 registry에 partial row가 남아 reindexFromMd로 재시도 가능 (이미지 분석/MD 교정 재실행 없이)")
     void index_chunkingFails_leavesPartialRegistryEntryForReindex() throws IOException {
         doThrow(new RuntimeException("chunk split failure"))

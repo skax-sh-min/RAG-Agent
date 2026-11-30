@@ -1185,6 +1185,12 @@ public class MarkdownCorrectionService {
             Path candidate = dataDir.resolve(cleaned).normalize();
             if (Files.exists(candidate)) return candidate;
         }
+        // A staged conversion resolves freshly extracted images first; existing MD image links
+        // can still refer to published images under the application's data directory.
+        if (props.dataDir() != null) {
+            Path candidate = Path.of(props.dataDir()).resolve(cleaned).normalize();
+            if (Files.exists(candidate)) return candidate;
+        }
         return p.normalize();
     }
 
