@@ -208,19 +208,22 @@
      * stage event (however the server proceeds) is what actually updates the badge, this call
      * just disables the button so a slow double-click can't double-fire it.
      */
-    function skipImageAnalysis(bubbleId) {
+    async function skipImageAnalysis(bubbleId) {
         const skipBtn = document.getElementById(`stream-skip-images-${bubbleId}`);
-        if (skipBtn) skipBtn.disabled = true;
-
-        const threadIdInput = document.querySelector('#chat-form input[name="threadId"]');
-        const threadId = threadIdInput ? threadIdInput.value : '';
-        if (!threadId) return;
-
-        fetch('/ui/chat/stream/skip-images', {
-            method: 'POST',
-            headers: typeof getCsrfHeaders === 'function' ? getCsrfHeaders() : {},
-            body: new URLSearchParams({ threadId }),
-        }).catch(() => {}); // best-effort — a failed skip request just means the wait continues
+        const skipToken = skipBtn?.dataset.skipToken;
+        if (!skipToken) return;
+        skipBtn.disabled = true;
+        try {
+            const response = await fetch('/ui/chat/stream/skip-images', {
+                method: 'POST',
+                headers: typeof getCsrfHeaders === 'function' ? getCsrfHeaders() : {},
+                body: new URLSearchParams({ skipToken }),
+            });
+            if (response.status !== 204) throw new Error('Skip request failed');
+        } catch (e) {
+            skipBtn.disabled = false;
+            showToast(I18N.requestFailed, 'danger');
+        }
     }
 
     // ── SSE event handlers ────────────────────────────────────────────────────
@@ -232,7 +235,10 @@
         // every other stage (including the very next one once analysis finishes or is skipped)
         // hides it again, so it can never linger on an unrelated stage badge.
         const skipBtn = document.getElementById(`stream-skip-images-${bubbleId}`);
-        if (skipBtn) skipBtn.classList.toggle('d-none', data.id !== 'image_analysis');
+        if (skipBtn) {
+            skipBtn.dataset.skipToken = data.skipToken || '';
+            skipBtn.classList.toggle('d-none', data.id !== 'image_analysis' || !data.skipToken);
+        }
         // PROGRESSIVE upgrade: clear accumulated content so premium answer re-fills
         if (data.id === 'upgrade') resetLiveText(bubbleId);
         // RETRIEVAL (re)entry: clear the prior search's images/sources first. A retry that

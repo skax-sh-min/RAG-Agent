@@ -507,7 +507,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > 설명 없는 이미지를 참조하면 답변 생성 전에 `LazyVisionService`가 그 이미지를 분석합니다(`RetrievalService`).
 > 이 대기 동안 채팅 화면 상단 배지에 "이미지 분석 중 (N/M)"이 표시되고(`GraphListener.onImageAnalysisProgress()`
 > → `stage` SSE 이벤트를 `id="image_analysis"`로 재사용), 사용자가 **건너뛰기**를 클릭하면
-> `POST /ui/chat/stream/skip-images`(`threadId` 파라미터)가 `ChatImageAnalysisSkipRegistry`에 신호를 보냅니다.
+> `POST /ui/chat/stream/skip-images`는 해당 SSE 턴의 `skipToken`을 보내며, 호출자와 토큰이 일치하는 진행 중 턴에만 신호를 보냅니다.
 > `LazyVisionService`는 이미 시작된 Vision 호출을 취소하지 않고 **대기만 멈춥니다** — 나머지는 백그라운드에서
 > 계속 진행돼 `image_descriptions` 캐시에 정상 저장되므로, 다음 검색에서 같은 이미지를 다시 만나면 즉시
 > 캐시 히트로 처리됩니다. 인덱싱 진행 표시(위 항목)와는 SSE 채널·스테이지 id가 다른 완전히 별개의 경로입니다.

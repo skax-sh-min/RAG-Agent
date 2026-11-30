@@ -237,8 +237,8 @@ public class ChatController {
      */
     @PostMapping("/ui/chat/stream/skip-images")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void skipImageAnalysis(@RequestParam String threadId) {
-        imageSkipRegistry.requestSkip(threadId);
+    public void skipImageAnalysis(ThreadContext ctx, @RequestParam String skipToken) {
+        imageSkipRegistry.requestSkip(ctx.userId(), skipToken);
     }
 
     @PostMapping("/ui/chat")

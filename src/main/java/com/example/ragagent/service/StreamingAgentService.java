@@ -214,10 +214,8 @@ public class StreamingAgentService {
         AtomicLong lastActivityNanos = new AtomicLong(nanoTimeSource.getAsLong());
         String traceId = org.slf4j.MDC.get(InFlightBlockingCalls.TRACE_ID_KEY);   // 워치독(스케줄러 스레드)이 이 턴의 블로킹 호출을 묻는 키
         long idleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(props.sseIdleTimeoutMs());
-        // Resets any stale flag a prior turn on this same thread might have left set — the registry
-        // is keyed by threadId, not per-turn, so a fresh begin() here is what makes a leftover skip
-        // click from turn N harmless to turn N+1.
-        imageSkipRegistry.begin(form.threadId());
+        String imageSkipToken = java.util.UUID.randomUUID().toString();
+        imageSkipRegistry.begin(userId, imageSkipToken);
 
         ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(
                 new SseHeartbeat(() -> emitter.send(SseEmitter.event().comment("heartbeat"))),
@@ -312,7 +310,7 @@ public class StreamingAgentService {
                     .callerAdmin(admin)
                     .build();
 
-            listener = new SseGraphListener(emitter, lastActivityNanos);
+            listener = new SseGraphListener(emitter, lastActivityNanos, imageSkipToken);
             AgentState result = agentGraph.runStreaming(initial, listener);
 
             long elapsedMs = (System.nanoTime() - startNs) / 1_000_000;
@@ -380,7 +378,7 @@ public class StreamingAgentService {
         } finally {
             heartbeat.cancel(false);
             idleWatchdog.cancel(false);
-            imageSkipRegistry.end(form.threadId());
+            imageSkipRegistry.end(imageSkipToken);
         }
     }
 
@@ -406,10 +404,16 @@ public class StreamingAgentService {
         private long thinkingSinceNanos;
         private long thinkingStageSentNanos;
 
-        SseGraphListener(SseEmitter emitter, AtomicLong lastActivityNanos) {
+        private final String imageSkipToken;
+
+        SseGraphListener(SseEmitter emitter, AtomicLong lastActivityNanos, String imageSkipToken) {
             this.emitter = emitter;
             this.lastActivityNanos = lastActivityNanos;
+            this.imageSkipToken = imageSkipToken;
         }
+
+        @Override
+        public String imageSkipToken() { return imageSkipToken; }
 
         String getAccumulatedAnswer() { return accumulated.toString(); }
 
@@ -480,6 +484,7 @@ public class StreamingAgentService {
             // re-entry (retry semantics), and this fires several times per turn.
             Map<String, String> payload = Map.of(
                     "id", "image_analysis",
+                    "skipToken", imageSkipToken,
                     "text", "이미지 분석 중 (" + done + "/" + total + ")");
             sendEvent(emitter, "stage", payload);
         }

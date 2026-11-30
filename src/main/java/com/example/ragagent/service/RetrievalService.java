@@ -355,10 +355,9 @@ public class RetrievalService {
                     .filter(path -> retrieved.stream().noneMatch(d -> hasEmbeddedDescription(d.getText(), path)))
                     .toList();
             if (!needsAnalysis.isEmpty()) {
-                String threadId = state.threadId();
                 Map<String, String> descs = lazyVisionService.describeIfNeeded(needsAnalysis,
                         (done, total) -> listener.onImageAnalysisProgress(done, total),
-                        () -> imageSkipRegistry.isSkipRequested(threadId));
+                        () -> imageSkipRegistry.isSkipRequested(listener.imageSkipToken()));
                 if (!descs.isEmpty()) contextDocs = augmentWithDescriptions(unique, descs);
             }
         }

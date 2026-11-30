@@ -941,13 +941,15 @@ class ChatControllerHtmxTest {
     }
 
     @Test
-    @DisplayName("POST /ui/chat/stream/skip-images — registry.requestSkip(threadId) 호출 + 204")
-    void skipImageAnalysis_forwardsThreadIdToRegistry() throws Exception {
+    @DisplayName("POST /ui/chat/stream/skip-images — authenticated owner and turn token")
+    void skipImageAnalysis_forwardsOwnerAndTurnToken() throws Exception {
+        var principal = new AppUserDetails("id-1", "user@local", "", "User", "USER", true, false);
         mvc.perform(post("/ui/chat/stream/skip-images")
-                        .param("threadId", "t1")
+                        .param("skipToken", "turn-token")
+                        .with(user(principal))
                         .with(csrf()))
                 .andExpect(status().isNoContent());
 
-        verify(imageSkipRegistry).requestSkip("t1");
+        verify(imageSkipRegistry).requestSkip("id-1", "turn-token");
     }
 }
