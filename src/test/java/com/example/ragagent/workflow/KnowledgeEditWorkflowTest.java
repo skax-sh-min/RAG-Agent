@@ -162,6 +162,19 @@ class KnowledgeEditWorkflowTest {
         assertThat(from("## 예제\n\n설명.\n\n```java\n# callBatchNow 주석\nsvc.callBatchNow(x);\n```", "callBatchNow"))
                 .startsWith("```java");
 
+        // 표의 한 줄에서만 나오면 표 앞이 아니라 표 바로 뒤(E4B dep2 P4·P7 모양) — 표 뒤 문단은 그대로 이어진다
+        String table = "API 는 아래와 같다.\n\n| API | 설명 |\n| --- | --- |\n| callServiceByRequired(x) | 동기 |\n"
+                + "| reserveCallTimerService(x) | 지연 |\n| cancelCallTimerService(x) | 취소 |\n\n각 호출의 예는 다음과 같다.";
+        assertThat(insertedAfterLine(table, "reserveCallTimerService")).isEqualTo("| cancelCallTimerService(x) | 취소 |");
+        assertThat(from(table, "reserveCallTimerService")).startsWith("\n\n각 호출의 예");
+        // 청크가 표로 끝나면 맨 끝
+        String tableAtEnd = "설명.\n\n| 함수 |\n| --- |\n| callBatchNow(x) |";
+        assertThat(KnowledgeEditWorkflow.deprecationPosition(tableAtEnd, "callBatchNow")).isEqualTo(tableAtEnd.length());
+        assertThat(KnowledgeEditWorkflow.insertAt(tableAtEnd, tableAtEnd.length(), "> 안내"))
+                .isEqualTo(tableAtEnd + "\n\n> 안내");
+        // 표 앞 문단에 먼저 나오면 그 문단 앞(표 규칙은 처음 나오는 줄이 표일 때만)
+        assertThat(from("callBatchNow 는 아래 표에.\n\n| callBatchNow(x) |", "callBatchNow")).startsWith("callBatchNow 는");
+
         // 단어 경계 — callBatchNowAll 제목은 callBatchNow 의 제목이 아니다
         assertThat(from("## callBatchNowAll\n\ncallBatchNow 는 따로 있다.", "callBatchNow")).startsWith("callBatchNow 는");
 
