@@ -996,7 +996,7 @@
     }
 
     /** User-initiated stop (AbortController). Keeps whatever partial answer already streamed in. */
-    function onAborted(bubbleId) {
+    function onAborted(bubbleId, message = '사용자가 중단함') {
         // The stage line lives exactly as long as the stream: onDone() removes it and onError()
         // replaces the bubble. Gone means the turn already ended — the server completes the
         // emitter right after "done", and a stop pressed in those last milliseconds used to
@@ -1011,7 +1011,7 @@
 
         const metaEl = document.getElementById(`stream-meta-${bubbleId}`);
         if (metaEl) {
-            metaEl.innerHTML = `<span class="text-muted bubble-meta"><i class="bi bi-stop-circle me-1"></i>사용자가 중단함 · ${escHtml(nowTimeStr())}</span>`;
+            metaEl.innerHTML = `<span class="text-muted bubble-meta"><i class="bi bi-stop-circle me-1"></i>${escHtml(message)} · ${escHtml(nowTimeStr())}</span>`;
         }
     }
 
@@ -1029,6 +1029,7 @@
         currentAbort = abortController;
         setStreamingUiState(true);
 
+        const interruptedMessage = document.getElementById('send-btn').dataset.interruptedLabel;
         try {
             const response = await fetch('/ui/chat/stream', {
                 method: 'POST',
@@ -1045,6 +1046,7 @@
             const reader  = response.body.getReader();
             const decoder = new TextDecoder();
             let   buffer  = '';
+            let terminal = false;
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -1062,7 +1064,7 @@
                         if (line.startsWith('event:')) evName = line.slice(6).trim();
                         else if (line.startsWith('data:')) evData = line.slice(5).trim();
                     }
-                    if (evName && evData) dispatchSseEvent(bubbleId, evName, evData);
+                    if (evName && evData && dispatchSseEvent(bubbleId, evName, evData)) terminal = true;
                 }
             }
 
@@ -1073,14 +1075,15 @@
                     if (line.startsWith('event:')) evName = line.slice(6).trim();
                     else if (line.startsWith('data:')) evData = line.slice(5).trim();
                 }
-                if (evName && evData) dispatchSseEvent(bubbleId, evName, evData);
+                if (evName && evData && dispatchSseEvent(bubbleId, evName, evData)) terminal = true;
             }
+            if (!terminal) onAborted(bubbleId, interruptedMessage);
 
         } catch (e) {
             if (e.name === 'AbortError') {
                 onAborted(bubbleId);
             } else {
-                onError(bubbleId, e.message || '네트워크 오류');
+                onAborted(bubbleId, interruptedMessage);
             }
         } finally {
             currentAbort = null;
@@ -1106,6 +1109,7 @@
             case 'done':      onDone(bubbleId, data);           break;
             case 'error':     onError(bubbleId, data.message);  break;
         }
+        return name === 'done' || name === 'error';
     }
 
     // ── Form intercept ────────────────────────────────────────────────────────
