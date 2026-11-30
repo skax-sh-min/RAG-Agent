@@ -231,7 +231,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 4.6 `thread_follow_up` — 대화의 마지막 답변 아래 추가 질문 (V8)
 
-답변이 끝나면 `PostAnswerService` 가 이어서 물어볼 질문(`llm.follow-up-questions-count` 개, 기본 3)을 만들어 여기 씁니다. **대화마다 한 행** — 화면이 가장 최근 답변 아래에만 보여 주므로 지난 답변의 제안은 읽는 곳이 없습니다. 새 턴이 덮어쓰고(UPSERT), 제안을 만들지 않은 턴(대상 아님·설정 꺼짐·호출 실패)은 그 행을 지웁니다. 대화를 다시 열 때 `GET /ui/threads/{threadId}/turns/{turnId}/extras?waitMs=0` 이 마지막 턴 id 로 읽습니다.
+답변이 끝나면 `PostAnswerService` 가 이어서 물어볼 질문(`llm.follow-up-questions-count` 개, 기본 3)을 만들어 여기 씁니다. **대화마다 한 행** — 화면이 가장 최근 답변 아래에만 보여 주므로 지난 답변의 제안은 읽는 곳이 없습니다. 같은 사용자·대화의 최신 저장 턴만 행을 덮어쓰거나(UPSERT), 제안을 만들지 못했을 때 그 행을 지울 수 있습니다. 이전 턴의 후처리가 늦게 끝나도 최신 결과는 바뀌지 않습니다. 대화를 다시 열 때 `GET /ui/threads/{threadId}/turns/{turnId}/extras?waitMs=0` 이 마지막 턴 id 로 읽습니다.
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
