@@ -3122,7 +3122,7 @@ AUTH_MANAGEMENT_ONLY=true
 | `/admin/**` | **로그인 필요** — 게스트/첫 관리자 자동 주입 없음(평문 no-auth와의 핵심 차이) |
 | `/actuator/**` (`/actuator/health` 제외) | **`ROLE_ADMIN` 로그인 필요** — `POST /actuator/loggers/{name}`으로 TRACE를 켜면 `LlmCurlLogger`가 검색된 문서 본문이 실린 프롬프트 전문을 로그 파일에 남깁니다. 게스트에게 열린 배포이므로 로그 레벨 변경은 관리 행위로 묶습니다([런타임 레벨 변경](#런타임-레벨-변경-actuator) 참고 — 이 모드에서는 로그인 세션 없이 curl로 레벨을 바꿀 수 없습니다). `/actuator/health`는 모니터링용으로 계속 열려 있습니다 |
 | `/api/v1/documents/**` REST **읽기**(`GET`) | 로그인 없이 조회 가능 + CSRF 예외 |
-| `/api/v1/documents/**` REST **쓰기**(`POST` 업로드·`/sync`, `DELETE`) | **`ROLE_ADMIN` 로그인 필요** (403). CSRF 예외는 유지되므로 토큰은 필요 없고 **세션 쿠키만** 있으면 됩니다. 이 모드를 켜는 이유가 "문서 관리는 로그인해야 한다"이므로 REST 쓰기도 같은 게이트를 받습니다. curl 자동화는 아래 방법으로 세션을 얻어 그대로 동작합니다 |
+| `/api/v1/documents/**` REST **쓰기**(`POST` 업로드·`/sync`, `DELETE`) | **`ROLE_ADMIN` 세션 쿠키와 CSRF 토큰 모두 필요** (누락·검증 실패 시 403). 전체 인증 모드도 동일합니다. |
 | Web UI 게스트 화면 | 업로드 카드·삭제 버튼·Admin 내비가 숨겨짐(관리자로 로그인해야 노출) |
 | 로그아웃 버튼 | 관리자로 로그인했을 때만 노출 |
 
@@ -3132,23 +3132,28 @@ AUTH_MANAGEMENT_ONLY=true
 3. 로그인 세션이 유지되는 동안 `/documents`에서 업로드·삭제, `/admin`에서 청크 관리 가능
 4. 다른 탭/시크릿 창은 여전히 게스트 — 관리 기능은 로그인한 브라우저 세션에서만 보임
 
-**curl 자동화 (관리 전용 인증 모드)**: REST 쓰기가 `ROLE_ADMIN`을 요구하므로 세션 쿠키를 한 번 받아
-재사용합니다. `/login`은 폼 로그인이라 CSRF 토큰이 필요하고, `/api/v1/**`은 CSRF 예외라 이후 호출에는
-쿠키만 있으면 됩니다.
+**curl 자동화 (관리 전용/전체 인증 모드)**: 로그인 폼의 토큰을 읽어 로그인한 다음, `/documents`의 CSRF 메타 태그에서 로그인 후 새 토큰과 헤더 이름을 읽어 세션 쿠키와 함께 전송합니다.
 
 ```bash
 COOKIES=$(mktemp)
 
-# 1) CSRF 토큰 받기 (쿠키에 XSRF-TOKEN 이 실린다)
-curl -s -c "$COOKIES" http://localhost:8080/login > /dev/null
-TOKEN=$(awk '$6=="XSRF-TOKEN"{print $7}' "$COOKIES")
+# 1) 로그인 폼의 CSRF 토큰 받기
+TOKEN=$(curl -fsS -c "$COOKIES" http://localhost:8080/login \
+  | sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' | head -n 1)
 
 # 2) 로그인 — 성공하면 같은 쿠키 파일에 JSESSIONID 가 들어온다
 curl -s -b "$COOKIES" -c "$COOKIES" -X POST http://localhost:8080/login \
-  -d "username=admin@example.com" -d "password=..." -d "_csrf=$TOKEN" > /dev/null
+  --data-urlencode "username=admin@example.com" --data-urlencode "password=..." \
+  --data-urlencode "_csrf=$TOKEN" > /dev/null
 
-# 3) 이후 REST 쓰기는 쿠키만으로 (CSRF 토큰 불필요)
-curl -s -b "$COOKIES" -X POST "http://localhost:8080/api/v1/documents/sync?version=latest"
+# 3) 로그인 뒤의 새 토큰으로 REST 쓰기
+PAGE=$(curl -fsS -b "$COOKIES" -c "$COOKIES" http://localhost:8080/documents)
+TOKEN=$(printf '%s\n' "$PAGE" | sed -n 's/.*name="_csrf" content="\([^"]*\)".*/\1/p')
+HEADER=$(printf '%s\n' "$PAGE" | sed -n 's/.*name="_csrf_header" content="\([^"]*\)".*/\1/p')
+test -n "$TOKEN" && test -n "$HEADER" &&
+  curl -fsS -b "$COOKIES" -H "$HEADER: $TOKEN" -X POST \
+    "http://localhost:8080/api/v1/documents/sync?version=latest"
+rm -f "$COOKIES"
 ```
 
 > 읽기 전용 호출(`GET /api/v1/documents`, `POST /api/v1/chat`, `GET /api/v1/health` 등)은 예전처럼
