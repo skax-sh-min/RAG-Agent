@@ -31,6 +31,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -114,6 +116,15 @@ class DocumentControllerHtmxTest {
     @DisplayName("POST /ui/documents/upload — 업로드 파일이 documentsDir에 영구 저장됨 (동기화 삭제 오판 회귀 방지)")
     void uploadDocument_persistsFileToDocumentsDir() throws Exception {
         when(indexingProgressService.newTaskId()).thenReturn("task-persist");
+        when(ragService.indexUpload(any(), any(), any(), any(), any(),
+                anyBoolean(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(invocation -> {
+            Path staged = invocation.getArgument(1);
+            Path dest = invocation.getArgument(2);
+            assertThat(staged.getParent().getFileName().toString()).isEqualTo(".uploads");
+            Files.move(staged, dest);
+            return new com.example.ragagent.model.DocumentInfo("doc", "keep.pdf", "latest",
+                    1, "t", "sha", List.of(), List.of());
+        });
 
         MockMultipartFile file = new MockMultipartFile(
                 "file", "keep.pdf", "application/pdf", "%PDF-1.4 dummy".getBytes());
@@ -123,9 +134,8 @@ class DocumentControllerHtmxTest {
                         .with(csrf()))
                 .andExpect(status().isAccepted());
 
-        // syncDirectory() scans documentsDir and deletes any registered doc missing from disk —
-        // if the upload only wrote to a temp file, this file would be absent and the next sync
-        // would wipe the document's embeddings.
+        verify(indexingProgressService, timeout(2000)).publish(eq("task-persist"),
+                argThat(event -> "done".equals(event.stage())));
         assertThat(tempDir.resolve("documents").resolve("keep.pdf")).exists();
     }
 
@@ -171,8 +181,9 @@ class DocumentControllerHtmxTest {
 
         // force skips the pre-flight entirely — the operator already saw the list.
         verify(ragService, never()).checkUploadFenceHealth(any());
-        verify(ragService, timeout(2000)).indexDocument(any(), any(), eq("notes.md"), any(), any(),
-                eq(false), eq(false), eq(true), any());
+        verify(ragService, timeout(2000)).indexUpload(any(), any(),
+                eq(tempDir.resolve("documents").resolve("notes.md")), any(), any(),
+                eq(false), eq(false), eq(true), any(), any());
     }
 
     @Test
@@ -189,8 +200,9 @@ class DocumentControllerHtmxTest {
                 .andExpect(status().isAccepted());
 
         verify(ragService, never()).checkUploadFenceHealth(any());
-        verify(ragService, timeout(2000)).indexDocument(any(), any(), eq("notes.txt"), any(), any(),
-                eq(false), eq(false), eq(false), any());
+        verify(ragService, timeout(2000)).indexUpload(any(), any(),
+                eq(tempDir.resolve("documents").resolve("notes.txt")), any(), any(),
+                eq(false), eq(false), eq(false), any(), any());
     }
 
     @Test

@@ -612,7 +612,7 @@ class DocumentIndexerTest {
                 IndexRequest.parallel(txtFile, "v1", DocRegistry.SHARED, gate, null, fakeSha256));
 
         assertThat(info.sha256()).isEqualTo(fakeSha256);
-        assertThat(info.docId()).isEqualTo("presha.txt_" + fakeSha256.substring(0, 8));
+        assertThat(info.docId()).startsWith("presha.txt_").endsWith("-" + fakeSha256.substring(0, 8));
     }
 
     @Test
@@ -626,6 +626,30 @@ class DocumentIndexerTest {
 
         assertThat(info.sha256()).isNotEqualTo("f".repeat(64));
         assertThat(info.sha256()).isNotBlank();
+    }
+
+    @Test
+    void cancelledUploadNeverPublishesNewSourceOrChangesExistingFile() throws IOException {
+        var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
+                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+        Path docs = Files.createDirectories(rag.userDocumentsDir("u", "latest"));
+        Path stage = Files.createDirectories(docs.resolve(".uploads"));
+        Path newUpload = Files.writeString(stage.resolve("new.txt"), "new content");
+        Path current = Files.writeString(docs.resolve("current.txt"), "current content");
+        Path replacement = Files.writeString(stage.resolve("replacement.txt"), "replacement content");
+        var currentInfo = rag.indexDocument("u", current, "latest");
+
+        for (var entry : java.util.Map.of(newUpload, docs.resolve("new.txt"), replacement, current).entrySet()) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    rag.indexUpload("u", entry.getKey(), entry.getValue(), "latest", List.of(), false, false, false,
+                            e -> {}, () -> { throw new com.example.ragagent.exception.IndexingCancelledException("cancelled"); }))
+                    .isInstanceOf(com.example.ragagent.exception.IndexingCancelledException.class);
+        }
+
+        assertThat(docs.resolve("new.txt")).doesNotExist();
+        assertThat(Files.readString(current)).isEqualTo("current content");
+        assertThat(rag.syncDirectory("u", "latest").indexed()).isEmpty();
+        assertThat(rag.listDocuments("u")).extracting(DocumentInfo::docId).containsExactly(currentInfo.docId());
     }
 
     @Test

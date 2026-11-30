@@ -131,6 +131,10 @@ public class DocumentIndexer {
      * Indexes one document. Every registry write it makes is already durable (see this class's javadoc).
      */
     public DocumentInfo index(IndexRequest req) throws IOException {
+        return index(req, null);
+    }
+
+    public DocumentInfo index(IndexRequest req, UploadPublication publication) throws IOException {
         // §10.8.4 — syncDirectory() already hashed this file during detection; reuse it instead
         // of re-reading the whole file. Interactive single-upload requests still compute fresh.
         String sha256 = req.precomputedSha256() != null ? req.precomputedSha256() : computeSha256(req.path());
@@ -140,14 +144,20 @@ public class DocumentIndexer {
             Files.createDirectories(dataDir);
             Path stage = Files.createTempDirectory(dataDir, ".indexing-");
             try {
-                return index(req, sha256, docId, stage);
+                return index(req, sha256, docId, stage, publication);
             } finally {
                 deleteImagesQuietly(stage);
             }
         }
     }
 
-    private DocumentInfo index(IndexRequest req, String sha256, String docId, Path stage) throws IOException {
+    public interface UploadPublication {
+        void beginCommit();
+        void publishSource() throws IOException;
+    }
+
+    private DocumentInfo index(IndexRequest req, String sha256, String docId, Path stage,
+                               UploadPublication publication) throws IOException {
         log.info("[INDEX] 시작: {} (version={})", req.filename(), req.version());
         long t0 = System.currentTimeMillis();
         String legacyId = req.filename() + "_" + sha256.substring(0, 8);
@@ -324,7 +334,8 @@ public class DocumentIndexer {
         // MD 파일을 만들지 않으므로(reindexFromMd 미지원 대상) 자동으로 제외된다.
         boolean hasSuccessfulIndex = existing.filter(row -> row.chunks() > 0).isPresent()
                 || staleDocId != null;
-        if (!hasSuccessfulIndex && (Files.exists(rawMdPath) || Files.exists(correctedMdPath))) {
+        if (publication == null && !hasSuccessfulIndex
+                && (Files.exists(rawMdPath) || Files.exists(correctedMdPath))) {
             publishConverted(imagesDir, rawMdPath, correctedMdPath);
             docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                     sha256, req.version(), Instant.now().toString(), 0, List.of(), List.of(),
@@ -364,10 +375,17 @@ public class DocumentIndexer {
             vectorStore.add(DocRegistry.SHARED, req.version(), enriched, (done, total) ->
                     req.onProgress().accept(IndexingProgressEvent.of("storing", done, total,
                             req.filename(), "벡터 DB 저장 중...")));
+            if (publication != null) publication.beginCommit();
             keywordRepo.indexChunks(enriched);
             publishConverted(imagesDir, rawMdPath, correctedMdPath);
+            if (publication != null) publication.publishSource();
         } catch (IOException | RuntimeException e) {
-            cleanupFailedGeneration(req.version(), docIds, e);
+            boolean interrupted = Thread.interrupted();
+            try {
+                cleanupFailedGeneration(req.version(), docIds, e);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
             throw e;
         }
 
@@ -683,7 +701,9 @@ public class DocumentIndexer {
             DocRegistry.DocRegistryEntry entry = docRegistry.findByDocId(docId, DocRegistry.SHARED).orElse(null);
             if (entry == null || !version.equals(entry.version())) continue;
             String filename = DocRegistry.filenameFromDocId(docId);
-            if (!filesOnDisk.containsKey(filename) && !hasLegacySource(docId, entry, filename)) {
+            if (!filesOnDisk.containsKey(filename)
+                    && !Files.isRegularFile(documentsDir.resolve(filename))
+                    && !hasLegacySource(docId, entry, filename)) {
                 log.debug("[SYNC] 삭제 감지: {}", filename);
                 deleteArtifacts(DocRegistry.SHARED, docId, version);
                 deleted.add(filename);

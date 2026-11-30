@@ -68,6 +68,9 @@ public class IndexingProgressService {
     // runs before the client can possibly know the taskId (see DocumentController), so that race
     // never reaches here with workers missing an active entry.
     private final ConcurrentHashMap<String, Thread> workers = new ConcurrentHashMap<>();
+    private final Object lifecycleLock = new Object();
+    private final java.util.Set<String> committing = new java.util.HashSet<>();
+    private final java.util.Set<String> cancelling = new java.util.HashSet<>();
     private final AppProperties props;
 
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -105,13 +108,26 @@ public class IndexingProgressService {
      * where a concurrent {@link #subscribe}/{@link #status} sees neither a buffered event nor an
      * active worker and misreports {@code unknown} instead of {@code cancelled}.
      */
-    public void cancel(String taskId) {
-        Thread worker = workers.get(taskId);
-        if (worker != null) {
+    public boolean cancel(String taskId) {
+        synchronized (lifecycleLock) {
+            Thread worker = workers.get(taskId);
+            if (committing.contains(taskId)) return false;
+            if (worker == null || !cancelling.add(taskId)) return true;
             log.info("[IndexingProgress] cancel requested taskId={}", taskId);
             worker.interrupt();
         }
         publish(taskId, IndexingProgressEvent.cancelled());
+        return true;
+    }
+
+    /** Once publication starts, cancel must no longer interrupt the worker or report success. */
+    public void beginUploadCommit(String taskId) {
+        synchronized (lifecycleLock) {
+            if (Thread.currentThread().isInterrupted() || !workers.containsKey(taskId)
+                    || cancelling.contains(taskId) || !committing.add(taskId)) {
+                throw new com.example.ragagent.exception.IndexingCancelledException("upload cancelled");
+            }
+        }
     }
 
     /**
@@ -184,14 +200,19 @@ public class IndexingProgressService {
 
     /** Publish an event to the subscriber (if connected) and append to buffer. */
     public void publish(String taskId, IndexingProgressEvent event) {
-        EventBuffer buffer = buffers.asMap().computeIfAbsent(taskId, k -> new EventBuffer());
-        buffer.add(event);
-        // 같은 인스턴스를 다시 넣어 expireAfterWrite 타이머를 되민다. Caffeine 의 그 정책은
-        // "생성 또는 값 교체" 기준이라, computeIfAbsent 로 기존 항목을 찾아 그 안을 고치는 것은
-        // 캐시가 보기에 쓰기가 아니다 — 이 put 이 없으면 보존 시간이 태스크 '시작'부터 흐르고,
-        // 4시간을 넘겨 도는 인덱싱(이 상수의 주석이 전제하는 바로 그 경우)은 아직 돌고 있는 동안
-        // 자기 기록을 잃는다.
-        buffers.put(taskId, buffer);
+        boolean terminal = isTerminal(event.stage());
+        synchronized (lifecycleLock) {
+            if (cancelling.contains(taskId) && !"cancelled".equals(event.stage())) return;
+            EventBuffer buffer = buffers.asMap().computeIfAbsent(taskId, k -> new EventBuffer());
+            if (!buffer.add(event)) return;
+            // Caffeine does not count an in-place mutation as a write for expiry.
+            buffers.put(taskId, buffer);
+            if (terminal) {
+                workers.remove(taskId);
+                committing.remove(taskId);
+                cancelling.remove(taskId);
+            }
+        }
 
         SseEmitter emitter = emitters.get(taskId);
         if (emitter != null) {
@@ -205,12 +226,11 @@ public class IndexingProgressService {
             }
         }
 
-        if (isTerminal(event.stage())) {
+        if (terminal) {
             if (emitter != null) {
                 try { emitter.complete(); } catch (Exception ignored) {}
             }
             emitters.remove(taskId);
-            workers.remove(taskId);
             // buffers retains the terminal event for BUFFER_RETENTION (Caffeine expiry) so a
             // client that reconnects later — even much later — still learns the real outcome
             // instead of hanging on a connection nothing will ever arrive on.
@@ -253,11 +273,13 @@ public class IndexingProgressService {
 
         private final ArrayDeque<IndexingProgressEvent> events = new ArrayDeque<>();
 
-        synchronized void add(IndexingProgressEvent event) {
+        synchronized boolean add(IndexingProgressEvent event) {
+            if (!events.isEmpty() && isTerminal(events.getLast().stage())) return false;
             if (events.size() >= MAX_EVENTS_PER_TASK) {
                 events.removeFirst();   // 가장 오래된 것부터 — 종결 이벤트는 꼬리에 있다
             }
             events.addLast(event);
+            return true;
         }
 
         /** 재생용 불변 사본. 호출자가 도는 동안 워커가 계속 써도 영향을 받지 않는다. */

@@ -122,6 +122,29 @@ public class RagService {
         return indexer.checkFenceHealth(mdFile);
     }
 
+    public DocumentInfo indexUpload(String userId, Path staged, Path destination,
+                                    String version, List<String> tags, boolean addImageDescriptions,
+                                    boolean addHeadingNumbers, boolean skipLlmCorrection,
+                                    Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
+        return indexer.index(IndexRequest.single(staged, destination.getFileName().toString(),
+                version, userId, tags, addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress),
+                new DocumentIndexer.UploadPublication() {
+                    @Override
+                    public void beginCommit() {
+                        beginCommit.run();
+                    }
+
+                    @Override
+                    public void publishSource() throws IOException {
+                        if (!Files.exists(destination)) {
+                            Files.move(staged, destination);
+                        } else if (!DocumentIndexer.computeSha256(staged).equals(DocumentIndexer.computeSha256(destination))) {
+                            throw new IOException("업로드 중 원본 파일이 변경되었습니다: " + destination.getFileName());
+                        }
+                    }
+                });
+    }
+
     public SyncResult syncDirectory(String userId, String version) throws IOException {
         return syncDirectory(userId, version, event -> {});
     }
