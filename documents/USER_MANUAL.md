@@ -597,7 +597,7 @@ curl -X POST http://localhost:8080/api/v1/documents \
 
 ### 3.3 증분 동기화
 
-`data/documents/` 폴더를 스캔해 신규·변경·삭제 파일을 자동 처리합니다.
+선택한 버전의 폴더를 스캔해 신규·변경·삭제 파일을 자동 처리합니다. `latest`는 `data/documents/` 바로 아래 파일, 다른 버전은 `data/documents/versions/<버전 문자열의 UTF-8 SHA-256 소문자 64자리>/` 바로 아래 파일을 읽습니다. 업로드는 자동으로 해당 폴더를 사용합니다. 이전 배포에서 다른 버전의 원본이 `data/documents/`에 저장되어 있었다면 기존 색인은 그대로 유지되고, 그 버전의 동기화로 갱신하려면 원본을 해당 버전 폴더에 복사하세요.
 
 ```bash
 curl -X POST "http://localhost:8080/api/v1/documents/sync?version=latest"
@@ -888,7 +888,7 @@ MD 재인덱싱 (/admin ↺ 버튼)
 | `excerpt_keywords` | 전체 | LLM이 추출한 핵심 키워드 2~5개 (쉼표 구분) |
 | `chunk_context` | 전체 | 검색(임베딩+키워드) 전용 맥락 헤더 — "{파일명} > {heading}" + LLM 1~2문장. 화면 표시·저장 텍스트에는 포함되지 않음 (Contextual Retrieval) |
 
-버전별로 격리 저장됩니다 — chroma는 버전마다 컬렉션을 분리(`u_shared_{version}`, 예: `u_shared_latest`), sqlite-vec는 `version` 파티션 키를 사용합니다.
+같은 이름과 내용의 파일도 버전별로 독립 등록·검색·삭제할 수 있습니다. 원본·변환 파일·문서 관리 항목·키워드 색인은 버전을 구분합니다. Chroma는 버전마다 컬렉션을 분리(`u_shared_{version}`, 예: `u_shared_latest`), sqlite-vec는 `version` 파티션 키를 사용합니다.
 
 ---
 

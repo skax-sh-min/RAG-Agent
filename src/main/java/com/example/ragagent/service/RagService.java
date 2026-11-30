@@ -128,7 +128,7 @@ public class RagService {
 
     public SyncResult syncDirectory(String userId, String version,
                                     Consumer<IndexingProgressEvent> onProgress) throws IOException {
-        Path documentsDir = userDocumentsDir(userId);
+        Path documentsDir = userDocumentsDir(userId, version);
         Files.createDirectories(documentsDir);
         return indexer.syncDirectory(userId, version, documentsDir, onProgress);
     }
@@ -137,16 +137,35 @@ public class RagService {
         var entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
                 .filter(row -> version.equals(row.version()))
                 .orElseThrow(() -> new IllegalArgumentException("문서 또는 버전을 찾을 수 없습니다: " + docId));
-        Path directory = userDocumentsDir(userId).toAbsolutePath().normalize();
-        Path source = directory.resolve(DocRegistry.filenameFromDocId(docId)).normalize();
-        if (!directory.equals(source.getParent())
-                || !Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                || !entry.sha256().equals(DocumentIndexer.computeSha256(source))) {
-            throw new IllegalArgumentException("등록된 원본과 디스크의 파일이 일치하지 않습니다: " + docId);
+        Path root = userDocumentsDir(userId).toAbsolutePath().normalize();
+        Path directory = userDocumentsDir(userId, version).toAbsolutePath().normalize();
+        String filename = DocRegistry.filenameFromDocId(docId);
+        Path source = directory.resolve(filename).normalize();
+        if (!isMatchingSource(source, directory, entry.sha256())) {
+            Path legacySource = root.resolve(filename).normalize();
+            if (directory.equals(root) || !Files.notExists(source)
+                    || !DocumentIndexer.isLegacyDocumentId(docId, entry.sha256())
+                    || !isMatchingSource(legacySource, root, entry.sha256())) {
+                throw new IllegalArgumentException("등록된 원본과 디스크의 파일이 일치하지 않습니다: " + docId);
+            }
+            source = legacySource;
         }
+        boolean sharedLegacySource = source.getParent().equals(root) && docRegistry.entries(DocRegistry.SHARED)
+                .stream().anyMatch(other -> !other.getKey().equals(docId)
+                        && DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
+                        && other.getValue().sha256().equals(entry.sha256())
+                        && ("latest".equals(other.getValue().version())
+                            || DocumentIndexer.isLegacyDocumentId(other.getKey(), entry.sha256())
+                               && Files.notExists(userDocumentsDir(userId, other.getValue().version()).resolve(filename))));
         indexer.deleteArtifacts(DocRegistry.SHARED, docId, version);
         docRegistry.save();
-        archiveSourceFile(source, docId);
+        if (!sharedLegacySource) archiveSourceFile(source, docId, root, version);
+    }
+
+    private static boolean isMatchingSource(Path source, Path directory, String sha256) {
+        return directory.equals(source.getParent())
+                && Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && sha256.equals(DocumentIndexer.computeSha256(source));
     }
 
     private static final DateTimeFormatter BACKUP_TIMESTAMP_FMT =
@@ -163,13 +182,14 @@ public class RagService {
      * next sync. Best-effort: logged and swallowed on failure (e.g. permissions) so a filesystem
      * hiccup here never fails the delete itself.
      */
-    private void archiveSourceFile(Path source, String docId) {
+    private void archiveSourceFile(Path source, String docId, Path root, String version) {
         try {
             String filename = source.getFileName().toString();
             int dot = filename.lastIndexOf('.');
             String base = dot > 0 ? filename.substring(0, dot) : filename;
             String ext  = dot > 0 ? filename.substring(dot) : "";
-            Path backupDir = source.getParent().resolve(DocumentBackupCleaner.BACKUP_DIR_NAME);
+            if (!"latest".equals(version)) base += "_" + DocumentIndexer.versionKey(version).substring(0, 16);
+            Path backupDir = root.resolve(DocumentBackupCleaner.BACKUP_DIR_NAME);
             Path dest = backupDir.resolve(base + "_" + BACKUP_TIMESTAMP_FMT.format(Instant.now()) + ext);
             Files.createDirectories(backupDir);
             Files.move(source, dest, StandardCopyOption.REPLACE_EXISTING);
@@ -350,6 +370,11 @@ public class RagService {
     /** Shared documents directory: {dataDir}/documents */
     public Path userDocumentsDir(String userId) {
         return Path.of(props.dataDir()).resolve("documents");
+    }
+
+    public Path userDocumentsDir(String userId, String version) {
+        Path root = userDocumentsDir(userId);
+        return "latest".equals(version) ? root : root.resolve("versions").resolve(DocumentIndexer.versionKey(version));
     }
 
     // ── Static utilities (kept here for backward compatibility) ────────────

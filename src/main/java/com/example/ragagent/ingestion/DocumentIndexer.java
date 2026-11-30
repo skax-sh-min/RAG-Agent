@@ -137,7 +137,14 @@ public class DocumentIndexer {
         // §10.8.4 — syncDirectory() already hashed this file during detection; reuse it instead
         // of re-reading the whole file. Interactive single-upload requests still compute fresh.
         String sha256 = req.precomputedSha256() != null ? req.precomputedSha256() : computeSha256(req.path());
-        String docId = req.filename() + "_" + sha256.substring(0, 8);
+        String docId = documentId(req.filename(), sha256, req.version());
+        String legacyId = req.filename() + "_" + sha256.substring(0, 8);
+        String staleDocId = req.staleDocId();
+        if (staleDocId == null && !docId.equals(legacyId)
+                && docRegistry.findByDocId(legacyId, DocRegistry.SHARED)
+                        .filter(row -> row.version().equals(req.version()) && row.sha256().equals(sha256)).isPresent()) {
+            staleDocId = legacyId;
+        }
         String imageId = imageId(sha256);
         String docType = inferDocType(req.filename());
         Path imagesDir = dataDir.resolve("images").resolve(imageId);
@@ -151,7 +158,7 @@ public class DocumentIndexer {
         // removed at the end of this method (deleteArtifacts). Interactive single upload keeps
         // its explicit tags — an empty list there means the user intentionally cleared them, so
         // we do not auto-restore.
-        String priorDocId = req.staleDocId() != null ? req.staleDocId() : docId;
+        String priorDocId = staleDocId != null ? staleDocId : docId;
         List<String> effectiveTags = req.tags();
         if (effectiveTags.isEmpty() && req.parallelGate() != null) {
             effectiveTags = restoreTags(priorDocId);
@@ -354,9 +361,9 @@ public class DocumentIndexer {
         docRegistry.updateTags(docId, DocRegistry.SHARED,
                 com.example.ragagent.model.TagUtils.toMetaValue(effectiveTags));
 
-        if (req.staleDocId() != null) {
-            log.debug("[INDEX] {} 구버전 삭제: {}", req.filename(), req.staleDocId());
-            deleteArtifacts(DocRegistry.SHARED, req.staleDocId(), req.version());
+        if (staleDocId != null) {
+            log.debug("[INDEX] {} 구버전 삭제: {}", req.filename(), staleDocId);
+            deleteArtifacts(DocRegistry.SHARED, staleDocId, req.version());
         }
 
         log.info("[INDEX] 완료: {} → {}개 청크, {}ms", req.filename(), tagged.size(), System.currentTimeMillis() - t0);
@@ -556,7 +563,8 @@ public class DocumentIndexer {
         if (Files.exists(documentsDir)) {
             try (Stream<Path> stream = Files.list(documentsDir)) {
                 // NFC normalization: macOS HFS+/APFS returns NFD filenames
-                stream.filter(p -> isSupportedExtension(p.getFileName().toString()))
+                stream.filter(Files::isRegularFile)
+                      .filter(p -> isSupportedExtension(p.getFileName().toString()))
                       .forEach(p -> filesOnDisk.put(
                               Normalizer.normalize(p.getFileName().toString(), Normalizer.Form.NFC), p));
             }
@@ -570,9 +578,11 @@ public class DocumentIndexer {
             String filename = e.getKey();
             Path   filePath = e.getValue();
             String sha256   = computeSha256(filePath);
-            String docId    = filename + "_" + sha256.substring(0, 8);
+            String docId    = documentId(filename, sha256, version);
 
-            if (docRegistry.existsBySha256AndVersion(sha256, version, DocRegistry.SHARED)) continue;
+            if (docRegistry.findByDocId(docId, DocRegistry.SHARED)
+                    .filter(row -> row.version().equals(version) && row.sha256().equals(sha256) && row.chunks() > 0)
+                    .isPresent()) continue;
 
             String stale = docRegistry.findStaleDocId(filename, docId, version, DocRegistry.SHARED).orElse(null);
             filesToIndex.put(filename, new FileEntry(filePath, stale, sha256));
@@ -652,7 +662,7 @@ public class DocumentIndexer {
             DocRegistry.DocRegistryEntry entry = docRegistry.findByDocId(docId, DocRegistry.SHARED).orElse(null);
             if (entry == null || !version.equals(entry.version())) continue;
             String filename = DocRegistry.filenameFromDocId(docId);
-            if (!filesOnDisk.containsKey(filename)) {
+            if (!filesOnDisk.containsKey(filename) && !hasLegacySource(docId, entry, filename)) {
                 log.debug("[SYNC] 삭제 감지: {}", filename);
                 deleteArtifacts(DocRegistry.SHARED, docId, version);
                 deleted.add(filename);
@@ -675,6 +685,34 @@ public class DocumentIndexer {
     }
 
     // ── Private helpers ────────────────────────────────────────────────────
+
+    private boolean hasLegacySource(String docId, DocRegistry.DocRegistryEntry entry, String filename) {
+        return !"latest".equals(entry.version()) && isLegacyDocumentId(docId, entry.sha256())
+                && Files.isRegularFile(dataDir.resolve("documents").resolve(filename));
+    }
+
+    public static boolean isLegacyDocumentId(String docId, String sha256) {
+        return sha256.length() >= 8 && docId.equals(DocRegistry.filenameFromDocId(docId) + "_" + sha256.substring(0, 8));
+    }
+
+    public static String versionKey(String version) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(version.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private String documentId(String filename, String sha256, String version) {
+        String legacy = filename + "_" + sha256.substring(0, 8);
+        String scoped = filename + "_" + versionKey(version).substring(0, 16) + "-" + sha256.substring(0, 8);
+        if (!"latest".equals(version)) return scoped;
+        if (docRegistry.findByDocId(scoped, DocRegistry.SHARED).isPresent()) return scoped;
+        var existing = docRegistry.findByDocId(legacy, DocRegistry.SHARED);
+        return existing.map(row -> row.version().equals(version) && row.sha256().equals(sha256))
+                .orElse(true) ? legacy : scoped;
+    }
 
     private static boolean isSupportedExtension(String filename) {
         if (filename == null) return false;

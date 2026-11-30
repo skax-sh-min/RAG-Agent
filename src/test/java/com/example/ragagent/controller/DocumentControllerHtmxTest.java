@@ -84,6 +84,7 @@ class DocumentControllerHtmxTest {
     @BeforeEach
     void setUpImageDir() {
         when(ragService.userDocumentsDir(any())).thenReturn(tempDir.resolve("documents"));
+        when(ragService.userDocumentsDir(any(), any())).thenReturn(tempDir.resolve("documents"));
     }
 
     private Path writeImage(String docId, String filename, byte[] content) throws Exception {

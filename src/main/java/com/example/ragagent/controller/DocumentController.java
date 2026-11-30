@@ -157,7 +157,7 @@ public class DocumentController {
             // Persist into documentsDir (not just the temp stage) — directory sync treats any
             // registered document missing from disk as user-deleted and wipes its embeddings,
             // so an upload that never lands on disk gets destroyed on the next sync.
-            dest = persistToDocumentsDir(tmp, filename, ragService.userDocumentsDir(userId));
+            dest = persistToDocumentsDir(tmp, filename, ragService.userDocumentsDir(userId, version));
         } catch (IllegalArgumentException e) {
             log.warn("Rejected upload: {}", e.getMessage());
             return rejected(HttpStatus.BAD_REQUEST, e.getMessage());
@@ -432,7 +432,7 @@ public class DocumentController {
         }
         Path dest;
         try {
-            dest = persistToDocumentsDir(staged, filename, ragService.userDocumentsDir(userId));
+            dest = persistToDocumentsDir(staged, filename, ragService.userDocumentsDir(userId, version));
         } finally {
             try { Files.deleteIfExists(staged); } catch (IOException ignored) {}
         }

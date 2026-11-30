@@ -598,6 +598,38 @@ class DocumentIndexerTest {
     }
 
     @Test
+    void sameFileInTwoVersionsKeepsSeparateIndexesAndSources() throws IOException {
+        var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
+                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+        Path firstSource = Files.createDirectories(rag.userDocumentsDir("u", "latest")).resolve("guide.txt");
+        Path secondSource = Files.createDirectories(rag.userDocumentsDir("u", "2.0")).resolve("guide.txt");
+        Files.writeString(firstSource, "same content");
+        Files.writeString(secondSource, "same content");
+        DocumentInfo first = rag.indexDocument("u", firstSource, "latest");
+        DocumentInfo second = rag.indexDocument("u", secondSource, "2.0");
+        Path converted = tmpDir.resolve("converted");
+
+        assertThat(second.docId()).isNotEqualTo(first.docId());
+        assertThat(converted.resolve(first.docId() + ".md")).exists();
+        assertThat(converted.resolve(second.docId() + ".md")).exists();
+        assertThat(keywordRepo.search("latest", "테스트", 5)).hasSize(1);
+        assertThat(keywordRepo.search("2.0", "테스트", 5)).hasSize(1);
+        assertThat(rag.syncDirectory("u", "2.0").indexed()).isEmpty();
+        assertThat(rag.listDocuments("u")).hasSize(2);
+
+        var firstIds = docRegistry.findByDocId(first.docId(), DocRegistry.SHARED).orElseThrow().springDocIds();
+        rag.deleteDocument("u", second.docId(), "2.0");
+
+        verify(vectorStore, never()).deleteByDocIds(DocRegistry.SHARED, "latest", firstIds);
+        assertThat(keywordRepo.search("latest", "테스트", 5)).hasSize(1);
+        assertThat(keywordRepo.search("2.0", "테스트", 5)).isEmpty();
+        assertThat(converted.resolve(first.docId() + ".md")).exists();
+        assertThat(firstSource).exists();
+        assertThat(secondSource).doesNotExist();
+        assertThat(rag.listDocuments("u")).extracting(DocumentInfo::docId).containsExactly(first.docId());
+    }
+
+    @Test
     @DisplayName("parallel index — staleDocId 있으면 구버전 삭제됨")
     void index_parallel_deletesStaleDocId() throws IOException {
         // Register a stale entry first
