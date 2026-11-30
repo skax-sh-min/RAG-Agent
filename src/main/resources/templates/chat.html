@@ -1091,15 +1091,24 @@
        Selector is absent entirely when the deployment default is LOCAL_ONLY (localOnlyDeployment=true). */
     const routingModeSelect = document.getElementById('routing-mode-select');
     if (routingModeSelect) {
-        routingModeSelect.addEventListener('change', function () {
+        routingModeSelect.addEventListener('change', async function () {
             const mode = this.value;
-            document.getElementById('form-routing-mode').value = mode;
-            if (this.dataset.hasThread === 'true') {
-                fetch('/ui/threads/' + this.dataset.threadId + '/routing-mode', {
-                    method: 'PATCH',
-                    headers: {'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders()},
-                    body: 'routingMode=' + encodeURIComponent(mode)
-                });
+            const field = document.getElementById('form-routing-mode');
+            this.disabled = true;
+            try {
+                if (this.dataset.hasThread === 'true') {
+                    await requireThreadMutation(fetch('/ui/threads/' + encodeURIComponent(this.dataset.threadId) + '/routing-mode', {
+                        method: 'PATCH',
+                        headers: {'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders()},
+                        body: 'routingMode=' + encodeURIComponent(mode)
+                    }));
+                }
+                field.value = mode;
+            } catch (e) {
+                this.value = field.value;
+                showToast(I18N.requestFailed, 'danger');
+            } finally {
+                this.disabled = false;
             }
         });
     }
@@ -1642,20 +1651,21 @@
             const el = document.createElement('div');
             el.id = 'current-thread-title';
             el.className = 'fw-semibold text-dark text-truncate mb-1';
-            el.textContent = newTitle;
+            el.textContent = current;
             input.replaceWith(el);
             if (save && newTitle !== current) {
-                fetch(`/ui/threads/${threadId}/title`, {
+                requireThreadMutation(fetch(`/ui/threads/${encodeURIComponent(threadId)}/title`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders() },
                     body: 'title=' + encodeURIComponent(newTitle)
-                }).then(() => {
+                })).then(() => {
+                    el.textContent = newTitle;
                     const item = document.getElementById('thread-' + threadId);
                     if (item) {
                         const t = item.querySelector('.text-truncate');
                         if (t) t.textContent = newTitle;
                     }
-                });
+                }).catch(() => showToast(I18N.requestFailed, 'danger'));
             }
         }
 
@@ -1667,10 +1677,18 @@
     }
 
     /* ── Delete current thread ─────────────────────────────────────── */
+    async function requireThreadMutation(request) {
+        const response = await request;
+        if (!response.ok || response.redirected) throw new Error(I18N.requestFailed);
+        return response;
+    }
+
     function deleteCurrentThread(threadId) {
         if (!confirm(I18N.deleteConfirmThread)) return;
-        fetch(`/ui/threads/${threadId}`, { method: 'DELETE', headers: getCsrfHeaders() })
-            .then(r => { if (r.ok) window.location.href = '/'; })
+        requireThreadMutation(fetch(`/ui/threads/${encodeURIComponent(threadId)}`, {
+            method: 'DELETE', headers: getCsrfHeaders()
+        }))
+            .then(() => { window.location.href = '/'; })
             .catch(() => showToast(I18N.requestFailed, 'danger'));
     }
 
