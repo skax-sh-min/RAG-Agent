@@ -134,9 +134,19 @@ public class RagService {
     }
 
     public void deleteDocument(String userId, String docId, String version) throws IOException {
+        var entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
+                .filter(row -> version.equals(row.version()))
+                .orElseThrow(() -> new IllegalArgumentException("문서 또는 버전을 찾을 수 없습니다: " + docId));
+        Path directory = userDocumentsDir(userId).toAbsolutePath().normalize();
+        Path source = directory.resolve(DocRegistry.filenameFromDocId(docId)).normalize();
+        if (!directory.equals(source.getParent())
+                || !Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || !entry.sha256().equals(DocumentIndexer.computeSha256(source))) {
+            throw new IllegalArgumentException("등록된 원본과 디스크의 파일이 일치하지 않습니다: " + docId);
+        }
         indexer.deleteArtifacts(DocRegistry.SHARED, docId, version);
         docRegistry.save();
-        archiveSourceFile(userId, docId);
+        archiveSourceFile(source, docId);
     }
 
     private static final DateTimeFormatter BACKUP_TIMESTAMP_FMT =
@@ -151,14 +161,11 @@ public class RagService {
      * untracked orphan, and — since {@code backup/} sits below {@code syncDirectory()}'s flat
      * (non-recursive) {@code Files.list()} scan — it is never re-detected as a "new" file on the
      * next sync. Best-effort: logged and swallowed on failure (e.g. permissions) so a filesystem
-     * hiccup here never fails the delete itself; no-op if the source file is already gone.
+     * hiccup here never fails the delete itself.
      */
-    private void archiveSourceFile(String userId, String docId) {
+    private void archiveSourceFile(Path source, String docId) {
         try {
-            String filename = DocRegistry.filenameFromDocId(docId);
-            Path source = userDocumentsDir(userId).resolve(filename);
-            if (!Files.exists(source)) return;
-
+            String filename = source.getFileName().toString();
             int dot = filename.lastIndexOf('.');
             String base = dot > 0 ? filename.substring(0, dot) : filename;
             String ext  = dot > 0 ? filename.substring(dot) : "";

@@ -893,7 +893,7 @@ public class DocumentIndexer {
         return result;
     }
 
-    private String computeSha256(Path filePath) {
+    public static String computeSha256(Path filePath) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (var in = new java.security.DigestInputStream(Files.newInputStream(filePath), digest)) {
