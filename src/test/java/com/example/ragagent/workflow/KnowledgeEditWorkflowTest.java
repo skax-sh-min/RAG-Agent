@@ -509,4 +509,42 @@ class KnowledgeEditWorkflowTest {
         assertThatThrownBy(() -> workflow.proposeForChunks(reportJob, List.of("c2"), Locale.KOREAN))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    @DisplayName("편집 응답: 구획 이름이 없으면(`@@` 만) 필드로 작업을 고른다 — 이름 있는 형식은 그대로")
+    void parseOpsInfersTheOperationFromFieldsWhenTheSectionNameIsMissing() {
+        // Gemma 4 26B-A4B 의 실제 응답 모양 — `@@ 바꾸기` 대신 `@@`
+        KnowledgeEditWorkflow.ParsedOps bare = KnowledgeEditWorkflow.parseOps("""
+                판정: 변경 필요
+                이유: 기본값이 다르다.
+                @@
+                원문: Timeout 기본값 10초 적용
+                새글: Timeout 기본값 30초 적용""");
+        assertThat(bare.verdict()).isEqualTo(KnowledgeEditWorkflow.Verdict.CHANGE);
+        assertThat(bare.ops()).containsExactly(AnchoredEdit.Operation.replace("Timeout 기본값 10초 적용", "Timeout 기본값 30초 적용"));
+
+        KnowledgeEditWorkflow.ParsedOps mixed = KnowledgeEditWorkflow.parseOps("""
+                판정: 변경 필요
+                이유: 대상 설명을 지운다.
+                @@
+                처음: 첫 줄
+                끝: 끝 줄
+                @@ 작업
+                제목: ### 6.9 메서드
+                @@ 바꾸기
+                원문: 가
+                새글: 나""");
+        assertThat(mixed.ops()).containsExactly(
+                AnchoredEdit.Operation.delete("첫 줄", "끝 줄"),
+                AnchoredEdit.Operation.deleteSection("### 6.9 메서드"),
+                AnchoredEdit.Operation.replace("가", "나"));
+
+        // 필드가 모자라면 여전히 작업이 아니다 — 판정만 "변경 필요"면 읽지 못한 응답
+        KnowledgeEditWorkflow.ParsedOps incomplete = KnowledgeEditWorkflow.parseOps("""
+                판정: 변경 필요
+                @@
+                원문: 새글 없는 원문""");
+        assertThat(incomplete.verdict()).isEqualTo(KnowledgeEditWorkflow.Verdict.UNREADABLE);
+        assertThat(incomplete.ops()).isEmpty();
+    }
 }

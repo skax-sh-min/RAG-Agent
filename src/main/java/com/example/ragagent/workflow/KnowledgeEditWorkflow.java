@@ -646,14 +646,24 @@ public class KnowledgeEditWorkflow {
         return new ParsedOps(verdict, reason, List.copyOf(ops));
     }
 
+    /**
+     * 구획 하나를 작업으로. 이름({@code 섹션}·{@code 바꾸}·{@code 지우})이 없거나 모르는 말이면 <b>필드로 고른다</b> — 작업마다 필드가 겹치지 않아
+     * ({@code 원문}+{@code 새글} · {@code 처음} · {@code 제목}) 모호하지 않다. Gemma 4 26B-A4B 는 {@code @@ 바꾸기} 를 {@code @@} 만 쓰고, 이름으로만
+     * 고르던 동안 맞는 편집이 전부 "응답을 읽지 못했다"로 버려졌다(설명 수정 21건 전부, 2026-11-30). 인용·가드 검사는 그대로 뒤에서 한다.
+     */
     private static AnchoredEdit.Operation toOp(String section, Map<String, StringBuilder> f) {
         java.util.function.Function<String, String> v = k -> f.get(k) == null ? null : f.get(k).toString().strip();
-        if (section.startsWith("섹션")) return v.apply("제목") == null ? null : AnchoredEdit.Operation.deleteSection(v.apply("제목"));
-        if (section.startsWith("바꾸")) {
-            return v.apply("원문") == null || v.apply("새글") == null ? null : AnchoredEdit.Operation.replace(v.apply("원문"), v.apply("새글"));
-        }
-        if (section.startsWith("지우")) return v.apply("처음") == null ? null : AnchoredEdit.Operation.delete(v.apply("처음"), v.apply("끝"));
-        return null;
+        String kind = section.startsWith("섹션") ? "섹션" : section.startsWith("바꾸") ? "바꾸" : section.startsWith("지우") ? "지우"
+                : v.apply("원문") != null && v.apply("새글") != null ? "바꾸"
+                : v.apply("처음") != null ? "지우"
+                : v.apply("제목") != null ? "섹션" : "";
+        return switch (kind) {
+            case "섹션" -> v.apply("제목") == null ? null : AnchoredEdit.Operation.deleteSection(v.apply("제목"));
+            case "바꾸" -> v.apply("원문") == null || v.apply("새글") == null ? null
+                    : AnchoredEdit.Operation.replace(v.apply("원문"), v.apply("새글"));
+            case "지우" -> v.apply("처음") == null ? null : AnchoredEdit.Operation.delete(v.apply("처음"), v.apply("끝"));
+            default -> null;
+        };
     }
 
     /** {@code 키: 값} 줄들을 읽는다(넣기 응답). */
