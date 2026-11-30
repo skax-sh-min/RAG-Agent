@@ -330,8 +330,8 @@ curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
 | `RERANK_TIMEOUT_SECONDS` | `15` | 초 | 재순위 한 번의 읽기 타임아웃 (`RERANK_CONNECT_TIMEOUT_SECONDS` 5, `RERANK_MAX_CONCURRENT` 2) |
 | `SEARCH_RERANK_MIN_SCORE` | `0.0` | -20 ~ 20 | 재검색 문턱(핫, 교차 인코더가 켜져 있을 때만). 한 턴의 첫 검색에서 리랭크 1위 점수가 이 값 미만이면 LLM 이 새 검색어를 만들어 다시 찾는다. 모델의 원점수이고 `bge-reranker-v2-m3` 으로 잰 값 |
 | `AGENT_ENABLED` | `false` | true/false | 채팅 **Tool 선택**(재기동). 켜면 표준(N) 모드 RAG 턴마다 소형 LLM 호출이 한 번 늘고(분류와 병렬) 모델이 `searchKnowledge`·`findRelatedDocuments`·`queryCatalog`·`analyzeImpact`(로그인한 관리자는 `requestDocumentChange` 도)를 고른다. 못 고르거나 실패하면 평소의 문서 검색으로 가며, 꺼져 있으면(기본) 아무것도 바뀌지 않는다. 운영 매뉴얼 §6.14 |
-| `MCP_SERVER_ENABLED` | `false` | true/false | 읽기 전용 Tool 을 MCP 서버(`/api/v1/mcp`, STATELESS streamable HTTP, API 키 필수)로 공개한다. 꺼져 있으면 엔드포인트 자체가 없다. 재기동 필요 |
-| `MCP_READ_API_KEY` / `MCP_ADMIN_API_KEY` | _(비어 있음)_ | 비밀, 16자 이상 | MCP 키(`Authorization: Bearer <키>` 또는 `X-API-Key`). 읽기 키는 관리자 Tool(`getDocument`, `reports.open`, `usage.summary`)을 뺀 전부를 부를 수 있다. 비운 키는 그 역할을 끄고, 둘 다 비면 모든 요청이 401 |
+| `MCP_SERVER_ENABLED` | `false` | true/false | 앱의 Tool(검색·조회, 영향도 분석 시작, 수정안 제안 — 코퍼스를 직접 바꾸는 Tool 은 없다)을 MCP 서버(`/api/v1/mcp`, STATELESS streamable HTTP, API 키 필수)로 공개한다. 꺼져 있으면 엔드포인트 자체가 없다. 재기동 필요 |
+| `MCP_READ_API_KEY` / `MCP_ADMIN_API_KEY` | _(비어 있음)_ | 비밀, 16자 이상 | MCP 키(`Authorization: Bearer <키>` 또는 `X-API-Key`). 읽기 키는 관리자 Tool(`getDocument`, `requestDocumentChange`, `findChunks`, `proposeChunkEdit`, `getChangeJob`, `queryCatalog` 의 `reports.open`·`usage.summary`)을 뺀 전부를 부를 수 있다. 비운 키는 그 역할을 끄고, 둘 다 비면 모든 요청이 401 |
 | `RATE_LIMIT_MCP_PER_MINUTE` | `60` | 회 | MCP 엔드포인트의 IP 별 버킷(키 추측도 이 한도에 걸린다) |
 | `SEARCH_MAX_ATTEMPTS` | `3` | 1 ~ 5 | 질문 하나가 돌릴 수 있는 최대 검색 횟수(첫 검색 포함, 핫). `1` = 다시 찾지 않음 |
 | `SEARCH_TAG_CANDIDATE_MULTIPLIER` | `2` | 1 ~ 5 | 태그 선택 시 후보 풀 확대 — `candidateK = max(candidateK, topK × N)` |

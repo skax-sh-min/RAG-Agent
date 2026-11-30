@@ -3284,13 +3284,24 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 ## MCP 서버
 
-외부 LLM 클라이언트(Claude Code, MCP Inspector 등)가 앱의 Tool 여덟을 부를 수 있게 하는 기능이다. **읽기 전용 여섯**(`searchKnowledge` · `findRelatedDocuments` · `getChunkContext` · `queryCatalog` · `generateDiff` · `getDocument`(관리자 키만))과 **작업을 시작하는 둘** — `analyzeImpact`(읽기 키 가능 — 영향도 분석을 시작하고 작업 번호를 돌려준다)와 `requestDocumentChange`(**관리자 키만** — 수정안 대기열을 만들 뿐이다. `from`·`to` 를 주면 그대로, 지시문만 주면 LLM 이 뽑고, `semantic`·`caseVariants` 옵션을 받는다)다. **어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 수정안은 관리자가 `/admin/change-jobs` 에서 승인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토한다([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3).
+외부 LLM 클라이언트(Claude Code, MCP Inspector 등)가 앱의 Tool 열하나를 부를 수 있게 하는 기능이다.
+
+| 묶음 | Tool | 키 |
+|---|---|---|
+| 읽기 전용 | `searchKnowledge` · `findRelatedDocuments` · `getChunkContext` · `generateDiff` | 읽기 |
+| | `queryCatalog` — 조회 이름 다섯 중 `reports.open`·`usage.summary` 는 관리자 키만 | 읽기(일부 관리자) |
+| | `getDocument` | 관리자 |
+| 작업 시작 | `analyzeImpact` — 영향도 분석을 시작하고 작업 번호를 돌려준다 | 읽기 |
+| | `requestDocumentChange` — 수정안 작업을 만들 뿐이다. `from`·`to` 를 주면 글자 바꾸기(`semantic`·`caseVariants` 옵션), 지시문만(또는 `type`·`subject`·`content`) 주면 자연어 수정(사용 중단 표시·주의 사항 추가). `type=remove\|revise` 는 거절된다 | 관리자 |
+| 외부 에이전트의 지식 수정 | `findChunks`(전수 조회 `mentions` / 검색 `search`, 청크마다 `contentHash`) · `proposeChunkEdit`(원문 인용 편집 · 새 본문 · 청크 전체 삭제 중 하나를 `baseHash` 와 함께 — 대기열에 넣기만 한다) · `getChangeJob`(상태 · 축약 Diff · 검토 주소) | 관리자 |
+
+**어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 승인·임베딩·재색인은 Tool 이 아니고, 수정안은 관리자가 `/admin/change-jobs` 에서 확인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토하며, `proposeChunkEdit` 로 만든 작업은 목록에 `MCP: <사유>` 로 보인다([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §10.9).
 
 **켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
 
 **인증.** `Authorization: Bearer <키>` 또는 `X-API-Key: <키>`. 어느 **보안 모드**(전체 인증 · management-only · 평문 no-auth)에서도, 그리고 `/setup` 으로 관리자를 만들기 전에도 같다 — 이 경로는 모드별 체인이 아니라 전용 체인이 받는다. 세션·쿠키·CSRF 토큰은 쓰지 않는다. 키가 없거나 틀리면 401(`WWW-Authenticate: Bearer`), IP 별 분당 `RATE_LIMIT_MCP_PER_MINUTE` 회를 넘으면 429 다.
 
-**권한.** 읽기 키로 `getDocument` 를 부르거나 `queryCatalog` 의 `reports.open`/`usage.summary` 를 부르면 `isError: true` 와 "권한이 없습니다" 가 돌아온다. **`tools/list` 는 호출자별로 거르지 못한다** — 읽기 키에게도 `getDocument` 가 목록에 보이고 호출할 때 거부된다.
+**권한.** 읽기 키로 관리자 Tool(`getDocument` · `requestDocumentChange` · `findChunks` · `proposeChunkEdit` · `getChangeJob`)을 부르거나 `queryCatalog` 의 `reports.open`/`usage.summary` 를 부르면 `isError: true` 와 "권한이 없습니다" 가 돌아온다. **`tools/list` 는 호출자별로 거르지 못한다** — 읽기 키에게도 관리자 Tool 이 목록에 보이고 호출할 때 거부된다.
 
 **확인.** 앱을 띄운 뒤(키는 본인 값으로):
 
