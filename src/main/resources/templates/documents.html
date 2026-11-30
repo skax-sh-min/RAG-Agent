@@ -615,12 +615,12 @@
         loadTagSuggestions();   // 새 태그가 추가됐을 수 있으니 제안 목록 갱신
     }
 
-    /** §6.16.1 — POSTs the cancel signal for an in-progress upload task. Best-effort. */
-    function cancelIndexingTask(taskId) {
-        fetch(`/ui/documents/progress/${taskId}/cancel`, {
+    async function cancelIndexingTask(taskId) {
+        const response = await fetch(`/ui/documents/progress/${encodeURIComponent(taskId)}/cancel`, {
             method: 'POST',
             headers: getCsrfHeaders()
-        }).catch(() => {});
+        });
+        if (!response.ok || response.redirected) throw new Error(I18N.requestFailed);
     }
 
     /**
@@ -638,7 +638,16 @@
             return;
         }
         cell.innerHTML = `<button type="button" class="btn btn-sm btn-link text-danger p-0">${escHtml(I18N.cancelBtnLabel)}</button>`;
-        cell.querySelector('button').addEventListener('click', onCancel, {once: true});
+        const button = cell.querySelector('button');
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                await onCancel();
+            } catch (e) {
+                showToast(I18N.requestFailed, 'danger');
+                button.disabled = false;
+            }
+        });
     }
 
     /**
@@ -661,14 +670,12 @@
             form.append('skipLlmCorrection', options.skipLlmCorrection ? 'true' : 'false');
             if (options.force) form.append('force', 'true');
 
-            let sse = null;
             let currentTaskId = null;
 
             if (onCancelReady) {
                 onCancelReady(() => {
                     if (currentTaskId) {
-                        cancelIndexingTask(currentTaskId);
-                        if (sse) sse.close();
+                        return cancelIndexingTask(currentTaskId);
                     } else {
                         xhr.abort();
                     }
@@ -685,7 +692,7 @@
                     const { taskId } = JSON.parse(xhr.responseText);
                     currentTaskId = taskId;
                     storePendingTask(taskId, file.name);
-                    sse = subscribeIndexingProgress(taskId, onStage, resolve, reject);
+                    subscribeIndexingProgress(taskId, onStage, resolve, reject);
                 } else if (xhr.status === 409 && isFencePreflight(xhr.responseText)) {
                     // 사전 점검(LLM 교정 건너뛰기 + 코드 블록 문제) — 서버는 아무것도 저장하지 않았다.
                     // /admin 재인덱싱과 같은 규약: 목록을 보여 주고 [확인]이면 force=true 로 다시 보낸다.
