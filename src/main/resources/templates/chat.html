@@ -1106,7 +1106,7 @@
                 field.value = mode;
             } catch (e) {
                 this.value = field.value;
-                showToast(I18N.requestFailed, 'danger');
+                showToast(e.message, 'danger');
             } finally {
                 this.disabled = false;
             }
@@ -1652,20 +1652,27 @@
             el.id = 'current-thread-title';
             el.className = 'fw-semibold text-dark text-truncate mb-1';
             el.textContent = current;
-            input.replaceWith(el);
             if (save && newTitle !== current) {
+                input.readOnly = true;
                 requireThreadMutation(fetch(`/ui/threads/${encodeURIComponent(threadId)}/title`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders() },
                     body: 'title=' + encodeURIComponent(newTitle)
                 })).then(() => {
                     el.textContent = newTitle;
+                    input.replaceWith(el);
                     const item = document.getElementById('thread-' + threadId);
                     if (item) {
                         const t = item.querySelector('.text-truncate');
                         if (t) t.textContent = newTitle;
                     }
-                }).catch(() => showToast(I18N.requestFailed, 'danger'));
+                }).catch(e => {
+                    input.readOnly = false;
+                    done = false;
+                    showToast(e.message, 'danger');
+                });
+            } else {
+                input.replaceWith(el);
             }
         }
 
@@ -1678,8 +1685,10 @@
 
     /* ── Delete current thread ─────────────────────────────────────── */
     async function requireThreadMutation(request) {
-        const response = await request;
-        if (!response.ok || response.redirected) throw new Error(I18N.requestFailed);
+        const response = await request.catch(() => { throw new Error(I18N.threadMutationRetry); });
+        if (response.redirected || response.status === 401) throw new Error(I18N.threadMutationLogin);
+        if (response.status === 403) throw new Error(I18N.threadMutationForbidden);
+        if (!response.ok) throw new Error(I18N.threadMutationRetry);
         return response;
     }
 
@@ -1689,7 +1698,7 @@
             method: 'DELETE', headers: getCsrfHeaders()
         }))
             .then(() => { window.location.href = '/'; })
-            .catch(() => showToast(I18N.requestFailed, 'danger'));
+            .catch(e => showToast(e.message, 'danger'));
     }
 
     /* ── 5초 지연 2차 갱신 (LLM 비동기 제목 반영) ───────────────────── */
