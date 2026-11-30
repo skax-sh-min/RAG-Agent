@@ -259,14 +259,14 @@
     function handleFiles(files) {
         const limit = 200 * 1024 * 1024;
         files.filter(f => f.size > limit).forEach(f =>
-            showToast(`${escHtml(f.name)}: ${I18N.fileTooBig}`, 'warning'));
+            showToast(`${f.name}: ${I18N.fileTooBig}`, 'warning'));
         selectedFiles = files.filter(f => f.size <= limit);
         if (selectedFiles.length === 0) return;
 
         const existing = existingFilenames();
         selectedFiles.forEach(f => {
             const dup = checkDuplicate(f.name, existing);
-            if (dup) showToast(escHtml(dup.message), 'warning');
+            if (dup) showToast(dup.message, 'warning');
         });
 
         renderFileList();
@@ -496,7 +496,7 @@
             URL.revokeObjectURL(url);
             bootstrap.Modal.getOrCreateInstance(document.getElementById('exportModal')).hide();
         } catch (e) {
-            showToast(`${PAGE_I18N.exportFailed} ${escHtml(e.message || '')}`, 'danger');
+            showToast(`${PAGE_I18N.exportFailed} ${e.message || ''}`, 'danger');
         } finally {
             btn.disabled = false;
             btn.textContent = PAGE_I18N.exportSubmit;
@@ -589,21 +589,21 @@
                 setFileActionButton(i, null);
                 setFileStatus(i, 'done', result.chunks);
                 appendDocRow(result);
-                showToast(`${escHtml(result.filename)} ${I18N.uploadSuccess} (${result.chunks} ${I18N.uploadChunks})`, 'success');
+                showToast(`${result.filename} ${I18N.uploadSuccess} (${result.chunks} ${I18N.uploadChunks})`, 'success');
             } catch (err) {
                 setFileActionButton(i, null);
                 if (err.cancelled) {
                     setFileStatus(i, 'cancelled');
-                    showToast(`${escHtml(files[i].name)} ${escHtml(err.message || I18N.cancelled)}`, 'warning');
+                    showToast(`${files[i].name} ${err.message || I18N.cancelled}`, 'warning');
                 } else if (err.unknown) {
                     // Not a failure — the server just no longer has a record of this task's
                     // outcome (e.g. reconnect landed after a very long disconnect). Refresh the
                     // doc list afterward so a genuinely-completed file still shows up correctly.
                     setFileStatus(i, 'unknown');
-                    showToast(`${escHtml(files[i].name)}: ${err.message}`, 'warning');
+                    showToast(`${files[i].name}: ${err.message}`, 'warning');
                 } else {
                     setFileError(i, err.message);
-                    showToast(`${escHtml(files[i].name)} ${I18N.uploadError}: ${err.message}`, 'danger');
+                    showToast(`${files[i].name} ${I18N.uploadError}: ${err.message}`, 'danger');
                 }
             }
             doneCount++;
@@ -1071,7 +1071,7 @@
                     dropPendingTask(taskId);
                     const el = document.getElementById(statusId);
                     if (el) el.innerHTML = `<span class="text-success">✅ 완료 (${docResult?.chunks ?? 0} ${PAGE_I18N.chunks})</span>`;
-                    showToast(`${escHtml(filename)} ${I18N.uploadSuccess} (${docResult?.chunks ?? 0} ${I18N.uploadChunks})`, 'success');
+                    showToast(`${filename} ${I18N.uploadSuccess} (${docResult?.chunks ?? 0} ${I18N.uploadChunks})`, 'success');
                     removeRecoveryRow(rowId, tbody, panel, true);
                 },
                 err => {
