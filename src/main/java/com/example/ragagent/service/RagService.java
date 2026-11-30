@@ -173,16 +173,27 @@ public class RagService {
             }
             source = legacySource;
         }
-        boolean sharedLegacySource = source.getParent().equals(root) && docRegistry.entries(DocRegistry.SHARED)
-                .stream().anyMatch(other -> !other.getKey().equals(docId)
-                        && DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
-                        && other.getValue().sha256().equals(entry.sha256())
-                        && ("latest".equals(other.getValue().version())
-                            || DocumentIndexer.isLegacyDocumentId(other.getKey(), entry.sha256())
-                               && Files.notExists(userDocumentsDir(userId, other.getValue().version()).resolve(filename))));
+        boolean keepRootSource = false;
+        if (source.getParent().equals(root)) {
+            for (var other : docRegistry.entries(DocRegistry.SHARED)) {
+                if (other.getKey().equals(docId) || !DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
+                        || !entry.sha256().equals(other.getValue().sha256())) continue;
+                String otherVersion = other.getValue().version();
+                if ("latest".equals(otherVersion)) {
+                    keepRootSource = true;
+                } else if (DocumentIndexer.isLegacyDocumentId(other.getKey(), entry.sha256())) {
+                    // Copy the legacy original out of latest's scan before archiving latest's file.
+                    Path ownSource = userDocumentsDir(userId, otherVersion).resolve(filename);
+                    if (Files.notExists(ownSource)) {
+                        Files.createDirectories(ownSource.getParent());
+                        Files.copy(source, ownSource);
+                    }
+                }
+            }
+        }
         indexer.deleteArtifacts(DocRegistry.SHARED, docId, version);
         docRegistry.save();
-        if (!sharedLegacySource) archiveSourceFile(source, docId, root, version);
+        if (!keepRootSource) archiveSourceFile(source, docId, root, version);
     }
 
     private static boolean isMatchingSource(Path source, Path directory, String sha256) {

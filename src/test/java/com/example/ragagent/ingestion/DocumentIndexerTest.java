@@ -653,6 +653,27 @@ class DocumentIndexerTest {
     }
 
     @Test
+    void deletingLatestDoesNotLeaveLegacySourceInLatestSync() throws IOException {
+        var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
+                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+        Path root = Files.createDirectories(rag.userDocumentsDir("u", "latest"));
+        Path original = Files.writeString(root.resolve("guide.txt"), "shared legacy original");
+        String sha = DocumentIndexer.computeSha256(original);
+        String legacyId = "guide.txt_" + sha.substring(0, 8);
+        docRegistry.put(legacyId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
+                sha, "v1", "2026-01-01T00:00:00Z", 1, List.of("legacy-chunk"), List.of()));
+        var latest = rag.indexDocument("u", original, "latest");
+
+        rag.deleteDocument("u", latest.docId(), "latest");
+
+        assertThat(original).doesNotExist();
+        assertThat(Files.readString(rag.userDocumentsDir("u", "v1").resolve("guide.txt")))
+                .isEqualTo("shared legacy original");
+        assertThat(rag.syncDirectory("u", "latest").indexed()).isEmpty();
+        assertThat(docRegistry.findByDocId(legacyId, DocRegistry.SHARED)).isPresent();
+    }
+
+    @Test
     void sameFileInTwoVersionsKeepsSeparateIndexesAndSources() throws IOException {
         var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
                 mock(com.example.ragagent.service.DocumentBackupCleaner.class));
