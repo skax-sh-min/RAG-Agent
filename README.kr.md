@@ -23,7 +23,7 @@ Spring Boot 4.1 + Spring AI 2.0, Java 21 기반이며 Thymeleaf + HTMX 웹 UI(�
 | Docker 이미지(Alpine / musl) | 지원 | **번들 사용 불가** — 직접 준 `vec0` 마운트 | `docker-compose.yml` |
 | 그 밖(Windows ARM · 32비트 OS/JVM · BSD 등) | JVM 이 있으면 실행은 되나 미검증 | 번들 없음 — chroma 백엔드 또는 직접 준 `vec0` | — |
 
-OS 별 자동 검증(CI)은 없습니다(GitHub Actions 미사용): 테스트와 런처·릴리즈 스크립트는 **Windows** 에서 실제로 돌려 확인했고, macOS·Linux 는 여기의 스크립트와 절차를 따르며, Windows 외 플랫폼의 번들 sqlite-vec 파일은 체크섬만 확인했고 실제 로드는 확인하지 못했습니다. 로컬(비 Docker) 실행에서 스캔 PDF OCR 을 쓰려면 호스트에 Tesseract(kor + eng)가 필요하고, 아니면 `IMAGE_OCR_ENABLED=false` 로 끕니다. 자세한 내용은 [OPERATOR_MANUAL.md §3.1](documents/OPERATOR_MANUAL.md#31-필수-소프트웨어).
+OS 별 자동 검증(CI)은 없습니다(GitHub Actions 미사용): 테스트(`mvn test -Pall-tests`)와 런처·릴리즈 스크립트는 **Windows** 에서 실제로 돌려 확인했고, macOS·Linux 는 여기의 스크립트와 절차를 따르며, Windows 외 플랫폼의 번들 sqlite-vec 파일은 체크섬만 확인했고 실제 로드는 확인하지 못했습니다. 로컬(비 Docker) 실행에서 스캔 PDF OCR 을 쓰려면 호스트에 Tesseract(kor + eng)가 필요하고, 아니면 `IMAGE_OCR_ENABLED=false` 로 끕니다. 자세한 내용은 [OPERATOR_MANUAL.md §3.1](documents/OPERATOR_MANUAL.md#31-필수-소프트웨어).
 
 ## 실행 방법
 
@@ -40,8 +40,11 @@ docker-compose up --build
 # git 훅 설치 (클론 후 1회 실행)
 sh scripts/install-hooks.sh
 
-# 테스트 포함 빌드
+# 테스트 포함 빌드 (평소 묶음 — 오래 걸리는 테스트는 빠진다, 아래 참고)
 mvn clean package
+
+# 오래 걸리는 테스트까지 전부 포함한 빌드 (릴리즈 빌드가 하는 것)
+mvn clean package -Pall-tests
 
 # 테스트 생략 빌드 (빠름)
 mvn clean package -DskipTests
@@ -52,6 +55,14 @@ java -Djarmode=tools -jar target/rag-agent-*.jar extract --destination target/ex
 ```
 
 빌드 완료 후 `target/rag-agent-*.jar` 파일이 생성됩니다.
+
+**테스트 묶음** — 실제 프로세스를 수십 번 띄우는 테스트 클래스 몇 개(릴리즈 스크립트 테스트·런처 시나리오, `@Tag("long-running")`, 합쳐 10분이 넘는다)는 혼자 빌드 시간을 정해서 평소 `mvn test`·`mvn package` 에서는 빠집니다. 릴리즈 빌드는 전부 돌립니다.
+
+| 명령 | 도는 테스트 |
+|---|---|
+| `mvn test` | 평소 묶음 — `long-running` 제외 |
+| `mvn test -Pall-tests` | 전부 (`scripts/release.sh` 가 이것으로 빌드) |
+| `mvn test -Plong-running-tests` | 오래 걸리는 것만 — 릴리즈 스크립트나 런처를 고친 뒤 돌린다 |
 
 > **Exploded 실행** — 위 `extract` 단계 완료 후, 풀어진 레이아웃에서 바로 실행합니다. JVM이 런타임에 JAR을 해제할 필요가 없어 기동이 빠릅니다:
 > ```bash
@@ -142,7 +153,7 @@ container system stop
 | 첨부 파일 3 (권장) | `rag-agent-X.Y.Z-launcher.jar`(+ `.sha256`) — 새로 설치할 때 시작하는 약 30KB 짜리 런처. `mvn package` 가 `target/rag-agent-X.Y.Z-launcher.jar` 로 만듭니다. 앱은 이 파일을 앱 jar 로 오인하지 않습니다 |
 | 상태 | **게시됨** — 초안(draft)도, 시험판(pre-release)도 아니어야 합니다. jar가 첨부되지 않은 릴리즈는 아예 알리지 않습니다 |
 
-> **스크립트:** `sh scripts/release.sh`(Linux / macOS / Git Bash) 또는 `scripts\release_windows.cmd`(Windows — Git for Windows 의 bash 로 같은 스크립트를 실행)가 아래 1~7단계를 대신 해 주고, 이상이 있으면(작업 트리가 더러움 · `main` 이 아님 · 원격보다 뒤처짐 · 태그가 이미 있음 · jar 버전 ≠ 태그) 시작하지 않습니다. 먼저 `--build-only` 로 시험해 보세요 — 릴리즈 파일(앱 jar·런처 jar·체크섬)을 빌드·검증만 하고 git 은 건드리지 않습니다. 옵션과 정확한 순서는 [OPERATOR_MANUAL.md §6.2.4](documents/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트) 에 있습니다. 스크립트로 게시하려면 GitHub CLI(`gh auth login`)가 필요하며, 없으면 `--no-publish`(로컬에서 커밋·태그까지 하고 푸시·업로드 명령을 출력)로 6~7단계를 손으로 하세요.
+> **스크립트:** `sh scripts/release.sh`(Linux / macOS / Git Bash) 또는 `scripts\release_windows.cmd`(Windows — Git for Windows 의 bash 로 같은 스크립트를 실행)가 아래 1~7단계를 대신 해 주고, 이상이 있으면(작업 트리가 더러움 · `main` 이 아님 · 원격보다 뒤처짐 · 태그가 이미 있음 · jar 버전 ≠ 태그) 시작하지 않습니다. 빌드는 오래 걸리는 테스트까지 전부 돌립니다(`-Pall-tests`, `-st`/`--skip-test` 를 주면 테스트를 건너뜀). 먼저 `--build-only` 로 시험해 보세요 — 릴리즈 파일(앱 jar·런처 jar·체크섬)을 빌드·검증만 하고 git 은 건드리지 않습니다. 옵션과 정확한 순서는 [OPERATOR_MANUAL.md §6.2.4](documents/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트) 에 있습니다. 스크립트로 게시하려면 GitHub CLI(`gh auth login`)가 필요하며, 없으면 `--no-publish`(로컬에서 커밋·태그까지 하고 푸시·업로드 명령을 출력)로 6~7단계를 손으로 하세요.
 > **`main` 이 풀 리퀘스트로만 받는다면 `--pr`**: `main` 은 건드리지 않고 `release/X.Y.Z` 브랜치에 커밋·태그를 만들어 그 브랜치와 태그를 푸시하고, **초안** 릴리즈와 PR 을 만든 뒤 멈춥니다 — PR 을 **"Create a merge commit"** 으로 병합하고(스쿼시·리베이스는 태그가 가리키는 커밋이 `main` 이력에서 빠집니다) `gh release edit vX.Y.Z --draft=false` 로 게시하세요. jar 파일과 체크섬은 target\release 디렉토리에 있습니다.
 
 아래는 `pom.xml`이 `0.5.7-SNAPSHOT`일 때 `0.5.7`을 릴리즈하는 순서입니다. 저장소 루트에서 실행하세요.
@@ -159,7 +170,7 @@ git status          # "nothing to commit, working tree clean" 이어야 함
 **3. 테스트 포함 빌드**
 
 ```bash
-mvn clean package            # → target/rag-agent-0.5.7.jar
+mvn clean package -Pall-tests   # → target/rag-agent-0.5.7.jar (오래 걸리는 테스트까지 전부)
 ```
 
 jar에 올바른 버전이 들어갔는지 확인합니다:
@@ -259,7 +270,7 @@ curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
 | `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. 미설정 시 해당 providers 자동 비활성화 |
 | `GEMINI_API_KEY1` / `GEMINI_API_KEY2` | — | — | Gemini providers 사용 시 필요(NORMAL/PREMIUM 쌍마다 키 1개 — [OPERATOR_MANUAL.md §5](documents/OPERATOR_MANUAL.md#5-llm-프로바이더-설정) 참고). 미설정 시 해당 providers 자동 비활성화 |
 | `GEMINI_MODEL` | — | `gemini-3.5-flash-lite` | Gemini NORMAL 티어 두 provider(`providers[3]` gemini-flash-lite, `providers[4]` gemini-flash) 모델명 오버라이드. 두 provider는 **기본값부터 같은 모델**을 서로 다른 API 키로 부르는 로드밸런싱 쌍(같은 priority)이라 이 변수 하나가 둘을 함께 바꾼다 — 서로 다른 모델을 쓰려면 `application.properties` 의 각 `providers[N].model` 줄을 직접 지정할 것 |
-| `EMBED_BASE_URLS` | — | `LOCAL_LLM_URL` | 임베딩 전용 엔드포인트, `;` 로 여럿(`A;B;C` = 같은 모델·차원의 복제본: least-in-flight 분산, 닿지 못한 주소는 30초 건너뜀). 미설정 시 `LOCAL_LLM_URL` 사용(예전 단일 이름 `EMBED_BASE_URL` 도 읽는다) |
+| `EMBED_BASE_URLS` | — | `LOCAL_LLM_URL` | 임베딩 전용 엔드포인트, `,` 로 여럿(**`,` 권장** — `;` 도 받지만 셸로 `.env` 를 읽는 실행 스크립트에서 깨진다. `A,B,C` = 같은 모델·차원의 복제본: least-in-flight 분산, 닿지 못한 주소는 30초 건너뜀). 미설정 시 `LOCAL_LLM_URL` 사용(예전 단일 이름 `EMBED_BASE_URL` 도 읽는다) |
 | `EMBED_API_KEY` | — | `LOCAL_LLM_KEY` | 임베딩 API 키. 미설정 시 `LOCAL_LLM_KEY` 사용 |
 | `EMBED_MODEL` | — | `text-embedding-nomic-embed-text-v1.5` | 임베딩 모델명 |
 | `EMBED_DIMENSIONS` | sqlite-vec 시 | — | 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). `sqlite-vec` 필수 (vec0 DDL에 고정 — 모델 실제 차원과 일치: nomic=768, bge-m3=1024). chroma는 무시 |
@@ -313,7 +324,7 @@ curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
 | `SEARCH_RETRY_ESCALATE` | `true` | true/false | **재검색** 에스컬레이션 — 플래그 하나로 두 축: 후보 풀 `round(topK × (1 + 0.5 × 재검색횟수))`(상한 `×3`) **및** 최종 컷 `topK + 재검색횟수`(검증 호출에 여유가 있을 때만 적용). 후보 풀만 키우면 같은 topK 자리를 놓고 경쟁하는 문서만 바뀌어, 컷 바로 뒤의 근거는 매 시도 계속 밖에 머문다. 재시도는 직전 컷에서 **근거로 쓰이지 않은 하위 청크를 최대 1/3 밀어내기도** 하므로, 후보 풀을 예전처럼 2배로 키울 필요가 없어졌다 |
 | `SEARCH_RERANK_ENABLED` | `false` | true/false | RRF 후 LLM 리랭킹 단계 (턴당 LLM 1콜 추가) |
 | `SEARCH_CANDIDATE_MULTIPLIER` | `3` | 2 ~ 5 | LLM 리랭킹 후보 풀 크기 — `topK × N` |
-| `RERANK_BASE_URLS` | _(비면 꺼짐)_ | URL(들) | 교차 인코더 리랭커 서버, 복제본은 `;` 로 여럿(least-in-flight, 닿지 못한 주소는 30초 건너뜀, 예전 `RERANK_BASE_URL` 도 읽음) (`llama-server --reranking`, 예: `http://localhost:28095`). 값이 있으면 `SEARCH_TOP_K × 2` 개 후보를 점수로 재순위하고 최종 컷은 `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` (파생값, `/settings` 조회 전용 — 기본 10 이면 후보 20 · 컷 7). LLM 리랭킹을 대신한다 |
+| `RERANK_BASE_URLS` | _(비면 꺼짐)_ | URL(들) | 교차 인코더 리랭커 서버, 복제본은 `,` 로 여럿(**`,` 권장**, least-in-flight, 닿지 못한 주소는 30초 건너뜀, 예전 `RERANK_BASE_URL` 도 읽음) (`llama-server --reranking`, 예: `http://localhost:28095`). 값이 있으면 `SEARCH_TOP_K × 2` 개 후보를 점수로 재순위하고 최종 컷은 `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` (파생값, `/settings` 조회 전용 — 기본 10 이면 후보 20 · 컷 7). LLM 리랭킹을 대신한다 |
 | `RERANK_API_KEY` | _(비어 있음)_ | 비밀 | 선택. 리랭커로 `Authorization: Bearer <키>` 를 보낸다(임베딩의 `EMBED_API_KEY` 와 같은 역할). 비면 헤더를 싣지 않는다 |
 | `RERANK_MODEL` | `bge-reranker-v2-m3` | 이름 | 재순위 요청의 `model` |
 | `RERANK_TIMEOUT_SECONDS` | `15` | 초 | 재순위 한 번의 읽기 타임아웃 (`RERANK_CONNECT_TIMEOUT_SECONDS` 5, `RERANK_MAX_CONCURRENT` 2) |
@@ -527,7 +538,7 @@ rag_java/
 - **동일 우선순위 로드밸런싱** — 같은 role·priority로 프로바이더를 여러 대 등록하면(예: 로컬 서버 2대) 동시성 게이트 여유가 더 많은 쪽으로 요청이 자동 분산(least-in-flight) — 코드 변경 없이 배포 설정만으로 처리량 수평 확장
 - **태스크별 모델 라우팅 (소형 LLM 오프로딩)** — 추론이 필요 없는 잡무(키워드+맥락 추출·대화 요약·제목 생성·MultiQuery 쿼리 확장·§10.12 후속 질문 독립화)는 `TaskType.MICRO_TEXT`로 라우팅됨. `type=MICRO_TEXT` 소형(~500MB) 로컬 모델을 등록하면 이 잡무만 소형으로 내려가고, 답변·품질 민감한 분류/meta 직답은 큰 모델이 전담. 소형 미등록 시 큰 모델이 흡수(회귀 0) — [LLM_ROUTING.md §9](documents/LLM_ROUTING.md) 참고
 - **호출 지점별 생각(추론) 수준 (§6.29)** — LLM 호출 21곳마다 생각 수준(`off`/`low`/`medium`/`high`, `app.llm.thinking.<호출 지점>`)을 따로 정하고, 관리자가 `/settings` 카드에서 재기동 없이 고친다. 카드는 저장하기 전에 수준마다 출력 예약·입력 예산·들어가는 문서 수·최악 소요를 미리 보여 준다. 수준이 서버에서 무엇이 되는지는 서버마다 다르다(llama.cpp 는 `chat_template_kwargs.enable_thinking` — `low`/`medium`/`high` 는 "켬"으로 접힌다). 실측(같은 입력을 끔/켬으로 번갈아 부른 결과, [THINKING_EVALUATION.md](documents/THINKING_EVALUATION.md))에서 생각이 이득을 준 곳은 응답 검증(근거 없는 답을 잡는 비율 6% → 44%)과 응용(C) 모드의 코드뿐이었고, 측정한 나머지는 품질이 같은데 10~40배 느렸다. 그래도 출하값은 속도를 택해 **22곳 전부 `off`** 이다 — 이득을 되찾으려면 `app.llm.thinking.eval`·`eval-creative`·`answer-rag-c` 를 `low` 로 올린다(검증이 답변마다 약 45초 늘어난다). 요청의 `enable_thinking` 이 서버 기본값을 덮으므로 `off` 는 생각이 기본 켬인 서버도 그 호출만 끄고, `low` 로 올린 곳은 생각을 끈 서버에서도 생각한다. 관리자 전용, [OPERATOR_MANUAL.md](documents/OPERATOR_MANUAL.md) 의 "권장 프로파일" 참고
-- **임베딩 로드밸런싱 + 병렬 서브배치 임베딩** — 다중 임베딩 엔드포인트(`EMBED_BASE_URLS` `A;B;C`, 동일 모델·차원)를 least-in-flight로 분산; 인덱싱 시 한 문서의 서브배치를 병렬 임베딩(`EMBED_MAX_CONCURRENT_BATCHES`)해 엔드포인트를 채움. 둘 다 opt-in(기본 단일 엔드포인트·직렬) — [OPERATOR_MANUAL §3.2](documents/OPERATOR_MANUAL.md) 참고
+- **임베딩 로드밸런싱 + 병렬 서브배치 임베딩** — 다중 임베딩 엔드포인트(`EMBED_BASE_URLS` `A,B,C`, 동일 모델·차원)를 least-in-flight로 분산; 인덱싱 시 한 문서의 서브배치를 병렬 임베딩(`EMBED_MAX_CONCURRENT_BATCHES`)해 엔드포인트를 채움. 둘 다 opt-in(기본 단일 엔드포인트·직렬) — [OPERATOR_MANUAL §3.2](documents/OPERATOR_MANUAL.md) 참고
 - **설정 페이지(`/settings`)** — 유효 LLM/RAG 설정(프로바이더·라우팅·임베딩·검색 튜닝)을 한 화면에서 조회. 여러 그룹의 값이 **재기동 없이 핫 수정** 가능(`settings_override` 테이블에 영속, 삭제 시 프로퍼티 기본값 복귀): 검색 튜닝(유사도 임계값·RRF 가중치/k·후보 배수·질의 확장 최소 길이/활성화·재시도 확대·topK·하이브리드 검색 — 다음 검색부터 적용), 인덱싱/청킹(청크 크기/오버랩/최소 크기·**청크 분할 전략**·동시 파일/LLM 호출 수 제한 — 다음 인덱싱/↺ 재인덱싱부터 적용), LLM temperature 4종(일반/RAG·Direct 답변·인덱싱/백그라운드·C(응용) 창의 — 각각 해당 종류의 다음 호출부터 적용)과 **C(응용) 모드 자체의 사용 여부**, UI 토글 2종(출처 미리보기·출처 검색 수치). 항목은 짧은 이름만 보이고, 이름(점선 밑줄 · ⓘ)에 마우스를 올리면 그 값이 무엇을 하는지 설명이 풍선으로 뜬다 — 숫자 항목은 설명 아래 줄에 허용 범위도 함께(입력칸에 마우스를 올려도 같은 범위가 뜬다). LLM 라우팅 카드 제목 줄 오른쪽 끝의 **컨텍스트 다시 탐지** 버튼(관리자)은 로컬 프로바이더의 컨텍스트 창을 다시 물어본다. 수정은 관리자 전용이며 감사 로그에 기록되고, 재기동 필요 값(rerank-enabled·max-tokens·임베딩 설정 등)은 조회 전용으로 표시
 - **벡터 검색** — `MultiQueryExpander`(3쿼리 병렬, 짧은 키워드형 질문은 확장 생략)로 최적 검색 후 선택된 백엔드(ChromaDB 또는 sqlite-vec)로 유사도 검색. 원본 질문 검색은 쿼리 확장과 병렬로 실행되어 확장 대기 뒤로 밀리지 않음. Chroma 배치 검색은 실제로 읽는 메타데이터/문서/거리 필드만 요청하고 쓰지 않는 임베딩 벡터는 요청하지 않아, 후보 풀이 큰 경우에도 응답이 가볍게 유지됨
 - **Contextual Retrieval** — 청크 임베딩과 키워드 검색(`chunk_fts`) 입력 앞에 맥락 헤더(`{파일명} > {섹션 제목}` + 키워드 추출과 같은 호출에서 생성되는 LLM 1~2문장 요약)를 결합해, 표·코드 조각·대명사 위주 텍스트처럼 단독으로는 모호한 청크의 검색 재현율을 높임. 이 헤더는 저장·표시 텍스트, 출처 미리보기, 답변 프롬프트에는 절대 나타나지 않고 임베딩/키워드 검색 입력에만 반영됨

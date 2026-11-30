@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
@@ -19,7 +19,7 @@
 
     <properties>
         <java.version>21</java.version>
-        <spring-ai.version>2.0.2</spring-ai.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
         <!-- 앱 jar 매니페스트 Min-Launcher-Protocol — 이 버전이 요구하는 최소 런처 세대(아래 maven-jar-plugin default-jar 설명) -->
         <min.launcher.protocol>1</min.launcher.protocol>
 
@@ -31,6 +31,9 @@
         <sqlite-vec.cache.dir>${user.home}/.m2/sqlite-vec/${sqlite-vec.version}</sqlite-vec.cache.dir>
         <!-- -Dsqlite-vec.skip=true: 받지도 jar 에 넣지도 않는다(네트워크 없이 빌드). 그때 앱은 SQLITE_VEC_EXTENSION_PATH 를 직접 받아야 한다 -->
         <sqlite-vec.skip>false</sqlite-vec.skip>
+        <!-- 테스트 묶음(maven-surefire-plugin 설명 참고) — 기본은 @Tag("long-running") 를 뺀다. 프로파일 all-tests / long-running-tests 가 바꾼다 -->
+        <test.groups></test.groups>
+        <test.excludedGroups>long-running</test.excludedGroups>
         <sqlite-vec.sha256.windows-x86_64>51581189d52066b4dfc6631f6d7a3eab7dedc2260656ab09ca97ab3fb8165983</sqlite-vec.sha256.windows-x86_64>
         <sqlite-vec.sha256.macos-aarch64>8282126333399ddfe98bbbcc7a1936e7252625aac49df056a98be602e46bfd29</sqlite-vec.sha256.macos-aarch64>
         <sqlite-vec.sha256.macos-x86_64>53ad76e400786515e2edcaed2f01271dda846316390b761fadbd2dcf56aa4713</sqlite-vec.sha256.macos-x86_64>
@@ -119,14 +122,14 @@
         <dependency>
             <groupId>net.sourceforge.tess4j</groupId>
             <artifactId>tess4j</artifactId>
-            <version>5.19.0</version>
+            <version>5.21.0</version>
         </dependency>
 
         <!-- Batik for EMF/WMF → PNG conversion -->
         <dependency>
             <groupId>org.apache.xmlgraphics</groupId>
             <artifactId>batik-transcoder</artifactId>
-            <version>1.19</version>
+            <version>1.20</version>
             <exclusions>
                 <exclusion>
                     <groupId>commons-logging</groupId>
@@ -137,7 +140,7 @@
         <dependency>
             <groupId>org.apache.xmlgraphics</groupId>
             <artifactId>batik-codec</artifactId>
-            <version>1.19</version>
+            <version>1.20</version>
         </dependency>
 
         <!-- Jackson for JSON processing -->
@@ -167,7 +170,7 @@
         <dependency>
             <groupId>org.xerial</groupId>
             <artifactId>sqlite-jdbc</artifactId>
-            <version>3.53.2.0</version>
+            <version>3.54.1.0</version>
         </dependency>
 
         <!-- Flyway: schema migration (SQLite support is built into flyway-core) -->
@@ -221,12 +224,12 @@
         <dependency>
             <groupId>org.webjars.npm</groupId>
             <artifactId>bootstrap-icons</artifactId>
-            <version>1.13.1</version>
+            <version>1.13.2</version>
         </dependency>
         <dependency>
             <groupId>org.webjars.npm</groupId>
             <artifactId>htmx.org</artifactId>
-            <version>2.0.10</version>
+            <version>2.0.11</version>
         </dependency>
         <dependency>
             <groupId>org.webjars.npm</groupId>
@@ -236,17 +239,17 @@
         <dependency>
             <groupId>org.webjars.npm</groupId>
             <artifactId>dompurify</artifactId>
-            <version>3.4.7</version>
+            <version>3.4.18</version>
         </dependency>
         <dependency>
             <groupId>org.webjars.npm</groupId>
             <artifactId>chart.js</artifactId>
-            <version>4.5.1</version>
+            <version>4.6.2</version>
         </dependency>
         <dependency>
             <groupId>org.webjars.npm</groupId>
             <artifactId>highlight.js</artifactId>
-            <version>11.11.1</version>
+            <version>11.12.0</version>
         </dependency>
 
         <!-- Test -->
@@ -387,6 +390,21 @@
                 </executions>
             </plugin>
 
+            <!-- 오래 걸리는 테스트(@Tag("long-running") — 릴리즈 스크립트 · 런처 시나리오: 실제 프로세스를 수십 번 띄워 전체 실행 시간을 혼자 정한다)는
+                 평소 빌드에서 뺀다. 릴리즈(scripts/release.sh)는 -Pall-tests 로 전부 돌린다.
+                   mvn test                          평소 — long-running 제외
+                   mvn test -Pall-tests              전부(릴리즈 전)
+                   mvn test -Plong-running-tests     long-running 만
+                 값은 아래 프로파일이 바꾸는 속성 둘(test.groups · test.excludedGroups)이다. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <groups>${test.groups}</groups>
+                    <excludedGroups>${test.excludedGroups}</excludedGroups>
+                </configuration>
+            </plugin>
+
             <!-- JaCoCo: code coverage measurement + threshold gate -->
             <!-- 베이스라인 (Sprint 1 회귀 안전망 완료 시점): -->
             <!--   agent      = 88.2% → gate 70% -->
@@ -396,7 +414,7 @@
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.14</version>
+                <version>0.8.16</version>
                 <executions>
                     <execution>
                         <goals>
@@ -466,6 +484,24 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- 전부 — 오래 걸리는 테스트(@Tag("long-running"))까지. scripts/release.sh 가 릴리즈 빌드에 붙인다 -->
+        <profile>
+            <id>all-tests</id>
+            <properties>
+                <test.excludedGroups></test.excludedGroups>
+            </properties>
+        </profile>
+        <!-- 오래 걸리는 테스트만 -->
+        <profile>
+            <id>long-running-tests</id>
+            <properties>
+                <test.groups>long-running</test.groups>
+                <test.excludedGroups></test.excludedGroups>
+            </properties>
+        </profile>
+    </profiles>
 
     <repositories>
         <repository>

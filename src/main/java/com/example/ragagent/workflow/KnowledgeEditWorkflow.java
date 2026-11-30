@@ -703,7 +703,10 @@ public class KnowledgeEditWorkflow {
 
     /**
      * 사용 중단 안내를 넣을 자리 — ① 대상 이름이 (단어 경계에서) 든 첫 제목 줄의 끝, ② 없으면 대상이 처음 나오는 블록의 시작
-     * (코드 펜스 안이면 그 펜스의 여는 줄 앞), ③ 청크에 대상이 없으면 첫 제목 줄 끝 또는 맨 앞.
+     * (코드 펜스 안이면 그 펜스의 여는 줄 앞, <b>표의 한 줄이면 그 표의 끝</b>), ③ 청크에 대상이 없으면 첫 제목 줄 끝 또는 맨 앞.
+     *
+     * <p>표 앞에 두면 여러 API 를 나열한 표에서 한 줄의 중단이 표 전체의 중단처럼 읽힌다 — 배치 수정 뒤 재측정(dep2)에서
+     * 남은 거절 2건이 둘 다 그 모양이었다. 안내 문장이 대상 이름을 담으므로 표 뒤에서는 그 줄의 각주로 읽힌다.
      *
      * <p>예전에는 청크가 제목으로 시작하면 늘 그 첫 제목 아래였다. 청크의 첫 제목은 흔히 위치 표시용 상위 제목
      * ({@code ### 3.4 어플리케이션 호출}, {@code ## 6. 클래스: …ProcessUnit})이라 메서드 하나의 중단이 섹션 전체의 중단처럼 읽혔고,
@@ -737,6 +740,12 @@ public class KnowledgeEditWorkflow {
             }
         }
         if (occurrence >= 0) {
+            if (occurrenceFence < 0 && isTableRow(lines[occurrence])) {
+                // 표의 한 줄이면 표 바로 뒤 — 앞에 두면 표 전체의 중단처럼 읽힌다
+                int end = occurrence;
+                while (end + 1 < lines.length && isTableRow(lines[end + 1])) end++;
+                return starts[end] + lines[end].length();
+            }
             int line = occurrenceFence >= 0 ? occurrenceFence : occurrence;
             // 블록의 시작 — 위로 빈 줄이나 제목 줄을 만날 때까지(펜스 여는 줄이면 그 줄 자체)
             while (occurrenceFence < 0 && line > 0 && !lines[line - 1].isBlank()
@@ -747,6 +756,10 @@ public class KnowledgeEditWorkflow {
     }
 
     private static final Pattern HEADING_LINE = Pattern.compile("#{1,6}\\s+\\S.*");
+
+    private static boolean isTableRow(String line) {
+        return line.strip().startsWith("|");
+    }
 
     private static int firstNonBlank(String[] lines) {
         for (int i = 0; i < lines.length; i++) if (!lines[i].isBlank()) return i;
