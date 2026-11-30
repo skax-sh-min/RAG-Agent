@@ -9,6 +9,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -20,13 +23,28 @@ import static org.mockito.Mockito.when;
 class SqliteUserDetailsServiceTest {
 
     @Test
-    void bootstrapInsertDoesNotCreateAnotherAdmin(@TempDir Path temp) {
-        var service = new SqliteUserDetailsService(SqliteTestDatabase.open(temp.resolve("auth.db")));
-        assertThat(service.adminExists()).isFalse();
-        service.createAdminUser("a", "a@example.com", "hash", null);
-        service.createAdminUser("b", "b@example.com", "hash", null);
-        assertThat(service.adminExists()).isTrue();
-        assertThat(service.emailExists("b@example.com")).isFalse();
+    void concurrentBootstrapInsertsCreateOnlyOneAdmin(@TempDir Path temp) throws Exception {
+        var jdbc = SqliteTestDatabase.open(temp.resolve("auth.db"));
+        var service = new SqliteUserDetailsService(jdbc);
+        var gate = new CyclicBarrier(2);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(() -> {
+                assertThat(service.adminExists()).isFalse();
+                gate.await(5, TimeUnit.SECONDS);
+                service.createAdminUser("a", "a@example.com", "hash", null);
+                return null;
+            });
+            var second = workers.submit(() -> {
+                assertThat(service.adminExists()).isFalse();
+                gate.await(5, TimeUnit.SECONDS);
+                service.createAdminUser("b", "b@example.com", "hash", null);
+                return null;
+            });
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE role = 'ADMIN'", Integer.class))
+                .isEqualTo(1);
     }
 
     @Test

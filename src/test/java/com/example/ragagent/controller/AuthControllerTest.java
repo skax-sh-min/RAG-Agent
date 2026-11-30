@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -87,6 +88,21 @@ class AuthControllerTest {
                         .param("passwordConfirm", VALID_PW))
                 .andExpect(status().isForbidden());
         org.mockito.Mockito.verifyNoInteractions(passwordEncoder);
+    }
+
+    @Test
+    void setupWithMatchingTokenDoesNotInsertIfAdminLookupFails() throws Exception {
+        when(userDetailsService.adminExists()).thenThrow(new DataAccessResourceFailureException("database unavailable"));
+
+        mvc.perform(post("/setup").with(csrf())
+                        .param("setupToken", "test-only-token-with-32-characters")
+                        .param("email", "admin@example.com")
+                        .param("password", VALID_PW)
+                        .param("passwordConfirm", VALID_PW))
+                .andExpect(status().isInternalServerError());
+        org.mockito.Mockito.verifyNoInteractions(passwordEncoder);
+        org.mockito.Mockito.verify(userDetailsService).adminExists();
+        org.mockito.Mockito.verifyNoMoreInteractions(userDetailsService);
     }
 
     @Test
