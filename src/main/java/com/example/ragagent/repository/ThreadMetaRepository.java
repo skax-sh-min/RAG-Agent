@@ -46,7 +46,7 @@ public class ThreadMetaRepository {
     }
 
     public void save(ThreadMeta meta) {
-        jdbc.update("""
+        int written = jdbc.update("""
                 INSERT INTO thread_meta (thread_id, user_id, title, version, created_at, updated_at, routing_mode, tags)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(thread_id) DO UPDATE SET
@@ -55,9 +55,14 @@ public class ThreadMetaRepository {
                     updated_at   = excluded.updated_at,
                     routing_mode = excluded.routing_mode,
                     tags         = excluded.tags
+                WHERE thread_meta.user_id = excluded.user_id
                 """,
                 meta.threadId(), meta.userId(), meta.title(), meta.version(),
                 meta.createdAt(), meta.updatedAt(), meta.routingMode(), meta.tags());
+        if (written == 0) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "Conversation not found");
+        }
     }
 
     public void updateTitle(String userId, String threadId, String title) {
