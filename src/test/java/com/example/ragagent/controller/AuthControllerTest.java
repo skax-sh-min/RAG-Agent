@@ -42,7 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *  - 회귀: 가입 후 기존 세션 무효화
  *  - 회귀: 73자 비밀번호 거부
  */
-@WebMvcTest(value = AuthController.class, properties = "app.auth.enabled=true")
+@WebMvcTest(value = AuthController.class, properties = {
+        "app.auth.enabled=true", "app.auth.setup-token=test-only-token-with-32-characters"})
 @Import({SecurityConfig.class, com.example.ragagent.context.WebMvcConfig.class})
 @ResourceLock("global-state")
 class AuthControllerTest {
@@ -77,6 +78,16 @@ class AuthControllerTest {
     }
 
     // ── GET /login ──────────────────────────────────────────────────────────
+
+    @Test
+    void setupWithoutMatchingTokenDoesNotCreateAdmin() throws Exception {
+        mvc.perform(post("/setup").with(csrf())
+                        .param("email", "admin@example.com")
+                        .param("password", VALID_PW)
+                        .param("passwordConfirm", VALID_PW))
+                .andExpect(status().isForbidden());
+        org.mockito.Mockito.verifyNoInteractions(passwordEncoder);
+    }
 
     @Test
     @DisplayName("GET /login — 200 OK")
