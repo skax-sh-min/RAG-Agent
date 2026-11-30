@@ -943,9 +943,16 @@ class ChatControllerHtmxTest {
     @Test
     @DisplayName("POST /ui/chat/stream/skip-images — authenticated owner and turn token")
     void skipImageAnalysis_forwardsOwnerAndTurnToken() throws Exception {
+        var resolver = new ThreadContextResolver(new com.example.ragagent.security.SessionCurrentUser());
+        when(threadContextResolver.supportsParameter(any())).thenAnswer(call ->
+                resolver.supportsParameter(call.getArgument(0)));
+        when(threadContextResolver.resolveArgument(any(), any(), any(), any())).thenAnswer(call ->
+                resolver.resolveArgument(call.getArgument(0), call.getArgument(1),
+                        call.getArgument(2), call.getArgument(3)));
         var principal = new AppUserDetails("id-1", "user@local", "", "User", "USER", true, false);
         mvc.perform(post("/ui/chat/stream/skip-images")
                         .param("skipToken", "turn-token")
+                        .param("userId", "not-the-owner")
                         .with(user(principal))
                         .with(csrf()))
                 .andExpect(status().isNoContent());
