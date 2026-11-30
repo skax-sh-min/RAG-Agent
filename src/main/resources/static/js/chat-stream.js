@@ -183,8 +183,8 @@
         wrap.innerHTML = `
             <div class="bubble-assistant p-3 flex-grow-1">
                 <div id="stream-stage-${bubbleId}" class="stream-stage small text-muted mb-1">
-                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
-                    <span id="stream-stage-text-${bubbleId}">질문 분석 중...</span>
+                    <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                    <span id="stream-stage-text-${bubbleId}" role="status">질문 분석 중...</span>
                     <button type="button" id="stream-skip-images-${bubbleId}"
                             class="btn btn-sm btn-link p-0 ms-2 d-none stream-skip-btn">건너뛰기</button>
                 </div>
@@ -988,7 +988,7 @@
         if (bubble) {
             bubble.outerHTML =
                 `<div class="d-flex align-items-start mb-3">` +
-                `<div class="bubble-assistant p-3 flex-grow-1 text-danger">` +
+                `<div class="bubble-assistant p-3 flex-grow-1 text-danger" role="alert">` +
                 `<i class="bi bi-exclamation-triangle me-1"></i>${escHtml(message || '오류가 발생했습니다.')}` +
                 `</div>` +
                 `</div>`;
@@ -1011,7 +1011,7 @@
 
         const metaEl = document.getElementById(`stream-meta-${bubbleId}`);
         if (metaEl) {
-            metaEl.innerHTML = `<span class="text-muted bubble-meta"><i class="bi bi-stop-circle me-1"></i>${escHtml(message)} · ${escHtml(nowTimeStr())}</span>`;
+            metaEl.innerHTML = `<span class="text-muted bubble-meta" role="status"><i class="bi bi-stop-circle me-1" aria-hidden="true"></i>${escHtml(message)} · ${escHtml(nowTimeStr())}</span>`;
         }
     }
 

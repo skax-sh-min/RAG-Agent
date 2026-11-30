@@ -879,6 +879,7 @@ stage(classifier) → stage(retrieval) → sources → stage(answer) → token �
 - 아이콘 전용 버튼(햄버거·드로어 닫기·전송·테마·로그아웃·navbar 토글)에 i18n `aria-label`(`th:attr="aria-label=#{...}"`).
 - 모바일 `pointer:coarse`에서 아이콘 버튼 최소 44×44px 터치 영역.
 - `:focus-visible` 키보드 포커스 인디케이터, `prefers-color-scheme` 자동 감지(기존 유지).
+- 채팅 접근성 확인: 한국어·영어에서 질문 입력의 이름이 입력 중에도 유지되고, 키보드로 전송·중단할 수 있는지 확인한다. NVDA 또는 VoiceOver로 단계 변경·중단·오류가 안내되고 답변 토큰마다 본문을 반복해서 읽지 않는지 확인한다.
 - 채팅 글자 크기를 사용자가 고른다(§9.4).
 
 ### 9.4 채팅 글자 크기 (최소·작게·보통·크게)
