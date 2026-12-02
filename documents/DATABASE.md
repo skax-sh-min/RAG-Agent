@@ -77,7 +77,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 |---|---|---|
 | 사용자 id (`user_id` 등) | full-auth: `users.id`(UUID) · no-auth 공유 게스트: `00000000-0000-0000-0000-000000000001` · 방문자별 게스트(`guest-identity`=`ip`/`cookie`/`hybrid`): `guest-`로 시작 | 컬럼 기본값 `'anonymous'`는 그 컬럼이 생기기 전 행과, 쓰는 코드가 없는 컬럼에만 남습니다 |
 | 대화 id (`thread_id`) | UUID | `ChatController`가 새 대화에 발급 |
-| 문서 id (`doc_id`) | `{파일명}_{원본 SHA-256 앞 8자}` | `DocumentIndexer`가 만듭니다. 파일명은 여기서 꺼냅니다(`DocRegistry.filenameFromDocId`) — `doc_registry`에 파일명 컬럼은 없습니다. 큐레이션은 `curated:{curated_qa.id}` |
+| 문서 id (`doc_id`) | `{파일명}_{원본 SHA-256 앞 8자}` 또는 `{파일명}_{버전 SHA-256 앞 16자}-{원본 SHA-256 앞 8자}` | `DocumentIndexer`가 만듭니다. 새 `latest` 외 문서는 버전 접두부를 붙입니다(`latest`도 옛 ID와 충돌하면 붙임). 파일명은 여기서 꺼냅니다(`DocRegistry.filenameFromDocId`) — `doc_registry`에 파일명 컬럼은 없습니다. 큐레이션은 `curated:{curated_qa.id}` |
 | 청크 id (`spring_doc_id`, `chunk_id`) | 문서 청크: UUID · 큐레이션: `curated-{id}`, 둘째 청크부터 `curated-{id}-{n}` | 문서 청크 id는 **인덱싱할 때마다 새로 발급**됩니다 — 재인덱싱하면 옛 id를 가리키던 출처는 "삭제됨"이 됩니다 |
 | 문서 버전 (`version`) | 기본 `latest` | 예약값 `curated` = 큐레이션 축. 벡터 파티션과 Chroma 컬렉션을 가르는 키입니다 |
 | 이미지 id (`imageId`) | 원본 SHA-256 앞 16자 | 이미지 경로 `images/{imageId}/{파일}` ([IMAGE_PROCESS](IMAGE_PROCESS.md) §3.3) |
@@ -231,7 +231,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 4.6 `thread_follow_up` — 대화의 마지막 답변 아래 추가 질문 (V8)
 
-답변이 끝나면 `PostAnswerService` 가 이어서 물어볼 질문(`llm.follow-up-questions-count` 개, 기본 3)을 만들어 여기 씁니다. **대화마다 한 행** — 화면이 가장 최근 답변 아래에만 보여 주므로 지난 답변의 제안은 읽는 곳이 없습니다. 새 턴이 덮어쓰고(UPSERT), 제안을 만들지 않은 턴(대상 아님·설정 꺼짐·호출 실패)은 그 행을 지웁니다. 대화를 다시 열 때 `GET /ui/threads/{threadId}/turns/{turnId}/extras?waitMs=0` 이 마지막 턴 id 로 읽습니다.
+답변이 끝나면 `PostAnswerService` 가 이어서 물어볼 질문(`llm.follow-up-questions-count` 개, 기본 3)을 만들어 여기 씁니다. **대화마다 한 행** — 화면이 가장 최근 답변 아래에만 보여 주므로 지난 답변의 제안은 읽는 곳이 없습니다. 같은 사용자·대화의 최신 저장 턴만 행을 덮어쓰거나(UPSERT), 제안을 만들지 못했을 때 그 행을 지울 수 있습니다. 이전 턴의 후처리가 늦게 끝나도 최신 결과는 바뀌지 않습니다. 대화를 다시 열 때 `GET /ui/threads/{threadId}/turns/{turnId}/extras?waitMs=0` 이 마지막 턴 id 로 읽습니다.
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
@@ -250,7 +250,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
-| `doc_id` | TEXT | PK ①, NOT NULL | `{파일명}_{원본 SHA-256 앞 8자}` |
+| `doc_id` | TEXT | PK ①, NOT NULL | 파일명과 원본 해시, 필요할 때 버전 해시로 만든 식별자(위 문서 ID 규칙) |
 | `user_id` | TEXT | PK ②, NOT NULL, `'anonymous'` | 항상 `shared` |
 | `sha256` | TEXT | NOT NULL | 원본 파일 SHA-256 — 디렉터리 동기화의 변경 감지 기준 |
 | `version` | TEXT | NOT NULL | 문서 버전 |

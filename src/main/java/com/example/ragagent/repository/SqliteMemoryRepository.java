@@ -430,13 +430,19 @@ public class SqliteMemoryRepository implements MemoryRepository {
                 .map(q -> q.strip().replaceAll("\\s+", " "))   // 한 줄씩 — 줄바꿈이 구분자다
                 .toList();
         if (lines.isEmpty()) {
-            jdbc.update("DELETE FROM thread_follow_up WHERE user_id = ? AND thread_id = ?", userId, threadId);
+            jdbc.update("""
+                    DELETE FROM thread_follow_up WHERE user_id = ? AND thread_id = ?
+                    AND ? = (SELECT MAX(id) FROM conversation_turns WHERE user_id = ? AND thread_id = ?)
+                    """, userId, threadId, turnId, userId, threadId);
             return;
         }
-        jdbc.update("INSERT INTO thread_follow_up (user_id, thread_id, turn_id, questions) VALUES (?, ?, ?, ?) " +
-                    "ON CONFLICT(user_id, thread_id) DO UPDATE SET turn_id = excluded.turn_id, " +
-                    "questions = excluded.questions, created_at = datetime('now')",
-                userId, threadId, turnId, String.join("\n", lines));
+        jdbc.update("""
+                INSERT INTO thread_follow_up (user_id, thread_id, turn_id, questions)
+                SELECT ?, ?, ?, ?
+                WHERE ? = (SELECT MAX(id) FROM conversation_turns WHERE user_id = ? AND thread_id = ?)
+                ON CONFLICT(user_id, thread_id) DO UPDATE SET turn_id = excluded.turn_id,
+                    questions = excluded.questions, created_at = datetime('now')
+                """, userId, threadId, turnId, String.join("\n", lines), turnId, userId, threadId);
     }
 
     @Override

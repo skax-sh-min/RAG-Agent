@@ -506,28 +506,39 @@ class SqliteMemoryRepositoryTest {
     @Test
     @DisplayName("추가 질문 — 대화마다 한 벌, 새 턴이 덮어쓰고 그 턴으로 물을 때만 나온다")
     void followUpsKeepOnlyTheLatestTurn() {
-        repo.saveFollowUps(UID, "t1", 10L, List.of("기본값은?", "  재처리는\n어떻게?  ", " "));
-        assertThat(repo.findFollowUps(UID, "t1", 10L)).containsExactly("기본값은?", "재처리는 어떻게?");
+        long first = addFollowUpTurn("t1");
+        repo.saveFollowUps(UID, "t1", first, List.of("기본값은?", "  재처리는\n어떻게?  ", " "));
+        assertThat(repo.findFollowUps(UID, "t1", first)).containsExactly("기본값은?", "재처리는 어떻게?");
 
-        repo.saveFollowUps(UID, "t1", 11L, List.of("오류 코드는?"));
-        assertThat(repo.findFollowUps(UID, "t1", 11L)).containsExactly("오류 코드는?");
-        assertThat(repo.findFollowUps(UID, "t1", 10L)).as("지난 턴의 것은 남지 않는다").isEmpty();
+        long latest = addFollowUpTurn("t1");
+        repo.saveFollowUps(UID, "t1", latest, List.of("오류 코드는?"));
+        repo.saveFollowUps(UID, "t1", first, List.of("late"));
+        repo.saveFollowUps(UID, "t1", first, List.of());
+        assertThat(repo.findFollowUps(UID, "t1", latest)).containsExactly("오류 코드는?");
+        assertThat(repo.findFollowUps(UID, "t1", first)).as("지난 턴의 것은 남지 않는다").isEmpty();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM thread_follow_up", Integer.class)).isEqualTo(1);
 
-        assertThat(repo.findFollowUps("other-user", "t1", 11L)).as("남의 대화").isEmpty();
-        assertThat(repo.findFollowUps(UID, "t2", 11L)).as("다른 대화").isEmpty();
+        assertThat(repo.findFollowUps("other-user", "t1", latest)).as("남의 대화").isEmpty();
+        assertThat(repo.findFollowUps(UID, "t2", latest)).as("다른 대화").isEmpty();
     }
 
     @Test
     @DisplayName("추가 질문 — 빈 목록을 저장하면 그 대화의 행을 지운다(제안 없는 답변 뒤에 지난 제안이 남지 않게)")
     void emptyFollowUpsDeleteTheRow() {
-        repo.saveFollowUps(UID, "t1", 10L, List.of("기본값은?"));
-        repo.saveFollowUps(UID, "t2", 20L, List.of("다른 대화"));
+        long first = addFollowUpTurn("t1");
+        long other = addFollowUpTurn("t2");
+        repo.saveFollowUps(UID, "t1", first, List.of("기본값은?"));
+        repo.saveFollowUps(UID, "t2", other, List.of("다른 대화"));
 
-        repo.saveFollowUps(UID, "t1", 11L, List.of());
+        repo.saveFollowUps(UID, "t1", addFollowUpTurn("t1"), List.of());
+        repo.saveFollowUps(UID, "t1", first, List.of("late"));
 
-        assertThat(repo.findFollowUps(UID, "t1", 10L)).isEmpty();
-        assertThat(repo.findFollowUps(UID, "t2", 20L)).containsExactly("다른 대화");
+        assertThat(repo.findFollowUps(UID, "t1", first)).isEmpty();
+        assertThat(repo.findFollowUps(UID, "t2", other)).containsExactly("다른 대화");
+    }
+
+    private long addFollowUpTurn(String threadId) {
+        return repo.addTurn(UID, threadId, "Q", "A", null, 0, 0, 0, null, 0, "N", null);
     }
 
     @Test

@@ -461,6 +461,7 @@
                     </div>
                     <div id="question-suggest-box" class="list-group mb-1 d-none" style="max-height: 220px; overflow:auto;"></div>
                     <div class="input-group">
+                        <label for="question-input" class="visually-hidden" th:text="#{chat.question.current}">Question</label>
                         <textarea id="question-input" name="question"
                                   class="form-control"
                                   th:placeholder="#{chat.input.placeholder}"
@@ -483,6 +484,7 @@
                         </span>
                         <button id="send-btn" type="submit" class="btn btn-primary btn-icon"
                                 th:data-send-label="#{chat.send}" th:data-stop-label="#{chat.stop}"
+                                th:data-interrupted-label="#{chat.stream.interrupted}"
                                 th:attr="aria-label=#{chat.send}" aria-label="Send">
                             <i class="bi bi-send-fill"></i>
                         </button>
@@ -1089,15 +1091,24 @@
        Selector is absent entirely when the deployment default is LOCAL_ONLY (localOnlyDeployment=true). */
     const routingModeSelect = document.getElementById('routing-mode-select');
     if (routingModeSelect) {
-        routingModeSelect.addEventListener('change', function () {
+        routingModeSelect.addEventListener('change', async function () {
             const mode = this.value;
-            document.getElementById('form-routing-mode').value = mode;
-            if (this.dataset.hasThread === 'true') {
-                fetch('/ui/threads/' + this.dataset.threadId + '/routing-mode', {
-                    method: 'PATCH',
-                    headers: {'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders()},
-                    body: 'routingMode=' + encodeURIComponent(mode)
-                });
+            const field = document.getElementById('form-routing-mode');
+            this.disabled = true;
+            try {
+                if (this.dataset.hasThread === 'true') {
+                    await requireThreadMutation(fetch('/ui/threads/' + encodeURIComponent(this.dataset.threadId) + '/routing-mode', {
+                        method: 'PATCH',
+                        headers: {'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders()},
+                        body: 'routingMode=' + encodeURIComponent(mode)
+                    }));
+                }
+                field.value = mode;
+            } catch (e) {
+                this.value = field.value;
+                showToast(e.message, 'danger');
+            } finally {
+                this.disabled = false;
             }
         });
     }
@@ -1640,20 +1651,28 @@
             const el = document.createElement('div');
             el.id = 'current-thread-title';
             el.className = 'fw-semibold text-dark text-truncate mb-1';
-            el.textContent = newTitle;
-            input.replaceWith(el);
+            el.textContent = current;
             if (save && newTitle !== current) {
-                fetch(`/ui/threads/${threadId}/title`, {
+                input.readOnly = true;
+                requireThreadMutation(fetch(`/ui/threads/${encodeURIComponent(threadId)}/title`, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...getCsrfHeaders() },
                     body: 'title=' + encodeURIComponent(newTitle)
-                }).then(() => {
+                })).then(() => {
+                    el.textContent = newTitle;
+                    input.replaceWith(el);
                     const item = document.getElementById('thread-' + threadId);
                     if (item) {
                         const t = item.querySelector('.text-truncate');
                         if (t) t.textContent = newTitle;
                     }
+                }).catch(e => {
+                    input.readOnly = false;
+                    done = false;
+                    showToast(e.message, 'danger');
                 });
+            } else {
+                input.replaceWith(el);
             }
         }
 
@@ -1665,11 +1684,21 @@
     }
 
     /* ── Delete current thread ─────────────────────────────────────── */
+    async function requireThreadMutation(request) {
+        const response = await request.catch(() => { throw new Error(I18N.threadMutationRetry); });
+        if (response.redirected || response.status === 401) throw new Error(I18N.threadMutationLogin);
+        if (response.status === 403) throw new Error(I18N.threadMutationForbidden);
+        if (!response.ok) throw new Error(I18N.threadMutationRetry);
+        return response;
+    }
+
     function deleteCurrentThread(threadId) {
         if (!confirm(I18N.deleteConfirmThread)) return;
-        fetch(`/ui/threads/${threadId}`, { method: 'DELETE', headers: getCsrfHeaders() })
-            .then(r => { if (r.ok) window.location.href = '/'; })
-            .catch(() => showToast(I18N.requestFailed, 'danger'));
+        requireThreadMutation(fetch(`/ui/threads/${encodeURIComponent(threadId)}`, {
+            method: 'DELETE', headers: getCsrfHeaders()
+        }))
+            .then(() => { window.location.href = '/'; })
+            .catch(e => showToast(e.message, 'danger'));
     }
 
     /* ── 5초 지연 2차 갱신 (LLM 비동기 제목 반영) ───────────────────── */

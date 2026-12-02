@@ -133,7 +133,7 @@ public class DocumentController {
             // after stageToTemp() the staged copy (up to the 200MB multipart limit) leaked — the
             // finally that deletes it lives in the block below, which this return never reaches.
             tagList = TagUtils.parseCsv(tags);
-            tmp = UploadValidator.stageToTemp(file, filename);
+            tmp = UploadValidator.stageToTemp(file, filename, ragService.userDocumentsDir(ctx.userId()).resolve(".uploads"));
         } catch (UnsupportedFileTypeException e) {
             log.warn("Rejected upload: {}", e.getMessage());
             return rejected(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
@@ -148,33 +148,32 @@ public class DocumentController {
         if (skipLlm && !force) {
             var problems = fencePreflight(tmp, filename);
             if (problems != null) {
-                try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+                cleanStagedUpload(tmp);
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(problems);
             }
         }
         Path dest;
         try {
-            // Persist into documentsDir (not just the temp stage) — directory sync treats any
-            // registered document missing from disk as user-deleted and wipes its embeddings,
-            // so an upload that never lands on disk gets destroyed on the next sync.
-            dest = persistToDocumentsDir(tmp, filename, ragService.userDocumentsDir(userId));
+            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, version));
         } catch (IllegalArgumentException e) {
+            cleanStagedUpload(tmp);
             log.warn("Rejected upload: {}", e.getMessage());
             return rejected(HttpStatus.BAD_REQUEST, e.getMessage());
-        } finally {
-            try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+        } catch (IOException e) {
+            cleanStagedUpload(tmp);
+            throw e;
         }
 
         String taskId = progressService.newTaskId();
-        final Path docPath = dest;
         final String fname = dest.getFileName().toString();
         final String ver = version;
 
-        Thread worker = Thread.ofVirtual().name("idx-upload-" + taskId).start(MdcPropagation.wrap(() -> {
+        Thread worker = Thread.ofVirtual().name("idx-upload-" + taskId).unstarted(MdcPropagation.wrap(() -> {
             try {
-                DocumentInfo info = ragService.indexDocument(userId, docPath, fname, ver, tagList,
+                DocumentInfo info = ragService.indexUpload(userId, tmp, dest, ver, tagList,
                     addImageDescriptions, addHeadingNumbers, skipLlm,
-                        event -> progressService.publish(taskId, event));
+                        event -> progressService.publish(taskId, event),
+                        () -> progressService.beginUploadCommit(taskId));
                 progressService.publish(taskId, IndexingProgressEvent.done(info));
                 auditLogger.log("document.upload", info.docId(),
                     Map.of("filename", fname, "version", ver, "chunks", info.chunks(),
@@ -182,15 +181,17 @@ public class DocumentController {
                         "addHeadingNumbers", addHeadingNumbers,
                         "skipLlmCorrection", skipLlm));
             } catch (IndexingCancelledException e) {
-                // progressService.cancel() already published the terminal 'cancelled' event.
                 log.info("[UPLOAD] cancelled by user: taskId={} file={}", taskId, fname);
             } catch (Exception e) {
                 String msg = isChromaDown(e) ? "ChromaDB 연결 실패" : e.getMessage();
                 log.error("Async index error for {}", fname, e);
                 progressService.publish(taskId, IndexingProgressEvent.error(fname, msg));
+            } finally {
+                cleanStagedUpload(tmp);
             }
         }));
         progressService.registerWorker(taskId, worker);
+        worker.start();
 
         return ResponseEntity.accepted().body(Map.of("taskId", taskId));
     }
@@ -241,13 +242,12 @@ public class DocumentController {
         return progressService.status(taskId);
     }
 
-    /** §6.16.1 — cancels an in-progress upload/sync task: interrupts the worker thread and
-     *  completes the SSE progress stream immediately. */
+    /** §6.16.1 — cancels an in-progress task, unless the upload has started publication. */
     @PostMapping("/ui/documents/progress/{taskId}/cancel")
     @ResponseBody
     public ResponseEntity<Void> cancelIndexing(@PathVariable String taskId) {
-        progressService.cancel(taskId);
-        return ResponseEntity.noContent().build();
+        return progressService.cancel(taskId) ? ResponseEntity.noContent().build()
+                : ResponseEntity.status(HttpStatus.CONFLICT).build();
     }
 
     @DeleteMapping("/ui/documents/{docId}")
@@ -419,32 +419,26 @@ public class DocumentController {
         String filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
         UploadValidator.checkExtension(filename);
         final List<String> tagList = TagUtils.parseCsv(tags);
-        Path staged = UploadValidator.stageToTemp(file, filename);
-
         String userId = ctx.userId();
-        boolean skipLlm = skipLlmCorrection && isMarkdown(filename);
-        if (skipLlm && !force) {
-            var problems = fencePreflight(staged, filename);
-            if (problems != null) {
-                try { Files.deleteIfExists(staged); } catch (IOException ignored) {}
-                return ResponseEntity.status(HttpStatus.CONFLICT).body(problems);
-            }
-        }
-        Path dest;
+        Path staged = UploadValidator.stageToTemp(file, filename, ragService.userDocumentsDir(userId).resolve(".uploads"));
         try {
-            dest = persistToDocumentsDir(staged, filename, ragService.userDocumentsDir(userId));
+            boolean skipLlm = skipLlmCorrection && isMarkdown(filename);
+            if (skipLlm && !force) {
+                var problems = fencePreflight(staged, filename);
+                if (problems != null) return ResponseEntity.status(HttpStatus.CONFLICT).body(problems);
+            }
+            Path dest = uploadDestination(staged, filename, ragService.userDocumentsDir(userId, version));
+            DocumentInfo info = ragService.indexUpload(userId, staged, dest, version, tagList,
+                    addImageDescriptions, addHeadingNumbers, skipLlm, e -> {}, () -> {});
+            auditLogger.log("document.upload", info.docId(),
+                    Map.of("filename", dest.getFileName().toString(), "version", version, "chunks", info.chunks(),
+                    "addImageDescriptions", addImageDescriptions,
+                    "addHeadingNumbers", addHeadingNumbers,
+                    "skipLlmCorrection", skipLlm));
+            return ResponseEntity.ok(info);
         } finally {
-            try { Files.deleteIfExists(staged); } catch (IOException ignored) {}
+            cleanStagedUpload(staged);
         }
-        DocumentInfo info = ragService.indexDocument(userId, dest,
-                dest.getFileName().toString(), version, tagList,
-                addImageDescriptions, addHeadingNumbers, skipLlm, e -> {});
-        auditLogger.log("document.upload", info.docId(),
-                Map.of("filename", filename, "version", version, "chunks", info.chunks(),
-                "addImageDescriptions", addImageDescriptions,
-                "addHeadingNumbers", addHeadingNumbers,
-                "skipLlmCorrection", skipLlm));
-        return ResponseEntity.ok(info);
     }
 
     @PostMapping("/api/v1/documents/sync")
@@ -546,15 +540,12 @@ public class DocumentController {
     }
 
     /**
-     * Persists a staged upload into {@code documentsDir} so it survives for future directory
-     * syncs — {@link com.example.ragagent.ingestion.DocumentIndexer#syncDirectory} treats any
-     * registered document missing from disk as user-deleted. No-ops (returns the existing path)
-     * if identical content is already there; falls back to a versioned name on a same-name
-     * collision with different content.
+     * Selects the eventual source path without making the staged file visible to directory sync.
+     * Preserves the existing name for identical content, or adds a suffix for different content.
      *
      * @throws IllegalArgumentException if the resolved destination escapes documentsDir
      */
-    private static Path persistToDocumentsDir(Path staged, String filename, Path documentsDir) throws IOException {
+    private static Path uploadDestination(Path staged, String filename, Path documentsDir) throws IOException {
         Files.createDirectories(documentsDir);
         Path base = documentsDir.toAbsolutePath().normalize();
         Path dest = base.resolve(filename).normalize();
@@ -568,8 +559,15 @@ public class DocumentController {
         if (Files.exists(dest)) {
             dest = versionedPath(dest);
         }
-        Files.copy(staged, dest, StandardCopyOption.REPLACE_EXISTING);
         return dest;
+    }
+
+    private static void cleanStagedUpload(Path staged) {
+        try {
+            Files.deleteIfExists(staged);
+        } catch (IOException e) {
+            log.warn("Unable to clean staged upload {}", staged, e);
+        }
     }
 
     private static String computeSha256(Path path) throws IOException {

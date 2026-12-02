@@ -183,8 +183,8 @@
         wrap.innerHTML = `
             <div class="bubble-assistant p-3 flex-grow-1">
                 <div id="stream-stage-${bubbleId}" class="stream-stage small text-muted mb-1">
-                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
-                    <span id="stream-stage-text-${bubbleId}">질문 분석 중...</span>
+                    <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                    <span id="stream-stage-text-${bubbleId}" role="status">질문 분석 중...</span>
                     <button type="button" id="stream-skip-images-${bubbleId}"
                             class="btn btn-sm btn-link p-0 ms-2 d-none stream-skip-btn">건너뛰기</button>
                 </div>
@@ -208,19 +208,22 @@
      * stage event (however the server proceeds) is what actually updates the badge, this call
      * just disables the button so a slow double-click can't double-fire it.
      */
-    function skipImageAnalysis(bubbleId) {
+    async function skipImageAnalysis(bubbleId) {
         const skipBtn = document.getElementById(`stream-skip-images-${bubbleId}`);
-        if (skipBtn) skipBtn.disabled = true;
-
-        const threadIdInput = document.querySelector('#chat-form input[name="threadId"]');
-        const threadId = threadIdInput ? threadIdInput.value : '';
-        if (!threadId) return;
-
-        fetch('/ui/chat/stream/skip-images', {
-            method: 'POST',
-            headers: typeof getCsrfHeaders === 'function' ? getCsrfHeaders() : {},
-            body: new URLSearchParams({ threadId }),
-        }).catch(() => {}); // best-effort — a failed skip request just means the wait continues
+        const skipToken = skipBtn?.dataset.skipToken;
+        if (!skipToken) return;
+        skipBtn.disabled = true;
+        try {
+            const response = await fetch('/ui/chat/stream/skip-images', {
+                method: 'POST',
+                headers: typeof getCsrfHeaders === 'function' ? getCsrfHeaders() : {},
+                body: new URLSearchParams({ skipToken }),
+            });
+            if (response.status !== 204) throw new Error('Skip request failed');
+        } catch (e) {
+            skipBtn.disabled = false;
+            showToast(I18N.requestFailed, 'danger');
+        }
     }
 
     // ── SSE event handlers ────────────────────────────────────────────────────
@@ -232,7 +235,10 @@
         // every other stage (including the very next one once analysis finishes or is skipped)
         // hides it again, so it can never linger on an unrelated stage badge.
         const skipBtn = document.getElementById(`stream-skip-images-${bubbleId}`);
-        if (skipBtn) skipBtn.classList.toggle('d-none', data.id !== 'image_analysis');
+        if (skipBtn) {
+            skipBtn.dataset.skipToken = data.skipToken || '';
+            skipBtn.classList.toggle('d-none', data.id !== 'image_analysis' || !data.skipToken);
+        }
         // PROGRESSIVE upgrade: clear accumulated content so premium answer re-fills
         if (data.id === 'upgrade') resetLiveText(bubbleId);
         // RETRIEVAL (re)entry: clear the prior search's images/sources first. A retry that
@@ -988,7 +994,7 @@
         if (bubble) {
             bubble.outerHTML =
                 `<div class="d-flex align-items-start mb-3">` +
-                `<div class="bubble-assistant p-3 flex-grow-1 text-danger">` +
+                `<div class="bubble-assistant p-3 flex-grow-1 text-danger" role="alert">` +
                 `<i class="bi bi-exclamation-triangle me-1"></i>${escHtml(message || '오류가 발생했습니다.')}` +
                 `</div>` +
                 `</div>`;
@@ -996,7 +1002,7 @@
     }
 
     /** User-initiated stop (AbortController). Keeps whatever partial answer already streamed in. */
-    function onAborted(bubbleId) {
+    function onAborted(bubbleId, message = '사용자가 중단함') {
         // The stage line lives exactly as long as the stream: onDone() removes it and onError()
         // replaces the bubble. Gone means the turn already ended — the server completes the
         // emitter right after "done", and a stop pressed in those last milliseconds used to
@@ -1011,7 +1017,7 @@
 
         const metaEl = document.getElementById(`stream-meta-${bubbleId}`);
         if (metaEl) {
-            metaEl.innerHTML = `<span class="text-muted bubble-meta"><i class="bi bi-stop-circle me-1"></i>사용자가 중단함 · ${escHtml(nowTimeStr())}</span>`;
+            metaEl.innerHTML = `<span class="text-muted bubble-meta" role="status"><i class="bi bi-stop-circle me-1" aria-hidden="true"></i>${escHtml(message)} · ${escHtml(nowTimeStr())}</span>`;
         }
     }
 
@@ -1029,6 +1035,7 @@
         currentAbort = abortController;
         setStreamingUiState(true);
 
+        const interruptedMessage = document.getElementById('send-btn').dataset.interruptedLabel;
         try {
             const response = await fetch('/ui/chat/stream', {
                 method: 'POST',
@@ -1045,6 +1052,7 @@
             const reader  = response.body.getReader();
             const decoder = new TextDecoder();
             let   buffer  = '';
+            let terminal = false;
 
             while (true) {
                 const { done, value } = await reader.read();
@@ -1062,7 +1070,7 @@
                         if (line.startsWith('event:')) evName = line.slice(6).trim();
                         else if (line.startsWith('data:')) evData = line.slice(5).trim();
                     }
-                    if (evName && evData) dispatchSseEvent(bubbleId, evName, evData);
+                    if (evName && evData && dispatchSseEvent(bubbleId, evName, evData)) terminal = true;
                 }
             }
 
@@ -1073,14 +1081,15 @@
                     if (line.startsWith('event:')) evName = line.slice(6).trim();
                     else if (line.startsWith('data:')) evData = line.slice(5).trim();
                 }
-                if (evName && evData) dispatchSseEvent(bubbleId, evName, evData);
+                if (evName && evData && dispatchSseEvent(bubbleId, evName, evData)) terminal = true;
             }
+            if (!terminal) onAborted(bubbleId, interruptedMessage);
 
         } catch (e) {
             if (e.name === 'AbortError') {
                 onAborted(bubbleId);
             } else {
-                onError(bubbleId, e.message || '네트워크 오류');
+                onAborted(bubbleId, interruptedMessage);
             }
         } finally {
             currentAbort = null;
@@ -1106,6 +1115,7 @@
             case 'done':      onDone(bubbleId, data);           break;
             case 'error':     onError(bubbleId, data.message);  break;
         }
+        return name === 'done' || name === 'error';
     }
 
     // ── Form intercept ────────────────────────────────────────────────────────

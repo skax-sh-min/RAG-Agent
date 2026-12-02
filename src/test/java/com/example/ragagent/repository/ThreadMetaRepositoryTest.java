@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * QA — ThreadMetaRepository
@@ -50,6 +51,18 @@ class ThreadMetaRepositoryTest {
         assertThat(meta.routingMode())
                 .as("두 번째 save 호출의 routing_mode 가 반영되어야 함")
                 .isEqualTo("QUALITY_FIRST");
+    }
+
+    @Test
+    void upsertCannotChangeAnotherUsersConversation() {
+        String now = ThreadMetaRepository.now();
+        var existing = new ThreadMeta("t1", UID, "original", "v1", now, now, "COST_FIRST", "billing");
+        repo.save(existing);
+        assertThatThrownBy(() -> repo.save(
+                new ThreadMeta("t1", "other", "different", "v2", now, now, "QUALITY_FIRST", "")))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThat(repo.findById(UID, "t1")).contains(existing);
+        assertThat(repo.findById("other", "t1")).isEmpty();
     }
 
     @Test

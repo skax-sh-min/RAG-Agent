@@ -96,11 +96,16 @@ public class SqliteUserDetailsService implements UserDetailsService {
         }
     }
 
+    public boolean adminExists() {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE role = 'ADMIN')", Boolean.class));
+    }
+
     public void createAdminUser(String id, String email, String passwordHash, String displayName) {
         String now = LocalDateTime.now(ZoneOffset.UTC).toString();
         jdbc.update(
                 "INSERT INTO users (id, email, password_hash, display_name, role, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, 'ADMIN', ?, ?)",
+                "SELECT ?, ?, ?, ?, 'ADMIN', ?, ? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'ADMIN')",
                 id, email.toLowerCase(Locale.ROOT), passwordHash, displayName, now, now
         );
     }

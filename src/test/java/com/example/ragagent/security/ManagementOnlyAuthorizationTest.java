@@ -465,7 +465,7 @@ class ManagementOnlyAuthorizationTest {
     @Test
     @DisplayName("익명 POST /api/v1/documents/sync — 403 (REST 쓰기도 관리 게이트를 받는다)")
     void anonymousDocumentsSyncApi_isForbidden() throws Exception {
-        mvc.perform(post("/api/v1/documents/sync").param("version", "latest"))
+        mvc.perform(post("/api/v1/documents/sync").param("version", "latest").with(csrf()))
                 .andExpect(status().isForbidden());
 
         org.mockito.Mockito.verify(ragService, org.mockito.Mockito.never()).syncDirectory(any(), any());
@@ -474,7 +474,7 @@ class ManagementOnlyAuthorizationTest {
     @Test
     @DisplayName("익명 DELETE /api/v1/documents/{docId} — 403 (curl 한 줄로 문서를 지울 수 없다)")
     void anonymousDocumentsDeleteApi_isForbidden() throws Exception {
-        mvc.perform(delete("/api/v1/documents/doc_abc").param("version", "latest"))
+        mvc.perform(delete("/api/v1/documents/doc_abc").param("version", "latest").with(csrf()))
                 .andExpect(status().isForbidden());
 
         org.mockito.Mockito.verify(ragService, org.mockito.Mockito.never())
@@ -482,12 +482,15 @@ class ManagementOnlyAuthorizationTest {
     }
 
     @Test
-    @DisplayName("ROLE_ADMIN POST /api/v1/documents/sync — 200 (로그인 세션이면 자동화가 그대로 동작)")
+    @DisplayName("ROLE_ADMIN POST /api/v1/documents/sync — CSRF 토큰 필요")
     void adminDocumentsSyncApi_stillWorks() throws Exception {
         when(ragService.syncDirectory(any(), any())).thenReturn(new SyncResult(List.of(), List.of(), List.of()));
 
         mvc.perform(post("/api/v1/documents/sync").param("version", "latest")
                         .with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/documents/sync").param("version", "latest")
+                        .with(user("admin").roles("ADMIN")).with(csrf()))
                 .andExpect(status().isOk());
     }
 

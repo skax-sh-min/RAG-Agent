@@ -299,7 +299,7 @@ public class DocRegistry {
                 (rs, n) -> rs.getString("doc_id"),
                 version, userId)
                 .stream()
-                .filter(id -> id.startsWith(filename + "_") && !id.equals(newDocId))
+                .filter(id -> filenameFromDocId(id).equals(filename) && !id.equals(newDocId))
                 .findFirst();
     }
 

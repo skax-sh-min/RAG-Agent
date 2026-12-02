@@ -18,6 +18,23 @@ class IndexingProgressServiceTest {
     private final IndexingProgressService service = new IndexingProgressService(mock(AppProperties.class));
 
     @Test
+    void cancellationAndPublicationHaveOneWinner() {
+        var staging = service.newTaskId();
+        service.registerWorker(staging, new Thread());
+        assertThat(service.cancel(staging)).isTrue();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.beginUploadCommit(staging))
+                .isInstanceOf(com.example.ragagent.exception.IndexingCancelledException.class);
+        service.publish(staging, IndexingProgressEvent.error("source", "late failure"));
+        assertThat(service.status(staging).stage()).isEqualTo("cancelled");
+
+        var publishing = service.newTaskId();
+        service.registerWorker(publishing, new Thread());
+        service.beginUploadCommit(publishing);
+        assertThat(service.cancel(publishing)).isFalse();
+        assertThat(service.status(publishing).stage()).isEqualTo("running");
+    }
+
+    @Test
     @DisplayName("cancel() — 등록된 워커 스레드를 interrupt한다")
     void cancel_interruptsRegisteredWorker() throws InterruptedException {
         String taskId = service.newTaskId();

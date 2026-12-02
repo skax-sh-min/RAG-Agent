@@ -184,7 +184,7 @@ Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvn p
 > xattr -d com.apple.quarantine <vec0.dylib 경로>
 > ```
 
-> **백엔드 전환 = 재인덱싱**: chroma ↔ sqlite-vec 간 벡터는 공유되지 않습니다. 전환 후 문서 재업로드(또는 재동기화)로 재인덱싱해야 합니다 — 원본은 `data/documents/`에 보존됩니다. `/admin` 페이지는 **두 백엔드 모두** 상태 카드·청크 조회/편집/삭제를 제공합니다(관리자 매뉴얼 §4).
+> **백엔드 전환 = 재인덱싱**: chroma ↔ sqlite-vec 간 벡터는 공유되지 않습니다. 기존 DB를 유지하면 일반 디렉터리 동기화가 등록된 파일의 해시·버전을 보고 건너뛰므로 새 백엔드에 벡터가 없어도 자동 복구되지 않습니다. 아래 [데이터 이전 절차](#벡터-백엔드-전환-절차)를 따르세요. `/admin` 페이지는 **두 백엔드 모두** 상태 카드·청크 조회/편집/삭제를 제공합니다(관리자 매뉴얼 §4).
 >
 > **벡터 직렬화 형식(§10.9.2)**: 앱은 벡터를 raw float32 BLOB로 vec0에 바인딩합니다(과거 JSON 텍스트 리터럴 방식 대비 전송/파싱 비용 절감). BLOB는 sqlite-vec의 기본 이진 포맷이라 대부분의 `vec0` 빌드에서 문제없이 동작하지만, 폐쇄망에서 반입한 바이너리는 버전 편차가 있을 수 있으므로 sqlite-vec 백엔드를 처음 켜거나 `vec0` 바이너리를 교체한 직후에는 문서 1건을 인덱싱하고 검색까지 확인하세요. BLOB 바인딩이 지원되지 않는 빌드라면 인덱싱 시점에 vec0가 명확한 오류를 던지므로(데이터가 조용히 깨지지 않음) 바로 알 수 있습니다.
 
@@ -507,7 +507,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > 설명 없는 이미지를 참조하면 답변 생성 전에 `LazyVisionService`가 그 이미지를 분석합니다(`RetrievalService`).
 > 이 대기 동안 채팅 화면 상단 배지에 "이미지 분석 중 (N/M)"이 표시되고(`GraphListener.onImageAnalysisProgress()`
 > → `stage` SSE 이벤트를 `id="image_analysis"`로 재사용), 사용자가 **건너뛰기**를 클릭하면
-> `POST /ui/chat/stream/skip-images`(`threadId` 파라미터)가 `ChatImageAnalysisSkipRegistry`에 신호를 보냅니다.
+> `POST /ui/chat/stream/skip-images`는 해당 SSE 턴의 `skipToken`을 보내며, 호출자와 토큰이 일치하는 진행 중 턴에만 신호를 보냅니다.
 > `LazyVisionService`는 이미 시작된 Vision 호출을 취소하지 않고 **대기만 멈춥니다** — 나머지는 백그라운드에서
 > 계속 진행돼 `image_descriptions` 캐시에 정상 저장되므로, 다음 검색에서 같은 이미지를 다시 만나면 즉시
 > 캐시 히트로 처리됩니다. 인덱싱 진행 표시(위 항목)와는 SSE 채널·스테이지 id가 다른 완전히 별개의 경로입니다.
@@ -1304,7 +1304,12 @@ export VECTORSTORE_TYPE=sqlite-vec
 - [ ] 외부(인터넷) 소켓 시도 없음 — `LLM_ROUTING_MODE=LOCAL_ONLY` + 외부 프로바이더 키 전부 미설정
 - [ ] `http://<host>:8080/api/v1/health` → `{"status":"ok"}`
 
-> **데이터 이전**: 기존 Chroma 데이터를 sqlite-vec로 직접 복사하지 않습니다. 문서 원본이 `data/documents/`에 보존되므로 **전체 재인덱싱**(문서 재업로드 또는 `POST /api/v1/documents/sync`로 재동기화)으로 이전합니다.
+#### 벡터 백엔드 전환 절차
+
+1. 점검 시간에 앱을 중지하고 DB, 원본·변환 문서·이미지, 기존 벡터 저장소를 함께 백업합니다. 문서별 버전·태그·표시 이름과 버전별 청크 수를 기록하세요. 색인된 청크에만 남은 수동 편집은 `/documents`에서 내보내고, 전환 후 복원이 필요한 경우를 표시합니다.
+2. 새 백엔드로 시작합니다. 레지스트리나 DB 전체를 지우지 마세요. 변환 MD가 있는 문서는 `/admin`에서 문서별로 **MD 재인덱싱**을 수행합니다. 변환 MD가 없는 문서는 원본과 버전·태그를 확인해 다시 업로드합니다. 일반 디렉터리 동기화는 기존 레지스트리의 해시·버전이 같은 파일을 건너뛰므로 전환 수단이 아닙니다.
+3. 저장된 청크 ID를 사용해 이전 벡터를 재임베딩하는 것과는 다릅니다. 청크에만 있던 편집이나 과거 답변의 출처·재사용 상태가 자동으로 보존된다고 가정하지 마세요. 큐레이션 Q&A의 검색 반영도 별도로 확인하고, 대상 백엔드에 없다면 관리자 화면에서 해당 항목을 재임베딩합니다.
+4. 대상 백엔드의 버전별 청크 수, 태그 필터, 대표 질의와 출처 원문 및 이미지 열기를 확인한 뒤 트래픽을 엽니다. 검증에 실패하면 앱을 중지하고 전환 전 백업과 설정을 함께 복원합니다.
 
 ### 4.6 태그 기반 검색 적용 전 수동 초기화 (프리릴리즈)
 
@@ -3055,6 +3060,8 @@ LLM 응답이 20,000자를 초과하면 자동으로 잘리고 말줄임 메시�
 
 ### 9.4 인증 토글 (no-auth 모드)
 
+**최초 관리자 설정(모든 인증 모드):** 외부 공개 전에 운영자가 무작위로 생성한 32자 이상의 `AUTH_SETUP_TOKEN` 환경변수를 설정하고 앱을 시작한 뒤, `/setup` 폼에 그 토큰을 입력합니다. 토큰이 없거나 너무 짧으면 관리자 생성은 비활성입니다. 관리자가 생성되면 토큰을 환경에서 제거해도 되며 기존 관리자 로그인에는 필요하지 않습니다. 프록시가 있을 때도 가급적 초기화가 끝날 때까지 `/setup`을 관리망에만 노출하세요.
+
 `app.auth.enabled=false`로 설정하면 로그인 없이 사용할 수 있습니다 (로컬·단일 사용자 환경에 적합). 여기에는 두 서브모드가 있습니다 — **평문 no-auth**(기본, 아래 §9.4.1)는 모든 경로가 열려 있고, **관리 전용 인증**(§6.17 B안, 아래 §9.4.2)은 채팅·조회는 열어두되 문서 관리 쓰기와 `/admin`만 로그인을 요구합니다.
 
 | 모드 | `app.auth.enabled` | `app.auth.management-only` | 요약 |
@@ -3115,7 +3122,7 @@ AUTH_MANAGEMENT_ONLY=true
 | `/admin/**` | **로그인 필요** — 게스트/첫 관리자 자동 주입 없음(평문 no-auth와의 핵심 차이) |
 | `/actuator/**` (`/actuator/health` 제외) | **`ROLE_ADMIN` 로그인 필요** — `POST /actuator/loggers/{name}`으로 TRACE를 켜면 `LlmCurlLogger`가 검색된 문서 본문이 실린 프롬프트 전문을 로그 파일에 남깁니다. 게스트에게 열린 배포이므로 로그 레벨 변경은 관리 행위로 묶습니다([런타임 레벨 변경](#런타임-레벨-변경-actuator) 참고 — 이 모드에서는 로그인 세션 없이 curl로 레벨을 바꿀 수 없습니다). `/actuator/health`는 모니터링용으로 계속 열려 있습니다 |
 | `/api/v1/documents/**` REST **읽기**(`GET`) | 로그인 없이 조회 가능 + CSRF 예외 |
-| `/api/v1/documents/**` REST **쓰기**(`POST` 업로드·`/sync`, `DELETE`) | **`ROLE_ADMIN` 로그인 필요** (403). CSRF 예외는 유지되므로 토큰은 필요 없고 **세션 쿠키만** 있으면 됩니다. 이 모드를 켜는 이유가 "문서 관리는 로그인해야 한다"이므로 REST 쓰기도 같은 게이트를 받습니다. curl 자동화는 아래 방법으로 세션을 얻어 그대로 동작합니다 |
+| `/api/v1/documents/**` REST **쓰기**(`POST` 업로드·`/sync`, `DELETE`) | **`ROLE_ADMIN` 세션 쿠키와 CSRF 토큰 모두 필요** (누락·검증 실패 시 403). 전체 인증 모드도 동일합니다. |
 | Web UI 게스트 화면 | 업로드 카드·삭제 버튼·Admin 내비가 숨겨짐(관리자로 로그인해야 노출) |
 | 로그아웃 버튼 | 관리자로 로그인했을 때만 노출 |
 
@@ -3125,23 +3132,28 @@ AUTH_MANAGEMENT_ONLY=true
 3. 로그인 세션이 유지되는 동안 `/documents`에서 업로드·삭제, `/admin`에서 청크 관리 가능
 4. 다른 탭/시크릿 창은 여전히 게스트 — 관리 기능은 로그인한 브라우저 세션에서만 보임
 
-**curl 자동화 (관리 전용 인증 모드)**: REST 쓰기가 `ROLE_ADMIN`을 요구하므로 세션 쿠키를 한 번 받아
-재사용합니다. `/login`은 폼 로그인이라 CSRF 토큰이 필요하고, `/api/v1/**`은 CSRF 예외라 이후 호출에는
-쿠키만 있으면 됩니다.
+**curl 자동화 (관리 전용/전체 인증 모드)**: 로그인 폼의 토큰을 읽어 로그인한 다음, `/documents`의 CSRF 메타 태그에서 로그인 후 새 토큰과 헤더 이름을 읽어 세션 쿠키와 함께 전송합니다.
 
 ```bash
 COOKIES=$(mktemp)
 
-# 1) CSRF 토큰 받기 (쿠키에 XSRF-TOKEN 이 실린다)
-curl -s -c "$COOKIES" http://localhost:8080/login > /dev/null
-TOKEN=$(awk '$6=="XSRF-TOKEN"{print $7}' "$COOKIES")
+# 1) 로그인 폼의 CSRF 토큰 받기
+TOKEN=$(curl -fsS -c "$COOKIES" http://localhost:8080/login \
+  | sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' | head -n 1)
 
 # 2) 로그인 — 성공하면 같은 쿠키 파일에 JSESSIONID 가 들어온다
 curl -s -b "$COOKIES" -c "$COOKIES" -X POST http://localhost:8080/login \
-  -d "username=admin@example.com" -d "password=..." -d "_csrf=$TOKEN" > /dev/null
+  --data-urlencode "username=admin@example.com" --data-urlencode "password=..." \
+  --data-urlencode "_csrf=$TOKEN" > /dev/null
 
-# 3) 이후 REST 쓰기는 쿠키만으로 (CSRF 토큰 불필요)
-curl -s -b "$COOKIES" -X POST "http://localhost:8080/api/v1/documents/sync?version=latest"
+# 3) 로그인 뒤의 새 토큰으로 REST 쓰기
+PAGE=$(curl -fsS -b "$COOKIES" -c "$COOKIES" http://localhost:8080/documents)
+TOKEN=$(printf '%s\n' "$PAGE" | sed -n 's/.*name="_csrf" content="\([^"]*\)".*/\1/p')
+HEADER=$(printf '%s\n' "$PAGE" | sed -n 's/.*name="_csrf_header" content="\([^"]*\)".*/\1/p')
+test -n "$TOKEN" && test -n "$HEADER" &&
+  curl -fsS -b "$COOKIES" -H "$HEADER: $TOKEN" -X POST \
+    "http://localhost:8080/api/v1/documents/sync?version=latest"
+rm -f "$COOKIES"
 ```
 
 > 읽기 전용 호출(`GET /api/v1/documents`, `POST /api/v1/chat`, `GET /api/v1/health` 등)은 예전처럼
@@ -3272,13 +3284,24 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 ## MCP 서버
 
-외부 LLM 클라이언트(Claude Code, MCP Inspector 등)가 앱의 Tool 여덟을 부를 수 있게 하는 기능이다. **읽기 전용 여섯**(`searchKnowledge` · `findRelatedDocuments` · `getChunkContext` · `queryCatalog` · `generateDiff` · `getDocument`(관리자 키만))과 **작업을 시작하는 둘** — `analyzeImpact`(읽기 키 가능 — 영향도 분석을 시작하고 작업 번호를 돌려준다)와 `requestDocumentChange`(**관리자 키만** — 수정안 대기열을 만들 뿐이다. `from`·`to` 를 주면 그대로, 지시문만 주면 LLM 이 뽑고, `semantic`·`caseVariants` 옵션을 받는다)다. **어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 수정안은 관리자가 `/admin/change-jobs` 에서 승인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토한다([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3).
+외부 LLM 클라이언트(Claude Code, MCP Inspector 등)가 앱의 Tool 열하나를 부를 수 있게 하는 기능이다.
+
+| 묶음 | Tool | 키 |
+|---|---|---|
+| 읽기 전용 | `searchKnowledge` · `findRelatedDocuments` · `getChunkContext` · `generateDiff` | 읽기 |
+| | `queryCatalog` — 조회 이름 다섯 중 `reports.open`·`usage.summary` 는 관리자 키만 | 읽기(일부 관리자) |
+| | `getDocument` | 관리자 |
+| 작업 시작 | `analyzeImpact` — 영향도 분석을 시작하고 작업 번호를 돌려준다 | 읽기 |
+| | `requestDocumentChange` — 수정안 작업을 만들 뿐이다. `from`·`to` 를 주면 글자 바꾸기(`semantic`·`caseVariants` 옵션), 지시문만(또는 `type`·`subject`·`content`) 주면 자연어 수정(사용 중단 표시·주의 사항 추가). `type=remove\|revise` 는 거절된다 | 관리자 |
+| 외부 에이전트의 지식 수정 | `findChunks`(전수 조회 `mentions` / 검색 `search`, 청크마다 `contentHash`) · `proposeChunkEdit`(원문 인용 편집 · 새 본문 · 청크 전체 삭제 중 하나를 `baseHash` 와 함께 — 대기열에 넣기만 한다) · `getChangeJob`(상태 · 축약 Diff · 검토 주소) | 관리자 |
+
+**어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 승인·임베딩·재색인은 Tool 이 아니고, 수정안은 관리자가 `/admin/change-jobs` 에서 확인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토하며, `proposeChunkEdit` 로 만든 작업은 목록에 `MCP: <사유>` 로 보인다([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §10.9).
 
 **켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
 
 **인증.** `Authorization: Bearer <키>` 또는 `X-API-Key: <키>`. 어느 **보안 모드**(전체 인증 · management-only · 평문 no-auth)에서도, 그리고 `/setup` 으로 관리자를 만들기 전에도 같다 — 이 경로는 모드별 체인이 아니라 전용 체인이 받는다. 세션·쿠키·CSRF 토큰은 쓰지 않는다. 키가 없거나 틀리면 401(`WWW-Authenticate: Bearer`), IP 별 분당 `RATE_LIMIT_MCP_PER_MINUTE` 회를 넘으면 429 다.
 
-**권한.** 읽기 키로 `getDocument` 를 부르거나 `queryCatalog` 의 `reports.open`/`usage.summary` 를 부르면 `isError: true` 와 "권한이 없습니다" 가 돌아온다. **`tools/list` 는 호출자별로 거르지 못한다** — 읽기 키에게도 `getDocument` 가 목록에 보이고 호출할 때 거부된다.
+**권한.** 읽기 키로 관리자 Tool(`getDocument` · `requestDocumentChange` · `findChunks` · `proposeChunkEdit` · `getChangeJob`)을 부르거나 `queryCatalog` 의 `reports.open`/`usage.summary` 를 부르면 `isError: true` 와 "권한이 없습니다" 가 돌아온다. **`tools/list` 는 호출자별로 거르지 못한다** — 읽기 키에게도 관리자 Tool 이 목록에 보이고 호출할 때 거부된다.
 
 **확인.** 앱을 띄운 뒤(키는 본인 값으로):
 

@@ -836,7 +836,7 @@ stage(classifier) → stage(retrieval) → sources → stage(answer) → token �
 | `agent/AgentGraph.java` | `runStreaming(state, listener)` 메서드 — `AnswerService.executeStreaming()` 호출 |
 | `service/RetrievalService.java` | `execute(state, listener)` — `LazyVisionService.describeIfNeeded()`에 진행 콜백 + 건너뛰기 신호(`BooleanSupplier`) 전달; 이미 설명이 임베드된 이미지는 애초에 제외(`hasEmbeddedDescription()` — 줄바꿈 형태와 **표 셀의 `<br>` 형태를 모두** 인식한다. 표 안에서는 개행이 행을 깨뜨려 두 주입 지점(`MarkdownCorrectionService`·`CuratedImageStore`)이 `<br>`를 쓰기 때문이며, 이걸 놓치면 표에 들어간 이미지는 매 턴 캐시 미스로 잡혀 같은 설명이 한 번 더 덧붙는다) |
 | `service/LazyVisionService.java` | 쿼리 시점 이미지 설명 캐시 조회 + 미스만 Vision 호출; `describeIfNeeded(paths, onProgress, skipRequested)` — 건너뛰기 시 대기만 중단, 이미 제출된 백그라운드 작업은 계속 진행돼 캐시에 저장됨 |
-| `service/ChatImageAnalysisSkipRegistry.java` | threadId별 건너뛰기 플래그(`ConcurrentHashMap<String, AtomicBoolean>`) — `ChatController`의 `/ui/chat/stream/skip-images`가 설정, `RetrievalService`가 폴링 |
+| `service/ChatImageAnalysisSkipRegistry.java` | 서버가 SSE 턴마다 발급한 토큰의 건너뛰기 플래그 — 이미지 분석 단계에서만 토큰을 화면에 전달하며, `/ui/chat/stream/skip-images`는 같은 사용자의 활성 턴만 변경한다. `RetrievalService`가 폴링한다 |
 | `service/AnswerService.java` | `executeStreaming(state, listener)` — `ChatClient.stream()` Flux 구독 → `listener.onToken()` |
 | `static/js/chat-stream.js` | 클라이언트 SSE 파서; form submit capture, 버블 DOM 생성, 이벤트별 핸들러; 이미지 분석 건너뛰기 버튼 |
 
@@ -879,6 +879,7 @@ stage(classifier) → stage(retrieval) → sources → stage(answer) → token �
 - 아이콘 전용 버튼(햄버거·드로어 닫기·전송·테마·로그아웃·navbar 토글)에 i18n `aria-label`(`th:attr="aria-label=#{...}"`).
 - 모바일 `pointer:coarse`에서 아이콘 버튼 최소 44×44px 터치 영역.
 - `:focus-visible` 키보드 포커스 인디케이터, `prefers-color-scheme` 자동 감지(기존 유지).
+- 채팅 접근성 확인: 한국어·영어에서 질문 입력의 이름이 입력 중에도 유지되고, 키보드로 전송·중단할 수 있는지 확인한다. NVDA 또는 VoiceOver로 단계 변경·중단·오류가 안내되고 답변 토큰마다 본문을 반복해서 읽지 않는지 확인한다.
 - 채팅 글자 크기를 사용자가 고른다(§9.4).
 
 ### 9.4 채팅 글자 크기 (최소·작게·보통·크게)

@@ -129,15 +129,6 @@ class RagServiceTest {
     }
 
     @Test
-    @DisplayName("deleteDocument — DocRegistry.SHARED 스코프로 삭제 후 save() 호출")
-    void deleteDocument_deletesUnderSharedScopeThenSaves() throws Exception {
-        service.deleteDocument("u1", "doc1", "latest");
-
-        verify(indexer).deleteArtifacts(DocRegistry.SHARED, "doc1", "latest");
-        verify(docRegistry).save();
-    }
-
-    @Test
     @DisplayName("deleteDocument — data/documents 의 원본 파일을 backup/ 폴더로 이동하고 파일명에 삭제 시각을 붙인다")
     void deleteDocument_archivesSourceFileToBackupFolder(@TempDir Path tmpDir) throws Exception {
         AppProperties props = mock(AppProperties.class);
@@ -148,9 +139,13 @@ class RagServiceTest {
         Files.createDirectories(documentsDir);
         Path source = documentsDir.resolve("manual.pdf");
         Files.writeString(source, "content");
+        when(docRegistry.findByDocId("manual.pdf_a1b2c3d4", DocRegistry.SHARED))
+                .thenReturn(Optional.of(entry(DocumentIndexer.computeSha256(source), "latest", "t", 3)));
 
         svc.deleteDocument("u1", "manual.pdf_a1b2c3d4", "latest");
 
+        verify(indexer).deleteArtifacts(DocRegistry.SHARED, "manual.pdf_a1b2c3d4", "latest");
+        verify(docRegistry).save();
         assertThat(source).doesNotExist();
         Path backupDir = documentsDir.resolve("backup");
         assertThat(backupDir).isDirectory();
@@ -163,15 +158,31 @@ class RagServiceTest {
     }
 
     @Test
-    @DisplayName("deleteDocument — 원본 파일이 이미 없으면 backup/ 폴더를 만들지 않고 조용히 넘어간다")
-    void deleteDocument_sourceFileAlreadyMissing_noBackupFolderCreated(@TempDir Path tmpDir) throws Exception {
+    void deleteDocument_rejectsUnknownWrongVersionStaleAndMissingSourceBeforeWrites(@TempDir Path tmpDir) throws Exception {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmpDir.toString());
         RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
 
-        svc.deleteDocument("u1", "missing.pdf_a1b2c3d4", "latest");
+        Path documentsDir = Files.createDirectories(tmpDir.resolve("documents"));
+        Path source = Files.writeString(documentsDir.resolve("manual.pdf"), "original");
+        String oldId = "manual.pdf_a1b2c3d4";
+        when(docRegistry.findByDocId(oldId, DocRegistry.SHARED))
+                .thenReturn(Optional.of(entry(DocumentIndexer.computeSha256(source), "latest", "t", 3)));
 
-        assertThat(tmpDir.resolve("documents").resolve("backup")).doesNotExist();
+        assertThatThrownBy(() -> svc.deleteDocument("u1", "manual.pdf_deadbeef", "latest"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> svc.deleteDocument("u1", oldId, "another"))
+                .isInstanceOf(IllegalArgumentException.class);
+        Files.writeString(source, "current");
+        assertThatThrownBy(() -> svc.deleteDocument("u1", oldId, "latest"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(Files.readString(source)).isEqualTo("current");
+        Files.delete(source);
+        assertThatThrownBy(() -> svc.deleteDocument("u1", oldId, "latest"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(documentsDir.resolve("backup")).doesNotExist();
+        verifyNoInteractions(indexer, vectorStore, keywordRepo);
+        verify(docRegistry, never()).save();
     }
 
     @Test

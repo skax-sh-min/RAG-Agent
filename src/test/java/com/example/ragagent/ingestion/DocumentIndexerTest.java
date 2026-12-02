@@ -218,6 +218,37 @@ class DocumentIndexerTest {
     }
 
     @Test
+    void failingSameFileReuploadPreservesSuccessfulGeneration() throws IOException {
+        Path file = Files.writeString(tmpDir.resolve("guide.txt"), "source");
+        IndexRequest request = IndexRequest.single(file, "guide.txt", "latest", "u", e -> {});
+        DocumentInfo first = indexer.index(request);
+        var existing = docRegistry.findByDocId(first.docId(), DocRegistry.SHARED).orElseThrow();
+        Path md = tmpDir.resolve("converted").resolve(first.docId() + ".md");
+        Path corrected = tmpDir.resolve("converted").resolve(first.docId() + "_corrected.md");
+        Files.writeString(md, "manually edited raw");
+        Files.writeString(corrected, "manually edited corrected");
+        when(correctionService.correct(any(), any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any(), any()))
+                .thenThrow(new IllegalStateException("conversion failed"))
+                .thenAnswer(inv -> {
+                    Files.writeString(inv.getArgument(2), "new corrected");
+                    return "new corrected";
+                });
+        doThrow(new IllegalStateException("embedding failed"))
+                .when(vectorStore).add(eq(DocRegistry.SHARED), eq("latest"), any(), any());
+
+        for (String failure : List.of("conversion failed", "embedding failed")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> indexer.index(request))
+                    .isInstanceOf(IllegalStateException.class).hasMessage(failure);
+            assertThat(docRegistry.findByDocId(first.docId(), DocRegistry.SHARED)).contains(existing);
+            assertThat(keywordRepo.search("latest", "테스트", 5))
+                    .extracting(Document::getId).containsExactlyElementsOf(existing.springDocIds());
+            assertThat(Files.readString(md)).isEqualTo("manually edited raw");
+            assertThat(Files.readString(corrected)).isEqualTo("manually edited corrected");
+        }
+        verify(vectorStore, never()).deleteByDocIds(DocRegistry.SHARED, "latest", existing.springDocIds());
+    }
+
+    @Test
     @DisplayName("index — MD 교정 후 청킹 실패 시에도 registry에 partial row가 남아 reindexFromMd로 재시도 가능 (이미지 분석/MD 교정 재실행 없이)")
     void index_chunkingFails_leavesPartialRegistryEntryForReindex() throws IOException {
         doThrow(new RuntimeException("chunk split failure"))
@@ -581,7 +612,7 @@ class DocumentIndexerTest {
                 IndexRequest.parallel(txtFile, "v1", DocRegistry.SHARED, gate, null, fakeSha256));
 
         assertThat(info.sha256()).isEqualTo(fakeSha256);
-        assertThat(info.docId()).isEqualTo("presha.txt_" + fakeSha256.substring(0, 8));
+        assertThat(info.docId()).startsWith("presha.txt_").endsWith("-" + fakeSha256.substring(0, 8));
     }
 
     @Test
@@ -595,6 +626,83 @@ class DocumentIndexerTest {
 
         assertThat(info.sha256()).isNotEqualTo("f".repeat(64));
         assertThat(info.sha256()).isNotBlank();
+    }
+
+    @Test
+    void cancelledUploadNeverPublishesNewSourceOrChangesExistingFile() throws IOException {
+        var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
+                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+        Path docs = Files.createDirectories(rag.userDocumentsDir("u", "latest"));
+        Path stage = Files.createDirectories(docs.resolve(".uploads"));
+        Path newUpload = Files.writeString(stage.resolve("new.txt"), "new content");
+        Path current = Files.writeString(docs.resolve("current.txt"), "current content");
+        Path replacement = Files.writeString(stage.resolve("replacement.txt"), "replacement content");
+        var currentInfo = rag.indexDocument("u", current, "latest");
+
+        for (var entry : java.util.Map.of(newUpload, docs.resolve("new.txt"), replacement, current).entrySet()) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    rag.indexUpload("u", entry.getKey(), entry.getValue(), "latest", List.of(), false, false, false,
+                            e -> {}, () -> { throw new com.example.ragagent.exception.IndexingCancelledException("cancelled"); }))
+                    .isInstanceOf(com.example.ragagent.exception.IndexingCancelledException.class);
+        }
+
+        assertThat(docs.resolve("new.txt")).doesNotExist();
+        assertThat(Files.readString(current)).isEqualTo("current content");
+        assertThat(rag.syncDirectory("u", "latest").indexed()).isEmpty();
+        assertThat(rag.listDocuments("u")).extracting(DocumentInfo::docId).containsExactly(currentInfo.docId());
+    }
+
+    @Test
+    void deletingLatestDoesNotLeaveLegacySourceInLatestSync() throws IOException {
+        var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
+                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+        Path root = Files.createDirectories(rag.userDocumentsDir("u", "latest"));
+        Path original = Files.writeString(root.resolve("guide.txt"), "shared legacy original");
+        String sha = DocumentIndexer.computeSha256(original);
+        String legacyId = "guide.txt_" + sha.substring(0, 8);
+        docRegistry.put(legacyId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
+                sha, "v1", "2026-01-01T00:00:00Z", 1, List.of("legacy-chunk"), List.of()));
+        var latest = rag.indexDocument("u", original, "latest");
+
+        rag.deleteDocument("u", latest.docId(), "latest");
+
+        assertThat(original).doesNotExist();
+        assertThat(Files.readString(rag.userDocumentsDir("u", "v1").resolve("guide.txt")))
+                .isEqualTo("shared legacy original");
+        assertThat(rag.syncDirectory("u", "latest").indexed()).isEmpty();
+        assertThat(docRegistry.findByDocId(legacyId, DocRegistry.SHARED)).isPresent();
+    }
+
+    @Test
+    void sameFileInTwoVersionsKeepsSeparateIndexesAndSources() throws IOException {
+        var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
+                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+        Path firstSource = Files.createDirectories(rag.userDocumentsDir("u", "latest")).resolve("guide.txt");
+        Path secondSource = Files.createDirectories(rag.userDocumentsDir("u", "2.0")).resolve("guide.txt");
+        Files.writeString(firstSource, "same content");
+        Files.writeString(secondSource, "same content");
+        DocumentInfo first = rag.indexDocument("u", firstSource, "latest");
+        DocumentInfo second = rag.indexDocument("u", secondSource, "2.0");
+        Path converted = tmpDir.resolve("converted");
+
+        assertThat(second.docId()).isNotEqualTo(first.docId());
+        assertThat(converted.resolve(first.docId() + ".md")).exists();
+        assertThat(converted.resolve(second.docId() + ".md")).exists();
+        assertThat(keywordRepo.search("latest", "테스트", 5)).hasSize(1);
+        assertThat(keywordRepo.search("2.0", "테스트", 5)).hasSize(1);
+        assertThat(rag.syncDirectory("u", "2.0").indexed()).isEmpty();
+        assertThat(rag.listDocuments("u")).hasSize(2);
+
+        var firstIds = docRegistry.findByDocId(first.docId(), DocRegistry.SHARED).orElseThrow().springDocIds();
+        rag.deleteDocument("u", second.docId(), "2.0");
+
+        verify(vectorStore, never()).deleteByDocIds(DocRegistry.SHARED, "latest", firstIds);
+        assertThat(keywordRepo.search("latest", "테스트", 5)).hasSize(1);
+        assertThat(keywordRepo.search("2.0", "테스트", 5)).isEmpty();
+        assertThat(converted.resolve(first.docId() + ".md")).exists();
+        assertThat(firstSource).exists();
+        assertThat(secondSource).doesNotExist();
+        assertThat(rag.listDocuments("u")).extracting(DocumentInfo::docId).containsExactly(first.docId());
     }
 
     @Test

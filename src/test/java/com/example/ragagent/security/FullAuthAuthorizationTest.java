@@ -241,13 +241,23 @@ class FullAuthAuthorizationTest {
     }
 
     @Test
-    @DisplayName("ROLE_USER 문서 쓰기(REST) — CSRF 예외 경로여도 403")
+    @DisplayName("ROLE_USER 문서 쓰기(REST) — 유효한 CSRF 토큰이 있어도 403")
     void user_documentWriteRest_isForbidden() throws Exception {
-        mvc.perform(post("/api/v1/documents").with(user("u").roles("USER")))
+        mvc.perform(post("/api/v1/documents").with(user("u").roles("USER")).with(csrf()))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/documents/sync").with(user("u").roles("USER")))
+        mvc.perform(post("/api/v1/documents/sync").with(user("u").roles("USER")).with(csrf()))
                 .andExpect(status().isForbidden());
-        mvc.perform(delete("/api/v1/documents/doc_a").with(user("u").roles("USER")))
+        mvc.perform(delete("/api/v1/documents/doc_a").with(user("u").roles("USER")).with(csrf()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminDocumentMutationsRequireCsrf() throws Exception {
+        mvc.perform(post("/api/v1/documents").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/documents/sync").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/documents/doc_a").with(user("admin").roles("ADMIN")))
                 .andExpect(status().isForbidden());
     }
 

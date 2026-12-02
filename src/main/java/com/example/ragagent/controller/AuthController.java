@@ -5,7 +5,9 @@ import com.example.ragagent.security.AppUserDetails;
 import com.example.ragagent.security.SqliteUserDetailsService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -16,8 +18,11 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -35,16 +40,19 @@ public class AuthController {
     private final SqliteUserDetailsService userDetailsService;
     private final PasswordEncoder passwordEncoder;
     private final AppProperties props;
+    private final String setupToken;
 
     public AuthController(SqliteUserDetailsService userDetailsService,
                           PasswordEncoder passwordEncoder,
-                          AppProperties props) {
+                          AppProperties props,
+                          @Value("${app.auth.setup-token:${AUTH_SETUP_TOKEN:}}") String setupToken) {
         this.userDetailsService = userDetailsService;
         this.passwordEncoder = passwordEncoder;
         this.props = props;
+        this.setupToken = setupToken;
     }
 
-    // ── First-run setup (no-auth mode only) ─────────────────────────────
+    // ── First-run setup (all auth modes) ────────────────────────────────
 
     /**
      * 최초 관리자 계정 생성 — <b>모든 모드</b>에서 열린다(관리자가 아직 없을 때만).
@@ -54,12 +62,12 @@ public class AuthController {
      * full-auth 모드에는 관리자를 만들 방법이 아예 없었고, {@code /admin/**} 은 <b>아무도</b> 통과할
      * 수 없는 문이었다(문서 관리까지 {@code ROLE_ADMIN} 으로 묶은 지금은 그쪽도 함께 막힌다).
      *
-     * <p>스스로 닫히는 문이다 — 관리자가 하나라도 있으면 리다이렉트다. 즉 열려 있는 창은 배포
-     * 최초 1회뿐이고, 그 사이의 신뢰 모델은 no-auth 모드가 이미 쓰던 것과 같다.
+     * <p>관리자가 하나라도 있으면 리다이렉트한다. 실제 생성에는 초기화 토큰이 필요하다.
      */
     @GetMapping("/setup")
-    public String setupPage() {
+    public String setupPage(Model model) {
         if (userDetailsService.findFirstAdmin().isPresent()) return "redirect:/";
+        model.addAttribute("setupAvailable", setupAvailable());
         return "auth/setup";
     }
 
@@ -68,9 +76,13 @@ public class AuthController {
                         @RequestParam(defaultValue = "") String displayName,
                         @RequestParam String password,
                         @RequestParam String passwordConfirm,
+                        @RequestParam(defaultValue = "") String setupToken,
                         RedirectAttributes redirectAttributes) {
-        // GET 과 같은 가드 하나 — "관리자가 이미 있으면 닫힌다"(위 setupPage javadoc).
-        if (userDetailsService.findFirstAdmin().isPresent()) return "redirect:/";
+        if (userDetailsService.adminExists()) return "redirect:/";
+        if (!setupAvailable() || !MessageDigest.isEqual(
+                this.setupToken.getBytes(StandardCharsets.UTF_8), setupToken.getBytes(StandardCharsets.UTF_8))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid or unavailable setup token");
+        }
 
         String trimmedEmail   = email.trim();
         String trimmedDisplay = displayName.trim();
@@ -88,13 +100,23 @@ public class AuthController {
             return "redirect:/setup";
         }
 
-        userDetailsService.createAdminUser(
-                UUID.randomUUID().toString(),
-                trimmedEmail,
-                passwordEncoder.encode(password),
-                trimmedDisplay.isEmpty() ? null : trimmedDisplay
-        );
+        try {
+            userDetailsService.createAdminUser(
+                    UUID.randomUUID().toString(),
+                    trimmedEmail,
+                    passwordEncoder.encode(password),
+                    trimmedDisplay.isEmpty() ? null : trimmedDisplay
+            );
+        } catch (DataIntegrityViolationException e) {
+            if (!userDetailsService.emailExists(trimmedEmail)) throw e;
+            redirectAttributes.addFlashAttribute("error", "auth.signup.error.email.taken");
+            return "redirect:/setup";
+        }
         return "redirect:/";
+    }
+
+    private boolean setupAvailable() {
+        return !setupToken.isBlank() && setupToken.length() >= 32;
     }
 
     // ── Auth endpoints ───────────────────────────────────────────────────

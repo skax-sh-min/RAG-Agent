@@ -16,11 +16,23 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.session.HttpSessionEventPublisher;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+    private static final PathPatternRequestMatcher.Builder PATH = PathPatternRequestMatcher.withDefaults();
+    private static final RequestMatcher DOCUMENT_REST_WRITE = new OrRequestMatcher(
+            PATH.matcher(HttpMethod.POST, "/api/v1/documents"),
+            PATH.matcher(HttpMethod.POST, "/api/v1/documents/sync"),
+            PATH.matcher(HttpMethod.DELETE, "/api/v1/documents/*"));
+    private static final RequestMatcher CSRF_EXEMPT_API = new AndRequestMatcher(
+            PATH.matcher("/api/v1/**"), new NegatedRequestMatcher(DOCUMENT_REST_WRITE));
 
     private final AppProperties props;
 
@@ -54,15 +66,12 @@ public class SecurityConfig {
             // context across requests, so unlike plain no-auth this branch cannot be STATELESS —
             // IF_REQUIRED creates one only when something actually needs it (a successful login),
             // not for anonymous/guest traffic. CookieCsrfTokenRepository keeps CSRF correctness
-            // decoupled from that session lifecycle. /api/v1/** stays CSRF-exempt, same as the
-            // full-auth branch below, so a scripted client can call it without a token — but the
-            // document-write endpoints among them are ROLE_ADMIN all the same
-            // (gateDocumentManagement), so such a script authenticates via /login first
-            // (OPERATOR_MANUAL.md). Only REST reads and chat stay guest-open.
+            // decoupled from that session lifecycle. Cookie-authenticated REST document
+            // mutations require CSRF just like the UI; chat and REST reads stay guest-open.
             http
                 .csrf(csrf -> csrf
                     .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
-                    .ignoringRequestMatchers("/api/v1/**"))
+                    .ignoringRequestMatchers(CSRF_EXEMPT_API))
                 .sessionManagement(s -> s
                     .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                     .sessionFixation().migrateSession()
@@ -116,7 +125,7 @@ public class SecurityConfig {
         } else {
             // Normal auth mode
             http
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/**"))
+                .csrf(csrf -> csrf.ignoringRequestMatchers(CSRF_EXEMPT_API))
                 .authorizeHttpRequests(auth -> { auth
                     // /setup 은 이 모드에서도 열려 있어야 한다 — 관리자를 만드는 유일한 경로이고
                     // (AuthController.createAdminUser 를 부르는 곳이 거기뿐이다), /signup 은
@@ -188,9 +197,8 @@ public class SecurityConfig {
      *
      * <p><b>{@code /api/v1/documents} 쓰기도 같은 게이트를 받는다.</b> 예전에는 curl 자동화를 위해
      * 열어 뒀는데, 그러면 바로 위 UI 게이트가 장식이 된다 —
-     * {@code curl -X DELETE .../api/v1/documents/{id}} 한 줄이 그대로 우회했다. 자동화는 {@code /login}
-     * 으로 세션 쿠키를 받아 쓰면 그대로 동작하므로(OPERATOR_MANUAL), 없어지는 것은 기능이 아니라
-     * '인증 없이도 된다'는 지름길뿐이다. 읽기({@code GET /api/v1/documents}, {@code /api/v1/chat},
+     * 무인증 REST 요청이 UI 인가를 우회했다. 자동화는 {@code /login} 세션과 CSRF 토큰을 함께
+     * 보낸다(OPERATOR_MANUAL). 읽기({@code GET /api/v1/documents}, {@code /api/v1/chat},
      * 태그·이미지 조회)는 건드리지 않는다.
      *
      * <p>이 REST 경로들은 {@code NoAuthAutoLoginFilter.isGatedManagementPath()} 에 <b>일부러</b>
@@ -210,9 +218,7 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.PATCH, "/ui/documents/*/display-name").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/ui/documents/*/display-name/edit").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/ui/documents/*/export").hasRole("ADMIN")
-            .requestMatchers(HttpMethod.POST, "/api/v1/documents").hasRole("ADMIN")
-            .requestMatchers(HttpMethod.POST, "/api/v1/documents/sync").hasRole("ADMIN")
-            .requestMatchers(HttpMethod.DELETE, "/api/v1/documents/*").hasRole("ADMIN");
+            .requestMatchers(DOCUMENT_REST_WRITE).hasRole("ADMIN");
     }
 
     @Bean

@@ -61,20 +61,29 @@ public final class UploadValidator {
      * Caller is responsible for deleting the returned path when done.
      *
      * @param file               the uploaded multipart file (must not be empty)
-     * @param sanitizedFilename  already-sanitized filename (used for temp-file suffix and ext lookup)
+     * @param sanitizedFilename  already-sanitized filename (its extension is retained in the staged path)
      * @return path of the staged temp file
      * @throws UnsupportedFileTypeException if magic bytes do not match the declared extension (→ HTTP 422)
      * @throws IOException                  on I/O failure during transfer
      */
     public static Path stageToTemp(MultipartFile file, String sanitizedFilename) throws IOException {
-        Path tmp = Files.createTempFile("rag-upload-", "-" + sanitizedFilename);
-        file.transferTo(tmp);
-        String ext = extensionOf(sanitizedFilename);
-        if (!FileTypeDetector.matches(tmp, ext)) {
-            Files.deleteIfExists(tmp);
-            throw new UnsupportedFileTypeException("magic-byte mismatch: " + sanitizedFilename);
+        return stageToTemp(file, sanitizedFilename, null);
+    }
+
+    public static Path stageToTemp(MultipartFile file, String sanitizedFilename, Path directory) throws IOException {
+        String suffix = "." + extensionOf(sanitizedFilename);
+        Path tmp = directory == null ? Files.createTempFile("rag-upload-", suffix)
+                : Files.createTempFile(Files.createDirectories(directory), "rag-upload-", suffix);
+        try {
+            file.transferTo(tmp.toAbsolutePath());
+            if (!FileTypeDetector.matches(tmp, extensionOf(sanitizedFilename))) {
+                throw new UnsupportedFileTypeException("magic-byte mismatch: " + sanitizedFilename);
+            }
+            return tmp;
+        } catch (IOException | RuntimeException e) {
+            try { Files.deleteIfExists(tmp); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
+            throw e;
         }
-        return tmp;
     }
 
     private static String extensionOf(String filename) {

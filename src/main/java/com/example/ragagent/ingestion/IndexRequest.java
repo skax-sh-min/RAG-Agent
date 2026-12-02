@@ -76,7 +76,8 @@ public record IndexRequest(
     /** §10.8.4 — syncDirectory() already hashed the file in its detection pass; skip index()'s re-hash. */
     public static IndexRequest parallel(Path p, String version, String userId, Semaphore gate, String stale,
                                         String precomputedSha256) {
-        return new IndexRequest(p, p.getFileName().toString(), version, userId,
+        String filename = java.text.Normalizer.normalize(p.getFileName().toString(), java.text.Normalizer.Form.NFC);
+        return new IndexRequest(p, filename, version, userId,
                 gate, stale, false, false, false, false, event -> {}, List.of(), precomputedSha256);
     }
 }
