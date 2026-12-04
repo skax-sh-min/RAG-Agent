@@ -158,7 +158,7 @@ rag_java/
 - **OCR(Tesseract)**: 스캔 PDF OCR(`IMAGE_OCR_ENABLED`, 기본 켜짐)은 **네이티브 Tesseract + `kor`/`eng` 언어 데이터**가 호스트에 있어야 합니다 — Docker 이미지에는 들어 있고, 로컬(비 Docker) 실행은 OS 별로 설치하거나 `IMAGE_OCR_ENABLED=false` 로 끕니다.
 - **파일 경로·권한**: sqlite-vec 번들은 `{DATA_DIR}/native/` 로 꺼내 로드하므로 그 경로가 쓰기 가능하고 `noexec` 가 아니어야 합니다. DB 파일을 네트워크 공유(NFS/SMB)에 두는 배포는 `mmap_size` 때문에 조건이 붙습니다([§3.3](#33-applicationproperties-전용-설정)의 SQLite 세션 PRAGMA 행).
 
-Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvn package`, `-cb`/`--clean-build`로 `mvn clean package`를 실행한 뒤 생성된 앱 jar를 시작합니다. 두 빌드 모두 기본으로 테스트를 실행하며, 실패하면 앱을 시작하지 않습니다. jar 스크립트(`run_by_jar.cmd`·`run_by_jar.sh`)는 `-st`/`--skip-test`(`--skip-tests` 도 됩니다)를 함께 주면 빌드에 `-DskipTests`를 더해 테스트를 건너뜁니다(예: `-cb -st`). `-b`·`-cb` 없이 `-st`만 주면 오류입니다. 이 빌드의 테스트는 **평소 묶음**입니다 — 오래 걸리는 테스트(`@Tag("long-running")`: 릴리즈 스크립트·런처 시나리오, 합쳐 10분이 넘는다)는 빠지고 릴리즈 빌드(§6.2.4)에서만 돕니다. 직접 돌릴 때: `mvn test`(평소) · `mvn test -Pall-tests`(전부) · `mvn test -Plong-running-tests`(오래 걸리는 것만). `-h`/`--help`로 옵션을 볼 수 있습니다. 옵션이 없으면 기존처럼 jar 스크립트는 이미 빌드된 jar를, Maven 스크립트는 `mvn spring-boot:run`을 실행합니다.
+Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw package`, `-cb`/`--clean-build`로 `mvnw clean package`를 실행한 뒤 생성된 앱 jar를 시작합니다. 두 빌드 모두 기본으로 테스트를 실행하며, 실패하면 앱을 시작하지 않습니다. jar 스크립트(`run_by_jar.cmd`·`run_by_jar.sh`)는 `-st`/`--skip-test`(`--skip-tests` 도 됩니다)를 함께 주면 빌드에 `-DskipTests`를 더해 테스트를 건너뜁니다(예: `-cb -st`). `-b`·`-cb` 없이 `-st`만 주면 오류입니다. 이 빌드의 테스트는 **평소 묶음**입니다 — 오래 걸리는 테스트(`@Tag("long-running")`: 릴리즈 스크립트·런처 시나리오, 합쳐 10분이 넘는다)는 빠지고 릴리즈 빌드(§6.2.4)에서만 돕니다. 직접 돌릴 때: `mvn test`(평소) · `mvn test -Pall-tests`(전부) · `mvn test -Plong-running-tests`(오래 걸리는 것만). `-h`/`--help`로 옵션을 볼 수 있습니다. 옵션이 없으면 기존처럼 jar 스크립트는 이미 빌드된 jar를, Maven 스크립트는 `mvnw spring-boot:run`을 실행합니다. 스크립트의 빌드·실행은 전부 프로젝트의 **Maven Wrapper**(`mvnw`·`mvnw.cmd`)로 합니다 — Maven 버전이 `.mvn/wrapper/maven-wrapper.properties` 에 고정돼 PC 마다 같고, Maven 을 따로 설치하지 않아도 됩니다(처음 한 번 그 버전을 내려받습니다). Java 21 은 여전히 필요합니다.
 
 #### 벡터 스토어 백엔드 선택 (chroma / sqlite-vec)
 
@@ -2210,7 +2210,7 @@ launcher.lock                        ← 같은 폴더에 런처 둘을 막는 �
 | Linux · macOS · Git Bash | `sh scripts/release.sh [버전] [옵션]` |
 | Windows | `scripts\release_windows.cmd [버전] [옵션]` — Git for Windows 의 bash 로 같은 `release.sh` 를 실행합니다(WSL 의 bash 는 쓰지 않습니다). 다른 bash 를 쓰려면 `RELEASE_BASH` |
 
-필요한 것: git, Maven 3.9+ 와 **Java 21**, `unzip`(또는 JDK 의 `jar`), 게시하려면 [GitHub CLI](https://cli.github.com)(`gh auth login` 한 번 — Windows: `winget install GitHub.cli`). Windows 는 Git for Windows.
+필요한 것: git, **Java 21**(Maven 은 프로젝트의 `./mvnw` 를 쓰고, 없을 때만 PATH 의 `mvn` — `RELEASE_MVN` 으로 바꿀 수 있습니다), `unzip`(또는 JDK 의 `jar`), 게시하려면 [GitHub CLI](https://cli.github.com)(`gh auth login` 한 번 — Windows: `winget install GitHub.cli`). Windows 는 Git for Windows.
 
 | 옵션 | 뜻 |
 |---|---|

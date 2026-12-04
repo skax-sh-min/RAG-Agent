@@ -3,7 +3,7 @@
 # (Windows: scripts\release_windows.cmd runs this very script through Git for Windows' bash - same steps, same options.)
 #
 # What it does, in this order:
-#   1. preflight   clean working tree, on main, not behind origin, tag not taken, mvn + Java 21, gh logged in.
+#   1. preflight   clean working tree, on main, not behind origin, tag not taken, Maven (./mvnw first) + Java 21, gh logged in.
 #                  Nothing has been changed yet - a failure here costs nothing.
 #   2. build       sets the pom version to the release version and runs "mvn clean package" with ALL tests - including the
 #                  long-running ones a normal "mvn test" leaves out (@Tag("long-running"): this script's own tests and the launcher
@@ -41,6 +41,7 @@
 #                   It asks once more before committing. The answers cannot be skipped (-y/--yes is no longer accepted).
 #   -h, --help
 # Environment: RELEASE_MVN, RELEASE_GH (command names/paths), RELEASE_BRANCH (default main).
+#              Maven: RELEASE_MVN if set, else the project's ./mvnw, else mvn on PATH.
 # Publishing needs the GitHub CLI (https://cli.github.com, "gh auth login"); without it use --no-publish and upload the four
 # files from target/release/ on the release page by hand.
 
@@ -51,6 +52,8 @@ POM_DIRTY=0
 
 die() { echo "release: ERROR: $*" >&2; exit 1; }
 info() { echo "release: $*"; }
+# run_mvn <args...> - runs the Maven chosen in preflight ($MVN); the wrapper through sh (see preflight).
+run_mvn() { if [ "$MVN" = "./mvnw" ]; then sh ./mvnw "$@"; else "$MVN" "$@"; fi; }
 
 usage() { sed -n '2,/^POM=/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
@@ -172,16 +175,19 @@ main() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$ROOT is not a git working tree"
   [ -f "$POM" ] || die "$POM not found in $ROOT"
 
+  # The project's Maven wrapper comes first: it pins the Maven version (.mvn/wrapper/maven-wrapper.properties), so the
+  # release is built by the same Maven on every machine. A system mvn is only a fallback for a checkout without it.
+  # The wrapper runs through sh: git keeps mvnw without the executable bit, so ./mvnw alone fails on macOS/Linux.
   if [ -n "${RELEASE_MVN:-}" ]; then
     MVN="$RELEASE_MVN"
+  elif [ -f ./mvnw ]; then
+    MVN="./mvnw"
   elif command -v mvn >/dev/null 2>&1; then
     MVN="mvn"
-  elif [ -x ./mvnw ]; then
-    MVN="./mvnw"
   else
-    die "Maven not found (install Maven 3.9+ or use the mvnw wrapper)"
+    die "Maven not found (the mvnw wrapper is missing and no mvn is on PATH)"
   fi
-  java_major=$("$MVN" -v 2>&1 | sed -n 's/^Java version: \([0-9][0-9]*\).*/\1/p' | head -n 1)
+  java_major=$(run_mvn -v 2>&1 | sed -n 's/^Java version: \([0-9][0-9]*\).*/\1/p' | head -n 1)
   [ -n "$java_major" ] || die "could not read the Java version from '$MVN -v'"
   [ "$java_major" -ge 21 ] || die "Java 21+ is required to build (Maven runs on Java $java_major)"
   if [ "$PUBLISH" -eq 1 ]; then
@@ -253,11 +259,11 @@ $(git status --short)"
   POM_DIRTY=1
   if [ "$SKIP_TESTS" -eq 1 ]; then
     info "building (tests skipped): $MVN -B clean package -DskipTests"
-    "$MVN" -B clean package -DskipTests || die "build failed"
+    run_mvn -B clean package -DskipTests || die "build failed"
   else
     # -Pall-tests: also the long-running tests a normal "mvn test" skips (@Tag("long-running") - release scripts, launcher scenarios)
     info "building with all tests: $MVN -B clean package -Pall-tests   (this takes a while - the long-running tests run too)"
-    "$MVN" -B clean package -Pall-tests || die "build failed"
+    run_mvn -B clean package -Pall-tests || die "build failed"
   fi
 
   # ---- 3. verify + artifacts --------------------------------------------------------------------------------------

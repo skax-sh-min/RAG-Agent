@@ -8,8 +8,8 @@ set -e
 # 도움말은 .env 나 Maven 없이도 볼 수 있다.
 usage() {
   echo "사용법: $(basename "$0") [옵션]"
-  echo "  -b,  --build        mvn package 로 빌드한 뒤 JAR 실행"
-  echo "  -cb, --clean-build  mvn clean package 로 빌드한 뒤 JAR 실행"
+  echo "  -b,  --build        mvnw package 로 빌드한 뒤 JAR 실행"
+  echo "  -cb, --clean-build  mvnw clean package 로 빌드한 뒤 JAR 실행"
   echo "  -st, --skip-test    빌드에 -DskipTests 를 더한다(테스트를 건너뜀). -b 또는 -cb 와 함께 쓴다"
   echo "                      (--skip-tests 도 받는다) 없으면 빌드가 테스트를 수행한다"
   echo "  -h,  --help         도움말 표시"
@@ -79,17 +79,19 @@ SERVER_PORT=8081
 export SERVER_PORT
 
 if [ -n "$BUILD_MODE" ]; then
-  if ! command -v mvn >/dev/null 2>&1; then
-    echo "오류: mvn 을 찾을 수 없습니다. Maven 3.9+ 와 Java 21 을 설치하세요." >&2
+  # 빌드는 프로젝트의 Maven Wrapper 로 한다 — Maven 버전이 .mvn/wrapper/maven-wrapper.properties 에 고정돼 PC 마다 같다.
+  # git 이 mvnw 를 실행 권한 없이 들고 있어 ./mvnw 대신 sh 로 부른다. Java 21 은 여전히 필요하다(JAVA_HOME 또는 PATH).
+  if [ ! -f ./mvnw ]; then
+    echo "오류: Maven Wrapper(./mvnw)를 찾을 수 없습니다. 프로젝트 루트에서 실행하고 있는지 확인하세요." >&2
     exit 1
   fi
   MVN_ARGS=""
   [ -z "$SKIP_TESTS" ] || MVN_ARGS="-DskipTests"
   # MVN_ARGS 는 비었거나 단어 하나라 일부러 따옴표 없이 펼친다(비었을 때 빈 인자를 넘기지 않게).
   if [ "$BUILD_MODE" = clean ]; then
-    mvn clean package $MVN_ARGS
+    sh ./mvnw clean package $MVN_ARGS
   else
-    mvn package $MVN_ARGS
+    sh ./mvnw package $MVN_ARGS
   fi
 fi
 
@@ -124,13 +126,13 @@ if [ -z "$JAR_PATH" ]; then
     echo ""
     echo "알림: target/rag-agent-*.jar 파일이 없습니다."
     echo "      이미 있는 $RUN_JAR 로 진행합니다 (복사하지 않음)."
-    echo "      최신 빌드로 실행하려면 중단 후 mvn clean package -DskipTests 를 먼저 실행하세요."
+    echo "      최신 빌드로 실행하려면 중단 후 sh ./mvnw clean package -DskipTests 를 먼저 실행하세요."
     echo ""
     sleep 3
     SKIP_COPY=1
   else
     echo "오류: target/rag-agent-*.jar 도 $RUN_JAR 도 없습니다. 먼저 빌드하세요:"
-    echo "      mvn clean package -DskipTests"
+    echo "      sh ./mvnw clean package -DskipTests"
     exit 1
   fi
 fi

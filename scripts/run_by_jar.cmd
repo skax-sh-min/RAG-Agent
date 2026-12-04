@@ -67,18 +67,19 @@ for /f "usebackq tokens=1,* delims==" %%A in (`findstr /v "^#" .env`) do SET %%A
 set "SERVER_PORT=8081"
 
 if defined BUILD_MODE (
-    where mvn >nul 2>&1
-    if errorlevel 1 (
-        echo ERROR: mvn not found on PATH - install Maven 3.9+ with Java 21.
+    REM The project's Maven wrapper builds: it pins the Maven version
+    REM (.mvn\wrapper\maven-wrapper.properties). Java 21 is still needed.
+    if not exist "%CD%\mvnw.cmd" (
+        echo ERROR: mvnw.cmd not found at %CD% - the Maven wrapper is missing.
         set "EXIT_CODE=1"
         goto :end
     )
     set "MVN_ARGS="
     if defined SKIP_TESTS set "MVN_ARGS=-DskipTests"
     if "!BUILD_MODE!"=="clean" (
-        call mvn clean package !MVN_ARGS!
+        call "%CD%\mvnw.cmd" clean package !MVN_ARGS!
     ) else (
-        call mvn package !MVN_ARGS!
+        call "%CD%\mvnw.cmd" package !MVN_ARGS!
     )
     if errorlevel 1 (
         echo ERROR: build failed; the application will not start.
@@ -123,7 +124,7 @@ if not defined JAR_NAME (
         echo.
         echo NOTICE: no rag-agent-*.jar under %CD%\target
         echo         running the existing data\rag-agent.jar instead ^(no copy^).
-        echo         To run the latest build, stop and run: mvn clean package -DskipTests
+        echo         To run the latest build, stop and run: mvnw clean package -DskipTests
         echo.
         REM timeout fails when stdin is redirected; fall back to ping.
         timeout /t 3 /nobreak >nul 2>&1 || ping -n 4 127.0.0.1 >nul 2>&1
@@ -177,8 +178,8 @@ endlocal & exit /b %EXIT_CODE%
 
 :help
 echo Usage: %~nx0 [OPTIONS]
-echo   -b,  --build        Build with mvn package, then run the jar.
-echo   -cb, --clean-build  Build with mvn clean package, then run the jar.
+echo   -b,  --build        Build with mvnw package, then run the jar.
+echo   -cb, --clean-build  Build with mvnw clean package, then run the jar.
 echo   -st, --skip-test    Add -DskipTests to the build (skip the tests). Needs -b or -cb.
 echo                       --skip-tests is accepted too.
 echo                       Without it the build runs the tests.
