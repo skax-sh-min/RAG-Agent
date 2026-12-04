@@ -288,6 +288,10 @@
                         <goals>
                             <goal>build-info</goal>
                         </goals>
+                        <configuration>
+                            <!-- 부모의 고정 outputTimestamp 대신 이 Maven 실행의 UTC 시각을 기록한다. -->
+                            <time>${maven.build.timestamp}</time>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
