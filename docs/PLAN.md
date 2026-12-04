@@ -1,7 +1,7 @@
 # RAG-Agent 온라인 확장 개발 계획
 
 > Java 개발자 관점 · Spring Boot 4.1 + Spring AI 2.0 + Java 21 · 작성일 2026-05-11  
-> **개발 기준 문서**: 이 파일(documents/PLAN.md)이 마스터. 살아 있는 동작 명세는 코드와 [CLAUDE.md](../CLAUDE.md), 결정 근거·실패 기록은 [PITFALLS.md](PITFALLS.md), 생각 수준 실측 결과는 [THINKING_EVALUATION.md](THINKING_EVALUATION.md), Agent·MCP 전환 설계는 [AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md).
+> **개발 기준 문서**: 이 파일(docs/PLAN.md)이 마스터. 살아 있는 동작 명세는 코드와 [CLAUDE.md](../CLAUDE.md), 결정 근거·실패 기록은 [PITFALLS.md](PITFALLS.md), 생각 수준 실측 결과는 [THINKING_EVALUATION.md](THINKING_EVALUATION.md), Agent·MCP 전환 설계는 [AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md).
 
 ---
 

@@ -247,7 +247,7 @@ Operator-supplied at runtime — NOT bundled with this product
 ====================================================================
 
 These components are obtained and installed separately by the operator
-(see documents/OPERATOR_MANUAL.md). No copy of them is contained in this
+(see docs/OPERATOR_MANUAL.md). No copy of them is contained in this
 repository or in the built artifact; they are listed only so deployers
 know which third-party terms apply to a complete installation.
 

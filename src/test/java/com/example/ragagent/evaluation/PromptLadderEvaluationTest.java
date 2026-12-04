@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
 
 /**
  * PLAN §6.30 측정 — 축소 사다리(이 설계)와 예전 순서(문서 → 이력)를 <b>같은 입력</b>으로 비교한다. 결과·환경·재현 방법은
- * {@code documents/PROMPT_LADDER_EVALUATION.md}.
+ * {@code docs/PROMPT_LADDER_EVALUATION.md}.
  *
  * <p><b>같은 하네스를 두 코드에서 돌린다.</b> 예전 순서는 HEAD 에 없으므로 사다리 직전 커밋의 worktree 에 이 파일을 복사해 돌린다 —
  * 그래서 이 파일은 두 커밋에 다 있는 API(채팅 진입점 {@code StreamingAgentService.run}, {@code MemoryService.addTurn},
