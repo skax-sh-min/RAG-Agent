@@ -2134,7 +2134,8 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 별도 저장소의 작은 Java 서비스(JDK 만 사용)로, 같은 PC 의 여러 앱을 띄우고 감독합니다. 설치·설정·서비스 등록은 그 저장소의 `README.md` 와
 `docs/DESIGN.md`, RAG Agent 용 앱 설정 예시는 그쪽 `examples/apps/rag-agent.properties` 입니다.
 
-**앱 쪽에서 하는 일은 둘뿐입니다.**
+**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-spring-boot-starter`, 그쪽 DESIGN §9.5)**가 합니다.** 이 앱은 의존성으로 넣고
+"지금 멈춰도 되는가"만 답합니다.
 
 1. **묻기** — app-launcher 가 이 앱을 띄울 때 `LAUNCHER_API_URL`(예: `http://127.0.0.1:7070`) · `LAUNCHER_APP_TOKEN` · `LAUNCHER_APP_ID` 를
    환경변수로 넘깁니다. 앱 서버가 그 값으로 런처의 앱용 API 를 불러(30초 캐시) `/admin` 「새 버전」 카드와 관리 메뉴의 `NEW` 배지에 보입니다.
@@ -2144,22 +2145,39 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 
 | 엔드포인트 | 런처 설정 | 하는 일 |
 |------|------|------|
-| `POST /internal/update/prepare?to=<버전>` | `hook.pre-update=http:POST http://127.0.0.1:8080/internal/update/prepare?to=${version}` | 인덱싱·임베딩 재생성 중이면 409(런처가 업데이트를 시작하지 않습니다). 아니면 DB 백업(`pre-update-<버전>`, §6.2.2)을 만들고 `dbBackup=<절대 경로>` 를 돌려줍니다. 백업이 실패하면 500 — 런처는 아무것도 바꾸지 않습니다. |
-| `POST /internal/shutdown` | `shutdown.url=http://127.0.0.1:8080/internal/shutdown` | 202 를 돌려주고 정상 종료합니다(Windows 에서 강제 종료 대신). |
+| `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전 "지금 멈춰도 되는가". 문서 인덱싱·임베딩 재생성 중이면 `{"ready":false,"reason":"문서 인덱싱 중 (작업 2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다. |
+| `POST /internal/launcher/shutdown` | `shutdown.url=http://127.0.0.1:8080/internal/launcher/shutdown` | 202 를 돌려주고 정상 종료합니다(Windows 에서 강제 종료 대신). 감사 로그 `launcher.shutdown`. |
 
-롤백 때 DB 를 되돌리려면 런처 설정에 `hook.rollback=builtin:restore-sqlite db=<DATA_DIR>/memory.db backup=${pre-update.dbBackup}` 을 둡니다
-(새 버전이 한 번도 정상 응답하지 못했을 때만 — `-wal`/`-shm` 도 런처가 지웁니다). 헬스 확인 주소는 `/api/v1/health` 입니다.
+**업데이트 전 데이터 백업은 런처가 합니다** — 이 앱이 멈춘 뒤 런처 설정의 `backup.paths` 를 복사하고, 새 버전이 정상 기동하지 못하면 그 사본으로
+되돌립니다(새 버전이 남긴 데이터는 백업 폴더의 `rejected/` 에 남습니다). RAG Agent 의 권장 런처 설정:
+
+```properties
+env.DATA_DIR=${home}/data                                   # 데이터 위치는 런처 설정이 출처 — .env 의 DATA_DIR 은 지운다
+backup.paths=${env.DATA_DIR}/memory.db, ${env.DATA_DIR}/converted
+health.url=http://127.0.0.1:8080/api/v1/health
+```
+
+`memory.db` 하나에 대화·설정·문서 레지스트리·키워드 색인·(sqlite-vec 이면) 벡터가 다 있고, `converted/` 는 재인덱싱이 읽는 변환 MD 라 DB 와 같은
+시점으로 되돌려야 합니다. 업로드 원본(`docs/`)·이미지는 크고 업데이트가 바꾸지 않으므로 넣지 않습니다. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
+데이터 크기만큼 늘어납니다. 이 백업은 롤백용이고, 정기 백업(§6.2.2)은 그대로 둡니다.
 
 | 앱 설정 | 환경변수 | 기본값 | 설명 |
 |------|------|------|------|
-| `app.launcher.enabled` | `LAUNCHER_ENABLED` | `true` | `false` 면 런처 아래에서도 카드가 런처를 부르지 않습니다. |
-| `app.launcher.url` | `LAUNCHER_API_URL` | (없음) | 런처가 넘깁니다 — 직접 적지 마세요. |
-| `app.launcher.token` | `LAUNCHER_APP_TOKEN` | (없음) | 런처가 넘깁니다. `/settings` 에는 앞뒤 세 글자만, 관리자에게만 보입니다. |
-| `app.launcher.app-id` | `LAUNCHER_APP_ID` | `rag-agent` | 런처 설정의 앱 id. |
+| `app-launcher.enabled` | `LAUNCHER_ENABLED` | `true` | `false` 면 연동 전체(카드의 런처 호출 · 두 엔드포인트)를 끕니다. |
+| `app-launcher.url` | `LAUNCHER_API_URL` | (없음) | 런처가 넘깁니다 — 직접 적지 마세요. |
+| `app-launcher.token` | `LAUNCHER_APP_TOKEN` | (없음) | 런처가 넘깁니다. `/settings` 에는 앞뒤 세 글자만, 관리자에게만 보입니다. |
+| `app-launcher.app-id` | `LAUNCHER_APP_ID` | `rag-agent` | 런처 설정의 앱 id. |
+
+**빌드에 필요한 것**: 라이브러리는 공개 Maven 저장소에 없어서 이 저장소의 `libs/maven/`(파일 기반 Maven 저장소, pom 의 `<repositories>` 의
+`app-launcher-libs`)에 동봉합니다 — 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없습니다. 라이브러리를 새 버전으로 바꿀 때는 app-launcher
+저장소에서 `./mvnw package -DskipTests` 뒤 다섯 파일을 `libs/maven/com/applauncher/<artifactId>/<버전>/<artifactId>-<버전>.{pom,jar}` 로 복사하고
+(부모 `pom.xml` → `app-launcher-parent`, `client/pom.xml` · `client/target/*.jar` → `app-launcher-client`, 스타터도 같은 식) 버전이 바뀌었으면 pom 의
+`app-launcher.version` 도 고칩니다. 같은 SNAPSHOT 버전 안에서 파일만 바꾸면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰일 수 있으니 버전을 올리는 편이
+안전합니다.
 
 **[새 버전으로 업데이트] 버튼**은 런처 설정이 `app-api.allow-apply=true` 일 때만 켜집니다(아니면 알림만). 누르면 앱 서버가 화면에서 본 버전을
-그대로 런처에 넘기고 — 그 사이 최신이 바뀌었으면 런처가 거절합니다 — 런처가 받기 → 검증 → 이 앱의 prepare(백업) → 종료 → 교체 → 시험을
-진행합니다. 다시 뜨는 동안(보통 1~2분) 접속이 끊기고 화면은 다시 응답하면 스스로 새로 고칩니다. 결과(성공 · 롤백 · 거절)와 사유는 카드에
+그대로 런처에 넘기고 — 그 사이 최신이 바뀌었으면 런처가 거절합니다 — 런처가 받기 → 검증 → 정지 확인(인덱싱 등이 끝나기를 기다림) → 종료 → 데이터 백업 → 교체 → 시험을
+진행합니다. 기다리는 동안 카드에 사유가 보이고 [업데이트 취소] 로 멈출 수 있습니다. 다시 뜨는 동안(보통 1~2분) 접속이 끊기고 화면은 다시 응답하면 스스로 새로 고칩니다. 결과(성공 · 롤백 · 거절)와 사유는 카드에
 남습니다. 수동 확인은 런처 규칙대로 10초 간격입니다(429).
 
 **예전 방식에서 옮길 때**(`java -jar rag-agent-<버전>-launcher.jar` 로 띄우던 설치): 그 런처를 멈추고 app-launcher 의 앱 설정에

@@ -375,15 +375,18 @@ cd /d "%~dp0.."
 지금은 **app-launcher**(별도 저장소, JDK 만 — 여러 앱 · `depends-on` · 버전 폴더 + `current.txt` · 헬스 시험 · 자동 롤백 · 업데이트 작업 복구)를
 쓴다. 설계·설정은 그쪽 `docs/DESIGN.md`·`README.md`.
 
-**앱이 할 일은 셋뿐이다**
+**앱이 할 일**
 
 1. **헬스 엔드포인트** — 외부 의존 없이 웹 서버가 떴는지만 답한다(예: `/api/v1/health`). 런처가 새 버전 시험에 쓴다.
-2. **런처가 부르는 엔드포인트 둘**(루프백 + `X-Launcher-Token` 상수 시간 비교, 토큰이 없으면 404, 전용 보안 체인으로 CSRF·로그인 밖):
-   - `POST /internal/update/prepare?to=<버전>` — 업데이트 전 DB 백업, 성공하면 200 `text/plain` `dbBackup=<절대 경로>`(런처가 롤백 때 `builtin:restore-sqlite` 로 복원), 바쁘거나 실패하면 2xx 가 아니어야 한다(런처가 아무것도 바꾸지 않는다).
-   - `POST /internal/shutdown` — 응답을 먼저 보내고 잠시 뒤 정상 종료(Windows 에는 정상 종료 신호가 없다).
-3. **(선택) 새 버전 카드** — 런처가 넘기는 `LAUNCHER_API_URL`·`LAUNCHER_APP_TOKEN`·`LAUNCHER_APP_ID` 로 런처의 앱용 API(`GET /apps/{id}/update` · `POST …/check` · `POST …/apply?version=`)를 **앱 서버가** 부른다 — 토큰을 브라우저로 내보내지 않는다, 주소는 루프백만, 짧은 타임아웃, 30초 캐시, 버전은 화면이 본 값을 그대로(판정은 런처), 적용은 관리자 + CSRF. 런처 없이 실행하면 아무 요청도 하지 않는다.
+2. **연동 라이브러리를 넣는다** — app-launcher 저장소의 `app-launcher-spring-boot-starter`(JDK 전용 `app-launcher-client` 위). 정지 확인·정상 종료
+   엔드포인트(`/internal/launcher/stop-check`, `/internal/launcher/shutdown` — 루프백 + 앱 토큰, 토큰이 없으면 404, 전용 보안 체인), 런처 앱용 API
+   클라이언트(루프백만·3초·30초 캐시)가 따라온다. **이 규칙들을 앱마다 다시 구현하지 않는다** — 보안 코드는 한 곳에 있어야 한다.
+3. **"지금 멈추면 안 되는 작업" 을 `StopGuard` 빈으로 알린다**(인덱싱·배치 등). 런처는 그동안 기다린다. 상태를 바꾸지 않는 빠른 판정이어야 한다.
+4. **(선택) 새 버전 카드** — 라이브러리의 `LauncherClient` 를 관리자 전용 엔드포인트에서 부른다. 토큰을 브라우저로 내보내지 않는다, 버전은 화면이 본 값을 그대로(판정은 런처), 적용은 관리자 + CSRF.
 
-**앱에 두지 않는 것**: 버전 비교·GitHub 호출·jar 받기·체크섬 검사·종료 코드 약속·런처 감시 워치독·호환 세대 매니페스트 — 전부 런처의 일이다. 런처가 강제 종료돼도 앱은 남고(`on-shutdown=leave-running`) 다음 런처가 pid 로 다시 입양한다.
+**앱에 두지 않는 것**: 업데이트 전 데이터 백업(앱이 멈춘 뒤 런처가 `backup.paths` 로 한다 — 백업한 쪽과 복원하는 쪽이 같아야 경로가 어긋나지 않는다), 버전 비교·GitHub 호출·jar 받기·체크섬 검사·종료 코드 약속·런처 감시 워치독·호환 세대 매니페스트. 런처가 강제 종료돼도 앱은 남고(`on-shutdown=leave-running`) 다음 런처가 pid 로 다시 입양한다.
+
+**라이브러리 배포**: 공개 Maven 저장소에 올리지 않았으면 앱 저장소에 **파일 기반 Maven 저장소**(`libs/maven/<groupId 경로>/<artifactId>/<버전>/`)로 jar·pom(부모 pom 포함)을 동봉하고 pom 의 `<repositories>` 에 `file://${project.basedir}/libs/maven` 을 둔다 — 다른 PC·Docker 빌더·폐쇄망에서도 받을 것이 없다. Docker 빌더는 `COPY libs` 를 `dependency:go-offline` 앞에. `validate` 단계에서 `install-file` 로 넣는 방식은 쓰지 않는다(Maven 3.10 은 의존성을 먼저 해석해 동작하지 않는다). 동봉 파일을 바꿀 때는 버전도 올린다(각 PC 의 `~/.m2` 사본이 남는다).
 
 **릴리즈가 지켜야 할 것**(§10): 태그 `vX.Y.Z` · jar 안 `build.version` = 태그 · `Start-Class` · 같은 릴리즈의 `.sha256`.
 

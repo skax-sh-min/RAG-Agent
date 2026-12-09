@@ -1057,19 +1057,20 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **`DROP TABLE vec_embeddings` 는 vec0 가 로드된 연결에서만 된다**(`no such module: vec0`) — 앱 연결은 확장을 싣고 풀이 1개라 카드가 그대로 된다.
 - **임계값은 옛 모델의 분포에 맞춘 값이다**(`search-similarity-threshold` 0.3 · `search-curated-qa-min-similarity` 0.5) — 교체 뒤 결과 수가 이상하면 `/settings` 에서 다시 맞춘다.
 
-### 새 버전은 app-launcher 가 한다 — 앱은 묻고 백업만
+### 새 버전은 app-launcher 가 한다 — 앱은 묻는 말에 답만 한다
 
-- **왜 옮겼나**(2026-12): 앱 안의 업데이트(`UpdateCheckService`·`UpdateApplyService`·`launcher` 패키지·`LauncherWatchdog`·`Min-Launcher-Protocol`)는 이 앱 하나만 감독할 수 있었고, 런처가 앱 저장소 안에 있어 같은 PC 의 다른 앱(Chroma 프록시·md2docu)을 띄울 수 없었다. 이제 **app-launcher**(별도 저장소 — JDK 만, 여러 앱 · `depends-on` · 버전 폴더 + `current.txt` · 헬스 시험 · 자동 롤백 · 업데이트 작업 복구)가 확인·받기·검증·설치·롤백을 하고, 앱에는 **묻는 클라이언트와 런처가 부르는 두 엔드포인트**만 남았다. 옛 설계의 결정 근거(버전 폴더 + 포인터, 백업 없이는 바꾸지 않음, 한 번도 정상 응답하지 못했을 때만 DB 복원, `-wal`/`-shm` 삭제, 세 겹 jar 검증)는 그대로 app-launcher 로 갔다 — 그쪽 `docs/DESIGN.md`.
-- **토큰은 앱 서버 밖으로 나가지 않는다** — 브라우저가 런처를 직접 부르면 토큰을 페이지에 실어야 한다. 그래서 카드·배지는 늘 `/admin/update*`(관리자) → `LauncherClient` → 런처다. 런처 주소가 **루프백이 아니면 요청을 아예 보내지 않는다**(`CONFIG_ERROR`) — 이름을 풀지 않는 이유는 `localhost` 가 아닌 이름이 다른 기계로 풀리면 토큰이 그리로 가기 때문이다.
-- **30초 캐시** — 관리 메뉴 배지가 열린 관리자 탭마다 60초마다 묻는다. 캐시가 없으면 탭 수만큼 런처를 부른다. 확인·적용 뒤에는 캐시를 버린다.
-- **버전은 그대로 넘긴다** — 앱이 버전을 비교하던 `AppVersion` 은 없다. 관리자가 화면에서 본 최신 버전을 `apply?version=` 으로 넘기고 그것이 지금 최신인지는 런처가 판정한다(아니면 400 `version-mismatch`) — 그 사이 새 릴리즈가 나와도 본 적 없는 버전이 설치되지 않는다.
-- **공통 예외 처리기는 `ResponseStatusException` 의 사유를 버린다** — 카드가 "요청 실패 (429)" 밖에 못 말해 간격 제한·런처 아님·버전 불일치를 가르지 못했다(슬라이스 테스트가 잡았다). `UpdateController` 가 자기 `@ExceptionHandler` 로 사유를 `detail` 에 싣는다(받는 사람이 관리자뿐이라 안전하다). 공통 처리기를 바꾸지 않은 이유는 다른 엔드포인트의 사유에는 내부 정보가 섞일 수 있어서다.
-- **`/internal/**` 은 세 보안 모드 체인보다 먼저 잡혀야 한다** — full-auth 체인은 CSRF 를 요구하고(런처는 토큰이 없다) 평문 no-auth 체인은 `permitAll` 이다. 전용 체인(`LauncherSecurityConfig`, `@Order(2)` — MCP 는 1)이 잡고 확인은 컨트롤러가 한다: 루프백 원격 주소 + `X-Forwarded-For` 없음(같은 PC 의 리버스 프록시를 거친 외부 요청을 걸러 낸다) + 토큰 상수 시간 비교. `NoAuthAutoLoginFilter` 는 서블릿 필터로도 돌아 관리자가 없으면 `/setup` 으로 302 하므로 `isPassThrough` 에 넣었다. **토큰이 없으면 404** — 런처로 띄우지 않은 배포에 엔드포인트가 있다는 것조차 알리지 않는다.
-- **prepare 의 실패는 2xx 가 아니어야 한다** — 런처의 `hook.pre-update` 는 2xx 가 아니면 업데이트를 거절하고 아무것도 바꾸지 않는다. 백업 실패 500, 인덱싱·임베딩 재생성 중 409(옛 앱 쪽 검사와 같다 — 그 작업 중의 백업은 반쯤 쓴 상태다). 응답 본문은 `text/plain` `dbBackup=<절대 경로>` 한 줄 — 런처가 `key=value` 줄을 hook 출력으로 기억해 롤백 때 `restore-sqlite` 의 `${hook.pre-update.dbBackup}` 으로 쓴다. 상대 경로를 주면 런처의 작업 폴더 기준이 되어 다른 파일을 가리킨다.
-- **shutdown 은 응답을 먼저 보낸다** — 그 자리에서 `exit` 하면 응답이 나가기 전에 연결이 끊겨 런처가 "실패"로 보고 강제 종료로 넘어간다. 202 뒤 0.3초 있다 가상 스레드에서 `SpringApplication.exit` → `System.exit`.
-- **런처가 강제 종료돼도 앱은 남는다 — 옛 `LauncherWatchdog` 는 일부러 없앴다**: app-launcher 의 기본이 `on-shutdown=leave-running` 이고 다음 런처가 pid(+ 시작 시각)로 다시 입양한다. 앱이 런처를 지켜보다 스스로 죽으면 런처만 재시작해도 서비스가 끊긴다.
-- **Docker 는 여전히 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 런처 없이 뜨면 카드는 "런처로 실행되지 않음"만 보이고 아무 요청도 하지 않는다.
-- **돌려 보지 못한 것**: 실제 app-launcher + 실제 앱의 엔드투엔드(업데이트·롤백·DB 복원) — 양쪽 단위·슬라이스 테스트와 app-launcher 의 시나리오 테스트(가짜 앱)만 돌렸다.
+- **왜 옮겼나**(2026-12): 앱 안의 업데이트(`UpdateCheckService`·`UpdateApplyService`·`launcher` 패키지·`LauncherWatchdog`·`Min-Launcher-Protocol`)는 이 앱 하나만 감독할 수 있었고, 런처가 앱 저장소 안에 있어 같은 PC 의 다른 앱(Chroma 프록시·md2docu)을 띄울 수 없었다. 이제 **app-launcher**(별도 저장소 — JDK 만, 여러 앱 · `depends-on` · 버전 폴더 + `current.txt` · 헬스 시험 · 자동 롤백 · 업데이트 작업 복구)가 확인·받기·검증·설치·롤백을 하고 앱 쪽 연동도 **그 저장소의 라이브러리**(`app-launcher-spring-boot-starter`, DESIGN §9.5)가 한다. 옛 설계의 결정 근거(버전 폴더 + 포인터, 백업 없이는 바꾸지 않음, 한 번도 정상 응답하지 못했을 때만 데이터 복원, `-wal`/`-shm` 처리, 세 겹 jar 검증)는 app-launcher 로 갔다 — 그쪽 `docs/DESIGN.md`.
+- **업데이트 전 백업을 앱이 하던 설계(`POST /internal/update/prepare` → `dbBackup=<경로>` → 런처의 `builtin:restore-sqlite`)는 버렸다.** 백업하는 쪽(앱)과 복원하는 쪽(런처 설정의 `db=`)이 갈라져 경로가 두 곳에 있었고 — `DATA_DIR` 만 바꾸면 롤백이 엉뚱한 파일을 덮고도 "복원됨" 이었다 —, 앱이 도는 중의 백업이라 백업과 종료 사이에 쓴 내용이 롤백 때 사라졌다. 지금은 **런처가 앱이 멈춘 뒤 자기 설정의 `backup.paths` 를 복사하고 같은 코드가 되돌린다**. 이 앱은 백업 엔드포인트가 없다. 데이터 위치는 런처 설정의 `env.DATA_DIR` 이 출처이고 `backup.paths` 가 같은 값을 쓴다(`.env` 의 `DATA_DIR` 은 지운다).
+- **앱이 답하는 것은 "지금 멈춰도 되는가" 하나다**(`GET /internal/launcher/stop-check`). 문서 인덱싱·임베딩 재생성 중에 업데이트가 앱을 멈추면 작업이 반쯤 남는다 — 그래서 `StopGuard` 둘이 사유를 답하고 런처가 10초마다 다시 묻는다(기본 30분 한도, 넘기면 아무것도 바꾸지 않고 거절). 이 요청은 **상태를 바꾸지 않는다** — 새 인덱싱을 막지도 않는다. "준비됨" 과 실제 정지 사이에 새 작업이 시작될 수 있는 틈은 남고, 그 작업은 정상 종료 절차가 정리한다.
+- **연동 코드는 앱마다 쓰지 않는다** — 엔드포인트·토큰 확인·루프백·프록시 거절·클라이언트의 캐시와 루프백 확인은 앱마다 같고 보안 규칙이라, 한 앱에서만 고쳐지는 일이 없게 라이브러리 한 곳에 있다. 이 앱의 몫은 `StopGuard`·감사 기록·화면 카드뿐이다. 라이브러리를 고쳤으면 app-launcher 에서 빌드한 jar·pom 을 `libs/maven/` 으로 복사하고(버전도 올린다) 이 앱을 다시 빌드해야 반영된다.
+- **라이브러리는 이 저장소에 파일 기반 Maven 저장소로 동봉한다**(`libs/maven/`, pom `<repositories>` 의 `app-launcher-libs`, `.gitignore` 의 `!libs/maven/**/*.jar`, Dockerfile 의 `COPY libs`). 공개 저장소에 없어서 그대로 두면 다른 PC·Docker 빌더(`mvn dependency:go-offline` 을 빈 저장소에서 돈다)·폐쇄망 빌드가 `Could not find artifact com.applauncher:app-launcher-spring-boot-starter` 로 멈춘다. **처음 시도한 "validate 단계에서 `install-file` 로 로컬 저장소에 넣기" 는 동작하지 않았다** — Maven 3.10 이 의존성을 그 단계보다 먼저 해석해, `~/.m2` 에서 지우고 빌드하면 같은 오류였다(실측). 같은 SNAPSHOT 버전 안에서 파일만 바꾸면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰일 수 있으므로 라이브러리를 바꿀 때는 버전을 올린다.
+- **토큰은 앱 서버 밖으로 나가지 않는다** — 카드·배지는 늘 `/admin/update*`(관리자) → `LauncherClient` → 런처다. 런처 주소가 루프백이 아니면 라이브러리가 요청을 아예 보내지 않는다(`CONFIG_ERROR`).
+- **공통 예외 처리기는 `ResponseStatusException` 의 사유를 버린다** — 카드가 "요청 실패 (429)" 밖에 못 말해 간격 제한·런처 아님·버전 불일치를 가르지 못했다(슬라이스 테스트가 잡았다). `UpdateController` 가 자기 `@ExceptionHandler` 로 사유를 `detail` 에 싣는다(받는 사람이 관리자뿐). 라이브러리의 사유는 영문이라 카드가 상태(`mode`)마다 한국어 머리말을 붙인다.
+- **스타터의 보안 체인은 이 앱의 세 모드 체인보다 먼저 잡힌다**(`HIGHEST_PRECEDENCE + 100` — MCP 체인 `@Order(1)` 보다도 앞, 경로가 겹치지 않는다). `NoAuthAutoLoginFilter` 는 서블릿 필터로도 돌아 관리자가 없으면 `/setup` 으로 302 하므로 `isPassThrough` 에 `/internal/` 이 있어야 한다 — 스타터가 알 수 없는 이 앱의 필터다.
+- **연동을 끄면(`LAUNCHER_ENABLED=false`) 스타터가 `LauncherClient` 빈을 만들지 않는다** — `UpdateController` 가 생성자에서 그 빈을 그대로 받았다면 기동이 실패한다. `ObjectProvider` 로 받고 없으면 "꺼짐" 클라이언트를 쓴다.
+- **런처가 강제 종료돼도 앱은 남는다 — 옛 `LauncherWatchdog` 는 일부러 없앴다**: app-launcher 의 기본이 `on-shutdown=leave-running` 이고 다음 런처가 pid(+ 시작 시각)로 다시 입양한다.
+- **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 런처 없이 뜨면 카드는 "런처로 실행되지 않음"만 보이고 아무 요청도 하지 않는다.
+- **돌려 보지 못한 것**: 실제 app-launcher + 실제 이 앱의 엔드투엔드(정지 확인 대기·업데이트·롤백·데이터 복원). 양쪽 단위·슬라이스 테스트와 app-launcher 의 시나리오 테스트(가짜 앱)만 돌렸다.
 
 ### 릴리즈 스크립트(release.sh) — 이 PC 에서 만들고, 실패하면 아무것도 바꾸지 않는다
 
