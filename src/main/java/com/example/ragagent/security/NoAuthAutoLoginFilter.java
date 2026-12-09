@@ -156,6 +156,8 @@ public class NoAuthAutoLoginFilter extends OncePerRequestFilter {
                 // 관리자가 없을 때 /setup 으로 302 를 보내거나 키로 만든 principal 을 게스트로 덮어쓴다.
                 || path.equals("/api/v1/mcp")
                 || path.startsWith("/api/v1/mcp/")
+                // app-launcher 의 hook·종료 요청(LauncherSecurityConfig) — 관리자가 없을 때 /setup 으로 302 하면 업데이트가 멈춘다
+                || path.startsWith("/internal/")
                 || path.equals("/api/v1/health")
                 || path.startsWith("/actuator/")
                 || path.startsWith("/webjars/")

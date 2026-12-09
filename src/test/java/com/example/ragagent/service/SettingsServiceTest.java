@@ -320,8 +320,8 @@ class SettingsServiceTest {
                 .satisfies(g -> assertThat(g.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
                         .containsExactly("settings.item.db-backup-cron", "settings.item.storage-used", "settings.item.storage-limit",
                                 "settings.item.backup-max-size", "settings.item.backup-retention-days",
-                                "settings.item.update-check-enabled", "settings.item.update-check-cron",
-                                "settings.item.update-repo", "settings.item.update-api-base", "settings.item.audit-enabled"));
+                                "settings.item.launcher-enabled", "settings.item.launcher-url",
+                                "settings.item.launcher-app-id", "settings.item.launcher-token", "settings.item.audit-enabled"));
         // every hot-editable key is rendered as an editable row somewhere (search_hot + indexing + llm_hot + ui_hot)
         long editableCount = view.groups().stream()
                 .flatMap(g -> g.items().stream())

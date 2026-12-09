@@ -45,7 +45,8 @@ public record SettingsView(
      */
     public static final java.util.Set<String> ADMIN_ONLY_ITEMS = java.util.Set.of(
             "settings.item.embed-api-key", "settings.item.rerank-api-key",
-            "settings.item.mcp-read-api-key", "settings.item.mcp-admin-api-key");
+            "settings.item.mcp-read-api-key", "settings.item.mcp-admin-api-key",
+            "settings.item.launcher-token");
 
     /** 보는 사람에게 맞춘 화면 — 관리자면 그대로, 아니면 {@link #ADMIN_ONLY_GROUPS} 와 {@link #ADMIN_ONLY_ITEMS} 를 뺀 사본. */
     public SettingsView forViewer(boolean admin) {

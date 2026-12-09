@@ -88,8 +88,8 @@ if defined BUILD_MODE (
     )
 )
 
-REM The build also writes rag-agent-X.Y.Z-launcher.jar next to the app jar (the
-REM small launcher for in-app updates) - skip it, it is not the application.
+REM Older builds also wrote rag-agent-X.Y.Z-launcher.jar next to the app jar (the
+REM launcher now lives in app-launcher) - still skip one left in target.
 REM /o:d lists oldest first, so the last match is the newest build.
 set "JAR_NAME="
 if defined BUILD_MODE (

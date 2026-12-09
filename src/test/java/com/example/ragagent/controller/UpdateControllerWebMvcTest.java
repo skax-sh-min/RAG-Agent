@@ -6,7 +6,8 @@ import com.example.ragagent.audit.AuditLogger;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.context.ThreadContextResolver;
 import com.example.ragagent.security.AppUserDetails;
-import com.example.ragagent.service.UpdateCheckService;
+import com.example.ragagent.service.LauncherClient;
+import com.example.ragagent.service.LauncherClient.Mode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,10 +17,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -28,10 +31,11 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 「새 버전」 카드의 엔드포인트 — 관리자 전용 게이트, 꺼짐/설정 오류의 409, 감사 기록, 배지용 최소 응답. */
+/** 「새 버전」 카드의 엔드포인트 — 관리자 전용 게이트, 런처의 거절을 상태 코드로, 감사 기록, 배지용 최소 응답, 토큰이 응답에 없음. */
 @WebMvcTest(value = UpdateController.class, properties = {"app.auth.enabled=true"})
 @Import({com.example.ragagent.context.WebMvcConfig.class, com.example.ragagent.security.SecurityConfig.class})
 @ResourceLock("global-state")
@@ -44,80 +48,109 @@ class UpdateControllerWebMvcTest {
 
     @Autowired MockMvc mvc;
 
-    @MockitoBean UpdateCheckService service;
+    @MockitoBean LauncherClient launcher;
     @MockitoBean AuditLogger auditLogger;
     @MockitoBean AppProperties props;                              // SecurityConfig 의존
     @MockitoBean ThreadContextResolver threadContextResolver;
     @MockitoBean org.springframework.ai.chat.model.ChatModel chatModel;   // WebConfig.chatClient 의존
 
-    private static UpdateCheckService.Status sample(boolean available) {
-        UpdateCheckService.Release latest = new UpdateCheckService.Release(
-                "v0.5.7", "0.5.7", "Release 0.5.7", "notes", "https://github.com/o/n/releases/tag/v0.5.7", Instant.parse("2026-11-16T00:00:00Z"),
-                new UpdateCheckService.Asset("rag-agent-0.5.7.jar", 1000L,
-                        "https://github.com/o/n/releases/download/v0.5.7/rag-agent-0.5.7.jar"),
-                new UpdateCheckService.Asset("rag-agent-0.5.7.jar.sha256", 100L,
-                        "https://github.com/o/n/releases/download/v0.5.7/rag-agent-0.5.7.jar.sha256"));
-        return new UpdateCheckService.Status(true, "0 0 9 * * *", "Asia/Seoul", "o/n", "0.5.6", false, false,
-                new UpdateCheckService.CheckResult("manual", Instant.parse("2026-11-16T01:00:00Z"), true, null),
-                latest, available, false, null);
+    private static LauncherClient.Status sample(boolean available) {
+        LauncherClient.Update u = new LauncherClient.Update("github", "0.5.6", available ? "0.5.7" : "0.5.6", available,
+                "release notes", "2026-12-09T00:00:00Z", null, null, Map.of("status", "ok", "version", "0.5.6"), true, true);
+        return new LauncherClient.Status(Mode.OK, null, "rag-agent", "http://127.0.0.1:7070", Instant.parse("2026-12-09T00:00:01Z"), u);
     }
 
     @Test
-    @DisplayName("GET /admin/update — 관리자는 상태 JSON 을 받는다")
+    @DisplayName("GET /admin/update — 관리자는 런처가 준 상태 JSON 을 받는다(토큰은 없다)")
     void statusForAdmin() throws Exception {
-        when(service.status()).thenReturn(sample(true));
+        when(launcher.status()).thenReturn(sample(true));
 
         mvc.perform(get("/admin/update").with(user(ADMIN)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(true))
-                .andExpect(jsonPath("$.currentVersion").value("0.5.6"))
-                .andExpect(jsonPath("$.latest.version").value("0.5.7"))
-                .andExpect(jsonPath("$.updateAvailable").value(true));
+                .andExpect(jsonPath("$.mode").value("OK"))
+                .andExpect(jsonPath("$.update.current").value("0.5.6"))
+                .andExpect(jsonPath("$.update.latest").value("0.5.7"))
+                .andExpect(jsonPath("$.update.available").value(true))
+                .andExpect(jsonPath("$.update.lastResult.status").value("ok"))
+                .andExpect(jsonPath("$.token").doesNotExist());
     }
 
     @Test
-    @DisplayName("관리자가 아니면 상태·확인·배지 모두 거절하고 서비스를 건드리지 않는다")
+    @DisplayName("관리자가 아니면 상태·확인·적용·배지 모두 거절하고 런처를 건드리지 않는다")
     void nonAdminIsRejected() throws Exception {
         mvc.perform(get("/admin/update").with(user(USER))).andExpect(status().isForbidden());
         mvc.perform(get("/admin/update/available").with(user(USER))).andExpect(status().isForbidden());
         mvc.perform(post("/admin/update/check").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
-        verifyNoInteractions(service);
+        mvc.perform(post("/admin/update/apply?version=0.5.7").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        verifyNoInteractions(launcher);
     }
 
     @Test
-    @DisplayName("POST /admin/update/check — 수동으로 확인하고 감사 로그를 남긴다")
+    @DisplayName("POST /admin/update/check — 런처에 확인을 맡기고 감사 로그를 남긴다")
     void manualCheck() throws Exception {
-        when(service.check("manual")).thenReturn(sample(true));
+        when(launcher.check()).thenReturn(sample(true));
+        when(launcher.appId()).thenReturn("rag-agent");
 
         mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.updateAvailable").value(true));
+                .andExpect(jsonPath("$.update.available").value(true));
 
-        verify(service).check("manual");
-        verify(auditLogger).log(eq("admin.update.check"), eq("o/n"), anyMap());
+        verify(auditLogger).log(eq("admin.update.check"), eq("rag-agent"), anyMap());
     }
 
     @Test
-    @DisplayName("꺼져 있거나 설정이 틀리면 409 — 감사 로그는 남기지 않는다(확인이 일어나지 않았다)")
-    void disabledIs409() throws Exception {
-        when(service.check("manual")).thenThrow(new IllegalStateException("새 버전 확인이 꺼져 있습니다"));
-
+    @DisplayName("런처의 거절은 그 상태 그대로 — 간격 제한 429, 런처 아님 409. 감사 로그는 남기지 않는다")
+    void launcherRejectionsKeepTheirStatus() throws Exception {
+        doThrow(new LauncherClient.LauncherException(429, "wait 10s")).when(launcher).check();
         mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf()))
-                .andExpect(status().isConflict());
+                .andExpect(status().isTooManyRequests())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("wait 10s")));
+
+        doThrow(new LauncherClient.LauncherException(409, "app-launcher 로 실행되지 않았습니다")).when(launcher).check();
+        mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf())).andExpect(status().isConflict());
+
+        doThrow(new LauncherClient.LauncherException(503, "연결할 수 없음")).when(launcher).check();
+        mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf())).andExpect(status().isServiceUnavailable());
         verify(auditLogger, never()).log(eq("admin.update.check"), anyString(), anyMap());
     }
 
     @Test
-    @DisplayName("POST check — CSRF 토큰 없이는 거절")
-    void checkRequiresCsrf() throws Exception {
+    @DisplayName("POST /admin/update/apply — 화면이 본 버전을 그대로 런처에 넘기고 감사 로그를 남긴다")
+    void applyForwardsTheVersion() throws Exception {
+        when(launcher.status()).thenReturn(sample(true));
+        when(launcher.refresh()).thenReturn(sample(true));
+
+        mvc.perform(post("/admin/update/apply?version=0.5.7").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isOk());
+
+        verify(launcher).apply("0.5.7");
+        verify(auditLogger).log(eq("admin.update.apply"), eq("0.5.7"), anyMap());
+    }
+
+    @Test
+    @DisplayName("apply — 버전이 없으면 400 이고 런처를 부르지 않는다, 런처가 버전 불일치로 거절하면 400")
+    void applyValidation() throws Exception {
+        mvc.perform(post("/admin/update/apply").with(user(ADMIN)).with(csrf())).andExpect(status().isBadRequest());
+        verify(launcher, never()).apply(anyString());
+
+        when(launcher.status()).thenReturn(sample(true));
+        doThrow(new LauncherClient.LauncherException(400, "the latest version is 0.5.8")).when(launcher).apply("0.5.7");
+        mvc.perform(post("/admin/update/apply?version=0.5.7").with(user(ADMIN)).with(csrf())).andExpect(status().isBadRequest());
+        verify(auditLogger, never()).log(eq("admin.update.apply"), anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("POST — CSRF 토큰 없이는 거절")
+    void postsRequireCsrf() throws Exception {
         mvc.perform(post("/admin/update/check").with(user(ADMIN))).andExpect(status().isForbidden());
-        verifyNoInteractions(service);
+        mvc.perform(post("/admin/update/apply?version=0.5.7").with(user(ADMIN))).andExpect(status().isForbidden());
+        verifyNoInteractions(launcher);
     }
 
     @Test
     @DisplayName("GET /admin/update/available — 배지용 최소 응답(새 버전 있음 + 버전만, 노트는 없다)")
     void availableBadge() throws Exception {
-        when(service.status()).thenReturn(sample(true));
+        when(launcher.status()).thenReturn(sample(true));
 
         mvc.perform(get("/admin/update/available").with(user(ADMIN)))
                 .andExpect(status().isOk())
@@ -127,12 +160,15 @@ class UpdateControllerWebMvcTest {
     }
 
     @Test
-    @DisplayName("새 버전이 없으면 available=false, version=null")
-    void availableBadgeWhenCurrent() throws Exception {
-        when(service.status()).thenReturn(sample(false));
-
+    @DisplayName("새 버전이 없거나 런처 아래가 아니면 available=false, version=null")
+    void availableBadgeWhenNothing() throws Exception {
+        when(launcher.status()).thenReturn(sample(false));
         mvc.perform(get("/admin/update/available").with(user(ADMIN)))
                 .andExpect(jsonPath("$.available").value(false))
                 .andExpect(jsonPath("$.version").doesNotExist());
+
+        when(launcher.status()).thenReturn(new LauncherClient.Status(Mode.UNMANAGED, "x", "rag-agent", null, null, null));
+        mvc.perform(get("/admin/update/available").with(user(ADMIN)))
+                .andExpect(jsonPath("$.available").value(false));
     }
 }

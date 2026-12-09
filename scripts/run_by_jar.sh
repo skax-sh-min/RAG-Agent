@@ -97,8 +97,8 @@ fi
 
 # target 폴더에서 실행 대상 JAR 검색.
 # *.jar.original(Boot 재패키징 전 원본)은 glob 에 걸리지 않고, 여러 개면 가장 최근 것을 고른다.
-# 빌드는 앱 jar 옆에 런처 jar(rag-agent-X.Y.Z-launcher.jar — 앱 안 업데이트용 작은 실행기)도 만든다. 앱 jar 보다
-# 나중에 만들어져 가장 최근 파일이 되므로 빼지 않으면 그것을 앱으로 띄운다.
+# 예전 빌드는 앱 jar 옆에 런처 jar(rag-agent-X.Y.Z-launcher.jar)도 만들었다 — 지금은 만들지 않지만(app-launcher 로 옮겼다)
+# target 에 남아 있으면 앱으로 띄우지 않게 계속 뺀다.
 if [ -n "$BUILD_MODE" ]; then
   if [ ! -f target/maven-archiver/pom.properties ]; then
     echo "오류: 빌드한 JAR 의 버전 정보를 찾을 수 없습니다." >&2

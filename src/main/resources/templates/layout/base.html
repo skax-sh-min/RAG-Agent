@@ -487,7 +487,7 @@ const I18N = {
         // 관리자에게만 존재하는 엘리먼트 — 없으면 폴링도 시작되지 않는다.
         pollBadge(document.getElementById('pending-submission-badge'), '/admin/submissions/pending-count');
         pollBadge(document.getElementById('chunk-report-badge'), '/admin/chunk-reports/open-count');
-        // 새 버전 — 관리자에게만 있는 엘리먼트. 서버가 기동 때와 정해진 시각에 확인해 둔 결과를 읽을 뿐이다.
+        // 새 버전 — 관리자에게만 있는 엘리먼트. app-launcher 가 확인해 둔 결과를 앱 서버가 30초 캐시해 돌려준다(런처로 그대로 가지 않는다).
         (function () {
             const badge = document.getElementById('update-badge');
             if (!badge) return;
