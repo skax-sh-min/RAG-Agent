@@ -378,7 +378,7 @@ cd /d "%~dp0.."
 **앱이 할 일**
 
 1. **헬스 엔드포인트** — 외부 의존 없이 웹 서버가 떴는지만 답한다(예: `/api/v1/health`). 런처가 새 버전 시험에 쓴다.
-2. **연동 라이브러리를 넣는다** — app-launcher 저장소의 `app-launcher-spring-boot-starter`(JDK 전용 `app-launcher-client` 위). 정지 확인·정상 종료
+2. **연동 라이브러리를 넣는다** — app-launcher 저장소의 `app-launcher-integration`(jar 하나 — JDK 전용 클라이언트 + Spring Boot 자동 설정, 실행 의존성 없음). 정지 확인·정상 종료
    엔드포인트(`/internal/launcher/stop-check`, `/internal/launcher/shutdown` — 루프백 + 앱 토큰, 토큰이 없으면 404, 전용 보안 체인), 런처 앱용 API
    클라이언트(루프백만·3초·30초 캐시)가 따라온다. **이 규칙들을 앱마다 다시 구현하지 않는다** — 보안 코드는 한 곳에 있어야 한다.
 3. **"지금 멈추면 안 되는 작업" 을 `StopGuard` 빈으로 알린다**(인덱싱·배치 등). 런처는 그동안 기다린다. 상태를 바꾸지 않는 빠른 판정이어야 한다.
@@ -386,7 +386,7 @@ cd /d "%~dp0.."
 
 **앱에 두지 않는 것**: 업데이트 전 데이터 백업(앱이 멈춘 뒤 런처가 `backup.paths` 로 한다 — 백업한 쪽과 복원하는 쪽이 같아야 경로가 어긋나지 않는다), 버전 비교·GitHub 호출·jar 받기·체크섬 검사·종료 코드 약속·런처 감시 워치독·호환 세대 매니페스트. 런처가 강제 종료돼도 앱은 남고(`on-shutdown=leave-running`) 다음 런처가 pid 로 다시 입양한다.
 
-**라이브러리 배포**: 공개 Maven 저장소에 올리지 않았으면 앱 저장소에 **파일 기반 Maven 저장소**(`libs/maven/<groupId 경로>/<artifactId>/<버전>/`)로 jar·pom(부모 pom 포함)을 동봉하고 pom 의 `<repositories>` 에 `file://${project.basedir}/libs/maven` 을 둔다 — 다른 PC·Docker 빌더·폐쇄망에서도 받을 것이 없다. Docker 빌더는 `COPY libs` 를 `dependency:go-offline` 앞에. `validate` 단계에서 `install-file` 로 넣는 방식은 쓰지 않는다(Maven 3.10 은 의존성을 먼저 해석해 동작하지 않는다). 동봉 파일을 바꿀 때는 버전도 올린다(각 PC 의 `~/.m2` 사본이 남는다).
+**라이브러리 배포**: 공개 Maven 저장소에 올리지 않았으면 앱 저장소에 **파일 기반 Maven 저장소**(`libs/maven/<groupId 경로>/<artifactId>/<버전>/`)로 jar·pom 두 파일을 동봉하고 pom 의 `<repositories>` 에 `file://${project.basedir}/libs/maven` 을 둔다 — 라이브러리 pom 에 부모·BOM 가져오기가 없어 다른 PC·Docker 빌더·폐쇄망에서도 받을 것이 없다. 사내 미러를 쓰는 폐쇄망은 `settings.xml` 의 `mirrorOf` 에서 `!app-launcher-libs` 로 이 저장소를 뺀다. Docker 빌더는 `COPY libs` 를 `dependency:go-offline` 앞에. `validate` 단계에서 `install-file` 로 넣는 방식은 쓰지 않는다(Maven 3.10 은 의존성을 먼저 해석해 동작하지 않는다). 동봉하는 것은 릴리즈 버전만이다(SNAPSHOT 은 각 PC 의 `~/.m2` 사본이 남고, 릴리즈한 jar 가 어느 라이브러리로 빌드됐는지 알 수 없다).
 
 **릴리즈가 지켜야 할 것**(§10): 태그 `vX.Y.Z` · jar 안 `build.version` = 태그 · `Start-Class` · 같은 릴리즈의 `.sha256`.
 

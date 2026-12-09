@@ -2134,7 +2134,7 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 별도 저장소의 작은 Java 서비스(JDK 만 사용)로, 같은 PC 의 여러 앱을 띄우고 감독합니다. 설치·설정·서비스 등록은 그 저장소의 `README.md` 와
 `docs/DESIGN.md`, RAG Agent 용 앱 설정 예시는 그쪽 `examples/apps/rag-agent.properties` 입니다.
 
-**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-spring-boot-starter`, 그쪽 DESIGN §9.5)**가 합니다.** 이 앱은 의존성으로 넣고
+**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-integration` — jar 하나, 그쪽 DESIGN §9.5)**가 합니다.** 이 앱은 의존성으로 넣고
 "지금 멈춰도 되는가"만 답합니다.
 
 1. **묻기** — app-launcher 가 이 앱을 띄울 때 `LAUNCHER_API_URL`(예: `http://127.0.0.1:7070`) · `LAUNCHER_APP_TOKEN` · `LAUNCHER_APP_ID` 를
@@ -2169,11 +2169,24 @@ health.url=http://127.0.0.1:8080/api/v1/health
 | `app-launcher.app-id` | `LAUNCHER_APP_ID` | `rag-agent` | 런처 설정의 앱 id. |
 
 **빌드에 필요한 것**: 라이브러리는 공개 Maven 저장소에 없어서 이 저장소의 `libs/maven/`(파일 기반 Maven 저장소, pom 의 `<repositories>` 의
-`app-launcher-libs`)에 동봉합니다 — 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없습니다. 라이브러리를 새 버전으로 바꿀 때는 app-launcher
-저장소에서 `./mvnw package -DskipTests` 뒤 다섯 파일을 `libs/maven/com/applauncher/<artifactId>/<버전>/<artifactId>-<버전>.{pom,jar}` 로 복사하고
-(부모 `pom.xml` → `app-launcher-parent`, `client/pom.xml` · `client/target/*.jar` → `app-launcher-client`, 스타터도 같은 식) 버전이 바뀌었으면 pom 의
-`app-launcher.version` 도 고칩니다. 같은 SNAPSHOT 버전 안에서 파일만 바꾸면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰일 수 있으니 버전을 올리는 편이
-안전합니다.
+`app-launcher-libs`)에 동봉합니다 — 파일은 **두 개**(`libs/maven/com/applauncher/app-launcher-integration/<버전>/` 의 jar 와 pom)이고, 그 pom 은
+부모도 BOM 가져오기도 없어 Maven 이 다른 파일을 더 찾지 않습니다. 그래서 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없습니다.
+
+- **새 버전으로 바꾸기**: app-launcher 저장소에서 `./mvnw package -DskipTests` 뒤 `integration/target/app-launcher-integration-<버전>.jar` 와
+  `integration/pom.xml`(→ `app-launcher-integration-<버전>.pom`)을 위 폴더의 새 버전 폴더로 복사하고, 옛 버전 폴더를 지우고, pom 의
+  `app-launcher.version` 을 고칩니다. **릴리즈 버전만 넣습니다**(동봉 저장소는 SNAPSHOT 을 받지 않게 막혀 있습니다) — 같은 버전 이름으로 내용이
+  바뀌면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰이고, 릴리즈한 jar 가 어느 라이브러리로 빌드됐는지 알 수 없게 됩니다.
+- **폐쇄망에서 사내 Maven 미러를 쓸 때**: `settings.xml` 의 `<mirrorOf>*</mirrorOf>` 는 pom 에 적힌 이 파일 저장소까지 미러로 돌려, 동봉한 파일을
+  무시하고 미러에서 찾다가 실패합니다. 이 저장소만 빼 주세요:
+
+  ```xml
+  <mirror>
+    <id>internal</id>
+    <mirrorOf>*,!app-launcher-libs</mirrorOf>
+    <url>http://nexus.example.local/repository/maven-public/</url>
+  </mirror>
+  ```
+- **실행에는 필요 없습니다**: 릴리즈 jar(fat jar)에 라이브러리가 이미 들어 있어, 폐쇄망에서 *실행*만 할 때는 Maven 저장소가 전혀 필요 없습니다.
 
 **[새 버전으로 업데이트] 버튼**은 런처 설정이 `app-api.allow-apply=true` 일 때만 켜집니다(아니면 알림만). 누르면 앱 서버가 화면에서 본 버전을
 그대로 런처에 넘기고 — 그 사이 최신이 바뀌었으면 런처가 거절합니다 — 런처가 받기 → 검증 → 정지 확인(인덱싱 등이 끝나기를 기다림) → 종료 → 데이터 백업 → 교체 → 시험을

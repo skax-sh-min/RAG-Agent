@@ -20,9 +20,10 @@
     <properties>
         <java.version>21</java.version>
         <spring-ai.version>2.1.0</spring-ai.version>
-        <!-- app-launcher 연동 라이브러리(스타터) — Maven 저장소에 없어서 이 저장소의 libs/maven/ (파일 기반 Maven 저장소, 아래 <repositories>)에
-             동봉한다(OPERATOR_MANUAL §6.2.3). 버전을 바꾸면 그 폴더의 파일도 함께 바꾼다 -->
-        <app-launcher.version>0.1.0-SNAPSHOT</app-launcher.version>
+        <!-- app-launcher 연동 라이브러리(jar 하나 + 부모 없는 pom 하나) — Maven 저장소에 없어서 이 저장소의 libs/maven/
+             (파일 기반 Maven 저장소, 아래 <repositories>)에 동봉한다(OPERATOR_MANUAL §6.2.3). 릴리즈 버전만 넣는다 —
+             버전을 바꾸면 그 폴더의 두 파일도 함께 바꾼다 -->
+        <app-launcher.version>0.1.0</app-launcher.version>
 
         <!-- sqlite-vec 로더블 확장 — 버전의 유일한 출처. 빌드(maven-antrun-plugin, generate-resources)가 이 버전의 릴리즈 파일을
              받아 jar 의 native/sqlite-vec/ 에 넣고 같은 폴더에 VERSION 파일도 쓴다(VecExtension 이 그 파일을 읽는다 — 코드에 버전이 없다).
@@ -185,10 +186,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
-        <!-- app-launcher 연동: 정지 확인·정상 종료 엔드포인트 + 그 보안 체인 + 런처 앱용 API 클라이언트 (app-launcher DESIGN §9.5) -->
+        <!-- app-launcher 연동: 정지 확인·정상 종료 엔드포인트 + 그 보안 체인(자동 설정) + 런처 앱용 API 클라이언트 (app-launcher DESIGN §9.5).
+             실행 의존성이 없다 — Spring 은 이 앱의 것을 쓴다 -->
         <dependency>
             <groupId>com.applauncher</groupId>
-            <artifactId>app-launcher-spring-boot-starter</artifactId>
+            <artifactId>app-launcher-integration</artifactId>
             <version>${app-launcher.version}</version>
         </dependency>
         <dependency>
@@ -474,12 +476,13 @@
 
     <repositories>
         <!-- app-launcher 연동 라이브러리만 담은 파일 기반 저장소 — 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없게 이 저장소에 동봉한다.
-             (빌드의 validate 단계에서 install-file 로 로컬 저장소에 넣는 방식은 Maven 3.10 이 의존성을 먼저 해석해 동작하지 않았다) -->
+             (빌드의 validate 단계에서 install-file 로 로컬 저장소에 넣는 방식은 Maven 3.10 이 의존성을 먼저 해석해 동작하지 않았다)
+             settings.xml 의 미러가 <mirrorOf>*</mirrorOf> 면 이 저장소까지 가로채므로 *,!app-launcher-libs 로 뺄 것(OPERATOR_MANUAL §6.2.3) -->
         <repository>
             <id>app-launcher-libs</id>
             <url>file://${project.basedir}/libs/maven</url>
             <releases><enabled>true</enabled></releases>
-            <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
+            <snapshots><enabled>false</enabled></snapshots>
         </repository>
         <repository>
             <id>spring-milestones</id>

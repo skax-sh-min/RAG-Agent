@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 이 앱이 app-launcher 연동 라이브러리(app-launcher-spring-boot-starter)에 알려 주는 것 — 엔드포인트·보안 체인·토큰 확인·런처 클라이언트는
+ * 이 앱이 app-launcher 연동 라이브러리(app-launcher-integration)에 알려 주는 것 — 엔드포인트·보안 체인·토큰 확인·런처 클라이언트는
  * 라이브러리가 한다(app-launcher DESIGN §9.5).
  * <ul>
  *   <li>{@link StopGuard} 둘 — 업데이트 전 정지 확인({@code GET /internal/launcher/stop-check})에 "지금 멈추면 안 되는 작업"을 답한다:

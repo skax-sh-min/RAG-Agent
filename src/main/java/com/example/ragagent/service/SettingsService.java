@@ -1049,7 +1049,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         items.addAll(storageItems());
         items.add(readOnly("settings.item.backup-retention-days", Integer.toString(props.uploadSafe().backupRetentionDays()),
                 null, "settings.desc.backup-retention-days"));
-        // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-spring-boot-starter 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
+        // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
         items.add(readOnly("settings.item.launcher-enabled", Boolean.toString(envBool("app-launcher.enabled", true)), null,
                 "settings.desc.launcher-enabled"));
         String launcherUrl = envString("app-launcher.url", null);
