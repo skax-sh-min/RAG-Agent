@@ -6,8 +6,9 @@ import com.example.ragagent.audit.AuditLogger;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.context.ThreadContextResolver;
 import com.example.ragagent.security.AppUserDetails;
-import com.example.ragagent.service.LauncherClient;
-import com.example.ragagent.service.LauncherClient.Mode;
+import com.applauncher.client.LauncherClient;
+import com.applauncher.client.LauncherClient.Mode;
+import com.applauncher.client.LauncherException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,15 +102,15 @@ class UpdateControllerWebMvcTest {
     @Test
     @DisplayName("런처의 거절은 그 상태 그대로 — 간격 제한 429, 런처 아님 409. 감사 로그는 남기지 않는다")
     void launcherRejectionsKeepTheirStatus() throws Exception {
-        doThrow(new LauncherClient.LauncherException(429, "wait 10s")).when(launcher).check();
+        doThrow(new LauncherException(429, "wait 10s")).when(launcher).check();
         mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf()))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("wait 10s")));
 
-        doThrow(new LauncherClient.LauncherException(409, "app-launcher 로 실행되지 않았습니다")).when(launcher).check();
+        doThrow(new LauncherException(409, "app-launcher 로 실행되지 않았습니다")).when(launcher).check();
         mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf())).andExpect(status().isConflict());
 
-        doThrow(new LauncherClient.LauncherException(503, "연결할 수 없음")).when(launcher).check();
+        doThrow(new LauncherException(503, "연결할 수 없음")).when(launcher).check();
         mvc.perform(post("/admin/update/check").with(user(ADMIN)).with(csrf())).andExpect(status().isServiceUnavailable());
         verify(auditLogger, never()).log(eq("admin.update.check"), anyString(), anyMap());
     }
@@ -134,9 +135,25 @@ class UpdateControllerWebMvcTest {
         verify(launcher, never()).apply(anyString());
 
         when(launcher.status()).thenReturn(sample(true));
-        doThrow(new LauncherClient.LauncherException(400, "the latest version is 0.5.8")).when(launcher).apply("0.5.7");
+        doThrow(new LauncherException(400, "the latest version is 0.5.8")).when(launcher).apply("0.5.7");
         mvc.perform(post("/admin/update/apply?version=0.5.7").with(user(ADMIN)).with(csrf())).andExpect(status().isBadRequest());
         verify(auditLogger, never()).log(eq("admin.update.apply"), anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("POST /admin/update/cancel — 대기 중인 업데이트를 런처에 취소시키고 감사 로그를 남긴다, 대기 중이 아니면 런처의 409")
+    void cancelForwardsToTheLauncher() throws Exception {
+        when(launcher.refresh()).thenReturn(sample(true));
+        when(launcher.appId()).thenReturn("rag-agent");
+        mvc.perform(post("/admin/update/cancel").with(user(ADMIN)).with(csrf())).andExpect(status().isOk());
+        verify(launcher).cancel();
+        verify(auditLogger).log(eq("admin.update.cancel"), eq("rag-agent"), anyMap());
+
+        doThrow(new LauncherException(409, "no update waiting for stop-check")).when(launcher).cancel();
+        mvc.perform(post("/admin/update/cancel").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("no update waiting")));
+        mvc.perform(post("/admin/update/cancel").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
     }
 
     @Test

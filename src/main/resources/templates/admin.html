@@ -457,12 +457,14 @@
                 <span id="upd-apply-reason" class="text-muted"></span>
             </div>
             <div id="upd-progress" class="mt-2 d-none"></div>
+            <button type="button" class="btn btn-sm btn-outline-secondary mt-2 d-none" id="upd-cancel">업데이트 취소</button>
             <div id="upd-result" class="mt-2 d-none"></div>
             <div class="text-muted mt-2">
                 새 버전 확인 · jar 받기 · SHA-256 체크섬 확인 · 업데이트 전 DB 백업 · 교체 · 롤백은 <strong>app-launcher</strong> 가 합니다(확인 주기와
                 소스는 런처의 <code>apps/rag-agent.properties</code>). 이 앱이 런처로 실행되면 런처가 넘긴 주소·토큰으로 이 카드가 런처에 묻고,
-                [새 버전으로 업데이트] 는 런처 설정이 <code>app-api.allow-apply=true</code> 일 때만 켜집니다. 새 버전이 정상 기동(헬스)하지 못하면
-                런처가 이전 버전과 업데이트 전 DB 백업으로 <strong>자동으로 되돌립니다</strong>. 런처 없이 실행 중이면 밖으로 아무 요청도 하지 않습니다
+                [새 버전으로 업데이트] 는 런처 설정이 <code>app-api.allow-apply=true</code> 일 때만 켜집니다. 문서 인덱싱·임베딩 재생성 중이면
+                런처가 끝날 때까지 기다렸다가(기본 최대 30분) 진행하고, 앱이 멈춘 뒤 데이터를 백업합니다. 새 버전이 정상 기동(헬스)하지 못하면
+                런처가 이전 버전과 그 백업으로 <strong>자동으로 되돌립니다</strong>. 런처 없이 실행 중이면 밖으로 아무 요청도 하지 않습니다
                 — 직접 교체하세요(운영자 매뉴얼 §6.2.3).
             </div>
         </div>
@@ -2462,8 +2464,14 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
     if (!card) return;
     const el = id => document.getElementById(id);
     const fmtTime = iso => formatLocalTime(iso, 'second') || '-';
-    const STAGES = { downloading: '받는 중', downloaded: '받음', verified: '검증됨', prepared: 'DB 백업 완료', stopping: '앱 멈추는 중',
-                     stopped: '앱 멈춤', installed: '설치됨', switched: '교체됨', trial: '새 버전 시험 중' };
+    const STAGES = { downloading: '받는 중', downloaded: '받음', verified: '검증됨', 'waiting-stop': '작업이 끝나기를 기다리는 중',
+                     prepared: '준비됨', stopping: '앱 멈추는 중', stopped: '앱 멈춤', 'backed-up': '데이터 백업됨', installed: '설치됨',
+                     switched: '교체됨', trial: '새 버전 시험 중', 'rolling-back': '되돌리는 중' };
+    // 라이브러리의 사유는 영문이라 상태마다 한국어 머리말을 붙인다
+    const MODES = { OFF: '런처 연동이 꺼져 있습니다(LAUNCHER_ENABLED=false).',
+                    UNMANAGED: 'app-launcher 로 실행되지 않았습니다 — 업데이트는 직접 교체하세요(운영자 매뉴얼 §6.2.3).',
+                    CONFIG_ERROR: '런처 연동 설정이 맞지 않습니다',
+                    UNREACHABLE: '런처에 연결할 수 없습니다' };
     let lastStatus = null;
     let applying = false;      // 적용을 요청했다 — 그 뒤의 연결 실패는 재시작이다
     let downSince = null;
@@ -2483,7 +2491,8 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
 
         const box = el('upd-state');
         if (!ok) {
-            box.textContent = s.message || '상태를 알 수 없습니다';
+            const head = MODES[s.mode] || '상태를 알 수 없습니다';
+            box.textContent = (s.mode === 'CONFIG_ERROR' || s.mode === 'UNREACHABLE') && s.message ? head + ' — ' + s.message : head;
             box.className = 'mt-2 ' + (s.mode === 'UNREACHABLE' || s.mode === 'CONFIG_ERROR' ? 'text-danger' : 'text-muted');
         } else if (u.checkError) {
             box.textContent = '런처의 마지막 확인이 실패했습니다: ' + u.checkError;
@@ -2514,17 +2523,24 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
         if (job) {
             prog.classList.remove('d-none');
             prog.className = 'mt-2';
-            prog.textContent = (job.version || '') + ' — ' + (STAGES[job.stage] || job.stage || '진행 중') + '…';
+            let text = (job.version || '') + ' — ' + (STAGES[job.stage] || job.stage || '진행 중') + '…';
+            if (job.stage === 'waiting-stop') {
+                text += ' ' + (job.waitReason || '') + (job.waitDeadline ? ' (' + fmtTime(job.waitDeadline) + ' 까지)' : '');
+            }
+            prog.textContent = text;
         } else if (!applying) {
             prog.classList.add('d-none');
         }
 
+        el('upd-cancel').classList.toggle('d-none', !(job && job.stage === 'waiting-stop' && u.canApply));
         const res = ok ? u.lastResult : null;
         const rbox = el('upd-result');
         if (res) {
             const text = res.status === 'ok' ? (res.from || '?') + ' → ' + res.version + ' 업데이트 완료'
                 : res.status === 'rolled-back' ? res.version + ' 이(가) 정상 기동하지 못해 ' + (res.from || '이전 버전') + ' 으로 되돌렸습니다'
-                    + (res['hook.rollback.restored'] === 'true' ? ' (DB 도 업데이트 전 백업으로 복원)' : '') + ' — ' + (res.reason || '')
+                    + (res.restore === 'ok' ? ' (데이터도 업데이트 전 백업으로 복원)'
+                        : res.restore === 'failed' ? ' — 데이터 복원에 실패해 앱을 띄우지 않았습니다. 운영자 확인이 필요합니다' : '')
+                    + ' — ' + (res.reason || '')
                 : res.status === 'rejected' ? res.version + ' 업데이트를 하지 않았습니다(아무것도 바뀌지 않음) — ' + (res.reason || '')
                 : res.version + ' 업데이트가 중단됐습니다 — ' + (res.reason || res.status);
             rbox.classList.remove('d-none');
@@ -2571,7 +2587,7 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
         const v = lastStatus && lastStatus.update && lastStatus.update.latest;
         if (!v) return;
         if (!confirm(v + ' 로 업데이트합니다.\n\n'
-                + '· app-launcher 가 새 버전을 받아 체크섬을 확인하고, 업데이트 전 DB 백업을 만든 뒤 앱을 다시 시작합니다.\n'
+                + '· app-launcher 가 새 버전을 받아 체크섬을 확인하고, 인덱싱 등 진행 중인 작업이 끝나면 앱을 멈춰 데이터를 백업한 뒤 새 버전을 띄웁니다.\n'
                 + '· 다시 뜨는 동안(보통 1~2분) 접속이 끊기고 진행 중인 대화는 중단됩니다.\n'
                 + '· 새 버전이 뜨지 못하면 런처가 이전 버전과 DB 로 자동으로 되돌립니다.\n\n'
                 + '계속할까요?')) return;
@@ -2586,6 +2602,21 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
                 return r.json();
             })
             .then(s => { applying = true; render(s); clearTimeout(timer); timer = setTimeout(poll, 2000); })
+            .catch(e => { showToast(e.message, 'danger'); refresh(); });
+    });
+
+    el('upd-cancel').addEventListener('click', () => {
+        if (!confirm('작업이 끝나기를 기다리는 업데이트를 취소할까요? 아무것도 바뀌지 않습니다.')) return;
+        fetch('/admin/update/cancel', { method: 'POST', headers: { ...getCsrfHeaders() } })
+            .then(async r => {
+                if (!r.ok) {
+                    let detail = '';
+                    try { detail = (await r.json()).detail || ''; } catch (e) { /* 본문이 JSON 이 아니다 */ }
+                    throw new Error(detail || ('요청이 실패했습니다 (' + r.status + ')'));
+                }
+                return r.json();
+            })
+            .then(s => { applying = false; render(s); showToast('업데이트를 취소했습니다', 'info'); })
             .catch(e => { showToast(e.message, 'danger'); refresh(); });
     });
 

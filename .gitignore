@@ -12,6 +12,8 @@
 
 # Package Files #
 *.jar
+# app-launcher 연동 라이브러리 — 파일 기반 Maven 저장소로 동봉한다 (pom 의 <repositories>, OPERATOR_MANUAL §6.2.3)
+!libs/maven/**/*.jar
 *.war
 *.nar
 *.ear

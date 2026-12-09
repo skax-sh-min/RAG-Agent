@@ -1,7 +1,9 @@
 FROM eclipse-temurin:21-jdk-alpine AS builder
 WORKDIR /app
 COPY pom.xml .
-# Resolve dependencies before copying source — cached unless pom.xml changes
+# app-launcher integration libraries are not in a public Maven repository - they ship in libs/maven/, a file-based repository the pom declares
+COPY libs ./libs
+# Resolve dependencies before copying source — cached unless pom.xml or libs/ changes
 RUN apk add --no-cache maven && mvn dependency:go-offline -q
 COPY src ./src
 RUN mvn package -DskipTests -q

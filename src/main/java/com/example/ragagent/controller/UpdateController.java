@@ -1,7 +1,10 @@
 package com.example.ragagent.controller;
 
 import com.example.ragagent.audit.AuditLogger;
-import com.example.ragagent.service.LauncherClient;
+import com.applauncher.client.LauncherClient;
+import com.applauncher.client.LauncherException;
+import com.applauncher.client.LauncherSettings;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,7 +18,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * {@code /admin} 의 「새 버전」 카드와 관리 메뉴의 배지 — 데이터는 전부 app-launcher 의 앱용 API 에서 온다({@link LauncherClient}).
+ * {@code /admin} 의 「새 버전」 카드와 관리 메뉴의 배지 — 데이터는 전부 app-launcher 의 앱용 API 에서 온다({@link LauncherClient} —
+ * app-launcher 연동 라이브러리가 주는 빈, 30초 캐시·루프백 확인·짧은 타임아웃은 그쪽이 지킨다).
  * 경로가 {@code /admin/**} 아래라 모든 인증 모드에서 관리자 전용이고 POST 는 CSRF 토큰이 필요하다. 런처 토큰은 브라우저로 나가지 않는다 —
  * 화면은 이 컨트롤러만 부르고 런처는 앱 서버가 부른다.
  */
@@ -25,8 +29,9 @@ public class UpdateController {
     private final LauncherClient launcher;
     private final AuditLogger auditLogger;
 
-    public UpdateController(LauncherClient launcher, AuditLogger auditLogger) {
-        this.launcher = launcher;
+    /** 연동이 꺼져 있으면({@code app-launcher.enabled=false}) 라이브러리가 빈을 만들지 않는다 — 그때는 "꺼짐" 을 답하는 클라이언트. */
+    public UpdateController(ObjectProvider<LauncherClient> launcher, AuditLogger auditLogger) {
+        this.launcher = launcher.getIfAvailable(() -> new LauncherClient(new LauncherSettings(false, "", "", "rag-agent", null)));
         this.auditLogger = auditLogger;
     }
 
@@ -41,7 +46,7 @@ public class UpdateController {
         LauncherClient.Status status;
         try {
             status = launcher.check();
-        } catch (LauncherClient.LauncherException e) {
+        } catch (LauncherException e) {
             throw rejected(e);
         }
         Map<String, Object> details = new HashMap<>();
@@ -65,13 +70,25 @@ public class UpdateController {
         LauncherClient.Status before = launcher.status();
         try {
             launcher.apply(version);
-        } catch (LauncherClient.LauncherException e) {
+        } catch (LauncherException e) {
             throw rejected(e);
         }
         Map<String, Object> details = new HashMap<>();
         details.put("to", version);
         if (before.update() != null && before.update().current() != null) details.put("from", before.update().current());
         auditLogger.log("admin.update.apply", version, details);
+        return launcher.refresh();
+    }
+
+    /** 정지 확인을 기다리는 업데이트 취소 — 런처가 앱이 바쁜 동안(인덱싱 등) 기다리는 단계에서만. 그 밖이면 런처가 409. */
+    @PostMapping("/admin/update/cancel")
+    public LauncherClient.Status cancel() {
+        try {
+            launcher.cancel();
+        } catch (LauncherException e) {
+            throw rejected(e);
+        }
+        auditLogger.log("admin.update.cancel", launcher.appId(), Map.of());
         return launcher.refresh();
     }
 
@@ -98,7 +115,7 @@ public class UpdateController {
     }
 
     /** 런처의 4xx 는 그대로(400·409·429), 연결 실패·5xx 는 503. */
-    private static ResponseStatusException rejected(LauncherClient.LauncherException e) {
+    private static ResponseStatusException rejected(LauncherException e) {
         int s = e.status();
         HttpStatus status = s == 400 || s == 409 || s == 429 ? HttpStatus.valueOf(s)
                 : s == 404 || s == 401 || s == 403 ? HttpStatus.CONFLICT : HttpStatus.SERVICE_UNAVAILABLE;
