@@ -1101,7 +1101,7 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **`main` 이 PR 로만 받으면 `--pr`** — 기본 흐름은 보호 규칙에 막히면 로컬 `main` 만 커밋 2개 앞선 채 끝난다(실패 메시지가 `release/X.Y.Z` 로 합류하는 명령을 알려 준다). `--pr` 은 시작 브랜치를 건드리지 않고 `release/X.Y.Z` 에 커밋·태그를 만들어 푸시하고 **초안** 릴리즈 + PR 을 만든 뒤 멈춘다. **게시하지 않는 이유**: 병합 전에 게시하면 `main` 이 아직 그 버전이 아닌데 앱이 알린다. **병합은 "Create a merge commit"** — 스쿼시·리베이스는 새 커밋을 만들어 태그가 `main` 이력 밖을 가리킨다(스크립트가 강제할 수 없어 PR 본문과 출력이 적는다). 테스트는 원격의 pre-receive 훅이 `main` 푸시를 거절하게 해 이 흐름이 `main` 을 한 번도 밀지 않음을 본다.
 - **게시 직후 pom 을 다음 SNAPSHOT 으로**(숫자로 +1) — 안 올리면 이후 빌드가 방금 릴리즈한 버전이라 자처한다.
 - **Git Bash 의 `sed`·`awk` 는 CRLF 의 CR 을 버린다** — `sed -b` 만 보존해 지원을 감지해 쓴다(BSD sed 에는 없고 필요도 없다). pom 의 프로젝트 버전은 `<artifactId>rag-agent</artifactId>` **바로 다음 줄**이라고 가정한다.
-- **`release_windows.cmd` 는 로직 없는 래퍼다** — cmd 로 다시 구현하면 검증되지 않은 두 번째 구현이 생긴다. bash 는 `RELEASE_BASH` → git 옆 → 표준 위치 순으로 찾고 **PATH 의 `bash` 는 쓰지 않는다**(WSL 일 수 있다). 스크립트 경로는 슬래시로 바꿔 넘기고, 경로를 펼치는 자리는 괄호 블록 밖에 둔다(`Program Files (x86)` 의 `)`), 파일은 ASCII·CRLF. PowerShell 판은 만들지 않는다(사용자 결정).
+- **`release.cmd` 는 로직 없는 래퍼다** — cmd 로 다시 구현하면 검증되지 않은 두 번째 구현이 생긴다. bash 는 `RELEASE_BASH` → git 옆 → 표준 위치 순으로 찾고 **PATH 의 `bash` 는 쓰지 않는다**(WSL 일 수 있다). 스크립트 경로는 슬래시로 바꿔 넘기고, 경로를 펼치는 자리는 괄호 블록 밖에 둔다(`Program Files (x86)` 의 `)`), 파일은 ASCII·CRLF. PowerShell 판은 만들지 않는다(사용자 결정).
 - **테스트는 스크립트를 실제로 돌린다**(`@Tag("long-running")`, 릴리즈 빌드에서 돈다) — 임시 저장소 + 로컬 bare 원격 + 가짜 `mvn`·`gh`(`ReleaseHarness`). 래퍼 테스트가 옛 파일 이름을 보고 열 개 전부 조용히 건너뛴 적이 있다(`assumeTrue(Files.exists(...))`) — 스크립트 이름을 바꾸면 테스트의 경로도 같이 바꾼다.
 - **돌려 보지 못한 것**: 진짜 `gh` 로의 게시(`--draft`·`--verify-tag` 의 실제 동작은 첫 릴리즈에서 확인), Linux·macOS 에서의 실행.
 

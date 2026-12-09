@@ -239,7 +239,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 | `run_by_mvn.sh` / `.cmd` | `.env` 로드 → `mvn spring-boot:run` (소스 실행) |
 | `run_by_jar.sh` / `.cmd` | `.env` 로드 → (옵션) 빌드 → 최신 jar 를 `data/<app>.jar` 로 **복사한 뒤 그것을** 실행 |
 | `ubuntu_run_by_docker.sh` · `macos_run_by_apple_container.sh` (+ `_stop_`, `_reset_data_`) | 컨테이너 의존 서비스 기동·정지·데이터 초기화 |
-| `release.sh` / `release_windows.cmd` | §10 |
+| `release.sh` / `release.cmd` | §10 |
 | `install-hooks.sh` | git 훅 연결 |
 
 **jar 실행 스크립트의 규칙**
@@ -257,7 +257,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 ### 9.1 언어 선택
 
 - **Linux/macOS: POSIX `sh`**(`#!/bin/sh`, bash 전용 문법 금지). **Windows: `.cmd`/`.bat`**. **`.ps1` 은 새로 만들지 않는다.** Python 을 운영 스크립트의 필수 의존으로 만들지 않는다(평가·분석 스크립트는 예외).
-- 로직이 긴 스크립트는 **`.sh` 하나에만 구현**하고 Windows 판은 **Git for Windows 의 bash 를 찾아 그 `.sh` 를 실행하는 래퍼**로 만든다(`release_windows.cmd`). 탐색 순서: 전용 환경변수(`RELEASE_BASH`) → `where git` 옆의 `..\bin\bash.exe` → `%ProgramFiles%\Git\bin\bash.exe` → `%ProgramFiles(x86)%…` → `%LocalAppData%\Programs\Git\bin\bash.exe`. **WSL 의 `System32\bash.exe` 는 쓰지 않는다**(Windows 경로를 못 읽는다). 스크립트 경로는 `\` → `/` 로 바꿔 넘긴다.
+- 로직이 긴 스크립트는 **`.sh` 하나에만 구현**하고 Windows 판은 **Git for Windows 의 bash 를 찾아 그 `.sh` 를 실행하는 래퍼**로 만든다(`release.cmd`). 탐색 순서: 전용 환경변수(`RELEASE_BASH`) → `where git` 옆의 `..\bin\bash.exe` → `%ProgramFiles%\Git\bin\bash.exe` → `%ProgramFiles(x86)%…` → `%LocalAppData%\Programs\Git\bin\bash.exe`. **WSL 의 `System32\bash.exe` 는 쓰지 않는다**(Windows 경로를 못 읽는다). 스크립트 경로는 `\` → `/` 로 바꿔 넘긴다.
 - 짧은 실행 스크립트(`run_by_*`)는 `.sh`·`.cmd` 를 각각 쓰되 **옵션·동작·메시지 의미를 맞춘다**.
 
 ### 9.2 공통 옵션 규약
@@ -349,7 +349,7 @@ cd /d "%~dp0.."
 | 환경 | 명령 |
 |---|---|
 | Linux · macOS · Git Bash | `sh scripts/release.sh [X.Y.Z] [옵션]` |
-| Windows | `scripts\release_windows.cmd [X.Y.Z] [옵션]` (Git Bash 로 같은 `release.sh` 실행) |
+| Windows | `scripts\release.cmd [X.Y.Z] [옵션]` (Git Bash 로 같은 `release.sh` 실행) |
 
 **단계**
 
@@ -447,7 +447,7 @@ launcher.lock             ← 같은 폴더 런처 중복 실행 방지
 - [ ] Flyway `db/migration`, DB 시각 UTC 헬퍼, `app.time-zone`
 - [ ] `TraceIdFilter` + MDC 전파 래퍼, 감사 로그 appender
 - [ ] `scripts/run_by_mvn.sh|.cmd`, `scripts/run_by_jar.sh|.cmd`(§8·§9 규칙)
-- [ ] `scripts/release.sh` + `scripts/release_windows.cmd` + 하네스 테스트(`@Tag("long-running")`)
+- [ ] `scripts/release.sh` + `scripts/release.cmd` + 하네스 테스트(`@Tag("long-running")`)
 - [ ] `Dockerfile`(비-root·UID 고정·`exec`) · `docker-compose.yml`(태그 고정·`env_file`)
 - [ ] `README.md`/`README.kr.md`, `CLAUDE.md`, `PITFALLS.md`·`OPERATOR_MANUAL.md`·`DATABASE.md`
 - [ ] `LICENSE`·`NOTICE` 와 화면의 라이선스 표시가 같은지 확인하는 테스트
