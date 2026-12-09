@@ -21,7 +21,7 @@
 8. [실행 스크립트](#8-실행-스크립트)
 9. [스크립트 작성 규칙 (공통)](#9-스크립트-작성-규칙-공통)
 10. [릴리즈](#10-릴리즈)
-11. [설치 · 업데이트 (런처)](#11-설치--업데이트-런처)
+11. [설치 · 업데이트 (app-launcher)](#11-설치--업데이트-app-launcher)
 12. [Docker 배포](#12-docker-배포)
 13. [Git · 커밋](#13-git--커밋)
 14. [새 프로젝트 시작 체크리스트](#14-새-프로젝트-시작-체크리스트)
@@ -125,7 +125,6 @@ data/                    ← 런타임 데이터 (gitignore)
 | `TimeZoneConventionTest` | 존 없는 `now()`·`ZoneId.systemDefault()`·zone 없는 cron |
 | `MessageBundleConventionTest` | 메시지 번들 키 모양·한/영 키 집합 불일치·여러 줄 값의 `\n\` 누락 |
 | `AppPropertiesSafeAccessorTest` | null-safe 접근자 대신 raw getter 사용 |
-| `LauncherProtocolConventionTest` | pom 의 호환 세대 값과 코드 상수 불일치 |
 
 새 프로젝트에서도 "이걸 어기면 조용히 깨진다" 싶은 규칙이 생기면 그날 컨벤션 테스트를 같이 만든다.
 
@@ -206,9 +205,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 | 파일 | 내용 |
 |---|---|
 | `target/<artifact>-<ver>.jar` | Spring Boot 실행 jar. `spring-boot-maven-plugin` 의 `build-info` 목표로 `META-INF/build-info.properties`(버전·빌드 시각) 포함 |
-| `target/<artifact>-<ver>-launcher.jar` | `maven-jar-plugin` 두 번째 실행(`classifier=launcher`, `includes` 로 런처 패키지만)이 만드는 작은 런처(§11) |
 
-- 앱 jar 매니페스트에 `Min-Launcher-Protocol`(pom 속성 `min.launcher.protocol`)을 싣는다 — 앱↔런처 호환 세대.
 - **외부 네이티브 바이너리를 jar 에 넣을 때**(예: sqlite-vec): 버전·플랫폼별 SHA-256 을 pom 속성으로 두고, 빌드(`maven-antrun-plugin`, `generate-resources`)가 받아 `~/.m2/<도구>/<버전>/` 에 캐시 → **해시 불일치면 빌드 실패** → `target/classes/native/<도구>/<플랫폼>/` 로 푼다. `-D<도구>.skip=true` 로 네트워크 없이 빌드하는 탈출구를 둔다. 출력은 `<resources>` 로 선언하지 말고 `target/classes` 에 바로 쓴다(부모 POM 의 리소스 필터링을 덮어쓰지 않게).
 - 런타임은 jar 에서 현재 플랫폼 파일을 `{DATA_DIR}/native/<도구>-<버전>/` 로 꺼내 쓰고(버전 폴더라 롤백한 옛 앱과 충돌하지 않는다), 환경변수로 지정한 경로가 있으면 그것이 이긴다.
 - 커버리지 게이트(JaCoCo `check`, `verify` 단계)는 패키지별 하한을 두고 TODO 로 상향 계획을 적는다.
@@ -221,7 +218,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 | 규칙 | 내용 |
 |---|---|
 | 병렬 실행 | `src/test/resources/junit-platform.properties` 로 **클래스 단위 병렬**, 메서드는 직렬. Spring 컨텍스트·Logback appender·전역 static 을 건드리는 테스트는 `@ResourceLock("global-state")`(컨벤션 테스트가 강제) |
-| 오래 걸리는 테스트 | 실제 프로세스를 수십 번 띄워 평소 빌드를 **혼자 몇 분씩** 늘리는 클래스만 `@Tag("long-running")`. surefire `excludedGroups=${test.excludedGroups}` 로 평소 제외, 프로파일 `all-tests`(전부)·`long-running-tests`(그것만). 릴리즈 빌드는 `-Pall-tests`. 그 대상 파일(스크립트·런처)을 고쳤으면 `mvn test -Plong-running-tests` 로 따로 돌린다 |
+| 오래 걸리는 테스트 | 실제 프로세스를 수십 번 띄워 평소 빌드를 **혼자 몇 분씩** 늘리는 클래스만 `@Tag("long-running")`. surefire `excludedGroups=${test.excludedGroups}` 로 평소 제외, 프로파일 `all-tests`(전부)·`long-running-tests`(그것만). 릴리즈 빌드는 `-Pall-tests`. 그 대상 파일(스크립트)을 고쳤으면 `mvn test -Plong-running-tests` 로 따로 돌린다 |
 | 스크립트도 테스트한다 | 릴리즈·실행 스크립트는 **실제로 돌리는** 하네스로 테스트한다: 임시 저장소 + 로컬 bare 원격 + 가짜 `mvn`·`gh`(환경변수 `RELEASE_MVN`/`RELEASE_GH` 로 주입). `.cmd` 래퍼도 따로 테스트 |
 | DB 테스트 | 손으로 만든 축소 스키마 금지 — 앱과 **같은 마이그레이션을 적용한** 임시 DB(`SqliteTestDatabase.open()`) |
 | Web 테스트 | `@WebMvcTest` 에는 `spring-boot-starter-webmvc-test`·`security-test` 의존성(없으면 보안이 안 걸려 전부 302) |
@@ -355,11 +352,10 @@ cd /d "%~dp0.."
 
 1. **사전 점검** — 깨끗한 작업 트리(새 파일 포함 — jar 에 섞인다) · 기준 브랜치(`main`, `RELEASE_BRANCH`) · 원격보다 뒤처지지 않음 · 태그가 로컬·원격에 없음 · Maven 이 Java 21 · `gh auth status`. 여기까지 아무것도 안 바뀐다. → 「릴리즈할까?」「버전 맞나?」 두 질문(`--build-only` 는 생략).
 2. **빌드** — pom 버전을 릴리즈 버전으로 → `mvn -B clean package -Pall-tests`(`-st` 면 `-DskipTests`). 실패 시 pom 원복.
-3. **검증·산출물** — jar 의 `build.version` = 릴리즈 버전, `Start-Class` = 앱, `Min-Launcher-Protocol` = 양의 정수(1 초과면 릴리즈 노트에 "런처 교체 필요" 안내), 런처 jar 의 `Main-Class`. `target/release/` 에 네 파일:
+3. **검증·산출물** — jar 의 `build.version` = 릴리즈 버전, `Start-Class` = 앱(app-launcher 가 업데이트 때 같은 검사를 한다). `target/release/` 에 두 파일:
    - `<app>-X.Y.Z.jar` + `<app>-X.Y.Z.jar.sha256`(`sha256sum` 형식 `<해시>  <파일명>`)
-   - `<app>-X.Y.Z-launcher.jar` + `.sha256`
 4. **git** — 마지막 확인 → `release: vX.Y.Z` 커밋 → 주석 태그 `vX.Y.Z` → pom 을 다음 `-SNAPSHOT` 으로 올려 `chore: begin X.Y.(Z+1)-SNAPSHOT` 커밋(안 올리면 이후 빌드가 계속 그 버전이라 자처해 업데이트 알림이 뜬다).
-5. **게시** — 브랜치·태그 푸시 → **draft** 릴리즈에 네 파일 업로드(`gh release create … --verify-tag --draft`) → 업로드가 끝나면 `gh release edit vX.Y.Z --draft=false`(반쯤 올라간 릴리즈가 보이지 않게).
+5. **게시** — 브랜치·태그 푸시 → **draft** 릴리즈에 두 파일 업로드(`gh release create … --verify-tag --draft`) → 업로드가 끝나면 `gh release edit vX.Y.Z --draft=false`(반쯤 올라간 릴리즈가 보이지 않게).
 
 **`--pr` (main 이 PR 로만 받을 때)**: 커밋·태그를 `release/X.Y.Z` 브랜치에 만들고(시작 브랜치 무변경) 브랜치·태그 푸시 → draft 릴리즈 → PR 생성 후 **게시하지 않고 멈춘다**. 병합은 반드시 **"Create a merge commit"**(squash/rebase 는 태그 커밋을 이력에서 뺀다), 그 뒤 `gh release edit vX.Y.Z --draft=false`.
 
@@ -372,44 +368,24 @@ cd /d "%~dp0.."
 
 ---
 
-## 11. 설치 · 업데이트 (런처)
+## 11. 설치 · 업데이트 (app-launcher)
 
-실행 중인 JVM 은 자기 jar 를 바꿀 수 없고(Windows 는 잠김) 새 버전이 못 뜨면 되돌릴 주체가 없다 → **앱은 받고 검증만, 교체·재기동·롤백은 런처**.
+실행 중인 JVM 은 자기 jar 를 바꿀 수 없고(Windows 는 잠김) 새 버전이 못 뜨면 되돌릴 주체가 없다 → **교체·재기동·롤백은 앱 밖의 감독 프로세스**가 한다.
+예전에는 앱 저장소 안에 전용 런처 jar 를 두었지만(앱이 받고 검증 → 종료 코드 42 → 런처가 교체) 그 런처는 그 앱 하나만 감독할 수 있었다.
+지금은 **app-launcher**(별도 저장소, JDK 만 — 여러 앱 · `depends-on` · 버전 폴더 + `current.txt` · 헬스 시험 · 자동 롤백 · 업데이트 작업 복구)를
+쓴다. 설계·설정은 그쪽 `docs/DESIGN.md`·`README.md`.
 
-**런처**: JDK 만 쓰는 약 30KB jar(Spring·로깅 라이브러리 import 금지 — 테스트로 확인). `java -jar <app>-launcher.jar [--home DIR] [--jar FILE] [--help] [--version]`.
+**앱이 할 일은 셋뿐이다**
 
-**설치 폴더 구조**
+1. **헬스 엔드포인트** — 외부 의존 없이 웹 서버가 떴는지만 답한다(예: `/api/v1/health`). 런처가 새 버전 시험에 쓴다.
+2. **런처가 부르는 엔드포인트 둘**(루프백 + `X-Launcher-Token` 상수 시간 비교, 토큰이 없으면 404, 전용 보안 체인으로 CSRF·로그인 밖):
+   - `POST /internal/update/prepare?to=<버전>` — 업데이트 전 DB 백업, 성공하면 200 `text/plain` `dbBackup=<절대 경로>`(런처가 롤백 때 `builtin:restore-sqlite` 로 복원), 바쁘거나 실패하면 2xx 가 아니어야 한다(런처가 아무것도 바꾸지 않는다).
+   - `POST /internal/shutdown` — 응답을 먼저 보내고 잠시 뒤 정상 종료(Windows 에는 정상 종료 신호가 없다).
+3. **(선택) 새 버전 카드** — 런처가 넘기는 `LAUNCHER_API_URL`·`LAUNCHER_APP_TOKEN`·`LAUNCHER_APP_ID` 로 런처의 앱용 API(`GET /apps/{id}/update` · `POST …/check` · `POST …/apply?version=`)를 **앱 서버가** 부른다 — 토큰을 브라우저로 내보내지 않는다, 주소는 루프백만, 짧은 타임아웃, 30초 캐시, 버전은 화면이 본 값을 그대로(판정은 런처), 적용은 관리자 + CSRF. 런처 없이 실행하면 아무 요청도 하지 않는다.
 
-```
-<app>-launcher.jar
-.env                      ← 런처·앱 공통 설정 (.env 가 환경변수보다 우선, 앱에도 전달)
-lib/  data/ (db-backups/, updates/)
-versions/<v>/<app>-<v>.jar  ← 버전마다 폴더, 덮어쓰지 않음
-current.txt               ← 현재 버전 포인터 (원자적 교체 = 업데이트·롤백)
-launcher.lock             ← 같은 폴더 런처 중복 실행 방지
-```
+**앱에 두지 않는 것**: 버전 비교·GitHub 호출·jar 받기·체크섬 검사·종료 코드 약속·런처 감시 워치독·호환 세대 매니페스트 — 전부 런처의 일이다. 런처가 강제 종료돼도 앱은 남고(`on-shutdown=leave-running`) 다음 런처가 pid 로 다시 입양한다.
 
-- 첫 실행: 설치 폴더(없으면 `target/`)의 최신 앱 jar 를 `versions/` 에 설치.
-- 서비스 등록: 서비스 관리자(systemd·작업 스케줄러·NSSM)에 위 한 줄을 등록.
-
-**업데이트 순서 (앱 쪽)** — 관리자가 화면에서 버전을 확인하고 누를 때만:
-
-1. 받기: `.sha256` 과 jar 를 `UPDATE_DIR` 에. 크기 정확 일치·빈 공간·주소 화이트리스트(`https://github.com/{repo}/releases/download/`).
-2. 검증: SHA-256 = 체크섬 파일 · 매니페스트 `Start-Class` · jar 의 `build.version` = 태그 · `Min-Launcher-Protocol` ≤ 런처 세대.
-3. 백업: `pre-update-<버전>` DB 백업 — **실패하면 멈춤**(마이그레이션은 앞으로만 간다).
-4. `pending.properties`(줄 단위 `key=value`) 작성 → **종료 코드 42**.
-
-**업데이트 순서 (런처 쪽)**: SHA-256 재확인 → 경로·버전 이름 안전성(`../` 거절) → `versions/<v>/` 설치 → `trial.properties` → **포인터 교체(마지막)** → `pending` 삭제 → 헬스(`/api/v1/health` 200)를 `RAG_HEALTH_TIMEOUT`(180초) 안에 못 내면 **자동 롤백**(포인터 원복 + 업데이트 전 DB 백업 복원, `-wal`/`-shm` 삭제 — 새 버전이 한 번도 정상 응답하지 않았을 때만) → `result.properties`(`ok`/`rolled-back`/`rejected` + `reason`). 성공 뒤 `RAG_KEEP_VERSIONS`(3)개만 남긴다.
-
-**그 밖의 런처 책임**
-
-- 비정상 종료 재시작(`RAG_CRASH_LIMIT`/`RAG_CRASH_WINDOW`), 종료 코드 42 는 업데이트용 재시작.
-- 런처가 강제 종료돼도 앱이 고아가 되지 않게: 런처 PID·시작 시각을 환경변수로 넘기고 앱의 워치독이 주기적으로 확인해 스스로 종료.
-- 중간에 죽었다 다시 떠도 `pending`/`trial` 파일로 이어 간다.
-- **호환 세대**: 런처는 자기 교체를 못 하므로 약속(pending 형식·종료 코드·환경변수)을 거의 바꾸지 않는다. 호환되지 않게 바꿀 때만 `Launcher.PROTOCOL` 과 pom `min.launcher.protocol` 을 함께 올리고, 낮은 런처는 받기 직후·설치 직전에 `launcher-too-old` 로 멈춘다.
-- 런처가 앱에 넘기는 값(`*_SUPERVISED=1`, `UPDATE_DIR`, PID, 프로토콜)은 사용자가 설정하지 않는다 — 런처 값이 이긴다. 런처 밖 실행(IDE·mvn·Docker)이면 업데이트 버튼은 꺼지고 알림만.
-
-**새 버전 알림**: 기본 꺼짐(`UPDATE_CHECK_ENABLED`). 켜면 기동 직후 + cron(기본 매일 09:00). 공개 저장소·토큰 없음, 수동 확인은 10초 간격(비인증 한도 60회/시). 외부 응답은 신뢰 경계 밖 — 본문 크기 상한, https 링크만, 노트는 `textContent` 로만 렌더.
+**릴리즈가 지켜야 할 것**(§10): 태그 `vX.Y.Z` · jar 안 `build.version` = 태그 · `Start-Class` · 같은 릴리즈의 `.sha256`.
 
 ---
 
@@ -436,7 +412,7 @@ launcher.lock             ← 같은 폴더 런처 중복 실행 방지
 
 ## 14. 새 프로젝트 시작 체크리스트
 
-- [ ] `pom.xml`: Java 21, 부모 Boot, `build-info`, surefire `groups`/`excludedGroups` 속성 + `all-tests`/`long-running-tests` 프로파일, (필요하면) 런처 jar 실행·`Min-Launcher-Protocol`, JaCoCo 게이트
+- [ ] `pom.xml`: Java 21, 부모 Boot, `build-info`, surefire `groups`/`excludedGroups` 속성 + `all-tests`/`long-running-tests` 프로파일, JaCoCo 게이트
 - [ ] `mvnw`/`mvnw.cmd`/`.mvn/wrapper` 포함
 - [ ] `.gitattributes`(cmd/bat/ps1 CRLF, sh LF) · `.gitignore`(`.env`, `data/`, `target/`)
 - [ ] `scripts/hooks/pre-commit` + `scripts/install-hooks.sh`

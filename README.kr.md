@@ -23,7 +23,7 @@ Spring Boot 4.1 + Spring AI 2.0, Java 21 기반이며 Thymeleaf + HTMX 웹 UI(�
 | Docker 이미지(Alpine / musl) | 지원 | **번들 사용 불가** — 직접 준 `vec0` 마운트 | `docker-compose.yml` |
 | 그 밖(Windows ARM · 32비트 OS/JVM · BSD 등) | JVM 이 있으면 실행은 되나 미검증 | 번들 없음 — chroma 백엔드 또는 직접 준 `vec0` | — |
 
-OS 별 자동 검증(CI)은 없습니다(GitHub Actions 미사용): 테스트(`mvn test -Pall-tests`)와 런처·릴리즈 스크립트는 **Windows** 에서 실제로 돌려 확인했고, macOS·Linux 는 여기의 스크립트와 절차를 따르며, Windows 외 플랫폼의 번들 sqlite-vec 파일은 체크섬만 확인했고 실제 로드는 확인하지 못했습니다. 로컬(비 Docker) 실행에서 스캔 PDF OCR 을 쓰려면 호스트에 Tesseract(kor + eng)가 필요하고, 아니면 `IMAGE_OCR_ENABLED=false` 로 끕니다. 자세한 내용은 [OPERATOR_MANUAL.md §3.1](docs/OPERATOR_MANUAL.md#31-필수-소프트웨어).
+OS 별 자동 검증(CI)은 없습니다(GitHub Actions 미사용): 테스트(`mvn test -Pall-tests`)와 릴리즈 스크립트는 **Windows** 에서 실제로 돌려 확인했고, macOS·Linux 는 여기의 스크립트와 절차를 따르며, Windows 외 플랫폼의 번들 sqlite-vec 파일은 체크섬만 확인했고 실제 로드는 확인하지 못했습니다. 로컬(비 Docker) 실행에서 스캔 PDF OCR 을 쓰려면 호스트에 Tesseract(kor + eng)가 필요하고, 아니면 `IMAGE_OCR_ENABLED=false` 로 끕니다. 자세한 내용은 [OPERATOR_MANUAL.md §3.1](docs/OPERATOR_MANUAL.md#31-필수-소프트웨어).
 
 ## 실행 방법
 
@@ -56,13 +56,13 @@ java -Djarmode=tools -jar target/rag-agent-*.jar extract --destination target/ex
 
 빌드 완료 후 `target/rag-agent-*.jar` 파일이 생성됩니다.
 
-**테스트 묶음** — 실제 프로세스를 수십 번 띄우는 테스트 클래스 몇 개(릴리즈 스크립트 테스트·런처 시나리오, `@Tag("long-running")`, 합쳐 10분이 넘는다)는 혼자 빌드 시간을 정해서 평소 `mvn test`·`mvn package` 에서는 빠집니다. 릴리즈 빌드는 전부 돌립니다.
+**테스트 묶음** — 실제 프로세스를 수십 번 띄우는 테스트 클래스 몇 개(릴리즈 스크립트 테스트, `@Tag("long-running")`, 합쳐 10분 안팎)는 혼자 빌드 시간을 정해서 평소 `mvn test`·`mvn package` 에서는 빠집니다. 릴리즈 빌드는 전부 돌립니다.
 
 | 명령 | 도는 테스트 |
 |---|---|
 | `mvn test` | 평소 묶음 — `long-running` 제외 |
 | `mvn test -Pall-tests` | 전부 (`scripts/release.sh` 가 이것으로 빌드) |
-| `mvn test -Plong-running-tests` | 오래 걸리는 것만 — 릴리즈 스크립트나 런처를 고친 뒤 돌린다 |
+| `mvn test -Plong-running-tests` | 오래 걸리는 것만 — 릴리즈 스크립트를 고친 뒤 돌린다 |
 
 > **Exploded 실행** — 위 `extract` 단계 완료 후, 풀어진 레이아웃에서 바로 실행합니다. JVM이 런타임에 JAR을 해제할 필요가 없어 기동이 빠릅니다:
 > ```bash
@@ -104,11 +104,7 @@ export $(grep -v '^#' .env | xargs)
 java -jar target/rag-agent-*.jar
 ```
 
-> **원클릭 업데이트** — 관리자 화면에서 실행 중인 앱을 업데이트(받기·체크섬 확인·DB 백업·교체·헬스 확인·자동 롤백)하려면 `java -jar` 대신 **런처**로 띄우세요. 런처는 `mvn package` 가 앱 jar 옆에 함께 만드는 약 30KB 짜리 JDK 전용 jar(`target/rag-agent-<버전>-launcher.jar`)이며, 앱을 자식 프로세스로 실행하고 모든 버전을 `versions/` 에 보관합니다:
-> ```bash
-> java -jar rag-agent-<버전>-launcher.jar     # rag-agent-*.jar · .env · data/ 가 있는 폴더에서
-> ```
-> 런처 없이 실행해도 앱은 새 릴리즈를 알리지만 스스로 교체하지는 못합니다. 구성·롤백 규칙은 [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전-알림-github-releases) 참고.
+> **업데이트** — 새 버전 확인·받기·검증·설치·롤백은 **app-launcher**(이 앱과 같은 PC 의 다른 앱을 띄우고 감독하는 JDK 전용 작은 서비스, 별도 저장소)가 합니다. app-launcher 로 띄우면 `/admin` 「새 버전」 카드가 그 상태를 보이고 업데이트를 맡길 수 있고, 다른 방법으로 띄우면 앱은 업데이트 요청을 하지 않습니다. 설정은 [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher).
 
 #### macOS — Apple Container (Apple Silicon 대안)
 
@@ -142,18 +138,17 @@ container system stop
 
 ## 릴리즈 방법 (수작업)
 
-설치된 앱은 **GitHub의 최신 릴리즈**로 새 버전을 알아채고, 그 릴리즈로 스스로 업데이트할 수 있습니다(선택 기능 — [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전-알림-github-releases) 참조). 릴리즈가 아래 모양이어야 앱이 인식합니다.
+**app-launcher** 로 실행하는 설치는 **GitHub의 최신 릴리즈**로 새 버전을 알아채고 그 릴리즈로 업데이트합니다([OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher) 참조). 릴리즈가 아래 모양이어야 인식합니다.
 
 | 항목 | 규칙 |
 |---|---|
 | 태그 | `vX.Y.Z` — 예: `v0.5.7`, 릴리즈 커밋에 붙입니다 |
-| jar 안의 버전 | `X.Y.Z` — 태그에서 `v`를 뗀 값. jar에는 빌드 때의 `pom.xml` 버전(`build.version`)이 들어 있고, 이것이 태그와 다르면 앱이 **업데이트를 거절**합니다 |
+| jar 안의 버전 | `X.Y.Z` — 태그에서 `v`를 뗀 값. jar에는 빌드 때의 `pom.xml` 버전(`build.version`)이 들어 있고, 이것이 태그와 다르면 app-launcher 가 **업데이트를 거절**합니다 |
 | 첨부 파일 1 | `rag-agent-X.Y.Z.jar` — Maven이 만든 파일 그대로 |
-| 첨부 파일 2 | `rag-agent-X.Y.Z.jar.sha256` — `sha256sum` 형식, `<해시 64자>  rag-agent-X.Y.Z.jar`. 없으면 앱이 릴리즈를 알리기는 하지만 업데이트는 못 합니다 |
-| 첨부 파일 3 (권장) | `rag-agent-X.Y.Z-launcher.jar`(+ `.sha256`) — 새로 설치할 때 시작하는 약 30KB 짜리 런처. `mvn package` 가 `target/rag-agent-X.Y.Z-launcher.jar` 로 만듭니다. 앱은 이 파일을 앱 jar 로 오인하지 않습니다 |
+| 첨부 파일 2 | `rag-agent-X.Y.Z.jar.sha256` — `sha256sum` 형식, `<해시 64자>  rag-agent-X.Y.Z.jar`. 없으면 app-launcher 가 설치하지 않습니다 |
 | 상태 | **게시됨** — 초안(draft)도, 시험판(pre-release)도 아니어야 합니다. jar가 첨부되지 않은 릴리즈는 아예 알리지 않습니다 |
 
-> **스크립트:** `sh scripts/release.sh`(Linux / macOS / Git Bash) 또는 `scripts\release.cmd`(Windows — Git for Windows 의 bash 로 같은 스크립트를 실행)가 아래 1~7단계를 대신 해 주고, 이상이 있으면(작업 트리가 더러움 · `main` 이 아님 · 원격보다 뒤처짐 · 태그가 이미 있음 · jar 버전 ≠ 태그) 시작하지 않습니다. 빌드는 오래 걸리는 테스트까지 전부 돌립니다(`-Pall-tests`, `-st`/`--skip-test` 를 주면 테스트를 건너뜀). 먼저 `--build-only` 로 시험해 보세요 — 릴리즈 파일(앱 jar·런처 jar·체크섬)을 빌드·검증만 하고 git 은 건드리지 않습니다. 옵션과 정확한 순서는 [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트) 에 있습니다. 스크립트로 게시하려면 GitHub CLI(`gh auth login`)가 필요하며, 없으면 `--no-publish`(로컬에서 커밋·태그까지 하고 푸시·업로드 명령을 출력)로 6~7단계를 손으로 하세요.
+> **스크립트:** `sh scripts/release.sh`(Linux / macOS / Git Bash) 또는 `scripts\release.cmd`(Windows — Git for Windows 의 bash 로 같은 스크립트를 실행)가 아래 1~7단계를 대신 해 주고, 이상이 있으면(작업 트리가 더러움 · `main` 이 아님 · 원격보다 뒤처짐 · 태그가 이미 있음 · jar 버전 ≠ 태그) 시작하지 않습니다. 빌드는 오래 걸리는 테스트까지 전부 돌립니다(`-Pall-tests`, `-st`/`--skip-test` 를 주면 테스트를 건너뜀). 먼저 `--build-only` 로 시험해 보세요 — 릴리즈 파일(앱 jar·체크섬)을 빌드·검증만 하고 git 은 건드리지 않습니다. 옵션과 정확한 순서는 [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트) 에 있습니다. 스크립트로 게시하려면 GitHub CLI(`gh auth login`)가 필요하며, 없으면 `--no-publish`(로컬에서 커밋·태그까지 하고 푸시·업로드 명령을 출력)로 6~7단계를 손으로 하세요.
 > **`main` 이 풀 리퀘스트로만 받는다면 `--pr`**: `main` 은 건드리지 않고 `release/X.Y.Z` 브랜치에 커밋·태그를 만들어 그 브랜치와 태그를 푸시하고, **초안** 릴리즈와 PR 을 만든 뒤 멈춥니다 — PR 을 **"Create a merge commit"** 으로 병합하고(스쿼시·리베이스는 태그가 가리키는 커밋이 `main` 이력에서 빠집니다) `gh release edit vX.Y.Z --draft=false` 로 게시하세요. jar 파일과 체크섬은 target\release 디렉토리에 있습니다.
 
 아래는 `pom.xml`이 `0.5.7-SNAPSHOT`일 때 `0.5.7`을 릴리즈하는 순서입니다. 저장소 루트에서 실행하세요.
@@ -218,9 +213,9 @@ git push origin main
 git push origin v0.5.7
 ```
 
-**7. GitHub에서 게시** — *Releases → Draft a new release*: 이미 푸시한 태그 `v0.5.7`을 고르고, 제목은 `0.5.7`, *Generate release notes*로 릴리즈 노트를 만든 뒤(필요하면 고칩니다), target\released에서 `rag-agent-0.5.7.jar`와 `rag-agent-0.5.7.jar.sha256`(권장: `rag-agent-0.5.7-launcher.jar` 와 그 `.sha256` 도)을 끌어다 놓고, **모든 업로드가 끝날 때까지 기다린** 다음, *pre-release*는 체크하지 않은 채 *Publish release*를 누릅니다.
+**7. GitHub에서 게시** — *Releases → Draft a new release*: 이미 푸시한 태그 `v0.5.7`을 고르고, 제목은 `0.5.7`, *Generate release notes*로 릴리즈 노트를 만든 뒤(필요하면 고칩니다), target\released에서 `rag-agent-0.5.7.jar`와 `rag-agent-0.5.7.jar.sha256`을 끌어다 놓고, **모든 업로드가 끝날 때까지 기다린** 다음, *pre-release*는 체크하지 않은 채 *Publish release*를 누릅니다.
 
-**8. 확인** — 릴리즈 페이지에 올린 파일이 모두 보여야 합니다. `UPDATE_CHECK_ENABLED=true`인 앱은 다음 확인(기동 직후 또는 매일 정해진 시각)이나 관리자가 `/admin`에서 *지금 확인*을 눌렀을 때 알립니다. 앱이 보는 응답은 다음으로 볼 수 있습니다:
+**8. 확인** — 릴리즈 페이지에 올린 파일이 모두 보여야 합니다. app-launcher 가 다음 확인(앱 설정의 `update.check`) 때나 관리자가 `/admin`에서 *지금 확인*을 눌렀을 때 알아챕니다. 앱이 보는 응답은 다음으로 볼 수 있습니다:
 
 ```bash
 curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
@@ -233,7 +228,7 @@ curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
 |---|---|
 | 로컬에서 태그만 붙임, 푸시 전 | `git tag -d v0.5.7` 후 고쳐서 다시 태그 |
 | 태그는 푸시했고 릴리즈는 게시 전 | GitHub에서 초안 삭제 → `git push origin :refs/tags/v0.5.7`, `git tag -d v0.5.7` → 5단계부터 다시 |
-| 이미 게시함 | **태그를 옮기거나 파일을 바꿔치기하지 마세요** — 앱이 이미 받아 옛 체크섬으로 확인했을 수 있습니다. 수정한 `0.5.8`을 새로 게시하고, 잘못된 릴리즈는 게시 취소하거나 삭제해 더는 알리지 않게 합니다 |
+| 이미 게시함 | **태그를 옮기거나 파일을 바꿔치기하지 마세요** — 런처가 이미 받아 옛 체크섬으로 확인했을 수 있습니다. 수정한 `0.5.8`을 새로 게시하고, 잘못된 릴리즈는 게시 취소하거나 삭제해 더는 알리지 않게 합니다 |
 
 ## 환경 변수
 

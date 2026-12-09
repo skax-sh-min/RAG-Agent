@@ -22,7 +22,7 @@ The app runs on any 64-bit OS with a Java 21 JDK/JRE; the native pieces (sqlite-
 | Docker image (Alpine / musl) | supported | **no** — mount your own `vec0` | `docker-compose.yml` |
 | Anything else (Windows ARM, 32-bit OS/JVM, BSD …) | needs a JVM; untested | no — use the Chroma backend or your own `vec0` | — |
 
-There is no CI matrix (GitHub Actions is not used): the tests (`mvn test -Pall-tests`) and the launcher/release scripts were actually run on Windows; macOS and Linux rely on the scripts and procedures here, and the bundled sqlite-vec files for platforms other than Windows were only checksum-verified, not loaded. Local (non-Docker) runs need native Tesseract (kor + eng) for scanned-PDF OCR, or `IMAGE_OCR_ENABLED=false`. Details: [OPERATOR_MANUAL.md §3.1](docs/OPERATOR_MANUAL.md#31-필수-소프트웨어).
+There is no CI matrix (GitHub Actions is not used): the tests (`mvn test -Pall-tests`) and the release scripts were actually run on Windows; macOS and Linux rely on the scripts and procedures here, and the bundled sqlite-vec files for platforms other than Windows were only checksum-verified, not loaded. Local (non-Docker) runs need native Tesseract (kor + eng) for scanned-PDF OCR, or `IMAGE_OCR_ENABLED=false`. Details: [OPERATOR_MANUAL.md §3.1](docs/OPERATOR_MANUAL.md#31-필수-소프트웨어).
 
 ## Getting Started
 
@@ -53,13 +53,13 @@ mvn clean package -DskipTests
 java -Djarmode=tools -jar target/rag-agent-*.jar extract --destination target/extracted
 ```
 
-**Test sets** — a few test classes start real processes dozens of times (the release script tests and the launcher scenarios, `@Tag("long-running")`, together well over 10 minutes) and would set the length of every build on their own, so a plain `mvn test` / `mvn package` leaves them out. The release build runs everything.
+**Test sets** — a few test classes start real processes dozens of times (the release script tests, `@Tag("long-running")`, together around 10 minutes) and would set the length of every build on their own, so a plain `mvn test` / `mvn package` leaves them out. The release build runs everything.
 
 | Command | Runs |
 |---|---|
 | `mvn test` | everyday set — `long-running` left out |
 | `mvn test -Pall-tests` | everything (`scripts/release.sh` builds with this) |
-| `mvn test -Plong-running-tests` | only the long-running ones — run this after changing the release scripts or the launcher |
+| `mvn test -Plong-running-tests` | only the long-running ones — run this after changing the release scripts |
 
 The built JAR is generated at `target/rag-agent-*.jar`.
 
@@ -103,11 +103,7 @@ export $(grep -v '^#' .env | xargs)
 java -jar target/rag-agent-*.jar
 ```
 
-> **One-click updates** — to let the admin screen update the running app (download, checksum check, DB backup, swap, health check, automatic rollback), start it through the **launcher** instead of `java -jar`. The launcher is a ~30 KB JDK-only jar that `mvn package` builds next to the app jar (`target/rag-agent-<version>-launcher.jar`); it runs the app as its child and keeps every version in `versions/`:
-> ```bash
-> java -jar rag-agent-<version>-launcher.jar     # in the folder that holds rag-agent-*.jar, .env and data/
-> ```
-> Without it the app still announces new releases but cannot replace itself. Details, layout and rollback rules: [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전-알림-github-releases).
+> **Updates** — new versions are checked, downloaded, verified, installed and rolled back by **app-launcher**, a separate small JDK-only service that starts this app (and others on the same machine). Started by app-launcher, the `/admin` "새 버전" card shows its status and can ask it to update; started any other way, the app makes no update requests at all. Setup: [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher).
 
 #### macOS — Apple Container (Apple Silicon alternative)
 
@@ -139,18 +135,17 @@ See [USER_MANUAL.md](docs/USER_MANUAL.md) for chat and document usage, [ADMIN_MA
 
 ## Releasing a new version (manual)
 
-Installed apps learn about a new version from the **latest GitHub release** and can update themselves from it (opt-in — see [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전-알림-github-releases)). A release is only picked up if it looks like this:
+Installs run by **app-launcher** learn about a new version from the **latest GitHub release** and update from it (see [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher)). A release is only picked up if it looks like this:
 
 | What | Rule |
 |---|---|
 | Tag | `vX.Y.Z` — e.g. `v0.5.7`, on the release commit |
-| Version inside the jar | `X.Y.Z` — the tag without the `v`. The jar carries the `pom.xml` version it was built with (`build.version`), and the app **refuses to update** when that differs from the tag |
+| Version inside the jar | `X.Y.Z` — the tag without the `v`. The jar carries the `pom.xml` version it was built with (`build.version`), and app-launcher **refuses to update** when that differs from the tag |
 | Asset 1 | `rag-agent-X.Y.Z.jar` — Maven's output file, unchanged |
-| Asset 2 | `rag-agent-X.Y.Z.jar.sha256` — `sha256sum` format, `<64 hex digits>  rag-agent-X.Y.Z.jar`. Without it apps announce the release but cannot update from it |
-| Asset 3 (recommended) | `rag-agent-X.Y.Z-launcher.jar` (+ its `.sha256`) — the ~30 KB launcher a new install starts with; `mvn package` builds it as `target/rag-agent-X.Y.Z-launcher.jar`. Apps never mistake it for the application jar |
+| Asset 2 | `rag-agent-X.Y.Z.jar.sha256` — `sha256sum` format, `<64 hex digits>  rag-agent-X.Y.Z.jar`. Without it app-launcher does not install the release |
 | State | **published** — not a draft, not a pre-release. A release without the jar attached is not announced at all |
 
-> **Script:** `sh scripts/release.sh` (Linux / macOS / Git Bash) or `scripts\release.cmd` (Windows — runs the same script through Git for Windows' bash) does steps 1–7 below for you and refuses to start when something is off (dirty tree, not on `main`, behind origin, tag taken, jar version ≠ tag). It builds with all tests, the long-running ones too (`-Pall-tests`; `-st` / `--skip-test` skips the tests). Try `--build-only` first: it builds and verifies the release files (app jar, launcher jar, checksums) and touches nothing in git. Options and the exact order: [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트). Publishing from the script needs the GitHub CLI (`gh auth login`); without it use `--no-publish` (it commits and tags locally, then prints the push / upload commands) and do steps 6–7 by hand.
+> **Script:** `sh scripts/release.sh` (Linux / macOS / Git Bash) or `scripts\release.cmd` (Windows — runs the same script through Git for Windows' bash) does steps 1–7 below for you and refuses to start when something is off (dirty tree, not on `main`, behind origin, tag taken, jar version ≠ tag). It builds with all tests, the long-running ones too (`-Pall-tests`; `-st` / `--skip-test` skips the tests). Try `--build-only` first: it builds and verifies the release files (app jar and its checksum) and touches nothing in git. Options and the exact order: [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트). Publishing from the script needs the GitHub CLI (`gh auth login`); without it use `--no-publish` (it commits and tags locally, then prints the push / upload commands) and do steps 6–7 by hand.
 > **If `main` only accepts pull requests, use `--pr`**: it leaves `main` alone, puts the release commit, the tag and the version bump on a `release/X.Y.Z` branch, pushes that branch and the tag, creates the **draft** release and opens the pull request, then stops — merge the PR with **"Create a merge commit"** (a squash or rebase merge makes new commits, so the commit the tag points at would no longer be in `main`'s history), then publish with `gh release edit vX.Y.Z --draft=false`. The JAR files and their checksum files are located in the target\released directory.
 
 The steps below release `0.5.7` while `pom.xml` says `0.5.7-SNAPSHOT`. Run them from the repository root.
@@ -215,9 +210,9 @@ git push origin main
 git push origin v0.5.7
 ```
 
-**7. Publish on GitHub** — *Releases → Draft a new release*: choose the existing tag `v0.5.7`, title `0.5.7`, click *Generate release notes* (edit as needed), drag and drop `rag-agent-0.5.7.jar` and `rag-agent-0.5.7.jar.sha256` from target\released onto the release page (and, recommended, `rag-agent-0.5.7-launcher.jar` with its `.sha256`), **wait until every upload has finished**, leave *pre-release* unchecked, then *Publish release*.
+**7. Publish on GitHub** — *Releases → Draft a new release*: choose the existing tag `v0.5.7`, title `0.5.7`, click *Generate release notes* (edit as needed), drag and drop `rag-agent-0.5.7.jar` and `rag-agent-0.5.7.jar.sha256` from target\released onto the release page, **wait until every upload has finished**, leave *pre-release* unchecked, then *Publish release*.
 
-**8. Verify** — the release page lists every file you attached. Apps with `UPDATE_CHECK_ENABLED=true` announce it at their next check (start-up or the daily one), or when an admin presses *Check now* on `/admin`. A quick look at what they see:
+**8. Verify** — the release page lists every file you attached. app-launcher picks it up at its next check (`update.check` in its app config), or when an admin presses *Check now* on `/admin`. A quick look at what they see:
 
 ```bash
 curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
@@ -230,7 +225,7 @@ curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
 |---|---|
 | Tagged locally, nothing pushed | `git tag -d v0.5.7`, fix, tag again |
 | Tag pushed, release not published | delete the draft on GitHub, then `git push origin :refs/tags/v0.5.7` and `git tag -d v0.5.7`, and redo from step 5 |
-| Already published | **Do not move the tag or replace the files** — apps may already have downloaded them and checked them against the old checksum. Publish `0.5.8` with the fix, and unpublish or delete the bad release so it is no longer announced |
+| Already published | **Do not move the tag or replace the files** — launchers may already have downloaded them and checked them against the old checksum. Publish `0.5.8` with the fix, and unpublish or delete the bad release so it is no longer announced |
 
 ## Environment Variables
 
