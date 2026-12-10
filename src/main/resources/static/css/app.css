@@ -766,3 +766,15 @@
     .review-list-pane { max-height: 40vh; }
     .review-pane { max-height: 70vh; }
 }
+
+/* /settings 「앱 관리」 카드 — 꺼진 버튼이 꺼졌다는 것이 보이게. Bootstrap 기본(불투명도 0.65)으로는 테두리 버튼의 색이 그대로
+   남아 눌러지는 버튼처럼 보였다. 꺼지면 회색 · 점선 테두리 · 자물쇠 아이콘, 켜지면 원래 색이다. */
+#app-manage-card .btn .am-lock { display: none; margin-left: .35rem; }
+#app-manage-card .btn:disabled {
+    opacity: 1;
+    color: var(--bs-secondary-color);
+    background-color: var(--bs-tertiary-bg);
+    border-color: var(--bs-border-color);
+    border-style: dashed;
+}
+#app-manage-card .btn:disabled .am-lock { display: inline; }
