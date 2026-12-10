@@ -2141,6 +2141,9 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
    환경변수로 넘깁니다. 앱 서버가 그 값으로 런처의 앱용 API 를 불러(30초 캐시) `/admin` 「새 버전」 카드와 관리 메뉴의 `NEW` 배지에 보입니다.
    토큰은 브라우저로 나가지 않고, 주소가 루프백이 아니면 아무 요청도 보내지 않습니다. 런처 없이 실행하면(IDE · `mvn` · `run_by_jar` · Docker)
    카드는 "app-launcher 로 실행되지 않음"만 보이고 밖으로 아무 요청도 하지 않습니다.
+   `/settings` 의 「앱 관리」 카드(관리자 전용)도 같은 API 로 **[업데이트 확인]** 과 **[재시작]**(`POST /admin/update/restart` → 런처
+   `POST /apps/{id}/restart`)을 합니다. 재시작은 런처 설정 `app-api.allow-restart=true` 가 있어야 켜지고, 런처가 약 5초 뒤 이 앱만 정상 종료
+   (`shutdown.url`)하고 다시 띄웁니다 — 정지 확인은 묻지 않습니다. 30초 안의 재요청은 429 입니다.
 2. **런처가 부르는 두 엔드포인트** — 같은 토큰(`X-Launcher-Token`)과 루프백 접속만 받습니다. 토큰이 없으면 404 입니다.
 
 | 엔드포인트 | 런처 설정 | 하는 일 |

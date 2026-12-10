@@ -92,6 +92,23 @@ public class UpdateController {
         return launcher.refresh();
     }
 
+    /**
+     * 이 앱의 재시작 요청 — {@code /settings} 「앱 관리」 카드의 [재시작]. 프로바이더 편집처럼 기동 때만 읽는 설정을 반영할 때 쓴다.
+     * 런처가 202 를 돌려준 뒤 <b>약 5초 뒤</b> 이 앱만 정상 종료({@code shutdown.url})하고 다시 띄운다 — 그래서 이 응답은 곧바로
+     * 나간다. 정지 확인({@code StopGuard})은 묻지 않으므로 인덱싱이 돌고 있으면 끊긴다(화면이 확인 창에서 말한다). 런처 설정
+     * {@code app-api.allow-restart=false} 면 런처가 403(→ 409 + 사유), 30초 안에 다시 누르면 429.
+     */
+    @PostMapping("/admin/update/restart")
+    public Map<String, Object> restart() {
+        try {
+            launcher.restart();
+        } catch (LauncherException e) {
+            throw rejected(e);
+        }
+        auditLogger.log("admin.app.restart", launcher.appId(), Map.of());
+        return Map.of("restarting", true, "delaySeconds", 5);
+    }
+
     /** 헤더 배지가 60초마다 묻는 값 — 런처 조회는 {@link LauncherClient} 가 30초 캐시하므로 폴링이 런처로 그대로 가지 않는다. */
     @GetMapping("/admin/update/available")
     public Map<String, Object> available() {

@@ -62,6 +62,8 @@ public class SettingsController {
         model.addAttribute("settings", settingsService.buildView().forViewer(admin));
         // 프로바이더 표의 API 키 칸 — 키에 관한 것은 관리자에게만(다른 엔드포인트가 그리는 표는 관리자 전용이라 isAdmin 으로 충분하다)
         model.addAttribute("showSecrets", admin);
+        // 「앱 관리」 카드(업데이트 확인 · 재시작) — 실제 관리자에게만 그린다. 엔드포인트(/admin/update/**)는 서버가 따로 막는다
+        model.addAttribute("viewerAdmin", admin);
         if (aboutService != null) model.addAttribute("about", aboutService.info());
         return "settings";
     }

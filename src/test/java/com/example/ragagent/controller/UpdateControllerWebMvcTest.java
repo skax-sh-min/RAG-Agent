@@ -57,7 +57,7 @@ class UpdateControllerWebMvcTest {
 
     private static LauncherClient.Status sample(boolean available) {
         LauncherClient.Update u = new LauncherClient.Update("github", "0.5.6", available ? "0.5.7" : "0.5.6", available,
-                "release notes", "2026-12-09T00:00:00Z", null, null, Map.of("status", "ok", "version", "0.5.6"), true, true);
+                "release notes", "2026-12-09T00:00:00Z", null, null, Map.of("status", "ok", "version", "0.5.6"), true, true, true);
         return new LauncherClient.Status(Mode.OK, null, "rag-agent", "http://127.0.0.1:7070", Instant.parse("2026-12-09T00:00:01Z"), u);
     }
 
@@ -154,6 +154,39 @@ class UpdateControllerWebMvcTest {
                 .andExpect(status().isConflict())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("no update waiting")));
         mvc.perform(post("/admin/update/cancel").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("POST /admin/update/restart — 런처에 이 앱의 재시작을 맡기고 감사 로그를 남긴다(응답은 곧바로)")
+    void restartForwardsToTheLauncher() throws Exception {
+        when(launcher.appId()).thenReturn("rag-agent");
+        mvc.perform(post("/admin/update/restart").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.restarting").value(true))
+                .andExpect(jsonPath("$.delaySeconds").value(5));
+        verify(launcher).restart();
+        verify(auditLogger).log(eq("admin.app.restart"), eq("rag-agent"), anyMap());
+    }
+
+    @Test
+    @DisplayName("restart — 런처 설정이 막으면(403) 409 + 사유, 30초 안에 다시 누르면 429. 감사 로그는 남기지 않는다")
+    void restartRejections() throws Exception {
+        doThrow(new LauncherException(403, "app-api.allow-restart is false")).when(launcher).restart();
+        mvc.perform(post("/admin/update/restart").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("allow-restart")));
+
+        doThrow(new LauncherException(429, "too-many-restarts")).when(launcher).restart();
+        mvc.perform(post("/admin/update/restart").with(user(ADMIN)).with(csrf())).andExpect(status().isTooManyRequests());
+        verify(auditLogger, never()).log(eq("admin.app.restart"), anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("restart — 관리자가 아니거나 CSRF 토큰이 없으면 거절하고 런처를 부르지 않는다")
+    void restartIsAdminOnlyWithCsrf() throws Exception {
+        mvc.perform(post("/admin/update/restart").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/update/restart").with(user(ADMIN))).andExpect(status().isForbidden());
+        verifyNoInteractions(launcher);
     }
 
     @Test

@@ -217,6 +217,33 @@
         <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
     </th:block>
 
+    <!--/* ── 앱 관리 (app-launcher) — 실제 관리자에게만(viewerAdmin: isAdmin 은 정식 인증에서 누구에게나 참이다).
+         업데이트 확인과 이 앱의 재시작을 런처에 요청한다. 브라우저는 이 앱의 /admin/update/** 만 부르고 런처 토큰은 나가지 않는다.
+         적용(새 버전으로 교체)은 /admin 「새 버전」 카드에 그대로 있다 — 여기서는 확인 결과와 그 카드로 가는 링크만. */-->
+    <div th:if="${viewerAdmin}" id="app-manage-card" class="card mb-4">
+        <div class="card-header d-flex align-items-center">
+            <i class="bi bi-arrow-repeat me-1"></i><span class="fw-semibold" th:text="#{settings.app-manage.title}">App management</span>
+            <span class="ms-2 small text-muted" th:text="#{settings.app-manage.subtitle}">through app-launcher</span>
+        </div>
+        <div class="card-body py-2 small">
+            <div class="d-flex align-items-center gap-3 flex-wrap">
+                <div><span th:text="#{settings.app-manage.current}">Current</span> <strong id="am-current">-</strong></div>
+                <div><span th:text="#{settings.app-manage.latest}">Latest</span> <strong id="am-latest">-</strong></div>
+                <div class="ms-auto d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="am-check" disabled>
+                        <i class="bi bi-cloud-arrow-down me-1"></i><span th:text="#{settings.app-manage.check}">Check for updates</span>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="am-restart" disabled>
+                        <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{settings.app-manage.restart}">Restart</span>
+                    </button>
+                </div>
+            </div>
+            <div id="am-state" class="mt-2 text-muted" th:text="#{settings.app-manage.loading}">Loading…</div>
+            <div id="am-hint" class="mt-1 text-muted d-none"></div>
+            <div class="mt-2 text-muted" th:utext="#{settings.app-manage.help}">help</div>
+        </div>
+    </div>
+
     <!-- ── 정보 — 버전 · 빌드 시각 · 라이선스. 누구나 본다. 실행 환경(Java · Spring Boot)은 관리자에게만 ── -->
     <div th:if="${about != null}" id="about-card" class="card mb-4">
         <div class="card-header fw-semibold">
@@ -265,6 +292,144 @@
             if (e.target.name === 'chat-font-size') setChatFontSize(e.target.value);
         });
     });
+</script>
+
+<!--/* 앱 관리 카드 — 페이지를 열 때 /admin/update(LauncherClient, 30초 캐시)를 한 번 물어 그린다. 사유·버전은 런처가 준 글자라
+     textContent 로만 넣는다. [재시작] 뒤에는 /api/v1/health(누구나 열림 — 재시작으로 세션이 사라져도 응답한다)를 2초마다 물어,
+     한 번 끊겼다가 다시 응답하면 새로 고친다. 끊김을 못 봤어도 90초가 지나면 새로 고친다(재기동이 폴링 사이에 끝난 경우). */-->
+<script th:if="${viewerAdmin}" th:inline="javascript">
+    (function () {
+        const card = document.getElementById('app-manage-card');
+        if (!card) return;
+        const M = {
+            off: /*[[#{settings.app-manage.js.mode-off}]]*/ 'Launcher integration is off.',
+            unmanaged: /*[[#{settings.app-manage.js.mode-unmanaged}]]*/ 'Not started by app-launcher.',
+            configError: /*[[#{settings.app-manage.js.mode-config-error}]]*/ 'Launcher integration settings are wrong',
+            unreachable: /*[[#{settings.app-manage.js.mode-unreachable}]]*/ 'Cannot reach the launcher',
+            unknown: /*[[#{settings.app-manage.js.unknown}]]*/ 'Unknown state',
+            loadFailed: /*[[#{settings.app-manage.js.load-failed}]]*/ 'Could not load the state',
+            checkError: /*[[#{settings.app-manage.js.check-error}]]*/ 'The launcher\'s last check failed: ',
+            notChecked: /*[[#{settings.app-manage.js.not-checked}]]*/ 'The launcher has not checked yet.',
+            available: /*[[#{settings.app-manage.js.available}]]*/ 'A new version {0} is available.',
+            applyLink: /*[[#{settings.app-manage.js.apply-link}]]*/ 'Apply it on the admin page',
+            upToDate: /*[[#{settings.app-manage.js.up-to-date}]]*/ 'Up to date.',
+            noCheck: /*[[#{settings.app-manage.js.hint-no-check}]]*/ 'Checking is off in the launcher settings.',
+            noRestart: /*[[#{settings.app-manage.js.hint-no-restart}]]*/ 'Restart is off in the launcher settings.',
+            checkFailed: /*[[#{settings.app-manage.js.check-failed}]]*/ 'The check failed',
+            requestFailed: /*[[#{settings.app-manage.js.request-failed}]]*/ 'Request failed ({0})',
+            confirmRestart: /*[[#{settings.app-manage.js.confirm-restart}]]*/ 'Restart this app?',
+            restarting: /*[[#{settings.app-manage.js.restarting}]]*/ 'Restart requested… ({0}s)',
+            restartSlow: /*[[#{settings.app-manage.js.restart-slow}]]*/ 'No response for 10 minutes.'
+        };
+        const el = id => document.getElementById(id);
+        const fmt = (s, v) => s.replace('{0}', v);
+        let restarting = false;
+
+        function setState(text, cls) {
+            const box = el('am-state');
+            box.textContent = text;
+            box.className = 'mt-2 ' + (cls || 'text-muted');
+        }
+
+        function render(s) {
+            const u = s.update;
+            const ok = s.mode === 'OK' && !!u;
+            el('am-current').textContent = ok ? (u.current || '-') : '-';
+            el('am-latest').textContent = ok ? (u.latest || '-') : '-';
+            el('am-latest').className = ok && u.available ? 'text-success' : '';
+            el('am-check').disabled = restarting || !ok || !u.canCheck;
+            el('am-restart').disabled = restarting || !ok || !u.canRestart;
+            const hints = [];
+            if (ok && !u.canCheck) hints.push(M.noCheck);
+            if (ok && !u.canRestart) hints.push(M.noRestart);
+            el('am-hint').textContent = hints.join(' ');
+            el('am-hint').classList.toggle('d-none', hints.length === 0);
+            if (restarting) return;
+            if (!ok) {
+                const head = { OFF: M.off, UNMANAGED: M.unmanaged, CONFIG_ERROR: M.configError, UNREACHABLE: M.unreachable }[s.mode] || M.unknown;
+                const bad = s.mode === 'CONFIG_ERROR' || s.mode === 'UNREACHABLE';
+                setState(bad && s.message ? head + ' — ' + s.message : head, bad ? 'text-danger' : 'text-muted');
+            } else if (u.checkError) {
+                setState(M.checkError + u.checkError, 'text-danger');
+            } else if (!u.checkedAt) {
+                setState(M.notChecked);
+            } else if (u.available) {
+                setState(fmt(M.available, u.latest) + ' ', 'text-success');
+                const a = document.createElement('a');
+                a.href = '/admin#update-card';
+                a.textContent = M.applyLink;
+                el('am-state').appendChild(a);
+            } else {
+                setState(M.upToDate, 'text-success');
+            }
+        }
+
+        function refresh() {
+            return fetch('/admin/update', { cache: 'no-store' })
+                .then(r => r.ok ? r.json() : Promise.reject(r.status))
+                .then(render)
+                .catch(() => setState(M.loadFailed, 'text-danger'));
+        }
+
+        async function post(url) {
+            const r = await fetch(url, { method: 'POST', headers: { ...getCsrfHeaders() } });
+            if (!r.ok) {
+                let detail = '';
+                try { detail = (await r.json()).detail || ''; } catch (e) { /* 본문이 JSON 이 아니다 */ }
+                throw new Error(detail || fmt(M.requestFailed, r.status));
+            }
+            return r.json();
+        }
+
+        el('am-check').addEventListener('click', () => {
+            el('am-check').disabled = true;
+            post('/admin/update/check')
+                .then(s => {
+                    render(s);
+                    const u = s.update;
+                    const failed = !u || !!u.checkError;
+                    showToast(failed ? M.checkFailed : (u.available ? fmt(M.available, u.latest) : M.upToDate),
+                              failed ? 'danger' : (u.available ? 'success' : 'info'));
+                })
+                .catch(e => { showToast(e.message, 'danger'); refresh(); });
+        });
+
+        el('am-restart').addEventListener('click', () => {
+            if (!confirm(M.confirmRestart)) return;
+            el('am-restart').disabled = true;
+            el('am-check').disabled = true;
+            post('/admin/update/restart')
+                .then(() => { restarting = true; waitForRestart(); })
+                .catch(e => { showToast(e.message, 'danger'); refresh(); });
+        });
+
+        function waitForRestart() {
+            const started = Date.now();
+            let sawDown = false;
+            let downSince = null;
+            const tick = () => {
+                const waited = Math.round((Date.now() - started) / 1000);
+                fetch('/api/v1/health', { cache: 'no-store' })
+                    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+                    .then(() => {
+                        if (sawDown || waited >= 90) { location.reload(); return; }
+                        setState(fmt(M.restarting, waited), 'text-warning');
+                        setTimeout(tick, 2000);
+                    })
+                    .catch(() => {
+                        sawDown = true;
+                        downSince = downSince || Date.now();
+                        const down = (Date.now() - downSince) / 1000;
+                        setState(down < 600 ? fmt(M.restarting, waited) : M.restartSlow, down < 600 ? 'text-warning' : 'text-danger');
+                        setTimeout(tick, 2000);
+                    });
+            };
+            setState(fmt(M.restarting, 0), 'text-warning');
+            setTimeout(tick, 2000);
+        }
+
+        refresh();
+    })();
 </script>
 
 <!--/* 생각 수준 카드의 접힘 — 처음에는 접혀 있고, 펴 두면 [다시 계산]·창 재탐지로 카드가 통째로 바뀐 뒤에도 펴진 채로 남는다.
