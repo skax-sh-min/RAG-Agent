@@ -64,9 +64,9 @@ RAG Agent 의 관리자 화면(`/admin`·`/settings`)과 관리자 전용 기능
 
 > **맨 위 "화면 표시" 카드는 서버 설정이 아닙니다** — 채팅 글자 크기(최소 12 · 작게 14 · 보통 16 · 크게 18px)를 고르는 곳으로, 값은 각 사용자의 **브라우저에만** 저장되고 누구나 바꿀 수 있습니다. 서버·다른 사용자에게는 영향이 없고 운영자가 기본값을 정하는 설정도 없습니다(기본은 보통). 자세한 동작은 [UI.md §9.4](UI.md#94-채팅-글자-크기-최소작게보통크게).
 
-**카드 순서**: 화면 표시 → LLM 라우팅 → LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영(로그·백업·저장 공간) → 생각(추론) 수준(관리자에게만) → 조회 전용 카드(외부 서버 연결 · 보안·접속 · 검색 · 쿼리 임베딩 캐시).
+**카드 순서**: 화면 표시 → LLM 라우팅 → LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영(로그·백업·저장 공간) → 생각(추론) 수준(관리자에게만) → 조회 전용 카드(외부 서버 연결(관리자에게만) · 보안·접속(관리자에게만) · 검색 · 쿼리 임베딩 캐시).
 
-**관리자에게만 보이는 카드**: 인덱싱/청킹 · 문서 변환 · 운영 · 보안·접속 · 생각(추론) 수준. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들은 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
+**관리자에게만 보이는 카드**: 인덱싱/청킹 · 문서 변환 · 운영 · 외부 서버 연결 · 보안·접속 · 생각(추론) 수준. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들은 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
 
 **「앱 관리」 카드**(「정보」 카드 바로 위, **관리자에게만**): app-launcher 를 통해 **[업데이트 확인]** 과 **[재시작]** 을 합니다. 현재·최신 버전과 런처 상태가 보입니다.
 
@@ -254,8 +254,8 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 
 | 카드 | 항목 (환경변수) |
 |------|----|
-| 외부 서버 연결 | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 동시 호출 대기 상한(`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) · 기동 시 로컬 모델 확인(`LLM_VERIFY_LOCAL_MODELS_ON_STARTUP`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY` — **관리자에게만**) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
-| 보안·접속 | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) · 요청 제한(`RATE_LIMIT_ENABLED`)과 분당 한도 여섯(`RATE_LIMIT_CHAT_PER_MINUTE` · `_UPLOAD_` · `_SYNC_` · `_IMAGE_` · `_DEFAULT_` · `_MCP_PER_MINUTE`) |
+| 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 동시 호출 대기 상한(`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) · 기동 시 로컬 모델 확인(`LLM_VERIFY_LOCAL_MODELS_ON_STARTUP`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
+| 보안·접속 (관리자에게만) | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) · 요청 제한(`RATE_LIMIT_ENABLED`)과 분당 한도 여섯(`RATE_LIMIT_CHAT_PER_MINUTE` · `_UPLOAD_` · `_SYNC_` · `_IMAGE_` · `_DEFAULT_` · `_MCP_PER_MINUTE`) |
 
 > **키 값의 표시**: API 키(임베딩 · 리랭커 · MCP 둘)는 **앞뒤 3글자만** 보이고 가운데는 `***` 입니다(예: `abc***xyz`, 6글자 이하는 `***` 만, 없으면 "미설정"). 키에 관한 줄과 LLM 라우팅 표의 **API 키** 칸은 관리자에게만 보입니다 — 이 화면은 게스트도 열 수 있습니다.
 

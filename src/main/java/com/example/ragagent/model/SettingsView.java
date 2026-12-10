@@ -32,16 +32,16 @@ public record SettingsView(
     }
 
     /**
-     * 관리자에게만 보이는 그룹 — 인덱싱/청킹 · 문서 변환 · 운영(로그·백업·저장 공간) · 보안·접속. {@code /settings} 는 게스트에게도
-     * 열리지만 이 넷은 운영자의 관심사이고, 보안·접속은 배포의 방어 설정을 드러낸다. 템플릿이 숨기는 것이 아니라 컨트롤러가
+     * 관리자에게만 보이는 그룹 — 인덱싱/청킹 · 문서 변환 · 운영(로그·백업·저장 공간) · 외부 서버 연결 · 보안·접속. {@code /settings} 는
+     * 게스트에게도 열리지만 이 다섯은 운영자의 관심사이고, 외부 서버 연결·보안·접속은 배포의 내부 주소·방어 설정을 드러낸다. 템플릿이 숨기는 것이 아니라 컨트롤러가
      * {@link #forViewer(boolean)} 로 <b>모델에서 뺀다</b> — 그래야 HTML 에도 실리지 않는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_GROUPS =
-            java.util.Set.of("indexing", "conversion", "operations", "security");
+            java.util.Set.of("indexing", "conversion", "operations", "connection", "security");
 
     /**
-     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 그룹 자체는 누구에게나 보이는 카드(연결)에 있어서 줄 단위로 뺀다. MCP 키 둘은
-     * 이미 관리자 전용 그룹(보안·접속)에 있지만 그 그룹이 바뀌어도 새지 않게 함께 적는다.
+     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(외부 서버 연결 · 보안·접속 · 운영)에 있지만
+     * 그 그룹이 바뀌어도 새지 않게 줄 단위로도 적는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_ITEMS = java.util.Set.of(
             "settings.item.embed-api-key", "settings.item.rerank-api-key",

@@ -948,7 +948,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 readOnly("settings.item.rerank-max-concurrent",
                         reranker == null || reranker.maxConcurrent() == null ? "2" : Integer.toString(reranker.maxConcurrent()),
                         null, "settings.desc.rerank-max-concurrent"),
-                // 키 둘은 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS) — 이 카드는 누구에게나 보인다
+                // 키 둘은 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS) — 이 카드 자체도 관리자 전용(ADMIN_ONLY_GROUPS)
                 readOnly("settings.item.embed-api-key", maskSecret(envString("app.embedding.api-key", null)), null,
                         "settings.desc.embed-api-key"),
                 readOnly("settings.item.rerank-api-key", maskSecret(envString("app.reranker.api-key", null)), null,
