@@ -95,6 +95,10 @@ public class CuratedImageStore {
     private static final Pattern SAFE_IMAGE_PATH =
             Pattern.compile("images/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9._-]{1,128}\\.(?:png|jpg|jpeg|gif|webp)");
 
+    /** DB 에 둔 문서 그림의 링크({@code images/db/{dir}/{file}.{ext}}, {@code ImageRef}) — 위와 같은 허용 목록 방식. */
+    private static final Pattern SAFE_DB_IMAGE_PATH =
+            Pattern.compile("images/db/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9._-]{1,128}\\.(?:png|jpg|jpeg|gif|webp)");
+
     /** Paths this feature owns, i.e. is allowed to delete. Document images are never touched. */
     private static final Pattern OWNED_IMAGE_PATH =
             Pattern.compile("images/" + IMAGE_DIR + "/[A-Za-z0-9._-]{1,128}\\.(?:png|jpg|jpeg|gif|webp)");
@@ -202,16 +206,35 @@ public class CuratedImageStore {
 
     /** 이 경로가 허용된 모양이고 실제 파일을 가리키는가 — 클라이언트가 보낸 경로를 마커에 쓰기 전의 검사. */
     public boolean isResolvable(String path) {
-        return path != null && SAFE_IMAGE_PATH.matcher(path).matches() && Files.isRegularFile(dataDir().resolve(path));
+        if (path == null) return false;
+        if (SAFE_DB_IMAGE_PATH.matcher(path).matches()) return imageStorage != null && imageStorage.exists(path);
+        return SAFE_IMAGE_PATH.matcher(path).matches() && Files.isRegularFile(dataDir().resolve(path));
+    }
+
+    /** {@link #isResolvable} 를 통과한 링크의 바이트 — 디스크든 DB 든. 통과하지 못하면 비어 있다. */
+    public java.util.Optional<byte[]> readResolvable(String path) {
+        if (!isResolvable(path)) return java.util.Optional.empty();
+        if (imageStorage != null) return imageStorage.read(path);
+        try {
+            return java.util.Optional.of(Files.readAllBytes(dataDir().resolve(path)));
+        } catch (IOException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    /** DB 에 둔 문서 그림을 읽는 저장소 — 세터로 받는다(테스트가 생성자를 직접 부른다). 없으면 DB 링크는 풀리지 않는다. */
+    private com.example.ragagent.image.ImageStorage imageStorage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setImageStorage(com.example.ragagent.image.ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
     }
 
     /** Distinct marker paths that point at a real, resolvable file under {@code {dataDir}/images/}. */
     public List<String> resolvablePaths(String body) {
         Set<String> out = new LinkedHashSet<>();
         for (String p : markerPaths(body)) {
-            if (SAFE_IMAGE_PATH.matcher(p).matches() && Files.isRegularFile(dataDir().resolve(p))) {
-                out.add(p);
-            }
+            if (isResolvable(p)) out.add(p);
         }
         return List.copyOf(out);
     }

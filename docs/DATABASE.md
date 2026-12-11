@@ -35,6 +35,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `agent_tool_call` | 채팅 Tool 선택(계획)·실행의 관측 한 줄(§6.33 5단계) — 분포·성공률·지연만, 질문 본문·인자는 저장하지 않는다 (묶는 키: 없음 — 배포 전체 집계) | 관측 | Flyway V14 / `AgentToolCallRepository` |
 | `change_job` | 영향도 분석 작업(§6.33 4a) — 상태(`running`·`done`·`failed`·`interrupted`)와 리포트 JSON. 코퍼스에는 쓰지 않는다 (묶는 키: 요청자(`requested_by`)) | 변경 작업 | Flyway V12 / `ChangeJobRepository` |
 | `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4 / `DocRegistry` |
+| `document_image` | DB 에 둔 문서 그림 하나(`app.image-storage=db`) — 키는 디스크 배치와 같은 (`image_dir`, `file_name`) | 문서 | Flyway V19 / `DocumentImageRepository` |
 | `curated_qa` | 큐레이션 Q&A 한 건 (벡터는 N개) | 큐레이션 | Flyway V4 / `CuratedQaRepository` |
 | `curated_submission` | 지식 제안 한 건 | 큐레이션 | Flyway V4 / `CuratedSubmissionRepository` |
 | `chunk_report` | 청크 오류 신고 한 건 | 큐레이션 | Flyway V4 / `ChunkReportRepository` |
@@ -58,7 +59,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 2.1 운영 테이블의 스키마는 Flyway 에만 있다 — 검색 색인은 예외
 
-- 운영 테이블(§1 표에서 검색 색인·벡터를 뺀 전부)의 스키마는 Flyway 마이그레이션에만 있습니다: `V1__baseline.sql`(대화·이미지 캐시·사용량·대화 메타의 **처음 모양**) · `V2__users.sql`(계정) · `V3__thread_tags.sql`(`thread_meta.tags`) · **`V4__Consolidate_runtime_schema`**(나머지 테이블 전부와 그 뒤에 생긴 컬럼·인덱스) · `V5__embedding_usage_single_name.sql`(스키마 변경 없음 — `llm_usage` 의 `embed:<모델>` 행을 날짜별로 합쳐 `embed` 로, §6.1) · `V6__clarified_question.sql`(`conversation_turns.clarified_question`, §4.1) · `V7__purge_orphan_turn_refs.sql`(스키마 변경 없음 — 턴이 지워졌는데 남은 `turn_source_ref`·`turn_image_ref` 행을 한 번 지운다) · `V8__thread_follow_up.sql`(`thread_follow_up`, §4.6) · **`V9__Local_timestamps_to_utc`**(Java, 스키마 변경 없음 — 서버 로컬 시각이던 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각을 UTC로, §2.4. JVM 의 시간대가 필요해 SQL 이 아니다) · `V10__llm_provider_override.sql`(§6.3.1) · `V11__turn_exclude_history.sql`(`conversation_turns.exclude_history`, PLAN §6.31) · `V12__change_job.sql`(`change_job`, PLAN §6.33 4a) · `V13__change_proposal.sql`(`change_proposal`, PLAN §6.33 4b) · `V14__agent_tool_call.sql`(`agent_tool_call`, PLAN §6.33 5단계) · `V15__history_question.sql`(`conversation_turns.history_question` + 옛 `clarified_question` 의 원문 사본을 빈 문자열로) · `V16__knowledge_edit.sql`(`change_job.intent_json` + `change_proposal` 의 편집·검토 칸 일곱, AGENT_MCP_DESIGN §10.11) · `V17__change_job_report_chunk.sql`(`change_job.report_chunk_id`, 6d) · `V18__change_job_backup_name.sql`(`change_job.backup_name`, 6e). 저장소 클래스는 DDL 을 실행하지 않습니다.
+- 운영 테이블(§1 표에서 검색 색인·벡터를 뺀 전부)의 스키마는 Flyway 마이그레이션에만 있습니다: `V1__baseline.sql`(대화·이미지 캐시·사용량·대화 메타의 **처음 모양**) · `V2__users.sql`(계정) · `V3__thread_tags.sql`(`thread_meta.tags`) · **`V4__Consolidate_runtime_schema`**(나머지 테이블 전부와 그 뒤에 생긴 컬럼·인덱스) · `V5__embedding_usage_single_name.sql`(스키마 변경 없음 — `llm_usage` 의 `embed:<모델>` 행을 날짜별로 합쳐 `embed` 로, §6.1) · `V6__clarified_question.sql`(`conversation_turns.clarified_question`, §4.1) · `V7__purge_orphan_turn_refs.sql`(스키마 변경 없음 — 턴이 지워졌는데 남은 `turn_source_ref`·`turn_image_ref` 행을 한 번 지운다) · `V8__thread_follow_up.sql`(`thread_follow_up`, §4.6) · **`V9__Local_timestamps_to_utc`**(Java, 스키마 변경 없음 — 서버 로컬 시각이던 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각을 UTC로, §2.4. JVM 의 시간대가 필요해 SQL 이 아니다) · `V10__llm_provider_override.sql`(§6.3.1) · `V11__turn_exclude_history.sql`(`conversation_turns.exclude_history`, PLAN §6.31) · `V12__change_job.sql`(`change_job`, PLAN §6.33 4a) · `V13__change_proposal.sql`(`change_proposal`, PLAN §6.33 4b) · `V14__agent_tool_call.sql`(`agent_tool_call`, PLAN §6.33 5단계) · `V15__history_question.sql`(`conversation_turns.history_question` + 옛 `clarified_question` 의 원문 사본을 빈 문자열로) · `V16__knowledge_edit.sql`(`change_job.intent_json` + `change_proposal` 의 편집·검토 칸 일곱, AGENT_MCP_DESIGN §10.11) · `V17__change_job_report_chunk.sql`(`change_job.report_chunk_id`, 6d) · `V18__change_job_backup_name.sql`(`change_job.backup_name`, 6e) · `V19__document_image.sql`(`document_image`, §5.1b). 저장소 클래스는 DDL 을 실행하지 않습니다.
 - V4 는 SQL 파일이 아니라 **Java 마이그레이션**(`src/main/java/db/migration/`)입니다. V4 이전에는 저장소들이 기동할 때마다 `CREATE TABLE IF NOT EXISTS` + 방어적 `ALTER TABLE … ADD COLUMN` 으로 스키마를 만들어서, 옛 DB 가 여러 모양일 수 있습니다(옛 버전 앱이 만들어 최근 컬럼이 빠진 파일 등). SQLite 에는 `ADD COLUMN IF NOT EXISTS` 가 없어 V4 가 테이블·컬럼 존재를 확인하며 빠진 것만 만들고, 어느 상태에서 출발해도 같은 결과가 됩니다(`FlywaySchemaConvergenceTest`). 옛 DDL 은 `src/test/resources/db/pre-v4-runtime-ddl.sql` 에 기록으로 남아 있습니다.
 - 벡터 테이블은 `SqliteVecSchemaInitializer`가 `ApplicationReadyEvent` 때 만듭니다(벡터 차원이 설정값이라 정적 SQL로 쓸 수 없음). FTS 테이블은 `KeywordSearchRepository`가 만듭니다. 둘 다 다시 만들 수 있는 색인이라 Flyway 밖에 둡니다. `vec_embeddings` 는 `CREATE … IF NOT EXISTS` 라 **이미 있는 테이블의 차원은 바꾸지 못하므로**, 기동 때 `sqlite_master` 의 `FLOAT[N]` 을 설정(`app.embedding.dimensions`)과 대조해 다르면 ERROR 로 크게 알립니다(앱은 뜹니다 — 고치는 도구가 `/admin` 의 「임베딩 재생성」 카드에 있어서 기동을 막으면 닿을 수 없습니다). 그 카드(`EmbeddingRebuildService`)가 `vec_embeddings` 만 지우고 새 차원으로 다시 만든 뒤 청크를 다시 임베딩합니다. 절차는 [OPERATOR_MANUAL §7.3](OPERATOR_MANUAL.md#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 입니다.
 - 테이블을 **다시 짓는** 경우가 둘 있습니다: `curated_qa`(좋아요 시절 옛 스키마면 V4 가 `source_turn_id`를 nullable로 바꾸려고 `curated_qa_new`로 복사 후 이름 변경), `chunk_fts`(옛 스키마면 trigram 토크나이저·`doc_tags`·`chapter`를 갖춘 테이블로 재생성, rowid 보존).
@@ -220,7 +221,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
-| `image_path` | TEXT | PK | `images/{imageId}/{파일}` 상대 경로 |
+| `image_path` | TEXT | PK | 그림 링크 — 디스크 `images/{imageId}/{파일}` 또는 DB `images/db/{imageId}/{파일}`(§5.1b) |
 | `description` | TEXT | NOT NULL | 설명 텍스트 |
 | `image_type` | TEXT | | 예전 이미지 유형 분류(`diagram` / `screenshot` / `photo` / `chart` / `other`)의 흔적 — **2026-11-04 분류기를 제거해 더 쓰지 않는다**(새 행은 NULL, 컬럼은 스키마에 남음) |
 | `provider` | TEXT | | 설명을 만든 프로바이더 (모니터링용) |
@@ -267,6 +268,22 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 > **파일명 컬럼은 없습니다** — `doc_id`의 앞부분이 파일명입니다(`DocRegistry.filenameFromDocId`). 이를 모르고 `filename`을 조회한 코드가 대화 열기를 500으로 만든 적이 있습니다(2026-09-28).
 >
 > **`put()`의 UPSERT는 `tags`를 건드리지 않습니다** — 재인덱싱이 태그를 보존하는 근거이고, 그래서 인덱싱 경로가 `updateTags()`를 따로 부릅니다. 태그를 쓰는 경로는 세 곳(`doc_registry.tags` · 벡터 메타데이터 `tags` · `chunk_fts.doc_tags`)을 함께 고쳐야 합니다.
+
+### 5.1b `document_image` — DB 에 둔 문서 그림 하나 (V19)
+
+문서를 인덱싱할 때 뽑은 그림은 관리자 설정 **그림 저장 위치**(`/settings` 인덱싱 카드 · `app.image-storage` = `local`|`db`, 다음 업로드부터)에 따라 `{DATA_DIR}/images/{imageId}/` 또는 이 테이블에 둡니다. **어느 쪽인지는 그림을 가리키는 링크의 모양이 말합니다** — 본문 마커·`image_paths` 의 `images/{imageId}/{file}` 은 디스크, `images/db/{imageId}/{file}` 은 이 테이블의 (`image_dir`=`imageId`, `file_name`=`file`) 행입니다(`com.example.ragagent.image.ImageRef`). 그래서 한 문서 안에 두 곳의 그림이 섞여 있어도 되고, 설정을 바꿔도 이미 인덱싱된 문서의 그림은 그대로입니다. 화면은 링크 앞에 `/api/v1/` 을 붙여 부르므로 DB 그림은 `GET /api/v1/images/db/{dir}/{file}` 이 내려줍니다.
+
+| 컬럼 | 타입 | 제약 | 의미 |
+|---|---|---|---|
+| `image_dir` | TEXT | PK(1) | 문서의 `imageId`(SHA-256 앞 16자) — 디스크 폴더 이름과 같다 |
+| `file_name` | TEXT | PK(2) | 추출 파일 이름(`p3_2.png`, `slide4_1.png` …) — 디스크와 같다 |
+| `content` | BLOB | NOT NULL | 그림 바이트 |
+| `byte_size` | INTEGER | NOT NULL | `content` 의 길이 — 저장 공간 상한(`StorageQuotaService`)이 BLOB 을 읽지 않고 더한다 |
+| `created_at` | TEXT | NOT NULL | UTC |
+
+- 내용이 같은 문서는 같은 `image_dir` 을 나눠 씁니다(디스크 폴더와 같다) — 넣을 때는 **있으면 건너뛰고**(`INSERT OR IGNORE`), 지울 때는 그 SHA-256 을 쓰는 **마지막 문서가 지워질 때만** 디스크·DB 양쪽에서 지웁니다(`DocumentIndexer.deleteDocFiles` → `ImageStorage.deleteDir`).
+- 이 테이블의 그림은 DB 백업(`VACUUM INTO`, 런처의 `backup.paths` 의 `memory.db`)에 함께 실립니다 — 디스크 그림(`images/`)은 DB 백업에 없습니다.
+- 문서 하나의 그림을 옮기는 일(DB↔디스크)은 바이트 복사(`ImageStorage.copyDir`) → 그 문서의 링크에 `db/` 한 조각을 넣거나 빼기(`ImageRef.relocateMarkers`/`relocatePathList` — 변환 MD 둘·청크 본문·`image_paths`) → 옛 쪽 삭제의 순서입니다. 마커의 경로는 임베딩·FTS 입력(`SearchTextBuilder` — `normalize()` 는 경로를 지우지 않는다)과 `chunk_fts_key.content_hash` 에도 들어 있으므로, 링크를 바꾼 청크는 같은 id 로 다시 색인해야 하고(`AdminService.reindexChunk(…, false)` 와 같은 LLM 없는 경로) 그 해시 변화를 재사용 "수정됨"으로 통지하지 않아야 합니다(내용은 그대로다). `image_descriptions`(§4.5)·`turn_image_ref`(§4.4)처럼 **링크 문자열을 키나 값으로 든 행**도 옮기기가 함께 바꿔야 합니다 — 안 바꾸면 Vision 설명 캐시가 맞지 않아 다시 만들어지고, 옛 답변의 썸네일은 지워진 쪽을 가리킵니다.
 
 ### 5.2 `curated_qa` — 큐레이션 Q&A 한 건
 

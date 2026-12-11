@@ -921,6 +921,17 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **컨텍스트 창 칸은 숫자를 지어 보이지 않는다.** 앱에는 창을 모를 때 쓰는 기본값이 없다 — 모르면 0 으로 다뤄 입력 예산·사전 축소·질문 한도·출력 예약 보정이 전부 꺼진다. 칸은 `-` 가 아니라 `미탐지 (입력 제한 없음)`(`CONTEXT_UNKNOWN_LABEL`)이다("기본값 N" 같은 표시는 앱이 그 크기로 보호해 준다는 오해를 부른다).
 - **`/admin` 은 버전 목록과 문서 레지스트리가 한 줄, 청크 패널이 그 아래 전체 폭이다.** 청크 패널이 아래로 내려갔으므로 `scrollChunkPanelIntoView()` 가 처음 채울 때 스크롤한다(페이지 이동·건수 변경은 이미 보고 있어 제외). **표 셀의 `max-width` 는 자동 레이아웃에서 무시된다** — Doc ID 열 상한은 `<td>` 가 아니라 안쪽 `div.doc-id-cell` 에 걸어야 말줄임이 동작한다. 청크 목록의 **파일명**은 청크 메타데이터가 아니라 문서 레지스트리의 표시 이름이다(이름을 바꾼 문서에서 두 화면이 달라 보였다; 레지스트리에 없는 큐레이션 청크만 메타데이터 `filename`, `docLabels`). **수정일시**는 `max(edited_at, collected_at)`(`ChunkRow.lastModifiedAt()`) — `edited_at` 을 인덱싱 때 찍지 않는 이유는 재인덱싱 경고의 "편집된 청크 N개"가 그 키의 존재로 세기 때문이다.
 
+### 문서 그림의 저장 위치 — 링크 모양이 위치다 (`image/ImageRef` · `image/ImageStorage`)
+
+- **위치를 나르는 별도 칸이 없다 — 링크의 모양이 위치다.** 디스크 `images/{imageId}/{file}`(예전 그대로), DB `images/db/{imageId}/{file}`(`document_image`, V19). 둘은 조각 수(2 대 3)로 갈리므로 디스크에 `db` 라는 폴더가 있어도 헷갈리지 않는다. 문서 단위·청크 단위 플래그로 두었다면 한 문서 안에서 섞을 수 없고, 화면·답변 썸네일·`image_descriptions` 처럼 링크 문자열만 들고 다니는 소비자가 전부 위치를 따로 물어야 했다. 화면은 늘 `"/api/v1/" + 링크` 로 부르므로(JS·Thymeleaf 다섯 자리) DB 그림용 엔드포인트(`/api/v1/images/db/{dir}/{file}`)만 더하면 클라이언트는 바뀌지 않는다. `images/` 아래에 둔 덕에 레이트리밋(`/images/` → `image` 버킷)·보안 규칙(`/api/v1/**`)도 그대로 걸린다.
+- **두 모양이 같은 `dir`·`file` 을 쓴다** — 그래서 옮기기는 바이트 복사 + 링크에 `db/` 한 조각을 넣고 빼기다(`ImageStorage.copyDir` → `ImageRef.relocateMarkers`/`relocatePathList` → `deleteDir(dir, 옛쪽)`). 복사가 먼저라 중간에 멈춰도 링크가 깨지지 않는다. **마커 경로는 임베딩·FTS 입력과 `chunk_fts_key.content_hash` 에도 들어 있다**(`normalize()` 는 경로를 지우지 않는다 — 지우는 것은 프롬프트용 `normalizeForPrompt()` 뿐) — 옮긴 청크는 같은 id 로 다시 색인하되 재사용 "수정됨" 통지는 하지 말 것(내용은 그대로다). `image_descriptions`·`turn_image_ref` 의 링크도 함께 바꿔야 옛 답변의 썸네일이 깨지지 않는다.
+- **인덱싱은 늘 디스크 링크로 돌고, DB 로 둘 때는 청크로 나뉘기 직전에 바꾼다**(`DocumentIndexer.index` — 형식별 분기가 끝난 직후, `relocateImageRefs` + 임시 폴더의 변환 MD 둘). 추출기 넷·교정(그림 설명 — `MarkdownCorrectionService` 는 파일 경로로 읽는다)을 건드리지 않으려는 것이고, 그 자리가 청크·임베딩·registry 선기록보다 앞이라 저장되는 모든 사본이 같은 링크를 갖는다. 바이트는 `publishConverted` → `ImageStorage.publish` 가 옮긴다(있으면 건너뜀 — 내용이 같은 문서끼리 `dir` 을 나눠 쓴다). 설정은 한 인덱싱 안에서 **한 번만** 읽는다(핫이라 중간에 바뀌면 링크와 바이트가 갈린다).
+- **바이트를 읽는 자리는 전부 `ImageStorage` 를 지난다**: DB 그림 엔드포인트, `LazyVisionService`, `ChunkImageService`(→ `CuratedImageStore.readResolvable`), 문서 내보내기(`Materializer` — 렌더러가 파일 경로를 원해 DB 그림은 임시 사본, 렌더가 끝나면 지운다), 재인덱싱의 "없는 그림 마커" 정리(`DocumentIndexer.imageExists` — **여기를 빼먹으면 DB 그림 마커가 재인덱싱마다 지워진다**), 저장 공간 상한(`dbBytes()`). 새 소비자가 `dataDir.resolve(경로)` 로 파일을 열면 DB 그림만 조용히 "없는 그림"이 된다.
+- 받는 쪽은 전부 **세터 주입**(`@Autowired(required = false)`)이고 받지 못하면 `ImageStorage.localOnly(props)` — 디스크만 보는 예전 동작이다. 생성자를 직접 부르는 테스트가 많아서다.
+- **문서 삭제는 양쪽에서 지운다**(`deleteDir(dir)`) — 그 SHA-256 을 쓰는 마지막 문서일 때만. 설정을 `db` 로 바꾼 뒤 같은 문서를 다시 올리면 디스크의 옛 사본은 그 문서가 지워질 때까지 남는다(같은 `dir` 을 다른 문서가 디스크 링크로 쓸 수 있어 그 자리에서 지우지 않는다).
+- **지식 제안·청크 편집에서 올린 그림(`images/submissions/`·`images/chunks/`)은 이 설정을 따르지 않는다** — 문서 그림만이다. 청크 편집은 DB 그림 마커도 받는다(`CuratedImageStore.isResolvable` 의 `SAFE_DB_IMAGE_PATH`).
+- **DB 백업이 그만큼 커진다** — `VACUUM INTO` 와 런처의 `backup.paths`(`memory.db`)에 그림이 실린다. 반대로 디스크 그림은 DB 백업에 없다.
+
 ---
 
 ## 규약·제약의 배경

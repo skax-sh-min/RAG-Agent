@@ -130,8 +130,11 @@ public class ChunkImageService {
 
     private String describe(String path) {
         try {
-            Path file = Path.of(props.dataDir()).resolve(path);
-            return visionService.describe(Files.readAllBytes(file), mimeOf(path));
+            // DB 에 둔 그림(images/db/…)은 저장소에서, 디스크 그림은 예전처럼 data 폴더에서 — 경로는 이미 isResolvable 을 지났다.
+            byte[] bytes = path.startsWith(com.example.ragagent.image.ImageRef.DB_PREFIX)
+                    ? imageStore.readResolvable(path).orElseThrow(() -> new IOException("그림을 읽을 수 없습니다"))
+                    : Files.readAllBytes(Path.of(props.dataDir()).resolve(path));
+            return visionService.describe(bytes, mimeOf(path));
         } catch (IOException | RuntimeException e) {
             log.warn("[IMAGE] 설명 생성 실패 {}: {}", path, e.getMessage());
             return null;

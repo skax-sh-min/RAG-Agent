@@ -140,6 +140,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 키워드 추출 시간 제한(초) | `app.indexing.keyword-timeout-seconds` (`INDEXING_KEYWORD_TIMEOUT_SECONDS`) | 10 ~ 3600 |
 | 임베딩 청크 최대 글자 수 | `app.embedding.max-chunk-chars` (`EMBED_MAX_CHUNK_CHARS`) | 0(제한 없음) ~ 32000 |
 | 임베딩 동시 배치 수 | `app.embedding.max-concurrent-batches` (`EMBED_MAX_CONCURRENT_BATCHES`) | 1 ~ 8 |
+| 그림 저장 위치 | `app.image-storage` (`IMAGE_STORAGE`) | `local`(서버 디스크, 기본) / `db`(DB) — 문서를 올려 인덱싱할 때 뽑은 그림을 둘 곳. **다음 업로드부터** 적용되고 이미 인덱싱된 문서의 그림은 지금 있는 곳에 남는다(↺ 재인덱싱은 그림을 옮기지 않는다). 그림 링크가 위치를 품고 있어(`images/…` = 디스크, `images/db/…` = DB) 한 문서 안에 두 곳의 그림이 섞여도 된다. `db` 면 DB 백업에 그림이 함께 실린다 — [DATABASE.md §5.1b](DATABASE.md#51b-document_image--db-에-둔-문서-그림-하나-v19) |
 
 **핫 수정 가능 — 문서 변환 (재기동 불필요, 다음 업로드부터 반영)** — PPTX·DOCX 를 마크다운으로 바꿀 때의 규칙입니다. 이미 변환된 문서는 바뀌지 않으므로 원본을 다시 올려야 반영됩니다(↺ 재인덱싱은 변환된 MD 를 다시 쓰므로 변환 규칙이 적용되지 않습니다):
 

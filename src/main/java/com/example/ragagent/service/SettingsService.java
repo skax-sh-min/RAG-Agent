@@ -104,6 +104,10 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     // Insertion order = render order in the "인덱싱 튜닝" group. Apply on the next indexing / ↺ re-index
     // (they don't retro-actively re-chunk already-indexed documents).
+    /** 그림 저장 위치의 허용 값 — {@code ImageLocation} 의 값과 같다(local 이 기본·첫째). */
+    static final List<String> IMAGE_STORAGE_CHOICES = List.of(
+            com.example.ragagent.image.ImageLocation.LOCAL.value(), com.example.ragagent.image.ImageLocation.DB.value());
+
     private static final List<Spec> INDEXING_HOT_SPECS = List.of(
             new Spec(SettingsKeys.CHUNK_SIZE,                      Kind.INT,    100, 8000, 50,   "settings.item.chunk-size"),
             new Spec(SettingsKeys.CHUNK_OVERLAP,                   Kind.INT,    0,   2000, 10,   "settings.item.chunk-overlap"),
@@ -115,7 +119,9 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             new Spec(SettingsKeys.INDEXING_KEYWORD_TIMEOUT,        Kind.INT,    10,  3600, 10,   "settings.item.keyword-timeout-seconds"),
             // 0 = 끔(상한 없음). 켤 때는 chunk-size 보다 크게 — 작으면 정상 크기의 청크까지 잘린다.
             new Spec(SettingsKeys.EMBEDDING_MAX_CHUNK_CHARS,       Kind.INT,    0,   32000, 100, "settings.item.embed-max-chunk-chars"),
-            new Spec(SettingsKeys.EMBEDDING_MAX_CONCURRENT_BATCHES, Kind.INT,   1,   8,    1,    "settings.item.embed-max-concurrent-batches")
+            new Spec(SettingsKeys.EMBEDDING_MAX_CONCURRENT_BATCHES, Kind.INT,   1,   8,    1,    "settings.item.embed-max-concurrent-batches"),
+            // 새 문서의 그림을 둘 곳(ImageStorage) — 다음 업로드부터. 이미 인덱싱된 그림은 링크가 위치를 품고 있어 그대로다.
+            new Spec(SettingsKeys.IMAGE_STORAGE,                   Kind.CHOICE, 0,   0,    0,    "settings.item.image-storage", IMAGE_STORAGE_CHOICES)
     );
 
     // Insertion order = render order in the "문서 변환" group. Apply on the next upload — the converters
@@ -1304,6 +1310,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             case SettingsKeys.INDEXING_KEYWORD_TIMEOUT        -> Integer.toString(props.indexingSafe().keywordTimeoutSeconds());
             case SettingsKeys.EMBEDDING_MAX_CHUNK_CHARS       -> Integer.toString(props.embeddingSafe().maxChunkChars());
             case SettingsKeys.EMBEDDING_MAX_CONCURRENT_BATCHES -> Integer.toString(props.embeddingSafe().maxConcurrentBatches());
+            case SettingsKeys.IMAGE_STORAGE                   -> com.example.ragagent.image.ImageLocation.parse(
+                    AppProperties.hotString(key, envString("app.image-storage", "local"))).value();
             case SettingsKeys.PPTX_REMOVE_DUPLICATE_SLIDES    -> Boolean.toString(props.pptxRemoveDuplicateSlidesSafe());
             case SettingsKeys.PPTX_DROP_DIVIDER_SLIDES        -> Boolean.toString(props.pptxDropDividerSlidesSafe());
             case SettingsKeys.PPTX_DROP_REDUNDANT_TITLE_SLIDES -> Boolean.toString(props.pptxDropRedundantTitleSlidesSafe());

@@ -1,0 +1,298 @@
+package com.example.ragagent.image;
+
+import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.config.SettingsKeys;
+import com.example.ragagent.repository.DocumentImageRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+/**
+ * 문서 이미지의 저장소 — 디스크({@code {DATA_DIR}/images/})와 DB({@code document_image})를 링크 하나로 가린다.
+ * <b>그림의 바이트를 읽는 모든 자리는 이 클래스를 지난다</b>: 화면에 내려주기({@code /api/v1/images/…}), 질문 시점 Vision
+ * ({@code LazyVisionService}), 청크 편집의 설명 생성, 문서 내보내기, 재인덱싱 때의 "없는 그림 마커" 정리. 어느 쪽에서 읽을지는
+ * 링크의 모양이 정한다({@link ImageRef}) — 그래서 한 문서 안에 두 곳의 그림이 섞여 있어도 된다.
+ *
+ * <p><b>새 그림을 어디에 둘지</b>는 {@link #defaultLocation()} — 관리자 설정 {@code image-storage}({@code /settings} 인덱싱 카드,
+ * 핫 — 다음 업로드·재업로드부터)이고 기본은 {@code local}. 바꿔도 이미 인덱싱된 문서의 그림은 그대로다(링크가 위치를 품고 있다).
+ *
+ * <p><b>옮기기</b>(문서 하나의 그림 전부를 DB↔디스크로)는 아직 화면이 없다. 그 일은 ① {@link #copyDir} 로 바이트를 복사하고
+ * ② 그 문서의 링크({@code dir} 이 같은 것)를 {@link ImageRef#relocateMarkers}/{@link ImageRef#relocatePathList} 로 바꿔 쓴 뒤
+ * (변환 MD 둘·청크 본문·{@code image_paths} — 마커 경로는 임베딩·FTS 입력과 청크 해시에도 들어 있으므로 바꾼 청크는 같은 id 로
+ * 다시 색인하되 재사용 "수정됨" 통지는 하지 않는다: 내용은 그대로다)
+ * ③ 옛 쪽을 {@link #deleteDir(String, ImageLocation)} 로 지우는 순서다 — 복사가 먼저라 중간에 실패해도 링크가 깨지지 않는다.
+ * 같은 내용의 다른 문서가 같은 {@code dir} 을 쓸 수 있으니 ③ 은 그 문서들의 링크도 옮겼거나 없을 때만 한다. 링크 문자열을
+ * 키·값으로 든 행({@code image_descriptions}·{@code turn_image_ref})도 ② 에서 함께 바꿔야 옛 답변의 썸네일이 깨지지 않는다.
+ */
+@Service
+public class ImageStorage {
+
+    private static final Logger log = LoggerFactory.getLogger(ImageStorage.class);
+
+    private final AppProperties props;
+    /** {@code null} = DB 쪽 없음({@link #localOnly}) — DB 링크는 "없는 그림"이고 새 그림은 늘 디스크에. */
+    private final DocumentImageRepository repo;
+    private final String configured;
+
+    public ImageStorage(AppProperties props, DocumentImageRepository repo,
+                        @Value("${app.image-storage:local}") String configured) {
+        this.props = props;
+        this.repo = repo;
+        this.configured = configured;
+    }
+
+    /** DB 없이 디스크만 — 이 클래스를 받지 못한 자리(단위 테스트가 직접 만든 인스턴스)의 대체. 예전 동작과 같다. */
+    public static ImageStorage localOnly(AppProperties props) {
+        return new ImageStorage(props, null, "local");
+    }
+
+    // ── 설정 ──────────────────────────────────────────────────────────────────
+
+    /** 새로 인덱싱하는 문서의 그림을 둘 곳 — 화면의 값, 없으면 {@code app.image-storage}. DB 쪽이 없으면 늘 디스크. */
+    public ImageLocation defaultLocation() {
+        if (repo == null) return ImageLocation.LOCAL;
+        return ImageLocation.parse(AppProperties.hotString(SettingsKeys.IMAGE_STORAGE, configured));
+    }
+
+    /** {@code /settings} 가 보여 줄 값({@code local}/{@code db}) — 오버라이드가 없을 때의 설정값까지 같은 규칙으로 읽는다. */
+    public String effectiveSetting() {
+        return ImageLocation.parse(AppProperties.hotString(SettingsKeys.IMAGE_STORAGE, configured)).value();
+    }
+
+    // ── 읽기 ──────────────────────────────────────────────────────────────────
+
+    /** 링크가 가리키는 그림이 실제로 있는가. 읽을 수 없는 링크는 거짓. */
+    public boolean exists(String path) {
+        return ImageRef.parse(path).map(this::exists).orElse(false);
+    }
+
+    public boolean exists(ImageRef ref) {
+        if (ref.location() == ImageLocation.DB) return repo != null && repo.exists(ref.dir(), ref.file());
+        return localFile(ref).isPresent();
+    }
+
+    /** 그림의 바이트. 없거나 읽을 수 없으면 비어 있다(호출자는 "없는 그림"으로 다룬다). */
+    public Optional<byte[]> read(String path) {
+        return ImageRef.parse(path).flatMap(this::read);
+    }
+
+    public Optional<byte[]> read(ImageRef ref) {
+        if (ref.location() == ImageLocation.DB) {
+            return repo == null ? Optional.empty() : repo.find(ref.dir(), ref.file());
+        }
+        Optional<Path> file = localFile(ref);
+        if (file.isEmpty()) return Optional.empty();
+        try {
+            return Optional.of(Files.readAllBytes(file.get()));
+        } catch (IOException e) {
+            log.warn("[IMAGE] 읽기 실패 {}: {}", ref.path(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /** 디스크 그림의 실제 파일 — {@code images/} 아래를 벗어나지 않고 일반 파일일 때만. DB 그림이면 비어 있다. */
+    public Optional<Path> localFile(ImageRef ref) {
+        if (ref.location() != ImageLocation.LOCAL) return Optional.empty();
+        Path base = localRoot();
+        Path p = base.resolve(ref.dir()).resolve(ref.file()).normalize();
+        if (!p.startsWith(base) || !Files.isRegularFile(p)) return Optional.empty();
+        return Optional.of(p);
+    }
+
+    // ── 쓰기 ──────────────────────────────────────────────────────────────────
+
+    /**
+     * 인덱싱이 임시 폴더에 뽑아 둔 그림({@code stagedDir} 의 파일들)을 {@code target} 쪽 {@code dir} 아래에 둔다. 이미 같은 이름이
+     * 있으면 건너뛴다 — 내용이 같은 문서끼리 {@code dir} 을 나눠 쓰므로 남의 그림을 덮지 않는다. 같은 인덱싱에서 두 번 불려도
+     * (registry 선기록 + 최종 게시) 결과가 같다.
+     *
+     * @return 새로 둔 파일 수
+     */
+    public int publish(Path stagedDir, String dir, ImageLocation target) throws IOException {
+        if (stagedDir == null || !Files.isDirectory(stagedDir)) return 0;
+        List<Path> files;
+        try (Stream<Path> s = Files.list(stagedDir)) {
+            files = s.filter(Files::isRegularFile).sorted().toList();
+        }
+        if (files.isEmpty()) return 0;
+        int written = 0;
+        if (target == ImageLocation.DB && repo != null) {
+            for (Path f : files) {
+                if (repo.insertIfAbsent(dir, f.getFileName().toString(), Files.readAllBytes(f))) written++;
+            }
+            return written;
+        }
+        Path destination = Files.createDirectories(localDir(dir));
+        for (Path f : files) {
+            try {
+                Files.copy(f, destination.resolve(f.getFileName().toString()));
+                written++;
+            } catch (FileAlreadyExistsException ignored) {
+                // 내용이 같은 원본이 같은 경로를 쓴다 — 다른 문서의 그림을 덮지 않는다.
+            }
+        }
+        return written;
+    }
+
+    /**
+     * {@code dir} 의 그림을 {@code from} 에서 {@code to} 로 <b>복사</b>한다(있으면 건너뜀, 원본은 지우지 않는다) — 문서 하나의 그림을
+     * 옮기는 일의 첫 단계(클래스 설명). 같은 쪽이면 아무것도 하지 않는다.
+     *
+     * @return 새로 쓴 파일 수
+     */
+    public int copyDir(String dir, ImageLocation from, ImageLocation to) throws IOException {
+        if (from == to) return 0;
+        requireDb();
+        int written = 0;
+        if (from == ImageLocation.LOCAL) {
+            Path src = localDir(dir);
+            if (!Files.isDirectory(src)) return 0;
+            try (Stream<Path> s = Files.list(src)) {
+                for (Path f : s.filter(Files::isRegularFile).sorted().toList()) {
+                    String name = f.getFileName().toString();
+                    ImageRef.db(dir, name);   // DB 키로 받을 수 없는 이름이면 여기서 IllegalArgumentException
+                    if (repo.insertIfAbsent(dir, name, Files.readAllBytes(f))) written++;
+                }
+            }
+            return written;
+        }
+        Path destination = Files.createDirectories(localDir(dir));
+        for (String name : repo.fileNames(dir)) {
+            Path target = destination.resolve(name);
+            if (Files.exists(target)) continue;
+            Optional<byte[]> bytes = repo.find(dir, name);
+            if (bytes.isEmpty()) continue;
+            Files.write(target, bytes.get());
+            written++;
+        }
+        return written;
+    }
+
+    /** {@code dir} 의 그림을 <b>양쪽 모두에서</b> 지운다 — 문서 삭제(그 {@code dir} 을 쓰는 마지막 문서일 때). */
+    public void deleteDir(String dir) {
+        deleteDir(dir, ImageLocation.LOCAL);
+        deleteDir(dir, ImageLocation.DB);
+    }
+
+    /** {@code dir} 의 그림을 한쪽에서만 지운다 — 옮기기의 마지막 단계(클래스 설명). */
+    public void deleteDir(String dir, ImageLocation location) {
+        if (dir == null || dir.isBlank()) return;
+        if (location == ImageLocation.DB) {
+            if (repo == null) return;
+            try {
+                int n = repo.deleteDir(dir);
+                if (n > 0) log.debug("[IMAGE] DB 이미지 삭제 dir={} ({}개)", dir, n);
+            } catch (RuntimeException e) {
+                log.warn("[IMAGE] DB 이미지 삭제 실패 dir={}: {}", dir, e.getMessage());
+            }
+            return;
+        }
+        Path target;
+        try {
+            target = localDir(dir);
+        } catch (IllegalArgumentException invalid) {
+            return;
+        }
+        if (!Files.exists(target)) return;
+        try (Stream<Path> walk = Files.walk(target)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException e) {
+                    log.warn("[IMAGE] 이미지 삭제 실패 {}: {}", p, e.getMessage());
+                }
+            });
+        } catch (IOException e) {
+            log.warn("[IMAGE] 이미지 폴더 삭제 실패 {}: {}", target, e.getMessage());
+        }
+    }
+
+    /** DB 에 둔 그림 전체의 바이트 수(DB 쪽이 없으면 0) — 저장 공간 상한이 센다. */
+    public long dbBytes() {
+        if (repo == null) return 0L;
+        try {
+            return repo.totalBytes();
+        } catch (RuntimeException e) {
+            log.warn("[IMAGE] DB 이미지 크기 합계 실패: {}", e.getMessage());
+            return 0L;
+        }
+    }
+
+    /**
+     * 파일 경로가 필요한 소비자(문서 내보내기의 ZIP·DOCX 렌더러)를 위한 범위 — 디스크 그림은 제 파일을, DB 그림은 임시 폴더에
+     * 써 둔 사본을 돌려준다. {@code close()} 가 그 임시 폴더를 지운다.
+     */
+    public Materializer materializer() {
+        return new Materializer();
+    }
+
+    public final class Materializer implements AutoCloseable {
+        private Path tempDir;
+
+        private Materializer() {}
+
+        /** 링크의 그림이 든 파일, 없으면 {@code null}. DB 그림은 {@code 임시폴더/{dir}/{file}} — 파일 이름이 원래와 같다. */
+        public Path resolve(String path) {
+            Optional<ImageRef> ref = ImageRef.parse(path);
+            if (ref.isEmpty()) return null;
+            if (ref.get().location() == ImageLocation.LOCAL) return localFile(ref.get()).orElse(null);
+            Optional<byte[]> bytes = read(ref.get());
+            if (bytes.isEmpty()) return null;
+            try {
+                if (tempDir == null) tempDir = Files.createTempDirectory("rag-images-");
+                Path dir = Files.createDirectories(tempDir.resolve(ref.get().dir()));
+                Path file = dir.resolve(ref.get().file());
+                if (!Files.exists(file)) Files.write(file, bytes.get());
+                return file;
+            } catch (IOException e) {
+                log.warn("[IMAGE] 임시 사본 쓰기 실패 {}: {}", path, e.getMessage());
+                return null;
+            }
+        }
+
+        @Override
+        public void close() {
+            if (tempDir == null) return;
+            try (Stream<Path> walk = Files.walk(tempDir)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                        // 임시 폴더 — OS 가 언젠가 치운다.
+                    }
+                });
+            } catch (IOException ignored) {
+                // 위와 같다.
+            }
+        }
+    }
+
+    // ── 내부 ──────────────────────────────────────────────────────────────────
+
+    private Path localRoot() {
+        return Path.of(props.dataDir()).toAbsolutePath().normalize().resolve("images");
+    }
+
+    /** {@code images/{dir}} — 조각이 안전하지 않거나 {@code images/} 를 벗어나면 {@link IllegalArgumentException}. */
+    private Path localDir(String dir) {
+        ImageRef.local(dir, "x");   // 조각 검사
+        Path root = localRoot();
+        Path p = root.resolve(dir).normalize();
+        if (!p.startsWith(root) || p.equals(root)) throw new IllegalArgumentException("잘못된 이미지 폴더: " + dir);
+        return p;
+    }
+
+    private void requireDb() {
+        if (repo == null) throw new IllegalStateException("DB 이미지 저장소가 없습니다");
+    }
+}

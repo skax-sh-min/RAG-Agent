@@ -8,6 +8,8 @@ import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
 import com.example.ragagent.exception.UnsupportedFileTypeException;
 import com.example.ragagent.export.ExportFormat;
+import com.example.ragagent.image.ImageRef;
+import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
 import com.example.ragagent.service.IndexingProgressService;
@@ -17,6 +19,8 @@ import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.TaskType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -521,6 +525,55 @@ public class DocumentController {
                 .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
                 .header("X-Robots-Tag", "noindex, nofollow")
                 .body(new FileSystemResource(imgPath));
+    }
+
+    /** DB 에 둔 그림의 저장소 — 세터로 받는다(이 컨트롤러의 슬라이스 테스트가 협력자를 목으로 꾸린다). 없으면 DB 링크는 404. */
+    private ImageStorage imageStorage;
+
+    @Autowired(required = false)
+    public void setImageStorage(ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
+    }
+
+    /**
+     * DB 에 둔 문서 그림({@code images/db/{dir}/{file}} 링크 — 화면은 {@code "/api/v1/" + 링크}로 부른다). 응답 규칙은 디스크 그림
+     * ({@link #getImage})과 같다: 래스터 확장자만 inline, 나머지는 잠근 CSP 로 강제 다운로드. 경로 조각 검사는 {@link ImageRef#parse}
+     * 가 한다(DB 키 모양만 받는다).
+     */
+    @GetMapping("/api/v1/images/db/{dir}/{filename}")
+    @ResponseBody
+    public ResponseEntity<Resource> getDbImage(@PathVariable String dir, @PathVariable String filename) {
+        var ref = ImageRef.parse(ImageRef.DB_PREFIX + dir + "/" + filename);
+        if (ref.isEmpty()) return ResponseEntity.badRequest().build();
+        if (imageStorage == null) return ResponseEntity.notFound().build();
+        var bytes = imageStorage.read(ref.get());
+        if (bytes.isEmpty()) return ResponseEntity.notFound().build();
+        Resource body = new ByteArrayResource(bytes.get());
+        if (!SAFE_IMAGE_EXTENSIONS.contains(fileExtension(filename))) {
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            ContentDisposition.attachment().filename(filename).build().toString())
+                    .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                    .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
+                    .header("X-Robots-Tag", "noindex, nofollow")
+                    .body(body);
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(rasterContentType(filename)))
+                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
+                .header("X-Robots-Tag", "noindex, nofollow")
+                .body(body);
+    }
+
+    private static String rasterContentType(String filename) {
+        return switch (fileExtension(filename)) {
+            case "png" -> "image/png";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "gif" -> "image/gif";
+            case "webp" -> "image/webp";
+            default -> "application/octet-stream";
+        };
     }
 
     private static String fileExtension(String filename) {

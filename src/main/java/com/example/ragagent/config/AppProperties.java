@@ -706,6 +706,12 @@ public record AppProperties(
         return o != null ? o : fallback;
     }
 
+    /** @see #hotBool(String, boolean) — 선택형({@code CHOICE}) 값. 오버라이드가 없으면 {@code fallback}. */
+    public static String hotString(String key, String fallback) {
+        String o = rawOverride(key);
+        return o != null ? o : fallback;
+    }
+
     private static Boolean overrideBool(String key) {
         String v = rawOverride(key);
         if (v == null) return null;

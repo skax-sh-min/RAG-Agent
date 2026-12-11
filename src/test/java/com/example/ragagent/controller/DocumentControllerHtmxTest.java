@@ -80,6 +80,7 @@ class DocumentControllerHtmxTest {
     @MockitoBean DocumentExportService documentExportService;
         @MockitoBean LlmRouter llmRouter;
     @MockitoBean StorageQuotaService storageQuotaService;
+    @MockitoBean com.example.ragagent.image.ImageStorage imageStorage;
 
     @TempDir Path tempDir;
 
@@ -391,6 +392,41 @@ class DocumentControllerHtmxTest {
         mvc.perform(get("/api/v1/images/doc1/p1_img1.png"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "image/png"));
+    }
+
+    // ── DB 에 둔 그림(images/db/{dir}/{file}) ───────────────────────
+
+    @Test
+    @DisplayName("GET /api/v1/images/db/{dir}/{filename} — DB 그림을 image/png inline 으로")
+    void getDbImage_png_inline() throws Exception {
+        when(imageStorage.read(com.example.ragagent.image.ImageRef.db("abcd1234abcd1234", "p1_1.png")))
+                .thenReturn(java.util.Optional.of(new byte[]{(byte) 0x89, 'P', 'N', 'G'}));
+
+        mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/p1_1.png"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "image/png"))
+                .andExpect(content().bytes(new byte[]{(byte) 0x89, 'P', 'N', 'G'}));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/images/db/{dir}/{filename} — .svg 는 디스크 그림과 같이 강제 다운로드")
+    void getDbImage_svg_forcesDownload() throws Exception {
+        when(imageStorage.read(com.example.ragagent.image.ImageRef.db("abcd1234abcd1234", "s1.svg")))
+                .thenReturn(java.util.Optional.of("<svg/>".getBytes()));
+
+        mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/s1.svg"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/octet-stream"))
+                .andExpect(header().string("Content-Security-Policy", "default-src 'none'; sandbox"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/images/db/{dir}/{filename} — 없으면 404, DB 키 모양이 아니면 400")
+    void getDbImage_missingOrInvalid() throws Exception {
+        when(imageStorage.read(org.mockito.ArgumentMatchers.any(com.example.ragagent.image.ImageRef.class)))
+                .thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/none.png")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/images/db/bad%20dir/x.png")).andExpect(status().isBadRequest());
     }
 
     @Test

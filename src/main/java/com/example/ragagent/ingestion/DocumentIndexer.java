@@ -4,6 +4,9 @@ import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
+import com.example.ragagent.image.ImageLocation;
+import com.example.ragagent.image.ImageRef;
+import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.model.DocumentInfo;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.MetaKey;
@@ -325,6 +328,17 @@ public class DocumentIndexer {
         }
         log.debug("[INDEX] {} 로드 완료 → 원본 섹션 {}개", req.filename(), rawDocs.size());
 
+        // 그림을 둘 곳(관리자 설정 image-storage — 핫이라 한 번만 읽어 이 인덱싱 전체에 쓴다). 추출·교정(그림 설명)은 늘 임시
+        // 폴더의 디스크 링크(images/{imageId}/…)로 돌고, DB 에 둘 때는 여기서 — 청크로 나뉘기 전에 — 이 문서 그림의 링크만
+        // images/db/{imageId}/… 로 바꾼다(본문 마커·image_paths·저장할 변환 MD 둘). 바이트는 아래 publishConverted 가 옮긴다.
+        ImageLocation imageTarget = imageStorage().defaultLocation();
+        if (imageTarget == ImageLocation.DB && hasStagedImages(imagesDir)) {
+            rawDocs = relocateImageRefs(rawDocs, imageId, imageTarget);
+            relocateImageRefsInFile(rawMdPath, imageId, imageTarget);
+            relocateImageRefsInFile(correctedMdPath, imageId, imageTarget);
+            log.debug("[INDEX] {} 그림 링크를 DB 쪽으로 (imageId={})", req.filename(), imageId);
+        }
+
         // 이미지 분석 + MD 교정까지 끝난 시점에 최소한의 registry row를 먼저 남겨 둔다. 이후
         // 청킹/키워드추출/임베딩 단계에서 실패해도 이 docId가 doc_registry에 남아 있으므로,
         // 관리자 화면의 "재인덱싱"(reindexFromMd)으로 저장된 MD 파일을 그대로 재사용해 재시도할
@@ -336,7 +350,7 @@ public class DocumentIndexer {
                 || staleDocId != null;
         if (publication == null && !hasSuccessfulIndex
                 && (Files.exists(rawMdPath) || Files.exists(correctedMdPath))) {
-            publishConverted(imagesDir, rawMdPath, correctedMdPath);
+            publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath);
             docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                     sha256, req.version(), Instant.now().toString(), 0, List.of(), List.of(),
                     null, preservedDisplayName));
@@ -377,7 +391,7 @@ public class DocumentIndexer {
                             req.filename(), "벡터 DB 저장 중...")));
             if (publication != null) publication.beginCommit();
             keywordRepo.indexChunks(enriched);
-            publishConverted(imagesDir, rawMdPath, correctedMdPath);
+            publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath);
             if (publication != null) publication.publishSource();
         } catch (IOException | RuntimeException e) {
             boolean interrupted = Thread.interrupted();
@@ -477,6 +491,60 @@ public class DocumentIndexer {
      * 문서 단위 쓰기 잠금 — 세터로 받는다(이 클래스의 생성자는 여럿이라 더하지 않았다). 빈이 없는 자리(단위 테스트)는 이 인스턴스만의 잠금이다.
      */
     private DocumentWriteLocks writeLocks = new DocumentWriteLocks();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setImageStorage(ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
+    }
+
+    /** 그림 저장소 — 세터로 받는다(생성자가 여럿). 받지 못한 인스턴스(단위 테스트)는 디스크만 쓰는 예전 동작이다. */
+    private ImageStorage imageStorage;
+
+    private ImageStorage imageStorage() {
+        if (imageStorage == null) imageStorage = ImageStorage.localOnly(props);
+        return imageStorage;
+    }
+
+    /** 마커 경로가 가리키는 그림이 있는가 — 링크 모양(디스크/DB)대로 본다. 그 모양이 아닌 옛 경로는 예전처럼 data 폴더 기준 파일로. */
+    private boolean imageExists(String path) {
+        if (ImageRef.parse(path).isPresent()) return imageStorage().exists(path);
+        return Files.exists(dataDir.resolve(path));
+    }
+
+    private static boolean hasStagedImages(Path imagesDir) {
+        if (!Files.isDirectory(imagesDir)) return false;
+        try (Stream<Path> s = Files.list(imagesDir)) {
+            return s.findAny().isPresent();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** 원본 섹션들의 본문 마커와 {@code image_paths} 에서 이 문서({@code imageId})의 그림 링크만 {@code target} 쪽으로. */
+    static List<Document> relocateImageRefs(List<Document> docs, String imageId, ImageLocation target) {
+        List<Document> out = new ArrayList<>(docs.size());
+        for (Document doc : docs) {
+            String text = doc.getText();
+            String newText = ImageRef.relocateMarkers(text, imageId, target);
+            Object paths = doc.getMetadata().get(MetaKey.IMAGE_PATHS);
+            String newPaths = paths == null ? null : ImageRef.relocatePathList(paths.toString(), imageId, target);
+            if (java.util.Objects.equals(text, newText) && java.util.Objects.equals(paths == null ? null : paths.toString(), newPaths)) {
+                out.add(doc);
+                continue;
+            }
+            Map<String, Object> meta = new HashMap<>(doc.getMetadata());
+            if (newPaths != null) meta.put(MetaKey.IMAGE_PATHS, newPaths);
+            out.add(new Document(doc.getId(), newText == null ? "" : newText, meta));
+        }
+        return out;
+    }
+
+    private static void relocateImageRefsInFile(Path md, String imageId, ImageLocation target) throws IOException {
+        if (!Files.exists(md)) return;
+        String text = Files.readString(md);
+        String moved = ImageRef.relocateMarkers(text, imageId, target);
+        if (!moved.equals(text)) Files.writeString(md, moved);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setWriteLocks(DocumentWriteLocks writeLocks) {
@@ -826,7 +894,7 @@ public class DocumentIndexer {
         int last = 0;
         while (m.find()) {
             String path = m.group(1).strip();
-            if (!Files.exists(dataDir.resolve(path))) {
+            if (!imageExists(path)) {
                 cleaned.append(md, last, m.start());
                 last = m.end();
                 missing.add(path);
@@ -894,20 +962,10 @@ public class DocumentIndexer {
         return result;
     }
 
-    private void publishConverted(Path imagesDir, Path... markdownFiles) throws IOException {
-        if (Files.isDirectory(imagesDir)) {
-            Path destination = Files.createDirectories(dataDir.resolve("images").resolve(imagesDir.getFileName()));
-            try (var files = Files.list(imagesDir)) {
-                for (Path file : files.toList()) {
-                    Path target = destination.resolve(file.getFileName());
-                    try {
-                        Files.copy(file, target);
-                    } catch (java.nio.file.FileAlreadyExistsException ignored) {
-                        // Content-identical originals share these paths. Do not overwrite another document's images.
-                    }
-                }
-            }
-        }
+    private void publishConverted(Path imagesDir, ImageLocation imageTarget, Path... markdownFiles) throws IOException {
+        // Content-identical originals share one images key; ImageStorage.publish never overwrites another document's
+        // images (disk: skip existing files, DB: insert-if-absent).
+        imageStorage().publish(imagesDir, imagesDir.getFileName().toString(), imageTarget);
         for (Path file : markdownFiles) {
             if (!Files.exists(file)) continue;
             Path destination = Files.createDirectories(dataDir.resolve("converted"));
@@ -959,7 +1017,7 @@ public class DocumentIndexer {
         docRegistry.findByDocId(docId, userId).ifPresent(entry -> {
             String imageId = imageId(entry.sha256());
             if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
-                deleteImagesQuietly(dataDir.resolve("images").resolve(imageId));
+                imageStorage().deleteDir(imageId);   // 디스크와 DB 둘 다 — 한 문서의 그림이 양쪽에 있을 수 있다
             } else {
                 log.debug("[DELETE] imageId={} 는 다른 문서와 공유 중 — 이미지 보존", imageId);
             }
