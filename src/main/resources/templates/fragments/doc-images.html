@@ -1,0 +1,78 @@
+<!-- 「그림 위치」 다이얼로그 본문 — DocumentController.imagesPanel / moveImages 가 이 조각만 돌려주고
+     documents.html 의 #images-modal-body 안을 통째로 바꾼다. 옮기기 버튼도 같은 자리로 결과를 받는다. -->
+<div th:fragment="panel">
+    <div class="small text-muted mb-2 text-break" th:text="${status.filename}">파일명</div>
+
+    <div th:if="${result != null}" class="mb-3">
+        <div th:if="${result.completed()}" class="alert alert-success small py-2 mb-2">
+            <i class="bi bi-check-circle me-1"></i>
+            <span th:text="#{doc.images.done(${result.copiedFiles()}, ${result.chunks()}, ${result.mdFiles()})}">옮겼습니다</span>
+        </div>
+        <div th:if="${result.completed() and result.curatedReferences() > 0}" class="alert alert-warning small py-2 mb-2"
+             th:text="#{doc.images.kept(${result.curatedReferences()})}">옛 쪽을 남겼습니다</div>
+        <div th:unless="${result.completed()}" class="alert alert-danger small py-2 mb-2">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            <span th:text="#{doc.images.failed}">실패</span>
+            <div class="mt-1 text-break" th:text="${result.error()}">사유</div>
+        </div>
+    </div>
+
+    <div th:unless="${status.hasImages()}" class="text-muted small" th:text="#{doc.images.none}">그림 없음</div>
+
+    <th:block th:if="${status.hasImages()}">
+        <table class="table table-sm small mb-2">
+            <thead>
+            <tr>
+                <th th:text="#{doc.images.col.where}">위치</th>
+                <th class="text-end" th:text="#{doc.images.col.files}">파일</th>
+                <th class="text-end" th:text="#{doc.images.col.links}">링크</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr>
+                <td><i class="bi bi-hdd me-1"></i><span th:text="#{doc.images.local}">디스크</span></td>
+                <td class="text-end" th:text="${status.localFiles()}">0</td>
+                <td class="text-end" th:text="${status.localLinks()}">0</td>
+            </tr>
+            <tr>
+                <td><i class="bi bi-database me-1"></i><span th:text="#{doc.images.db}">DB</span></td>
+                <td class="text-end" th:text="${status.dbFiles()}">0</td>
+                <td class="text-end" th:text="${status.dbLinks()}">0</td>
+            </tr>
+            </tbody>
+        </table>
+
+        <div th:unless="${#lists.isEmpty(status.sharedWith())}" class="alert alert-light border small py-2 mb-2">
+            <span th:text="#{doc.images.shared}">함께 옮겨집니다</span>
+            <ul class="mb-0 ps-3">
+                <li th:each="name : ${status.sharedWith()}" class="text-break" th:text="${name}">문서</li>
+            </ul>
+        </div>
+
+        <div th:unless="${status.dbAvailable()}" class="alert alert-warning small py-2 mb-2"
+             th:text="#{doc.images.db_unavailable}">DB 없음</div>
+
+        <div class="form-text mb-3" th:text="#{doc.images.hint}">설명</div>
+
+        <div class="d-flex gap-2 justify-content-end align-items-center">
+            <span class="htmx-indicator small text-muted" id="images-move-indicator">
+                <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                <span th:text="#{doc.images.working}">옮기는 중...</span>
+            </span>
+            <button type="button" class="btn btn-sm btn-outline-primary"
+                    th:disabled="${!status.canMoveToLocal()}"
+                    th:attr="hx-post=@{/ui/documents/{id}/images/move(id=${status.docId()},target='local')},hx-confirm=#{doc.images.confirm_local}"
+                    hx-target="#images-modal-body" hx-swap="innerHTML"
+                    hx-indicator="#images-move-indicator" hx-disabled-elt="#images-modal-body button">
+                <i class="bi bi-hdd me-1"></i><span th:text="#{doc.images.move_to_local}">디스크로</span>
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-primary"
+                    th:disabled="${!status.canMoveToDb()}"
+                    th:attr="hx-post=@{/ui/documents/{id}/images/move(id=${status.docId()},target='db')},hx-confirm=#{doc.images.confirm_db}"
+                    hx-target="#images-modal-body" hx-swap="innerHTML"
+                    hx-indicator="#images-move-indicator" hx-disabled-elt="#images-modal-body button">
+                <i class="bi bi-database me-1"></i><span th:text="#{doc.images.move_to_db}">DB 로</span>
+            </button>
+        </div>
+    </th:block>
+</div>

@@ -57,6 +57,38 @@ public class DocumentImageRepository {
         return jdbc.update("DELETE FROM document_image WHERE image_dir = ? AND file_name = ?", dir, file);
     }
 
+    // ── 링크 문자열을 든 다른 테이블 — 그림을 옮길 때(DocumentImageMoveService) ─────────────────────
+
+    /**
+     * 답변 썸네일({@code turn_image_ref.image_ref})의 링크 중 {@code oldPrefix}(예: {@code images/abc/}) 로 시작하는 것을
+     * {@code newPrefix}(예: {@code images/db/abc/}) 로. 앞부분 비교라 다른 문서의 그림은 건드리지 않는다.
+     */
+    public int relinkTurnImageRefs(String oldPrefix, String newPrefix) {
+        return jdbc.update("UPDATE turn_image_ref SET image_ref = ? || substr(image_ref, ?) WHERE substr(image_ref, 1, ?) = ?",
+                newPrefix, oldPrefix.length() + 1, oldPrefix.length(), oldPrefix);
+    }
+
+    /**
+     * 그림 설명 캐시({@code image_descriptions}, 키가 링크)를 새 링크로. 새 링크의 행이 이미 있으면(앞서 옮겼다 되돌린 그림) 그 행을
+     * 두고 옛 행을 지운다 — 같은 그림이라 설명도 같다.
+     */
+    public int relinkDescriptions(String oldPrefix, String newPrefix) {
+        int moved = jdbc.update("UPDATE OR IGNORE image_descriptions SET image_path = ? || substr(image_path, ?) "
+                        + "WHERE substr(image_path, 1, ?) = ?",
+                newPrefix, oldPrefix.length() + 1, oldPrefix.length(), oldPrefix);
+        jdbc.update("DELETE FROM image_descriptions WHERE substr(image_path, 1, ?) = ?", oldPrefix.length(), oldPrefix);
+        return moved;
+    }
+
+    /**
+     * 큐레이션 Q&A 본문({@code curated_qa.answer})에 이 링크 앞부분이 들어 있는 행 수 — 그 축은 따로 임베딩되므로 옮기기가 고치지
+     * 않는다. 0 이 아니면 옛 쪽 그림을 지우지 않고 남긴다.
+     */
+    public int countCuratedReferences(String prefix) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM curated_qa WHERE instr(answer, ?) > 0", Integer.class, prefix);
+        return n == null ? 0 : n;
+    }
+
     /** DB 에 둔 그림 전체의 바이트 수 — 저장 공간 상한이 디스크 폴더와 함께 센다. */
     public long totalBytes() {
         Long n = jdbc.queryForObject("SELECT COALESCE(SUM(byte_size), 0) FROM document_image", Long.class);

@@ -1093,6 +1093,11 @@ public class DocumentIndexer {
     private static final int IMAGE_ID_LENGTH = 16;
 
     private String imageId(String sha256) {
+        return imageIdOf(sha256);
+    }
+
+    /** 문서 그림의 {@code dir} 키 — 원본 sha256 의 앞 16글자(위 설명). 그림을 옮기는 쪽({@code DocumentImageMoveService})도 같은 규칙. */
+    public static String imageIdOf(String sha256) {
         return sha256.substring(0, Math.min(IMAGE_ID_LENGTH, sha256.length()));
     }
 

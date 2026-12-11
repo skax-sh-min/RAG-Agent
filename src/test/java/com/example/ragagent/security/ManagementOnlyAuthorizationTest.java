@@ -225,6 +225,14 @@ class ManagementOnlyAuthorizationTest {
                 .andExpect(status().is3xxRedirection());
     }
 
+    /** 그림 위치(문서 그림을 디스크↔DB 로 옮기기)는 문서 관리 쓰기와 같은 게이트 — 조회 다이얼로그까지. */
+    @Test
+    void anonymousImageLocation_redirectsToLogin() throws Exception {
+        mvc.perform(get("/ui/documents/x/images")).andExpect(status().is3xxRedirection());
+        mvc.perform(post("/ui/documents/x/images/move").param("target", "db").with(csrf()))
+                .andExpect(status().is3xxRedirection());
+    }
+
     @Test
     void adminRole_export_succeeds() throws Exception {
         when(documentExportService.export(any(), any(), any(), any()))

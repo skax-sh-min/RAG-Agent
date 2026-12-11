@@ -283,7 +283,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 - 내용이 같은 문서는 같은 `image_dir` 을 나눠 씁니다(디스크 폴더와 같다) — 넣을 때는 **있으면 건너뛰고**(`INSERT OR IGNORE`), 지울 때는 그 SHA-256 을 쓰는 **마지막 문서가 지워질 때만** 디스크·DB 양쪽에서 지웁니다(`DocumentIndexer.deleteDocFiles` → `ImageStorage.deleteDir`).
 - 이 테이블의 그림은 DB 백업(`VACUUM INTO`, 런처의 `backup.paths` 의 `memory.db`)에 함께 실립니다 — 디스크 그림(`images/`)은 DB 백업에 없습니다.
-- 문서 하나의 그림을 옮기는 일(DB↔디스크)은 바이트 복사(`ImageStorage.copyDir`) → 그 문서의 링크에 `db/` 한 조각을 넣거나 빼기(`ImageRef.relocateMarkers`/`relocatePathList` — 변환 MD 둘·청크 본문·`image_paths`) → 옛 쪽 삭제의 순서입니다. 마커의 경로는 임베딩·FTS 입력(`SearchTextBuilder` — `normalize()` 는 경로를 지우지 않는다)과 `chunk_fts_key.content_hash` 에도 들어 있으므로, 링크를 바꾼 청크는 같은 id 로 다시 색인해야 하고(`AdminService.reindexChunk(…, false)` 와 같은 LLM 없는 경로) 그 해시 변화를 재사용 "수정됨"으로 통지하지 않아야 합니다(내용은 그대로다). `image_descriptions`(§4.5)·`turn_image_ref`(§4.4)처럼 **링크 문자열을 키나 값으로 든 행**도 옮기기가 함께 바꿔야 합니다 — 안 바꾸면 Vision 설명 캐시가 맞지 않아 다시 만들어지고, 옛 답변의 썸네일은 지워진 쪽을 가리킵니다.
+- 문서 하나의 그림을 옮기는 일(DB↔디스크)은 문서 관리 화면의 **그림** 버튼(「그림 위치」 다이얼로그, `DocumentImageMoveService`)이 합니다: 바이트 복사(`ImageStorage.copyDir`) → 그 문서의 링크에 `db/` 한 조각을 넣거나 빼기(`ImageRef.relocateMarkers`/`relocatePathList` — 청크 본문·`image_paths`·`chunk_context`, 변환 MD 둘) → 링크 문자열을 키·값으로 든 행(`turn_image_ref`(§4.4)·`image_descriptions`(§4.5) — 새 링크의 설명 행이 이미 있으면 그것을 두고 옛 행을 지운다) → 옛 쪽 삭제의 순서입니다. 마커의 경로는 임베딩·FTS 입력(`SearchTextBuilder` — `normalize()` 는 경로를 지우지 않는다)과 `chunk_fts_key.content_hash` 에도 들어 있으므로 링크를 바꾼 청크는 **같은 id 로 다시 색인**하고(임베딩 서버 필요, LLM 없음), 내용은 그대로라 `turn_source_ref.chunk_hash` 를 옛 해시에서 새 해시로 옮깁니다(옛 해시와 같던 스냅샷만 — 재사용이 "수정됨"으로 막히지 않는다). 내용이 같은 문서(같은 SHA-256)는 `image_dir` 을 나눠 쓰므로 함께 옮겨지고, 큐레이션 Q&A 본문(`curated_qa.answer`)이 옛 링크를 품고 있으면 옛 쪽을 지우지 않습니다.
 
 ### 5.2 `curated_qa` — 큐레이션 Q&A 한 건
 

@@ -26,13 +26,10 @@ import java.util.stream.Stream;
  * <p><b>새 그림을 어디에 둘지</b>는 {@link #defaultLocation()} — 관리자 설정 {@code image-storage}({@code /settings} 인덱싱 카드,
  * 핫 — 다음 업로드·재업로드부터)이고 기본은 {@code local}. 바꿔도 이미 인덱싱된 문서의 그림은 그대로다(링크가 위치를 품고 있다).
  *
- * <p><b>옮기기</b>(문서 하나의 그림 전부를 DB↔디스크로)는 아직 화면이 없다. 그 일은 ① {@link #copyDir} 로 바이트를 복사하고
- * ② 그 문서의 링크({@code dir} 이 같은 것)를 {@link ImageRef#relocateMarkers}/{@link ImageRef#relocatePathList} 로 바꿔 쓴 뒤
- * (변환 MD 둘·청크 본문·{@code image_paths} — 마커 경로는 임베딩·FTS 입력과 청크 해시에도 들어 있으므로 바꾼 청크는 같은 id 로
- * 다시 색인하되 재사용 "수정됨" 통지는 하지 않는다: 내용은 그대로다)
- * ③ 옛 쪽을 {@link #deleteDir(String, ImageLocation)} 로 지우는 순서다 — 복사가 먼저라 중간에 실패해도 링크가 깨지지 않는다.
- * 같은 내용의 다른 문서가 같은 {@code dir} 을 쓸 수 있으니 ③ 은 그 문서들의 링크도 옮겼거나 없을 때만 한다. 링크 문자열을
- * 키·값으로 든 행({@code image_descriptions}·{@code turn_image_ref})도 ② 에서 함께 바꿔야 옛 답변의 썸네일이 깨지지 않는다.
+ * <p><b>옮기기</b>(문서 하나의 그림 전부를 DB↔디스크로 — 문서 관리 화면의 「그림 위치」)는
+ * {@code service.DocumentImageMoveService} 가 한다: ① {@link #copyDir} 로 바이트를 복사하고 ② 그 문서의 링크({@code dir} 이 같은 것)를
+ * {@link ImageRef#relocateMarkers}/{@link ImageRef#relocatePathList} 로 바꿔 쓴 뒤 ③ 옛 쪽을 {@link #deleteDir(String, ImageLocation)}
+ * 로 지운다 — 복사가 먼저라 중간에 실패해도 링크가 깨지지 않는다.
  */
 @Service
 public class ImageStorage {
@@ -153,21 +150,21 @@ public class ImageStorage {
     public int copyDir(String dir, ImageLocation from, ImageLocation to) throws IOException {
         if (from == to) return 0;
         requireDb();
+        List<String> names = fileNames(dir, from);
+        if (to == ImageLocation.DB) {
+            // 하나라도 DB 키로 받을 수 없는 이름이면 아무것도 쓰기 전에 멈춘다(IllegalArgumentException) — 반쯤 복사된 채 남지 않게.
+            for (String name : names) ImageRef.db(dir, name);
+        }
         int written = 0;
         if (from == ImageLocation.LOCAL) {
             Path src = localDir(dir);
-            if (!Files.isDirectory(src)) return 0;
-            try (Stream<Path> s = Files.list(src)) {
-                for (Path f : s.filter(Files::isRegularFile).sorted().toList()) {
-                    String name = f.getFileName().toString();
-                    ImageRef.db(dir, name);   // DB 키로 받을 수 없는 이름이면 여기서 IllegalArgumentException
-                    if (repo.insertIfAbsent(dir, name, Files.readAllBytes(f))) written++;
-                }
+            for (String name : names) {
+                if (repo.insertIfAbsent(dir, name, Files.readAllBytes(src.resolve(name)))) written++;
             }
             return written;
         }
         Path destination = Files.createDirectories(localDir(dir));
-        for (String name : repo.fileNames(dir)) {
+        for (String name : names) {
             Path target = destination.resolve(name);
             if (Files.exists(target)) continue;
             Optional<byte[]> bytes = repo.find(dir, name);
@@ -176,6 +173,21 @@ public class ImageStorage {
             written++;
         }
         return written;
+    }
+
+    /** {@code dir} 에 실제로 둔 그림 파일 이름들(이름순) — 한쪽만. 폴더·행이 없으면 빈 목록. */
+    public List<String> fileNames(String dir, ImageLocation location) throws IOException {
+        if (location == ImageLocation.DB) return repo == null ? List.of() : repo.fileNames(dir);
+        Path src = localDir(dir);
+        if (!Files.isDirectory(src)) return List.of();
+        try (Stream<Path> s = Files.list(src)) {
+            return s.filter(Files::isRegularFile).map(f -> f.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    /** DB 쪽 저장소가 있는가 — 없으면({@link #localOnly}) DB 로 옮길 수 없다. */
+    public boolean dbAvailable() {
+        return repo != null;
     }
 
     /** {@code dir} 의 그림을 <b>양쪽 모두에서</b> 지운다 — 문서 삭제(그 {@code dir} 을 쓰는 마지막 문서일 때). */

@@ -81,6 +81,7 @@ class DocumentControllerHtmxTest {
         @MockitoBean LlmRouter llmRouter;
     @MockitoBean StorageQuotaService storageQuotaService;
     @MockitoBean com.example.ragagent.image.ImageStorage imageStorage;
+    @MockitoBean com.example.ragagent.service.DocumentImageMoveService imageMoveService;
 
     @TempDir Path tempDir;
 
@@ -427,6 +428,63 @@ class DocumentControllerHtmxTest {
                 .thenReturn(java.util.Optional.empty());
         mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/none.png")).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/images/db/bad%20dir/x.png")).andExpect(status().isBadRequest());
+    }
+
+    // ── 그림 위치 다이얼로그 ─────────────────────────────────────────────
+
+    private static com.example.ragagent.service.DocumentImageMoveService.Status imageStatus(int local, int db) {
+        return new com.example.ragagent.service.DocumentImageMoveService.Status(
+                "guide.pdf_1", "guide.pdf", "abcd1234abcd1234", local, db, local, db, List.of(), true);
+    }
+
+    @Test
+    @DisplayName("GET /ui/documents/{id}/images — 각 쪽 개수와 옮기기 버튼(옮길 것이 없는 쪽은 비활성)")
+    void imagesPanel_rendersCounts() throws Exception {
+        when(imageMoveService.status("guide.pdf_1")).thenReturn(imageStatus(3, 0));
+
+        String html = mvc.perform(get("/ui/documents/guide.pdf_1/images"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("guide.pdf").contains("/ui/documents/guide.pdf_1/images/move?target=db")
+                .contains("/ui/documents/guide.pdf_1/images/move?target=local");
+        // 디스크로 옮길 것이 없다 → 그 버튼만 disabled
+        assertThat(html).containsPattern("disabled=\"disabled\"[^>]*target=local|target=local[^>]*disabled=\"disabled\"");
+        assertThat(html).doesNotContainPattern("disabled=\"disabled\"[^>]*target=db|target=db[^>]*disabled=\"disabled\"");
+    }
+
+    @Test
+    @DisplayName("POST /ui/documents/{id}/images/move — 옮기고 결과를 같은 조각으로, 감사 기록")
+    void moveImages_runsAndAudits() throws Exception {
+        when(imageMoveService.move("guide.pdf_1", com.example.ragagent.image.ImageLocation.DB))
+                .thenReturn(new com.example.ragagent.service.DocumentImageMoveService.Result(
+                        com.example.ragagent.image.ImageLocation.DB, 3, 1, 2, 2, true, 0, null));
+        when(imageMoveService.status("guide.pdf_1")).thenReturn(imageStatus(0, 3));
+
+        String html = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/ui/documents/guide.pdf_1/images/move").param("target", "db").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("alert-success");
+        verify(auditLogger).log(eq("document.images_move"), eq("guide.pdf_1"), any());
+    }
+
+    @Test
+    @DisplayName("POST …/images/move — 다른 쓰기 작업 중이면 사유를 다이얼로그에, 잘못된 target 은 400")
+    void moveImages_busyAndInvalid() throws Exception {
+        when(imageMoveService.move(any(), any())).thenThrow(new IllegalStateException("다른 쓰기 작업이 진행 중"));
+        when(imageMoveService.status("guide.pdf_1")).thenReturn(imageStatus(3, 0));
+
+        String html = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/ui/documents/guide.pdf_1/images/move").param("target", "db").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("alert-danger").contains("다른 쓰기 작업이 진행 중");
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/ui/documents/guide.pdf_1/images/move").param("target", "s3").with(csrf()))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

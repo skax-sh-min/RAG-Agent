@@ -218,6 +218,8 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.PATCH, "/ui/documents/*/display-name").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/ui/documents/*/display-name/edit").hasRole("ADMIN")
             .requestMatchers(HttpMethod.GET, "/ui/documents/*/export").hasRole("ADMIN")
+            .requestMatchers(HttpMethod.GET, "/ui/documents/*/images").hasRole("ADMIN")
+            .requestMatchers(HttpMethod.POST, "/ui/documents/*/images/move").hasRole("ADMIN")
             .requestMatchers(DOCUMENT_REST_WRITE).hasRole("ADMIN");
     }
 

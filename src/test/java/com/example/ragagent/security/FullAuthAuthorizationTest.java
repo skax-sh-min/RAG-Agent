@@ -238,6 +238,10 @@ class FullAuthAuthorizationTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get("/ui/documents/doc_a/export").with(user("u").roles("USER")))
                 .andExpect(status().isForbidden());
+        mvc.perform(get("/ui/documents/doc_a/images").with(user("u").roles("USER")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/ui/documents/doc_a/images/move").param("target", "db").with(csrf()).with(user("u").roles("USER")))
+                .andExpect(status().isForbidden());
     }
 
     @Test

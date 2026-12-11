@@ -20,6 +20,10 @@
                     th:attr="data-doc-id=${doc.docId},data-version=${doc.version},data-filename=${doc.filename}"
                     onclick="openExportDialog(this)"
                     th:text="#{doc.btn.export}">Export</button>
+            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
+                    th:attr="data-doc-id=${doc.docId}"
+                    onclick="openImagesDialog(this)"
+                    th:text="#{doc.btn.images}">Images</button>
         </td>
     </tr>
 </tbody>

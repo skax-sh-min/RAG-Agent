@@ -8,10 +8,12 @@ import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
 import com.example.ragagent.exception.UnsupportedFileTypeException;
 import com.example.ragagent.export.ExportFormat;
+import com.example.ragagent.image.ImageLocation;
 import com.example.ragagent.image.ImageRef;
 import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
+import com.example.ragagent.service.DocumentImageMoveService;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.RagService;
 import com.example.ragagent.service.StorageQuotaService;
@@ -357,6 +359,53 @@ public class DocumentController {
                 Map.of("displayName", doc.displayName() == null ? "" : doc.displayName()));
         model.addAttribute("doc", doc);
         return "fragments/doc-table-body :: nameView";
+    }
+
+    // ── 그림 위치 (문서 하나의 그림 전부를 디스크↔DB 로) ─────────────────────────────────────────
+
+    private DocumentImageMoveService imageMoveService;
+
+    @Autowired(required = false)
+    public void setImageMoveService(DocumentImageMoveService imageMoveService) {
+        this.imageMoveService = imageMoveService;
+    }
+
+    /** 「그림 위치」 다이얼로그 본문(HTMX 조각) — 각 쪽의 파일 수·링크 수와 옮기기 버튼. 관리자 전용(SecurityConfig). */
+    @GetMapping("/ui/documents/{docId}/images")
+    public String imagesPanel(@PathVariable String docId, Model model) throws IOException {
+        model.addAttribute("status", requireImageMover().status(docId));
+        return "fragments/doc-images :: panel";
+    }
+
+    /**
+     * 이 문서(와 내용이 같은 문서들)의 그림 전부를 {@code target}({@code db}/{@code local}) 쪽으로 옮긴 뒤 같은 다이얼로그 본문을
+     * 결과와 함께 돌려준다. 다른 쓰기 작업이 진행 중이면 아무것도 바꾸지 않고 그 사유를 결과 자리에 싣는다(토스트가 아니라 다이얼로그에).
+     */
+    @PostMapping("/ui/documents/{docId}/images/move")
+    public String moveImages(@PathVariable String docId, @RequestParam String target, Model model) throws IOException {
+        ImageLocation location = switch (target) {
+            case "db" -> ImageLocation.DB;
+            case "local" -> ImageLocation.LOCAL;
+            default -> throw new IllegalArgumentException("target 은 db 또는 local 이어야 합니다: " + target);
+        };
+        DocumentImageMoveService mover = requireImageMover();
+        DocumentImageMoveService.Result result;
+        try {
+            result = mover.move(docId, location);
+        } catch (IllegalStateException busy) {
+            result = new DocumentImageMoveService.Result(location, 0, 0, 0, 0, false, 0, busy.getMessage());
+        }
+        auditLogger.log("document.images_move", docId, Map.of(
+                "target", location.value(), "completed", result.completed(),
+                "chunks", result.chunks(), "copied", result.copiedFiles()));
+        model.addAttribute("result", result);
+        model.addAttribute("status", mover.status(docId));
+        return "fragments/doc-images :: panel";
+    }
+
+    private DocumentImageMoveService requireImageMover() {
+        if (imageMoveService == null) throw new IllegalStateException("그림 옮기기를 쓸 수 없습니다");
+        return imageMoveService;
     }
 
     @GetMapping("/ui/documents/list")

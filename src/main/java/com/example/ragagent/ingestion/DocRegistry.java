@@ -293,6 +293,15 @@ public class DocRegistry {
         return count != null && count > 0;
     }
 
+    /**
+     * 이 sha256 의 모든 doc_id(사용자·버전 무관, 이름순) — 내용이 같은 문서는 그림 {@code dir} 하나를 나눠 쓰므로, 그림을 옮길 때는
+     * 이들의 링크를 함께 바꾼다({@code DocumentImageMoveService}).
+     */
+    public List<String> docIdsBySha256(String sha256) {
+        return jdbc.queryForList(
+                "SELECT doc_id FROM doc_registry WHERE sha256 = ? ORDER BY doc_id", String.class, sha256);
+    }
+
     public Optional<String> findStaleDocId(String filename, String newDocId, String version, String userId) {
         return jdbc.query(
                 "SELECT doc_id FROM doc_registry WHERE version = ? AND user_id = ?",

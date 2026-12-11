@@ -196,6 +196,17 @@ public class QuestionReuseService {
         return repository.currentChunkHashes(Set.of(chunkId)).getOrDefault(chunkId, "");
     }
 
+    /**
+     * 내용이 그대로인 재색인(그림을 DB↔디스크로 옮겨 마커 경로만 바뀐 청크) 뒤에 부른다 — 옛 해시로 떠 둔 재사용 스냅샷을 새 해시로
+     * 옮겨 그 답변이 "수정됨"으로 막히지 않게 한다. 해시가 같거나 모르면 아무것도 하지 않는다.
+     */
+    public void carryChunkHash(String chunkId, String previousHash, String newHash) {
+        if (chunkId == null || chunkId.isBlank()) return;
+        if (previousHash == null || previousHash.isBlank() || newHash == null || newHash.isBlank()) return;
+        if (previousHash.equals(newHash)) return;
+        repository.replaceChunkHash(chunkId, previousHash, newHash);
+    }
+
     public void invalidateChunkIfHashChanged(String chunkId, String previousHash) {
         if (chunkId == null || chunkId.isBlank()) return;
         if (previousHash == null || previousHash.isBlank()) return;
