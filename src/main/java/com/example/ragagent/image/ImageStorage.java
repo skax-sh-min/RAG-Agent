@@ -190,10 +190,56 @@ public class ImageStorage {
         return repo != null;
     }
 
-    /** {@code dir} 의 그림을 <b>양쪽 모두에서</b> 지운다 — 문서 삭제(그 {@code dir} 을 쓰는 마지막 문서일 때). */
+    /**
+     * 있는 그림의 <b>내용만</b> 바꾼다 — 링크(이름·위치)는 그대로라 청크·임베딩·변환 MD 를 다시 만들 일이 없다(청크 편집의
+     * 「붙여넣기로 내용 바꾸기」). 처음 바꿀 때 원래 내용을 {@code {DATA_DIR}/image-originals/{dir}/{file}} 에 한 번만 떠 둔다 —
+     * 여러 번 바꿔도 남는 것은 문서에서 뽑은 원본이다(디스크 그림은 DB 백업에 없어 이것이 유일한 되돌릴 거리다). 디스크는 같은 폴더의
+     * 임시 파일에 쓴 뒤 원자적 이동으로 덮는다.
+     *
+     * @throws IllegalArgumentException 그림이 없다
+     */
+    public void overwrite(ImageRef ref, byte[] content) throws IOException {
+        Optional<byte[]> current = read(ref);
+        if (current.isEmpty()) throw new IllegalArgumentException("바꿀 그림이 없습니다: " + ref.path());
+        Path original = originalsRoot().resolve(ref.dir()).resolve(ref.file()).normalize();
+        if (!original.startsWith(originalsRoot())) throw new IllegalArgumentException("잘못된 이미지 경로: " + ref.path());
+        if (!Files.exists(original)) {
+            Files.createDirectories(original.getParent());
+            Files.write(original, current.get());
+        }
+        if (ref.location() == ImageLocation.DB) {
+            requireDb();
+            if (!repo.replaceContent(ref.dir(), ref.file(), content)) {
+                throw new IllegalArgumentException("바꿀 그림이 없습니다: " + ref.path());
+            }
+            return;
+        }
+        Path target = localFile(ref).orElseThrow(() -> new IllegalArgumentException("바꿀 그림이 없습니다: " + ref.path()));
+        Path tmp = target.resolveSibling(target.getFileName() + ".replacing");
+        Files.write(tmp, content);
+        try {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** {@link #overwrite} 가 떠 둔 원본이 있는가(위치와 무관 — {@code dir}·{@code file} 로만 찾는다). */
+    public boolean hasOriginal(ImageRef ref) {
+        return Files.isRegularFile(originalsRoot().resolve(ref.dir()).resolve(ref.file()).normalize());
+    }
+
+    /** {@code dir} 의 그림을 <b>양쪽 모두에서</b> 지운다 — 문서 삭제(그 {@code dir} 을 쓰는 마지막 문서일 때). 떠 둔 원본도 함께. */
     public void deleteDir(String dir) {
         deleteDir(dir, ImageLocation.LOCAL);
         deleteDir(dir, ImageLocation.DB);
+        try {
+            ImageRef.local(dir, "x");   // 조각 검사
+            Path originals = originalsRoot().resolve(dir).normalize();
+            if (originals.startsWith(originalsRoot()) && !originals.equals(originalsRoot())) deleteTree(originals);
+        } catch (IllegalArgumentException ignored) {
+            // 옛 배치의 이상한 dir — 원본을 떠 둔 적이 없다.
+        }
     }
 
     /** {@code dir} 의 그림을 한쪽에서만 지운다 — 옮기기의 마지막 단계(클래스 설명). */
@@ -215,6 +261,10 @@ public class ImageStorage {
         } catch (IllegalArgumentException invalid) {
             return;
         }
+        deleteTree(target);
+    }
+
+    private static void deleteTree(Path target) {
         if (!Files.exists(target)) return;
         try (Stream<Path> walk = Files.walk(target)) {
             walk.sorted(Comparator.reverseOrder()).forEach(p -> {
@@ -290,6 +340,10 @@ public class ImageStorage {
     }
 
     // ── 내부 ──────────────────────────────────────────────────────────────────
+
+    private Path originalsRoot() {
+        return Path.of(props.dataDir()).toAbsolutePath().normalize().resolve("image-originals");
+    }
 
     private Path localRoot() {
         return Path.of(props.dataDir()).toAbsolutePath().normalize().resolve("images");

@@ -49,6 +49,12 @@ public class DocumentImageRepository {
                 "SELECT file_name FROM document_image WHERE image_dir = ? ORDER BY file_name", String.class, dir);
     }
 
+    /** 있는 행의 내용만 바꾼다(이름 그대로). 행이 없으면 거짓. */
+    public boolean replaceContent(String dir, String file, byte[] content) {
+        return jdbc.update("UPDATE document_image SET content = ?, byte_size = ? WHERE image_dir = ? AND file_name = ?",
+                content, content.length, dir, file) > 0;
+    }
+
     public int deleteDir(String dir) {
         return jdbc.update("DELETE FROM document_image WHERE image_dir = ?", dir);
     }
@@ -87,6 +93,17 @@ public class DocumentImageRepository {
     public int countCuratedReferences(String prefix) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM curated_qa WHERE instr(answer, ?) > 0", Integer.class, prefix);
         return n == null ? 0 : n;
+    }
+
+    /** 이 링크 하나를 쓰는 답변 썸네일 행 수 — 그림 내용을 바꾸면 그 답변들도 새 그림을 보여 준다. */
+    public int countTurnImageRefs(String path) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM turn_image_ref WHERE image_ref = ?", Integer.class, path);
+        return n == null ? 0 : n;
+    }
+
+    /** 이 링크의 그림 설명 캐시를 지운다 — 내용을 바꾼 그림의 옛 설명이 질문 시점 Vision 에 다시 쓰이지 않게. */
+    public int deleteDescription(String path) {
+        return jdbc.update("DELETE FROM image_descriptions WHERE image_path = ?", path);
     }
 
     /** DB 에 둔 그림 전체의 바이트 수 — 저장 공간 상한이 디스크 폴더와 함께 센다. */

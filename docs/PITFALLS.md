@@ -915,6 +915,19 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **`image_paths` 는 본문 전체에서 다시 만들지 않는다** — `updateChunk()` 가 `옛 값 − 사라진 마커 + 새 마커` 로 맞춘다(본문에 마커 없이 `image_paths` 만 가진 스캔 PDF 청크가 본문 한 글자에 그림을 잃지 않게). 검색이 이 값으로 지연 Vision 대상과 답변 썸네일을 정하므로 안 맞추면 지운 그림이 답변에 붙는다.
 - **올린 파일은 `images/chunks/` 에 둔다**(`storeChunkImage`) — `images/submissions/` 에 두면 `sweepOrphans` 가 청크 본문의 마커를 참조로 못 봐 24시간 뒤 지운다. 경로는 `isResolvable()`(허용된 모양 + 실제 파일)을 통과해야 마커가 된다(사용자 경로를 그대로 넣으면 임의 경로가 청크에 박힌다). 마커를 지워도 파일은 남는다(다른 청크가 쓸 수 있고 저장 전에는 되돌릴 수 있다) — 고아 정리는 없다.
 
+### `service/DocumentImageOverwriteService.java` — 붙여넣기로 내용 바꾸기
+
+- **⇄ 교체와 다른 동작이다** — 교체는 새 파일 + 마커 변경(텍스트 편집, 「저장」 전까지 되돌릴 수 있다), 이것은 같은 이름의 파일 내용을 덮는다(링크 불변 → 재색인 불필요, **즉시 저장**, 청크 편집 취소와 무관).
+- **문서 그림만** — `images/chunks/`·`images/submissions/` 는 파일 이름이 내용 해시라 덮으면 이름이 거짓이 되고, 같은 그림을 올린 다른 곳이 몰래 바뀐다(`isDocumentImage`). 마커 목록의 `MarkerView.overwritable` 이 버튼을 정한다.
+- **원래 형식으로 다시 쓴다** — 클립보드는 거의 늘 PNG 인데 `.jpg` 이름에 PNG 바이트를 넣으면 화면은 브라우저 스니핑으로 보이지만 DOCX 내보내기(POI)가 확장자로 그림 종류를 정해 깨진다. jpg 는 알파가 없어 흰 바탕에 그린다(그냥 쓰면 투명 부분이 검게 나온다). webp 는 JDK ImageIO 가 못 써서 대상에서 뺀다.
+- **디코딩 전에 픽셀 수를 본다**(`ImageReader.getWidth/getHeight`, 4천만) — 5MB 상한은 압축된 크기라 작은 PNG 가 수 GB 로 풀릴 수 있다(문서 파싱의 그림 상한과 같은 이유).
+- **같은 링크를 쓰는 곳이 전부 바뀐다** — 같은 SHA-256 문서(`DocRegistry.docIdsByImageId`), 과거 답변 썸네일(`turn_image_ref`). 막지 않고 `info()` 로 보여 준 뒤 확인을 받는다.
+- **설명 캐시를 지운다**(`image_descriptions`, 키가 링크) — 남기면 질문 시점 Vision 이 옛 그림 설명을 계속 쓴다. 청크 본문의 `[이미지 설명: …]` 은 본문 편집이라 화면이 고른다(`describe` / `clear-description`) — 다른 청크 본문의 설명은 그대로다.
+- **원본은 처음 한 번만 떠 둔다**(`ImageStorage.overwrite` → `{DATA_DIR}/image-originals/{dir}/{file}`, 위치와 무관한 키). 디스크 그림은 DB 백업에 없어 유일한 되돌릴 거리다. `images/` 밖이라 저장 공간 상한·화면 엔드포인트가 보지 않는다. 문서 삭제(`deleteDir(dir)`)가 함께 지우고, DB↔디스크 옮기기(`deleteDir(dir, 위치)`)는 건드리지 않는다.
+- **브라우저 캐시 5분** — 같은 URL 이라 바꾼 사람 화면도 옛 그림을 쥔다. 화면은 썸네일에 `?v=` 를 붙이고 `fetch(url, {cache:'reload'})` 로 캐시 항목을 갈아 둔다(미리보기의 `<img>` 가 같은 URL). 다른 사용자는 최대 5분 늦다.
+- 붙여넣기는 `paste` 이벤트(`clipboardData.items`)로 받는다 — `navigator.clipboard.read()` 는 HTTPS·localhost 에서만 돼 폐쇄망 HTTP 배포에서 안 된다.
+- **미리보기는 `data:` URL 이다**(`FileReader.readAsDataURL`) — CSP 의 `img-src` 가 `'self' data:` 라 `URL.createObjectURL` 의 `blob:` 은 조용히 막힌다(콘솔에만 남는다; 실제로 그렇게 깨졌다). CSP 를 넓히지 말 것. 아이콘도 번들된 Bootstrap Icons 판에 있는 것만 — `bi-clipboard-image` 는 없어 버튼이 빈 칸(10px)으로 그려졌다.
+
 ### `/settings` 화면 표시 카드 · 컨텍스트 칸 · `/admin` 배치 (2026-11-04)
 
 - **언어 전환은 라디오가 아니라 링크다**(`?lang=` 로 페이지를 다시 열고 `CookieLocaleResolver("lang")` 이 쿠키로 남긴다). 화면 표시 카드의 id(`display-settings`)·글자 크기 라디오 id·`chat-font-preview` 는 테스트와 스크립트가 읽으므로 바꾸지 말 것.

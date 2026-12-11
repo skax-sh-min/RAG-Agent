@@ -31,14 +31,17 @@ public class ChunkImageService {
     /** 편집 요청의 본문 상한 — 청크는 보통 수천 자이고, 관리자 화면이라도 요청 크기는 정해 둔다. */
     static final int MAX_TEXT_CHARS = 200_000;
 
-    /** 화면 목록의 한 행. {@code url} 은 썸네일용({@code /api/v1/images/**} 가 내려준다). */
+    /**
+     * 화면 목록의 한 행. {@code url} 은 썸네일용({@code /api/v1/images/**} 가 내려준다). {@code overwritable} 은 문서 그림이라
+     * 「붙여넣기로 내용 바꾸기」를 보일 수 있는가({@link DocumentImageOverwriteService#isDocumentImage}).
+     */
     public record MarkerView(int index, String path, String url, boolean exists, boolean unconvertible,
-                             boolean described, String description) {}
+                             boolean described, String description, boolean overwritable) {}
 
     /** 편집 결과 — 바뀐 본문, 그 본문의 마커 목록, 있으면 사용자에게 말할 경고(설명 생성 실패 등). */
     public record EditResult(String text, List<MarkerView> markers, String warning) {}
 
-    /** 편집 요청. {@code action} 은 insert · replace · remove · describe. */
+    /** 편집 요청. {@code action} 은 insert · replace · remove · describe · clear-description. */
     public record EditRequest(String action, String text, Integer index, String path, Integer offset, Boolean describe) {}
 
     private final CuratedImageStore imageStore;
@@ -63,7 +66,8 @@ public class ChunkImageService {
     public List<MarkerView> markers(String text) {
         return ChunkImageEditor.markers(text).stream().map(m -> new MarkerView(
                 m.index(), m.path(), urlOf(m.path()), !m.unconvertible() && imageStore.isResolvable(m.path()),
-                m.unconvertible(), m.hasDescription(), m.description())).toList();
+                m.unconvertible(), m.hasDescription(), m.description(),
+                !m.unconvertible() && DocumentImageOverwriteService.isDocumentImage(m.path()))).toList();
     }
 
     public EditResult edit(EditRequest req) {
@@ -100,6 +104,8 @@ public class ChunkImageService {
                 }
             }
             case "remove" -> out = ChunkImageEditor.remove(text, requireIndex(req.index()));
+            // 그림 내용을 바꾼 뒤 옛 설명만 걷어낼 때(그림은 그대로)
+            case "clear-description" -> out = ChunkImageEditor.setDescription(text, requireIndex(req.index()), "");
             case "describe" -> {
                 int idx = requireIndex(req.index());
                 String path = ChunkImageEditor.markers(text).stream().filter(m -> m.index() == idx)

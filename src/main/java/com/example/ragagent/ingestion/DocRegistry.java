@@ -302,6 +302,13 @@ public class DocRegistry {
                 "SELECT doc_id FROM doc_registry WHERE sha256 = ? ORDER BY doc_id", String.class, sha256);
     }
 
+    /** 그림 {@code dir}({@code imageId} — sha256 앞부분)을 쓰는 doc_id 들(이름순). 내용이 같은 문서는 여럿이다. */
+    public List<String> docIdsByImageId(String imageId) {
+        return jdbc.queryForList(
+                "SELECT doc_id FROM doc_registry WHERE substr(sha256, 1, ?) = ? ORDER BY doc_id",
+                String.class, imageId.length(), imageId);
+    }
+
     public Optional<String> findStaleDocId(String filename, String newDocId, String version, String userId) {
         return jdbc.query(
                 "SELECT doc_id FROM doc_registry WHERE version = ? AND user_id = ?",

@@ -681,6 +681,61 @@
         <div class="text-muted small text-center py-5">항목을 선택하세요.</div>
     </div>
 </div>
+
+<!-- 청크 편집 「붙여넣기로 내용 바꾸기」 — 문서 그림의 파일 이름은 두고 내용만 클립보드 그림으로(DocumentImageOverwriteService).
+     행의 ↔ 교체(새 파일 + 마커 변경)와 다른 동작이고, 누르는 순간 저장된다. 모달은 편집 오프캔버스 위에 뜬다. -->
+<div class="modal fade" id="imageOverwriteModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0"><i class="bi bi-clipboard me-1"></i>그림 내용 바꾸기</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small font-monospace text-muted text-break mb-2" id="iow-path"></div>
+        <div id="iow-info" class="small mb-2"></div>
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <div class="small fw-semibold mb-1">지금 그림</div>
+            <div class="border rounded bg-light d-flex align-items-center justify-content-center" style="height:220px;">
+              <img id="iow-current" alt="" style="max-width:100%;max-height:216px;object-fit:contain;">
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="small fw-semibold mb-1">바꿀 그림</div>
+            <div id="iow-drop" tabindex="0" class="border border-2 rounded d-flex align-items-center justify-content-center text-center text-muted small p-2"
+                 style="height:220px;border-style:dashed !important;outline:none;">
+              <span id="iow-drop-hint"><b>Ctrl+V</b> 로 붙여넣으세요<br>(그림판·캡처 도구에서 복사한 그림)<br>
+                <a href="#" id="iow-pick">또는 파일 선택</a></span>
+              <img id="iow-preview" alt="" class="d-none" style="max-width:100%;max-height:212px;object-fit:contain;">
+            </div>
+            <input type="file" id="iow-file" accept="image/png,image/jpeg,image/gif,image/bmp" hidden>
+          </div>
+        </div>
+        <div id="iow-desc" class="d-none border rounded p-2 mb-2 small">
+          <div class="fw-semibold mb-1">이 청크 본문의 그림 설명(옛 그림 기준)</div>
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="iow-desc-mode" id="iow-desc-regen" value="describe" checked>
+            <label class="form-check-label" for="iow-desc-regen">다시 생성 <span class="text-muted">(Vision, 수 초)</span></label>
+          </div>
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="iow-desc-mode" id="iow-desc-clear" value="clear-description">
+            <label class="form-check-label" for="iow-desc-clear">지우기</label>
+          </div>
+        </div>
+        <div class="form-text small">
+          파일 이름과 링크는 그대로이고 <b>누르는 즉시 저장됩니다</b> — 이 청크 편집을 저장하지 않고 닫아도 되돌아가지 않습니다.
+          처음 바꿀 때 문서에서 뽑은 원본을 서버에 한 장 보관합니다. 설명을 고쳤다면 「저장」→「이 청크만 재인덱싱」을 눌러야 검색에 반영됩니다.
+          다른 사용자 화면에는 최대 5분 동안 옛 그림이 보일 수 있습니다.
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">취소</button>
+        <button type="button" class="btn btn-sm btn-primary" id="iow-submit" disabled>바꾸기</button>
+      </div>
+    </div>
+  </div>
+</div>
 </th:block>
 
 <!-- ── Page scripts ────────────────────────────────────────────────────── -->
@@ -1110,6 +1165,8 @@ function wireChunkImagePanel() {
             }
         } else if (btn.dataset.act === 'describe') {
             editChunkImages({ action: 'describe', index }, '설명을 만드는 중…');
+        } else if (btn.dataset.act === 'overwrite') {
+            openImageOverwrite(index, btn.dataset.path, btn.dataset.described === 'true');
         }
     });
     // 텍스트를 손으로 고쳐도 목록이 따라오게 — 디바운스해서 서버 호출을 줄인다.
@@ -1157,7 +1214,7 @@ function renderChunkImages(markers) {
     }
     list.innerHTML = markers.map(m => {
         const thumb = m.exists
-            ? `<img src="${escHtml(m.url)}" alt="" style="width:48px;height:48px;object-fit:cover;" class="rounded border flex-shrink-0">`
+            ? `<img src="${escHtml(chunkImageUrl(m.url, m.path))}" alt="" style="width:48px;height:48px;object-fit:cover;" class="rounded border flex-shrink-0">`
             : `<span class="d-inline-flex align-items-center justify-content-center rounded border bg-light text-muted flex-shrink-0"
                      style="width:48px;height:48px;" title="${m.unconvertible ? '변환할 수 없는 이미지' : '파일을 찾을 수 없음'}"><i class="bi bi-file-earmark-image"></i></span>`;
         const desc = m.described
@@ -1172,7 +1229,9 @@ function renderChunkImages(markers) {
                 ${desc}
             </div>
             <div class="btn-group btn-group-sm flex-shrink-0">
-                <button type="button" class="btn btn-outline-secondary py-0 px-1" data-act="replace" data-index="${m.index}" title="다른 그림으로 교체"><i class="bi bi-arrow-left-right"></i></button>
+                <button type="button" class="btn btn-outline-secondary py-0 px-1" data-act="replace" data-index="${m.index}" title="다른 그림으로 교체(새 파일)"><i class="bi bi-arrow-left-right"></i></button>
+                ${m.overwritable && m.exists ? `<button type="button" class="btn btn-outline-secondary py-0 px-1" data-act="overwrite" data-index="${m.index}"
+                        data-path="${escHtml(m.path)}" data-described="${m.described}" title="붙여넣기로 내용 바꾸기(파일 이름 유지)"><i class="bi bi-clipboard"></i></button>` : ''}
                 <button type="button" class="btn btn-outline-secondary py-0 px-1" data-act="describe" data-index="${m.index}" ${canDescribe ? '' : 'disabled'} title="${m.described ? '설명 다시 생성' : '설명 생성'}"><i class="bi bi-magic"></i></button>
                 <button type="button" class="btn btn-outline-danger py-0 px-1" data-act="remove" data-index="${m.index}" title="삭제"><i class="bi bi-trash"></i></button>
             </div>
@@ -1198,6 +1257,126 @@ function uploadChunkImage(file) {
                 describe ? '설명을 만드는 중…' : '반영 중…');
         })
         .catch(e => { setChunkImageBusy(false); showToast(e.message || '이미지 업로드에 실패했습니다.', 'danger'); });
+}
+
+// ── 붙여넣기로 내용 바꾸기 ─────────────────────────────────────────────────
+// 내용을 바꾼 그림은 URL 이 같아 브라우저 캐시(5분)가 옛 그림을 보여 준다 — 이 화면에서는 ?v= 를 붙이고,
+// 바꾼 직후 cache:'reload' 로 한 번 받아 캐시 항목 자체도 새것으로 갈아 둔다(미리보기의 <img> 가 같은 URL 을 쓴다).
+const chunkImageVersions = {};
+let imageOverwrite = null;   // { index, path, described, file }
+
+function chunkImageUrl(url, path) {
+    const v = chunkImageVersions[path];
+    return v ? url + (url.includes('?') ? '&' : '?') + 'v=' + v : url;
+}
+
+function openImageOverwrite(index, path, described) {
+    imageOverwrite = { index, path, described, file: null };
+    document.getElementById('iow-path').textContent = path;
+    document.getElementById('iow-current').src = chunkImageUrl('/api/v1/' + path, path);
+    setImageOverwritePreview(null);
+    document.getElementById('iow-desc').classList.toggle('d-none', !described);
+    document.getElementById('iow-desc-regen').checked = true;
+    const info = document.getElementById('iow-info');
+    info.innerHTML = '<span class="text-muted">확인 중…</span>';
+    fetch('/admin/chunk-images/overwrite-info?path=' + encodeURIComponent(path))
+        .then(chunkImageJson)
+        .then(d => {
+            const parts = [`<div>원래 형식(<b>${escHtml(d.format.toUpperCase())}</b>)으로 바꿔 저장합니다.</div>`];
+            if (d.documents.length > 1) {
+                parts.push(`<div class="alert alert-warning py-1 px-2 my-1">내용이 같은 문서 <b>${d.documents.length}개</b>가 이 그림을 함께 씁니다 — 모두 바뀝니다:
+                    ${d.documents.map(escHtml).join(', ')}</div>`);
+            }
+            if (d.answerRefs > 0) {
+                parts.push(`<div class="alert alert-warning py-1 px-2 my-1">이 그림을 썸네일로 단 과거 답변 <b>${d.answerRefs}건</b>도 새 그림을 보여 줍니다.</div>`);
+            }
+            if (d.hasOriginal) parts.push('<div class="text-muted">이미 바꾼 적이 있는 그림입니다 — 문서에서 뽑은 원본은 처음 바꿀 때 보관해 두었습니다.</div>');
+            info.innerHTML = parts.join('');
+        })
+        .catch(e => { info.innerHTML = `<div class="text-danger">${escHtml(e.message)}</div>`; });
+    const modal = document.getElementById('imageOverwriteModal');
+    bootstrap.Modal.getOrCreateInstance(modal).show();
+    modal.addEventListener('shown.bs.modal', () => document.getElementById('iow-drop').focus(), { once: true });
+}
+
+// 미리보기는 data: URL 로 — CSP 의 img-src 가 'self' data: 라 blob: URL(createObjectURL)은 막힌다.
+function setImageOverwritePreview(file) {
+    const preview = document.getElementById('iow-preview');
+    const hint = document.getElementById('iow-drop-hint');
+    if (imageOverwrite) imageOverwrite.file = file;
+    document.getElementById('iow-submit').disabled = !file;
+    if (!file) { preview.classList.add('d-none'); preview.removeAttribute('src'); hint.classList.remove('d-none'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+        if (!imageOverwrite || imageOverwrite.file !== file) return;   // 그사이 다른 그림을 붙여넣었다
+        preview.src = reader.result;
+        preview.classList.remove('d-none');
+        hint.classList.add('d-none');
+    };
+    reader.readAsDataURL(file);
+}
+
+function pastedImageFile(ev) {
+    const items = (ev.clipboardData && ev.clipboardData.items) || [];
+    for (const it of items) {
+        if (it.kind === 'file' && it.type.startsWith('image/')) return it.getAsFile();
+    }
+    return null;
+}
+
+(function wireImageOverwriteModal() {
+    const modal = document.getElementById('imageOverwriteModal');
+    if (!modal) return;
+    const drop = document.getElementById('iow-drop');
+    const input = document.getElementById('iow-file');
+    // 붙여넣기는 모달이 열려 있는 동안 어디서 눌러도 받는다(브라우저는 포커스된 요소에 paste 를 보낸다).
+    document.addEventListener('paste', ev => {
+        if (!imageOverwrite || !modal.classList.contains('show')) return;
+        const file = pastedImageFile(ev);
+        if (!file) { showToast('클립보드에 그림이 없습니다.', 'warning'); return; }
+        ev.preventDefault();
+        setImageOverwritePreview(file);
+    });
+    drop.addEventListener('click', () => drop.focus());
+    document.getElementById('iow-pick').addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); input.click(); });
+    input.addEventListener('change', () => {
+        const file = input.files && input.files[0];
+        input.value = '';
+        if (file) setImageOverwritePreview(file);
+    });
+    modal.addEventListener('hidden.bs.modal', () => { setImageOverwritePreview(null); imageOverwrite = null; });
+    document.getElementById('iow-submit').addEventListener('click', submitImageOverwrite);
+})();
+
+function submitImageOverwrite() {
+    if (!imageOverwrite || !imageOverwrite.file) return;
+    const { index, path, described, file } = imageOverwrite;
+    const descMode = described ? document.querySelector('input[name="iow-desc-mode"]:checked').value : null;
+    const btn = document.getElementById('iow-submit');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>바꾸는 중…';
+    const fd = new FormData();
+    fd.append('path', path);
+    fd.append('file', file, file.name || 'pasted.png');
+    fetch('/admin/chunk-images/overwrite', { method: 'POST', headers: getCsrfHeaders(), body: fd })
+        .then(chunkImageJson)
+        .then(d => {
+            chunkImageVersions[path] = d.version;
+            // 같은 URL 을 쓰는 미리보기용 — 브라우저 캐시를 새 그림으로 갈아 둔다(실패해도 썸네일은 ?v= 로 새로 받는다).
+            return fetch('/api/v1/' + path, { cache: 'reload' }).catch(() => null).then(() => d);
+        })
+        .then(() => {
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('imageOverwriteModal')).hide();
+            showToast('그림 내용을 바꿨습니다.', 'success');
+            if (descMode) {
+                return editChunkImages({ action: descMode, index }, descMode === 'describe' ? '설명을 만드는 중…' : '반영 중…');
+            }
+            refreshChunkImages();
+            const textEl = document.getElementById('edit-text');
+            if (textEl) textEl.dispatchEvent(new Event('input'));   // 미리보기 다시 그리기
+        })
+        .catch(e => showToast(e.message || '그림을 바꾸지 못했습니다.', 'danger'))
+        .finally(() => { btn.disabled = !(imageOverwrite && imageOverwrite.file); btn.textContent = '바꾸기'; });
 }
 
 // 서버에 편집을 시키고, 돌아온 본문을 텍스트 칸에 넣는다. 저장은 하지 않는다.
