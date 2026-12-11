@@ -9,7 +9,7 @@
         <td th:text="${doc.version}">버전</td>
         <td th:replace="~{::tagsView}"></td>
         <td th:text="${doc.chunks}">청크</td>
-        <td><time th:replace="~{fragments/time :: utc(${doc.indexedAt}, 'minute')}">시각</time></td>
+        <td class="text-nowrap"><time th:replace="~{fragments/time :: utc(${doc.indexedAt}, 'minute')}">시각</time></td>
         <td class="text-nowrap">
             <button th:if="${isAdmin}" class="btn btn-sm btn-outline-danger"
                     th:attr="hx-delete=@{/ui/documents/{id}(id=${doc.docId},version=${doc.version})},hx-confirm=#{confirm.delete.doc}"
@@ -20,10 +20,18 @@
                     th:attr="data-doc-id=${doc.docId},data-version=${doc.version},data-filename=${doc.filename}"
                     onclick="openExportDialog(this)"
                     th:text="#{doc.btn.export}">Export</button>
-            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
-                    th:attr="data-doc-id=${doc.docId}"
-                    onclick="openImagesDialog(this)"
-                    th:text="#{doc.btn.images}">Images</button>
+            <!-- 그림이 저장되지 않은 문서는 끈다(docsWithImages — 컨트롤러가 디스크·DB 를 본다). 꺼진 버튼은 클릭을 받지 않으므로
+                 이유는 감싼 span 의 title 로 보인다. -->
+            <span th:if="${isAdmin}" th:with="hasImages=${docsWithImages != null and #sets.contains(docsWithImages, doc.docId)}"
+                  class="d-inline-block" th:title="${hasImages} ? null : #{doc.images.none}">
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-1"
+                        th:classappend="${hasImages} ? '' : 'opacity-50'"
+                        th:disabled="${!hasImages}"
+                        th:style="${hasImages} ? null : 'pointer-events:none;'"
+                        th:attr="data-doc-id=${doc.docId}"
+                        onclick="openImagesDialog(this)"
+                        th:text="#{doc.btn.images}">Images</button>
+            </span>
         </td>
     </tr>
 </tbody>

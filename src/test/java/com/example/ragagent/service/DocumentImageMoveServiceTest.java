@@ -262,4 +262,18 @@ class DocumentImageMoveServiceTest {
                 ImageStorage.localOnly(props), imageRepo, reuse, locks, props);
         assertThatThrownBy(() -> noDb.move(DOC, ImageLocation.DB)).isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    @DisplayName("docIdsWithImages — 디스크나 DB 에 그림이 저장된 문서만(없는 문서는 버튼을 끈다)")
+    void docIdsWithImages() {
+        String noImageSha = "1111222233334444ffffffffffffffffffffffffffffffffffffffffffffffff";
+        String dbSha = "5555666677778888ffffffffffffffffffffffffffffffffffffffffffffffff";
+        imageRepo.insertIfAbsent("5555666677778888", "p1.png", new byte[]{1});
+        List<com.example.ragagent.model.DocumentInfo> docs = List.of(
+                new com.example.ragagent.model.DocumentInfo(DOC, "guide.pdf", "latest", 2, "t", SHA, List.of(), List.of()),
+                new com.example.ragagent.model.DocumentInfo("plain.md_2", "plain.md", "latest", 1, "t", noImageSha, List.of(), List.of()),
+                new com.example.ragagent.model.DocumentInfo("db.docx_3", "db.docx", "latest", 1, "t", dbSha, List.of(), List.of()));
+
+        assertThat(service.docIdsWithImages(docs)).containsExactlyInAnyOrder(DOC, "db.docx_3");
+    }
 }

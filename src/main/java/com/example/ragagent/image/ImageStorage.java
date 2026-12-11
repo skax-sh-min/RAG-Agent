@@ -185,6 +185,36 @@ public class ImageStorage {
         }
     }
 
+    /**
+     * {@code dirs} 가운데 그림이 하나라도 저장된(디스크 또는 DB) 것 — 문서 목록이 「그림」 버튼을 켤지 정한다. DB 는 한 번의 조회,
+     * 디스크는 폴더마다 첫 파일 하나만 본다.
+     */
+    public java.util.Set<String> dirsWithImages(java.util.Collection<String> dirs) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        java.util.Set<String> inDb = java.util.Set.of();
+        if (repo != null) {
+            try {
+                inDb = repo.dirsWithImages();
+            } catch (RuntimeException e) {
+                log.warn("[IMAGE] DB 그림 폴더 조회 실패: {}", e.getMessage());
+            }
+        }
+        for (String dir : dirs) {
+            if (dir == null || dir.isBlank()) continue;
+            if (inDb.contains(dir)) { out.add(dir); continue; }
+            try {
+                Path p = localDir(dir);
+                if (!Files.isDirectory(p)) continue;
+                try (Stream<Path> s = Files.list(p)) {
+                    if (s.anyMatch(Files::isRegularFile)) out.add(dir);
+                }
+            } catch (IllegalArgumentException | IOException ignored) {
+                // 읽을 수 없는 폴더 — 그림 없음으로 둔다.
+            }
+        }
+        return out;
+    }
+
     /** DB 쪽 저장소가 있는가 — 없으면({@link #localOnly}) DB 로 옮길 수 없다. */
     public boolean dbAvailable() {
         return repo != null;

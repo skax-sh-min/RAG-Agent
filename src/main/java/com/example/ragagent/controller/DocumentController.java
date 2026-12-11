@@ -93,7 +93,9 @@ public class DocumentController {
 
     @GetMapping("/documents")
     public String documents(ThreadContext ctx, Model model) {
-        model.addAttribute("documents", ragService.listDocuments(ctx.userId()));
+        java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
+        model.addAttribute("documents", docs);
+        model.addAttribute("docsWithImages", docsWithImages(docs));
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
         model.addAttribute("imageDescriptionAvailable", imageDescriptionAvailable);
         return "documents";
@@ -403,6 +405,17 @@ public class DocumentController {
         return "fragments/doc-images :: panel";
     }
 
+    /** 「그림」 버튼을 켤 행 — 그림이 저장된 문서. 옮기기 서비스가 없거나 조회가 실패하면 빈 집합(버튼은 꺼진다). */
+    private java.util.Set<String> docsWithImages(java.util.List<DocumentInfo> docs) {
+        if (imageMoveService == null) return java.util.Set.of();
+        try {
+            return imageMoveService.docIdsWithImages(docs);
+        } catch (RuntimeException e) {
+            log.warn("[IMAGE] 그림 있는 문서 판정 실패: {}", e.getMessage());
+            return java.util.Set.of();
+        }
+    }
+
     private DocumentImageMoveService requireImageMover() {
         if (imageMoveService == null) throw new IllegalStateException("그림 옮기기를 쓸 수 없습니다");
         return imageMoveService;
@@ -410,7 +423,9 @@ public class DocumentController {
 
     @GetMapping("/ui/documents/list")
     public String documentList(ThreadContext ctx, Model model) {
-        model.addAttribute("documents", ragService.listDocuments(ctx.userId()));
+        java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
+        model.addAttribute("documents", docs);
+        model.addAttribute("docsWithImages", docsWithImages(docs));
         return "fragments/doc-table-body :: body";
     }
 

@@ -506,4 +506,34 @@ class DocumentControllerHtmxTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", org.hamcrest.Matchers.containsInAnyOrder("billing", "policy")));
     }
+
+    @Test
+    @DisplayName("GET /ui/documents/list — 그림이 없는 문서의 「그림」 버튼은 disabled + 흐리게, 인덱싱 시각 칸은 줄바꿈 없음")
+    void documentList_disablesImagesButtonWithoutImages() throws Exception {
+        when(ragService.listDocuments(any())).thenReturn(List.of(
+                new DocumentInfo("with.pdf_1", "with.pdf", "latest", 3, "2026-12-11 01:00:00", "a".repeat(64), List.of(), List.of()),
+                new DocumentInfo("plain.md_2", "plain.md", "latest", 1, "2026-12-11 01:00:00", "b".repeat(64), List.of(), List.of())));
+        when(imageMoveService.docIdsWithImages(any())).thenReturn(java.util.Set.of("with.pdf_1"));
+
+        String html = mvc.perform(get("/ui/documents/list"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        String on = imagesButton(html, "with.pdf_1");
+        String off = imagesButton(html, "plain.md_2");
+        assertThat(on).doesNotContain("disabled").doesNotContain("opacity-50");
+        assertThat(off).contains("disabled=\"disabled\"").contains("opacity-50");
+        assertThat(html).containsPattern("<span[^>]*title=\"[^\"]+\"[^>]*>\\s*<button[^>]*data-doc-id=\"plain.md_2\"");
+        assertThat(html.split("<td class=\"text-nowrap\"><time", -1)).hasSize(3);
+    }
+
+    /** 행의 「그림」 버튼 태그 하나(내보내기 버튼도 data-doc-id 를 가져서 onclick 으로 고른다). */
+    private static String imagesButton(String html, String docId) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<button[^>]*>").matcher(html);
+        while (m.find()) {
+            String tag = m.group();
+            if (tag.contains("openImagesDialog") && tag.contains("data-doc-id=\"" + docId + "\"")) return tag;
+        }
+        throw new AssertionError("그림 버튼 없음: " + docId);
+    }
 }

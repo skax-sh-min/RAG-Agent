@@ -108,6 +108,22 @@ public class DocumentImageMoveService {
         public boolean completed() { return error == null; }
     }
 
+    /**
+     * 목록의 문서 가운데 그림이 저장된 것의 doc_id — 문서 관리 화면이 그 밖의 행의 「그림」 버튼을 끈다. 그림 {@code dir} 은
+     * sha256 앞부분이라 내용이 같은 문서끼리 같은 답을 받는다.
+     */
+    public Set<String> docIdsWithImages(List<com.example.ragagent.model.DocumentInfo> docs) {
+        if (docs == null || docs.isEmpty()) return Set.of();
+        Map<String, String> dirByDoc = new HashMap<>();
+        for (var d : docs) {
+            if (d.sha256() != null && !d.sha256().isBlank()) dirByDoc.put(d.docId(), DocumentIndexer.imageIdOf(d.sha256()));
+        }
+        Set<String> withImages = imageStorage.dirsWithImages(dirByDoc.values());
+        Set<String> out = new java.util.HashSet<>();
+        dirByDoc.forEach((docId, dir) -> { if (withImages.contains(dir)) out.add(docId); });
+        return out;
+    }
+
     public Status status(String docId) throws IOException {
         DocRegistry.DocRegistryEntry entry = entryOf(docId);
         String imageId = DocumentIndexer.imageIdOf(entry.sha256());

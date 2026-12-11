@@ -55,6 +55,11 @@ public class DocumentImageRepository {
                 content, content.length, dir, file) > 0;
     }
 
+    /** 그림이 하나라도 있는 {@code dir} 들 — 문서 목록이 「그림」 버튼을 켤지 한 번의 조회로 정한다. */
+    public java.util.Set<String> dirsWithImages() {
+        return new java.util.HashSet<>(jdbc.queryForList("SELECT DISTINCT image_dir FROM document_image", String.class));
+    }
+
     public int deleteDir(String dir) {
         return jdbc.update("DELETE FROM document_image WHERE image_dir = ?", dir);
     }
