@@ -45,7 +45,7 @@ public record EditIntent(String type, String subject, String content, String rep
     }
 
     /**
-     * <b>지시문 해석으로는 받지 않는 유형</b> — 원문을 지우거나 바꾸는 둘. 6c 사전 평가({@code documents/KNOWLEDGE_EDIT_EVALUATION.md}
+     * <b>지시문 해석으로는 받지 않는 유형</b> — 원문을 지우거나 바꾸는 둘. 6c 사전 평가({@code docs/KNOWLEDGE_EDIT_EVALUATION.md}
      * §1, 판단표 둘째 줄 — 2026-11-20)에서 사람 수용률이 {@code remove} 21% · {@code revise} 44% 로 기준(70%)에 한참 못 미쳤다. 해석 자체는 맞았다 —
      * 모자란 것은 판정 precision 과 편집 품질이다. 그래서 채팅 되묻기 · {@code /admin} 의 "자동" · 신고 폼의 "자동" · MCP 의 지시문만 요청에서는 거절하고,
      * 관리자가 <b>유형을 직접 고른 폼</b>과 외부 에이전트의 청크 편집 제안(6b {@code proposeChunkEdit})으로만 받는다. 해석 프롬프트는 바꾸지 않는다 —

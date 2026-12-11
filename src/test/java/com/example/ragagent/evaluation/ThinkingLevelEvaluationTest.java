@@ -75,7 +75,7 @@ import java.util.stream.Collectors;
  * PLAN §6.29 6단계 — 호출 지점마다 생각 <b>끔 / 켬(낮게)</b> 을 같은 입력으로 번갈아 부르고, 지연·출력 토큰·생각 토큰·잘림과 결과
  * 품질을 잰다. 기본값({@code ThinkingSite.shippedDefault})과 상수({@code expectedOutputTokens}, {@code ThinkingBudget.headroom})
  * 를 <b>추측이 아니라 관측으로</b> 정하기 위한 하네스다. 2026-10-07 의 측정 결과·환경·표·재현 방법은
- * {@code documents/THINKING_EVALUATION.md} 에 있다.
+ * {@code docs/THINKING_EVALUATION.md} 에 있다.
  *
  * <p><b>§10.7.5 검색 품질 하네스({@link SearchQualityEvaluationTest})와 같은 방식으로 게이팅된다</b> — 기본적으로 skip 이고
  * {@code -Dthinking-eval.enabled=true} 로만 돈다. 실제 LLM·임베딩 서버({@code .env})와 실제 색인된 코퍼스를 쓴다. 다만 이 하네스는

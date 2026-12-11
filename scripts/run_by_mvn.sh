@@ -41,9 +41,11 @@ echo "======================================================="
 echo "Starting... port: $SERVER_PORT"
 echo "======================================================="
 
-mvn spring-boot:run
+# 프로젝트의 Maven Wrapper 로 실행한다 — Maven 버전이 .mvn/wrapper/maven-wrapper.properties 에 고정돼 PC 마다 같다
+# (Maven 을 따로 설치할 필요도 없다). git 이 mvnw 를 실행 권한 없이 들고 있어 ./mvnw 대신 sh 로 부른다.
+sh ./mvnw spring-boot:run
 # run.log 파일에 로그를 남기고 싶다면 위 줄 대신 아래를 사용하세요.
-# mvn spring-boot:run >> run.log 2>&1
+# sh ./mvnw spring-boot:run >> run.log 2>&1
 
 echo "======================================================="
 echo "Done."

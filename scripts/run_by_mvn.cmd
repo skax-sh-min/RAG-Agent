@@ -5,7 +5,7 @@ REM comment fragments get executed as commands. This happens even when the
 REM file encoding matches the console code page.
 REM
 REM Runs the app from source with Maven (no Docker): loads .env, then
-REM "mvn spring-boot:run" on port 8081. Works from any folder, including a
+REM "mvnw spring-boot:run" on port 8081. Works from any folder, including a
 REM double-click in Explorer: it moves to the project root first.
 REM The sqlite-vec extension is bundled in the build, so .env needs no
 REM SQLITE_VEC_EXTENSION_PATH on Windows x64.
@@ -25,9 +25,11 @@ if not exist "%ENV_FILE%" (
     goto :end
 )
 
-where mvn >nul 2>&1
-if errorlevel 1 (
-    echo ERROR: mvn not found on PATH - install Maven 3.9+ with Java 21.
+REM The project's Maven wrapper runs the build: it pins the Maven version
+REM (.mvn\wrapper\maven-wrapper.properties), so no Maven install is needed.
+REM Java 21 still is (JAVA_HOME or java on PATH).
+if not exist "%CD%\mvnw.cmd" (
+    echo ERROR: mvnw.cmd not found at %CD% - the Maven wrapper is missing.
     goto :end
 )
 
@@ -47,10 +49,10 @@ echo =======================================================
 echo Starting... port: !SERVER_PORT!
 echo =======================================================
 
-REM "call" is required: mvn is mvn.cmd, and without call this script would end
-REM when Maven exits (the lines below would never run).
-call mvn spring-boot:run
-REM call mvn spring-boot:run >> run.log 2>&1
+REM "call" is required: mvnw.cmd is a batch file, and without call this script
+REM would end when Maven exits (the lines below would never run).
+call "%CD%\mvnw.cmd" spring-boot:run
+REM call "%CD%\mvnw.cmd" spring-boot:run >> run.log 2>&1
 
 echo =======================================================
 echo Done.

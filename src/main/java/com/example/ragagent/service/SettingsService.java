@@ -948,7 +948,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 readOnly("settings.item.rerank-max-concurrent",
                         reranker == null || reranker.maxConcurrent() == null ? "2" : Integer.toString(reranker.maxConcurrent()),
                         null, "settings.desc.rerank-max-concurrent"),
-                // 키 둘은 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS) — 이 카드는 누구에게나 보인다
+                // 키 둘은 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS) — 이 카드 자체도 관리자 전용(ADMIN_ONLY_GROUPS)
                 readOnly("settings.item.embed-api-key", maskSecret(envString("app.embedding.api-key", null)), null,
                         "settings.desc.embed-api-key"),
                 readOnly("settings.item.rerank-api-key", maskSecret(envString("app.reranker.api-key", null)), null,
@@ -1049,13 +1049,16 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         items.addAll(storageItems());
         items.add(readOnly("settings.item.backup-retention-days", Integer.toString(props.uploadSafe().backupRetentionDays()),
                 null, "settings.desc.backup-retention-days"));
-        items.add(readOnly("settings.item.update-check-enabled", Boolean.toString(envBool("app.update.enabled", false)), null,
-                "settings.desc.update-check-enabled"));
-        items.add(readOnly("settings.item.update-check-cron",
-                envString("app.update.cron", "0 0 9 * * *") + " (" + zone + ")", null, "settings.desc.update-check-cron"));
-        items.add(readOnly("settings.item.update-repo", envString("app.update.repo", "-"), null, "settings.desc.update-repo"));
-        items.add(readOnly("settings.item.update-api-base", envString("app.update.api-base", "https://api.github.com"), null,
-                "settings.desc.update-api-base"));
+        // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
+        items.add(readOnly("settings.item.launcher-enabled", Boolean.toString(envBool("app-launcher.enabled", true)), null,
+                "settings.desc.launcher-enabled"));
+        String launcherUrl = envString("app-launcher.url", null);
+        items.add(readOnly("settings.item.launcher-url", launcherUrl == null || launcherUrl.isBlank() ? "-" : launcherUrl, null,
+                "settings.desc.launcher-url"));
+        items.add(readOnly("settings.item.launcher-app-id", envString("app-launcher.app-id", "rag-agent"), null,
+                "settings.desc.launcher-app-id"));
+        items.add(readOnly("settings.item.launcher-token", maskSecret(envString("app-launcher.token", null)), null,
+                "settings.desc.launcher-token"));
         // 감사 로그 — AuditLogger 가 매번 읽는 auditSafe() 그대로(파일 크기·보관 같은 나머지 감사 설정은 화면에 두지 않는다)
         items.add(readOnly("settings.item.audit-enabled", Boolean.toString(props.auditSafe().enabled()), null,
                 "settings.desc.audit-enabled"));

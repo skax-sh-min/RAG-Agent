@@ -50,4 +50,5 @@ echo ".env 환경변수를 로딩합니다..."
 set -a; . ./.env; set +a
 
 echo "Spring Boot 서버를 시작합니다..."
-mvn spring-boot:run
+# 프로젝트의 Maven Wrapper(버전 고정) — git 이 mvnw 를 실행 권한 없이 들고 있어 sh 로 부른다.
+sh ./mvnw spring-boot:run

@@ -320,8 +320,8 @@ class SettingsServiceTest {
                 .satisfies(g -> assertThat(g.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
                         .containsExactly("settings.item.db-backup-cron", "settings.item.storage-used", "settings.item.storage-limit",
                                 "settings.item.backup-max-size", "settings.item.backup-retention-days",
-                                "settings.item.update-check-enabled", "settings.item.update-check-cron",
-                                "settings.item.update-repo", "settings.item.update-api-base", "settings.item.audit-enabled"));
+                                "settings.item.launcher-enabled", "settings.item.launcher-url",
+                                "settings.item.launcher-app-id", "settings.item.launcher-token", "settings.item.audit-enabled"));
         // every hot-editable key is rendered as an editable row somewhere (search_hot + indexing + llm_hot + ui_hot)
         long editableCount = view.groups().stream()
                 .flatMap(g -> g.items().stream())
@@ -800,7 +800,7 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("forViewer — 비관리자에게는 관리자 전용 그룹과 키 줄(연결 카드의 임베딩·리랭커 키)이 빠진다")
+    @DisplayName("forViewer — 비관리자에게는 관리자 전용 그룹(외부 서버 연결 포함)과 키 줄이 빠진다")
     void forViewer_dropsKeyRowsForNonAdmins() {
         service.setEnvironment(new org.springframework.mock.env.MockEnvironment()
                 .withProperty("app.embedding.api-key", "embed-key-123456"));
@@ -809,11 +809,11 @@ class SettingsServiceTest {
 
         assertThat(full.forViewer(true)).isSameAs(full);
         assertThat(guest.groups()).extracting(SettingsView.SettingGroup::id)
-                .doesNotContain("indexing", "conversion", "operations", "security");
+                .doesNotContain("indexing", "conversion", "operations", "connection", "security")
+                .contains("search_fixed", "cache");
         assertThat(guest.groups().stream().flatMap(g -> g.items().stream()))
                 .extracting(SettingsView.SettingItem::label)
-                .doesNotContain("settings.item.embed-api-key", "settings.item.rerank-api-key")
-                .contains("settings.item.chroma-host");
+                .doesNotContain("settings.item.embed-api-key", "settings.item.rerank-api-key", "settings.item.chroma-host");
         assertThat(full.groups().stream().flatMap(g -> g.items().stream())
                 .filter(i -> i.label().equals("settings.item.embed-api-key")).findFirst().orElseThrow().value())
                 .isEqualTo("emb***456");

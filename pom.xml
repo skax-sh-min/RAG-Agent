@@ -20,8 +20,10 @@
     <properties>
         <java.version>21</java.version>
         <spring-ai.version>2.1.0</spring-ai.version>
-        <!-- 앱 jar 매니페스트 Min-Launcher-Protocol — 이 버전이 요구하는 최소 런처 세대(아래 maven-jar-plugin default-jar 설명) -->
-        <min.launcher.protocol>1</min.launcher.protocol>
+        <!-- app-launcher 연동 라이브러리(jar 하나 + 부모 없는 pom 하나) — Maven 저장소에 없어서 이 저장소의 libs/maven/
+             (파일 기반 Maven 저장소, 아래 <repositories>)에 동봉한다(OPERATOR_MANUAL §6.2.3). 릴리즈 버전만 넣는다 —
+             버전을 바꾸면 그 폴더의 두 파일도 함께 바꾼다 -->
+        <app-launcher.version>0.1.0</app-launcher.version>
 
         <!-- sqlite-vec 로더블 확장 — 버전의 유일한 출처. 빌드(maven-antrun-plugin, generate-resources)가 이 버전의 릴리즈 파일을
              받아 jar 의 native/sqlite-vec/ 에 넣고 같은 폴더에 VERSION 파일도 쓴다(VecExtension 이 그 파일을 읽는다 — 코드에 버전이 없다).
@@ -184,6 +186,13 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
+        <!-- app-launcher 연동: 정지 확인·정상 종료 엔드포인트 + 그 보안 체인(자동 설정) + 런처 앱용 API 클라이언트 (app-launcher DESIGN §9.5).
+             실행 의존성이 없다 — Spring 은 이 앱의 것을 쓴다 -->
+        <dependency>
+            <groupId>com.applauncher</groupId>
+            <artifactId>app-launcher-integration</artifactId>
+            <version>${app-launcher.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.thymeleaf.extras</groupId>
             <artifactId>thymeleaf-extras-springsecurity6</artifactId>
@@ -288,6 +297,10 @@
                         <goals>
                             <goal>build-info</goal>
                         </goals>
+                        <configuration>
+                            <!-- 부모의 고정 outputTimestamp 대신 이 Maven 실행의 UTC 시각을 기록한다. -->
+                            <time>${maven.build.timestamp}</time>
+                        </configuration>
                     </execution>
                 </executions>
             </plugin>
@@ -347,48 +360,6 @@
                 </executions>
             </plugin>
 
-            <!-- 런처 jar — com.example.ragagent.launcher 패키지(JDK 만 쓴다)만 담은 작은 jar 를 앱 jar 옆에 하나 더 만든다.
-                 rag-agent-<버전>-launcher.jar. 앱을 자식 프로세스로 띄우고 업데이트 교체·헬스 확인·롤백을 맡는다(OPERATOR_MANUAL 6.2.3).
-                 앱 jar 는 spring-boot repackage 가 그대로 만들고 이 jar 는 건드리지 않는다. -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>launcher-jar</id>
-                        <phase>package</phase>
-                        <goals>
-                            <goal>jar</goal>
-                        </goals>
-                        <configuration>
-                            <classifier>launcher</classifier>
-                            <includes>
-                                <include>com/example/ragagent/launcher/**</include>
-                            </includes>
-                            <archive>
-                                <manifest>
-                                    <mainClass>com.example.ragagent.launcher.Launcher</mainClass>
-                                    <!-- Implementation-Version = 이 런처의 버전(런처의 version 옵션 · /admin 카드가 보인다) -->
-                                    <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
-                                </manifest>
-                            </archive>
-                        </configuration>
-                    </execution>
-                    <!-- 앱 jar(spring-boot repackage 가 이 jar 를 다시 싸도 매니페스트 속성은 남는다) — 이 버전을 올리려면 런처가 이 프로토콜
-                         이상이어야 한다는 선언. 런처·앱이 받은 jar 에서 읽는다. 기본은 1(첫 런처부터 지키는 기준선) — 앱↔런처 약속이 호환되지 않게
-                         바뀌어 Launcher.PROTOCOL 을 올린 릴리즈에서만 같이 올린다(LauncherProtocolConventionTest 가 pom 과 코드를 맞춘다). -->
-                    <execution>
-                        <id>default-jar</id>
-                        <configuration>
-                            <archive>
-                                <manifestEntries>
-                                    <Min-Launcher-Protocol>${min.launcher.protocol}</Min-Launcher-Protocol>
-                                </manifestEntries>
-                            </archive>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
 
             <!-- 오래 걸리는 테스트(@Tag("long-running") — 릴리즈 스크립트 · 런처 시나리오: 실제 프로세스를 수십 번 띄워 전체 실행 시간을 혼자 정한다)는
                  평소 빌드에서 뺀다. 릴리즈(scripts/release.sh)는 -Pall-tests 로 전부 돌린다.
@@ -504,6 +475,15 @@
     </profiles>
 
     <repositories>
+        <!-- app-launcher 연동 라이브러리만 담은 파일 기반 저장소 — 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없게 이 저장소에 동봉한다.
+             (빌드의 validate 단계에서 install-file 로 로컬 저장소에 넣는 방식은 Maven 3.10 이 의존성을 먼저 해석해 동작하지 않았다)
+             settings.xml 의 미러가 <mirrorOf>*</mirrorOf> 면 이 저장소까지 가로채므로 *,!app-launcher-libs 로 뺄 것(OPERATOR_MANUAL §6.2.3) -->
+        <repository>
+            <id>app-launcher-libs</id>
+            <url>file://${project.basedir}/libs/maven</url>
+            <releases><enabled>true</enabled></releases>
+            <snapshots><enabled>false</enabled></snapshots>
+        </repository>
         <repository>
             <id>spring-milestones</id>
             <name>Spring Milestones</name>

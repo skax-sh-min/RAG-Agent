@@ -281,6 +281,47 @@ class SettingsControllerRenderTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("local")));
     }
 
+    private SettingsView minimalView() {
+        SettingItem hot = new SettingItem(SettingsKeys.SEARCH_RRF_K, "settings.item.rrf-k", "60",
+                "number", true, false, null, 1.0, 1000.0, 1.0);
+        return new SettingsView(
+                List.of(new ProviderRow("local", "LOCAL", 0, "qwen", "http://localhost:1234/v1", true, false, null, true, "-")),
+                "COST_FIRST", "0.0", "6000", "bge-m3", "http://localhost:1234/v1", "1024", "chroma",
+                List.of(new SettingGroup("search_hot", "settings.group.search_hot", List.of(hot))));
+    }
+
+    @Test
+    @DisplayName("GET /settings — 관리자에게는 「앱 관리」 카드(업데이트 확인 · 재시작)와 그 스크립트가 렌더된다(한/영 문구가 모두 풀린다)")
+    void settingsPage_appManageCardRendersForAdmins() throws Exception {
+        when(settingsService.buildView()).thenReturn(minimalView());
+        AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
+
+        for (Locale locale : List.of(Locale.KOREAN, Locale.ENGLISH)) {
+            String html = mvc.perform(get("/settings").locale(locale).with(user(admin)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(html).contains("id=\"app-manage-card\"", "id=\"am-check\"", "id=\"am-restart\"",
+                    "fetch('/admin/update'", "post('/admin/update/restart')", "post('/admin/update/check')", "/api/v1/health");
+            // 메시지 키가 빠지면 Thymeleaf 가 ??키_로케일?? 을 그린다 — 카드와 스크립트의 문구가 전부 풀려야 한다
+            assertThat(html).doesNotContain("??settings.app-manage");
+        }
+        String ko = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(ko).contains("업데이트 확인", "재시작", "app-api.allow-restart");
+    }
+
+    @Test
+    @DisplayName("GET /settings — 정식 인증의 일반 사용자에게는 「앱 관리」 카드가 없다(isAdmin 이 참이어도)")
+    void settingsPage_appManageCardHiddenForRegularUsers() throws Exception {
+        when(settingsService.buildView()).thenReturn(minimalView());
+        AppUserDetails user = new AppUserDetails("id-2", "user@local", "", "User", "USER", true, false);
+
+        String html = mvc.perform(get("/settings").with(user(user)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(html).doesNotContain("app-manage-card", "/admin/update/restart", "am-restart");
+    }
+
     @Test
     @DisplayName("GET /settings — 화면 표시(채팅 글자 크기) 카드는 관리자가 아니어도 맨 위에 렌더된다")
     void settingsPage_displayCardRendersForNonAdmins() throws Exception {

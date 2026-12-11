@@ -38,11 +38,10 @@ class ReleaseBashScriptTest extends ReleaseHarness {
         assertThat(Files.readString(repo.resolve("target/release/rag-agent-0.5.6.jar.sha256")))
                 .isEqualTo(sha256(jar) + "  rag-agent-0.5.6.jar\n");
         assertThat(jarEntry(jar, "META-INF/build-info.properties")).contains("build.version=0.5.6");   // SNAPSHOT 이 아니라 릴리즈 버전으로 빌드했다
-        Path launcher = repo.resolve("target/release/rag-agent-0.5.6-launcher.jar");                    // 첫 설치용 런처 jar 도 함께
-        assertThat(launcher).exists();
-        assertThat(Files.readString(repo.resolve("target/release/rag-agent-0.5.6-launcher.jar.sha256")))
-                .isEqualTo(sha256(launcher) + "  rag-agent-0.5.6-launcher.jar\n");
-        assertThat(jarEntry(launcher, "META-INF/MANIFEST.MF")).contains("Main-Class: com.example.ragagent.launcher.Launcher");
+        try (var files = Files.list(repo.resolve("target/release"))) {      // 런처 jar 는 이제 app-launcher 프로젝트의 것
+            assertThat(files.map(f -> f.getFileName().toString()).sorted().toList())
+                    .containsExactly("rag-agent-0.5.6.jar", "rag-agent-0.5.6.jar.sha256");
+        }
         // 테스트를 돌리는 릴리즈 빌드는 오래 걸리는 테스트(@Tag("long-running"))까지 전부 돌린다
         assertThat(Files.readString(mvnLog)).contains("clean package").contains("-Pall-tests").doesNotContain("-DskipTests");
         assertNothingChanged();
@@ -71,7 +70,7 @@ class ReleaseBashScriptTest extends ReleaseHarness {
         assertThat(calls).hasSize(3);
         assertThat(calls.get(0)).isEqualTo("auth status");
         assertThat(calls.get(1)).startsWith("release create v0.5.6 ").contains("rag-agent-0.5.6.jar ").contains("rag-agent-0.5.6.jar.sha256 ")
-                .contains("rag-agent-0.5.6-launcher.jar ").contains("rag-agent-0.5.6-launcher.jar.sha256 ")
+                .doesNotContain("-launcher.jar")
                 .endsWith("--title 0.5.6 --generate-notes --verify-tag --draft");
         assertThat(calls.get(2)).isEqualTo("release edit v0.5.6 --draft=false");                    // 올린 뒤에 게시
         assertThat(r.out()).contains("published v0.5.6");
@@ -120,7 +119,7 @@ class ReleaseBashScriptTest extends ReleaseHarness {
 
         List<String> calls = ghCalls();
         assertThat(calls.get(0)).isEqualTo("auth status");
-        assertThat(calls.get(1)).startsWith("release create v0.5.6 ").contains("rag-agent-0.5.6-launcher.jar.sha256 ")
+        assertThat(calls.get(1)).startsWith("release create v0.5.6 ").contains("rag-agent-0.5.6.jar.sha256 ")
                 .endsWith("--title 0.5.6 --generate-notes --verify-tag --draft");
         assertThat(calls.get(2)).startsWith("pr create --base main --head release/0.5.6 --title release: v0.5.6 --body ")
                 .contains("Create a merge commit");
@@ -397,46 +396,7 @@ class ReleaseBashScriptTest extends ReleaseHarness {
     }
 
     @Test
-    @DisplayName("런처 jar 가 만들어지지 않았으면 릴리즈하지 않는다 — 첫 설치용 파일이 빠진 릴리즈를 올리지 않는다")
-    void aMissingLauncherJarIsNotReleased() throws Exception {
-        Result r = run(args(opt(Opt.YES)), Map.of("FAKE_MVN_NO_LAUNCHER", "1"), "");
-
-        assertThat(r.exit()).isNotZero();
-        assertThat(r.out()).contains("did not produce").contains("-launcher.jar");
-        assertNothingChanged();
-    }
-
-    @Test
-    @DisplayName("앱 jar 에 Min-Launcher-Protocol 이 없으면 릴리즈하지 않는다 — 런처·앱이 '아무 런처나 된다'고 읽게 되기 때문")
-    void aMissingMinLauncherProtocolIsNotReleased() throws Exception {
-        Result r = run(args(opt(Opt.YES)), Map.of("FAKE_MVN_NO_PROTOCOL", "1"), "");
-
-        assertThat(r.exit()).isNotZero();
-        assertThat(r.out()).contains("Min-Launcher-Protocol").contains("positive integer");
-        assertNothingChanged();
-    }
-
-    @Test
-    @DisplayName("Min-Launcher-Protocol 이 숫자가 아니면 릴리즈하지 않는다")
-    void aNonNumericMinLauncherProtocolIsNotReleased() throws Exception {
-        Result r = run(args(opt(Opt.YES)), Map.of("FAKE_MVN_PROTOCOL", "two"), "");
-
-        assertThat(r.exit()).isNotZero();
-        assertThat(r.out()).contains("Min-Launcher-Protocol is 'two'");
-        assertNothingChanged();
-    }
-
-    @Test
-    @DisplayName("릴리즈가 더 새 런처를 요구하면(2 이상) 알려 준다 — 릴리즈는 막지 않는다")
-    void aHigherMinLauncherProtocolIsAnnounced() throws Exception {
-        Result r = run(args(opt(Opt.BUILD_ONLY)), Map.of("FAKE_MVN_PROTOCOL", "2"), "");
-
-        assertThat(r.exit()).isZero();
-        assertThat(r.out()).contains("needs launcher protocol 2").contains("launcher-too-old");
-    }
-
-    @Test
-    @DisplayName("jar 안의 build.version 이 릴리즈 버전과 다르면 릴리즈하지 않는다 (앱도 이런 jar 의 업데이트를 거절한다)")
+    @DisplayName("jar 안의 build.version 이 릴리즈 버전과 다르면 릴리즈하지 않는다 (app-launcher 도 이런 jar 의 업데이트를 거절한다)")
     void wrongJarVersionIsNotReleased() throws Exception {
         Result r = run(args(opt(Opt.YES)), Map.of("FAKE_MVN_WRONG_VERSION", "1"), "");
 

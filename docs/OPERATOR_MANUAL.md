@@ -37,7 +37,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
    - 6.2 [데이터 영속성](#62-데이터-영속성)
       - 6.2.1 [SQLite 파일별 테이블 구성](#621-sqlite-파일별-테이블-구성)
       - 6.2.2 [DB 백업과 복구](#622-db-백업과-복구)
-      - 6.2.3 [새 버전 알림 (GitHub Releases)](#623-새-버전-알림-github-releases)
+      - 6.2.3 [새 버전과 업데이트 (app-launcher)](#623-새-버전과-업데이트-app-launcher)
       - 6.2.4 [릴리즈 만들기 (로컬 스크립트)](#624-릴리즈-만들기-로컬-스크립트)
    - 6.3 [성능](#63-성능)
    - 6.4 [검색 품질 평가 하네스 (개발자용)](#64-검색-품질-평가-하네스-개발자용)
@@ -147,7 +147,7 @@ rag_java/
 
 | OS / 아키텍처 | 앱(jar) | sqlite-vec — jar 에 번들 | 제공 스크립트(`scripts/`) | 비고 |
 |---|---|---|---|---|
-| Windows 10 이상, x64 | 지원 | 번들(Windows x64) | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release_windows.cmd` | 테스트·런처 업데이트 확인이 이뤄진 환경. 릴리즈 스크립트는 Git for Windows(Git Bash) 필요 |
+| Windows 10 이상, x64 | 지원 | 번들(Windows x64) | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` | 테스트·런처 업데이트 확인이 이뤄진 환경. 릴리즈 스크립트는 Git for Windows(Git Bash) 필요 |
 | Linux x64 · arm64, **glibc**(Ubuntu · Debian · RHEL 계열 등) | 지원 | 번들(Linux x64 / arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`ubuntu_run_by_docker.sh`·`ubuntu_stop_by_docker.sh`·`ubuntu_reset_data_by_docker.sh` | arm64(라즈베리 파이 포함)는 **64비트 OS + 64비트 JDK** 여야 합니다 |
 | macOS Apple Silicon(arm64) | 지원 | 번들(macOS arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`macos_run_by_apple_container.sh`·`macos_stop_by_apple_container.sh`·`macos_reset_data_by_apple_container.sh` | Docker Desktop 또는 Apple Container(위 표) |
 | macOS Intel(x64) | 지원 | 번들(macOS x64) | `run_by_jar.sh`·`run_by_mvn.sh` | Apple Container 는 Apple Silicon 대안이라 Docker Desktop 사용 |
@@ -158,7 +158,7 @@ rag_java/
 - **OCR(Tesseract)**: 스캔 PDF OCR(`IMAGE_OCR_ENABLED`, 기본 켜짐)은 **네이티브 Tesseract + `kor`/`eng` 언어 데이터**가 호스트에 있어야 합니다 — Docker 이미지에는 들어 있고, 로컬(비 Docker) 실행은 OS 별로 설치하거나 `IMAGE_OCR_ENABLED=false` 로 끕니다.
 - **파일 경로·권한**: sqlite-vec 번들은 `{DATA_DIR}/native/` 로 꺼내 로드하므로 그 경로가 쓰기 가능하고 `noexec` 가 아니어야 합니다. DB 파일을 네트워크 공유(NFS/SMB)에 두는 배포는 `mmap_size` 때문에 조건이 붙습니다([§3.3](#33-applicationproperties-전용-설정)의 SQLite 세션 PRAGMA 행).
 
-Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvn package`, `-cb`/`--clean-build`로 `mvn clean package`를 실행한 뒤 생성된 앱 jar를 시작합니다. 두 빌드 모두 기본으로 테스트를 실행하며, 실패하면 앱을 시작하지 않습니다. jar 스크립트(`run_by_jar.cmd`·`run_by_jar.sh`)는 `-st`/`--skip-test`(`--skip-tests` 도 됩니다)를 함께 주면 빌드에 `-DskipTests`를 더해 테스트를 건너뜁니다(예: `-cb -st`). `-b`·`-cb` 없이 `-st`만 주면 오류입니다. 이 빌드의 테스트는 **평소 묶음**입니다 — 오래 걸리는 테스트(`@Tag("long-running")`: 릴리즈 스크립트·런처 시나리오, 합쳐 10분이 넘는다)는 빠지고 릴리즈 빌드(§6.2.4)에서만 돕니다. 직접 돌릴 때: `mvn test`(평소) · `mvn test -Pall-tests`(전부) · `mvn test -Plong-running-tests`(오래 걸리는 것만). `-h`/`--help`로 옵션을 볼 수 있습니다. 옵션이 없으면 기존처럼 jar 스크립트는 이미 빌드된 jar를, Maven 스크립트는 `mvn spring-boot:run`을 실행합니다.
+Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw package`, `-cb`/`--clean-build`로 `mvnw clean package`를 실행한 뒤 생성된 앱 jar를 시작합니다. 두 빌드 모두 기본으로 테스트를 실행하며, 실패하면 앱을 시작하지 않습니다. jar 스크립트(`run_by_jar.cmd`·`run_by_jar.sh`)는 `-st`/`--skip-test`(`--skip-tests` 도 됩니다)를 함께 주면 빌드에 `-DskipTests`를 더해 테스트를 건너뜁니다(예: `-cb -st`). `-b`·`-cb` 없이 `-st`만 주면 오류입니다. 이 빌드의 테스트는 **평소 묶음**입니다 — 오래 걸리는 테스트(`@Tag("long-running")`: 릴리즈 스크립트·런처 시나리오, 합쳐 10분이 넘는다)는 빠지고 릴리즈 빌드(§6.2.4)에서만 돕니다. 직접 돌릴 때: `mvn test`(평소) · `mvn test -Pall-tests`(전부) · `mvn test -Plong-running-tests`(오래 걸리는 것만). `-h`/`--help`로 옵션을 볼 수 있습니다. 옵션이 없으면 기존처럼 jar 스크립트는 이미 빌드된 jar를, Maven 스크립트는 `mvnw spring-boot:run`을 실행합니다. 스크립트의 빌드·실행은 전부 프로젝트의 **Maven Wrapper**(`mvnw`·`mvnw.cmd`)로 합니다 — Maven 버전이 `.mvn/wrapper/maven-wrapper.properties` 에 고정돼 PC 마다 같고, Maven 을 따로 설치하지 않아도 됩니다(처음 한 번 그 버전을 내려받습니다). Java 21 은 여전히 필요합니다.
 
 #### 벡터 스토어 백엔드 선택 (chroma / sqlite-vec)
 
@@ -496,7 +496,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > **인덱싱 시점 즉시 설명 생성**은 프로퍼티가 아니라 문서 업로드 화면의 "이미지 설명 추가" 체크박스로 제어됩니다
 > (DOCX·TXT·MD·PPTX·PDF(스캔 아님) 전부 — PPTX/PDF도 `[이미지: ...]` 인라인 마커 방식이 DOCX와 동일해
 > 이 체크박스가 그대로 적용됩니다). 여기 표의 설정들은 모두 검색 시점 Lazy Vision에 대한 것입니다. 자세한
-> 내용은 `documents/IMAGE_PROCESS.md` 5절·12절 참고.
+> 내용은 `docs/IMAGE_PROCESS.md` 5절·12절 참고.
 >
 > **인덱싱 화면 진행 표시**: 이 체크박스를 켜면 이미지 분석(Vision LLM)이 섹션 포맷 교정보다 먼저 실행되는데,
 > 이미지 수가 많으면 시간이 걸릴 수 있어 `/documents` 업로드 화면에 "이미지 분석 중 (N/M)" 진행률이 별도
@@ -2128,96 +2128,96 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 - 옛 `SQLITE_VEC_DB_PATH` 를 쓰는 배포는 `memory.db` 대신 **그 경로의 파일**이 대상입니다([§6.2.1](#621-sqlite-파일별-테이블-구성)).
 - 사본 시점 이후에 올린 문서는 레지스트리에 없으므로 **디렉터리 동기화**(`/documents` 의 동기화)를 한 번 돌리면 다시 인덱싱됩니다. 사본 이후에 지운 문서는 반대로 목록에 남아 있다가 같은 동기화에서 정리됩니다.
 
-#### 6.2.3 새 버전 알림 (GitHub Releases)
+#### 6.2.3 새 버전과 업데이트 (app-launcher)
 
-GitHub 에 새 릴리즈가 올라왔는지 **관리자에게 알리고**, **런처로 실행 중이면 버튼 한 번으로 업데이트**까지 하는 기능입니다. **기본은 꺼짐**이고, 꺼져 있는 동안은 밖으로 아무 요청도 나가지 않습니다(폐쇄망 배포용). 런처 없이 실행 중이면(Docker·IDE·`mvn spring-boot:run` 등) 알림만 하고 교체는 직접 합니다.
+새 버전 확인 · jar 받기 · 체크섬 확인 · 업데이트 전 DB 백업 · 교체 · 헬스 확인 · **자동 롤백**은 앱이 아니라 **app-launcher**가 합니다. app-launcher 는
+별도 저장소의 작은 Java 서비스(JDK 만 사용)로, 같은 PC 의 여러 앱을 띄우고 감독합니다. 설치·설정·서비스 등록은 그 저장소의 `README.md` 와
+`docs/DESIGN.md`, RAG Agent 용 앱 설정 예시는 그쪽 `examples/apps/rag-agent.properties` 입니다.
 
-| 설정 | 환경변수 | 기본값 | 설명 |
-|---|---|---|---|
-| `app.update.enabled` | `UPDATE_CHECK_ENABLED` | `false` | `true` 로 켜면 기동 직후 한 번과 아래 시각에 확인합니다. **재기동 필요** |
-| `app.update.cron` | `UPDATE_CHECK_CRON` | `0 0 9 * * *` | 정기 확인 시각(초 분 시 일 월 요일) — `APP_TIME_ZONE`(기본 KST) 기준 |
-| `app.update.repo` | `UPDATE_REPO` | `skax-sh-min/RAG-Agent` | 확인할 저장소(`owner/name`). **공개 저장소만** — 토큰은 받지 않습니다 |
-| `app.update.api-base` | `UPDATE_API_BASE` | `https://api.github.com` | GitHub API 주소. https 만 허용(테스트용으로 루프백 http) |
+**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-integration` — jar 하나, 그쪽 DESIGN §9.5)**가 합니다.** 이 앱은 의존성으로 넣고
+"지금 멈춰도 되는가"만 답합니다.
 
-- **무엇을 보나**: 저장소의 **최신 정식 릴리즈**(draft·prerelease 제외)의 태그(`v0.5.7` 같은 `숫자.숫자.숫자`)를 지금 실행 중인 버전(`/settings` 「정보」 카드와 같은 값)과 견줍니다. **jar 파일이 첨부된 릴리즈만 알립니다** — `rag-agent-*.jar`(소스·javadoc·plain 제외, 업로드가 끝난 것, 주소가 `github.com/{저장소}/releases/download/` 아래). 태그만 먼저 게시하고 파일을 나중에 올리면 파일이 올라온 뒤의 다음 확인에서 알립니다(그동안 카드에는 "게시됐지만 jar 가 첨부되지 않아 알리지 않습니다" 가 보입니다). `0.5.6-SNAPSHOT` 은 같은 번호의 `v0.5.6` 릴리즈를 새 버전으로 봅니다. 태그가 `2026-11-16` 처럼 숫자 하나로 시작하는 날짜 모양이면 버전으로 읽지 못해 알리지 않습니다(카드에 사유가 보입니다). 빌드 정보가 없는 개발 실행(IDE)은 비교하지 않습니다.
-- **어디에 보이나**: 관리자에게만 — 상단 **관리 메뉴의 `NEW` 배지**와 `/admin` 의 **「새 버전」 카드**(현재·최신 버전, 릴리즈 노트, 릴리즈 페이지 링크, 마지막 확인 결과, **[지금 확인]**). 배지는 서버가 둔 결과를 읽을 뿐이라 화면을 열어 둬도 GitHub 로 요청이 늘지 않습니다. 수동 확인은 10초에 한 번만 나갑니다(GitHub 비인증 한도 시간당 60회). 감사 로그는 `admin.update.check`.
-- **로그**: `[UPDATE-CHECK]` — 기동·정기 확인마다 한 줄(`최신 X / 현재 Y → 새 버전이 있다`), 실패는 WARN. 설정이 틀리면(`repo` 가 `owner/name` 이 아님 · `api-base` 가 https 가 아님) **기동은 막지 않고** ERROR 한 줄과 카드의 사유로 이 기능만 끕니다.
-- **사내 프록시 뒤라면** JVM 의 프록시 설정을 줍니다: `JAVA_OPTS=-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=8080`. 프록시가 TLS 를 가로채면 그 CA 를 JVM 이 신뢰해야 합니다.
-- **GitHub 에 접속할 수 없을 때**: 카드에 `GitHub 에 접속하지 못했습니다 (…)` 가 보이고 마지막으로 성공한 확인 결과는 그대로 남습니다. 앱 동작에는 영향이 없습니다.
-- **릴리즈를 올리는 쪽**: (jar·체크섬 파일 규칙은 아래 「한 번에 업데이트하기」) 태그 이름을 `v0.5.7` 모양으로 하고 GitHub 의 **Releases** 에 정식(draft·prerelease 아님) 릴리즈로 게시하면 됩니다. 릴리즈에는 **jar 를 첨부**하세요(Maven 이 만드는 `target/rag-agent-0.5.7.jar` 그대로). 릴리즈를 게시한 뒤에는 `pom.xml` 의 버전을 다음 `-SNAPSHOT` 으로 올리세요 — 그렇지 않으면 방금 만든 빌드에도 "새 버전" 이 뜹니다.
+1. **묻기** — app-launcher 가 이 앱을 띄울 때 `LAUNCHER_API_URL`(예: `http://127.0.0.1:7070`) · `LAUNCHER_APP_TOKEN` · `LAUNCHER_APP_ID` 를
+   환경변수로 넘깁니다. 앱 서버가 그 값으로 런처의 앱용 API 를 불러(30초 캐시) `/admin` 「새 버전」 카드와 관리 메뉴의 `NEW` 배지에 보입니다.
+   토큰은 브라우저로 나가지 않고, 주소가 루프백이 아니면 아무 요청도 보내지 않습니다. 런처 없이 실행하면(IDE · `mvn` · `run_by_jar` · Docker)
+   카드는 "app-launcher 로 실행되지 않음"만 보이고 밖으로 아무 요청도 하지 않습니다.
+   `/settings` 의 「앱 관리」 카드(관리자 전용)도 같은 API 로 **[업데이트 확인]** 과 **[재시작]**(`POST /admin/update/restart` → 런처
+   `POST /apps/{id}/restart`)을 합니다. 재시작은 런처 설정 `app-api.allow-restart=true` 가 있어야 켜지고, 런처가 약 5초 뒤 이 앱만 정상 종료
+   (`shutdown.url`)하고 다시 띄웁니다 — 정지 확인은 묻지 않습니다. 30초 안의 재요청은 429 입니다.
+2. **런처가 부르는 두 엔드포인트** — 같은 토큰(`X-Launcher-Token`)과 루프백 접속만 받습니다. 토큰이 없으면 404 입니다.
 
-##### 한 번에 업데이트하기 (런처)
+| 엔드포인트 | 런처 설정 | 하는 일 |
+|------|------|------|
+| `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전 "지금 멈춰도 되는가". 문서 인덱싱·임베딩 재생성 중이면 `{"ready":false,"reason":"문서 인덱싱 중 (작업 2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다. |
+| `POST /internal/launcher/shutdown` | `shutdown.url=http://127.0.0.1:8080/internal/launcher/shutdown` | 202 를 돌려주고 정상 종료합니다(Windows 에서 강제 종료 대신). 감사 로그 `launcher.shutdown`. |
 
-**왜 런처가 필요한가**: 실행 중인 JVM 은 자기 jar 를 바꿀 수 없고(Windows 는 파일이 잠깁니다), 새 버전이 뜨지 못하면 되돌릴 사람이 없습니다. 그래서 앱은 **받기·검증·DB 백업까지만** 하고 종료 코드 `42` 로 끝나며, 교체·재기동·롤백은 **앱을 자식 프로세스로 띄워 둔 런처**가 맡습니다. 런처는 JDK 만 쓰는 작은 jar(약 30KB)이고 릴리즈마다 `rag-agent-X.Y.Z-launcher.jar` 로 앱 jar 와 함께 만들어집니다 — 스크립트도 PowerShell 도 Git Bash 도 필요 없고 Java 21 만 있으면 됩니다.
+**업데이트 전 데이터 백업은 런처가 합니다** — 이 앱이 멈춘 뒤 런처 설정의 `backup.paths` 를 복사하고, 새 버전이 정상 기동하지 못하면 그 사본으로
+되돌립니다(새 버전이 남긴 데이터는 백업 폴더의 `rejected/` 에 남습니다). RAG Agent 의 권장 런처 설정:
 
-설치 폴더 구성:
-
-```
-rag-agent-launcher.jar               ← 런처 (릴리즈의 rag-agent-X.Y.Z-launcher.jar, 이름은 마음대로)
-.env                                 ← 설정 (앱에도 환경변수로 넘어갑니다)
-lib/                                 ← sqlite-vec 확장 등
-data/                                ← 데이터 · db-backups/ · updates/
-versions/0.5.7/rag-agent-0.5.7.jar   ← 버전마다 자기 폴더 — 덮어쓰지 않습니다
-versions/0.5.6/rag-agent-0.5.6.jar
-current.txt                          ← 지금 쓰는 버전 한 줄 (0.5.7)
-launcher.lock                        ← 같은 폴더에 런처 둘을 막는 잠금
+```properties
+env.DATA_DIR=${home}/data                                   # 데이터 위치는 런처 설정이 출처 — .env 의 DATA_DIR 은 지운다
+backup.paths=${env.DATA_DIR}/memory.db, ${env.DATA_DIR}/converted
+health.url=http://127.0.0.1:8080/api/v1/health
 ```
 
-**시작**(설치 폴더에서): `java -jar rag-agent-launcher.jar` — 다른 폴더라면 `--home 폴더`. **첫 실행**에는 설치 폴더의 `rag-agent-*.jar`(여럿이면 가장 최근 것, 없으면 `target/`)를 첫 버전으로 `versions/` 에 복사해 설치하고(원본은 그대로, `--jar 파일` 로 지정할 수도 있습니다), 그 뒤에는 `current.txt` 가 가리키는 버전을 띄웁니다. 서비스로 돌리려면 서비스 관리자(systemd · 작업 스케줄러 · NSSM 등)의 실행 명령을 위 한 줄로 등록하세요 — 등록 방법별 예시는 이 저장소에서 검증하지 않았습니다. `java -jar rag-agent-launcher.jar --help` 가 옵션과 설정을, `--version` 이 런처 버전과 프로토콜 세대를 보입니다(`rag-agent launcher 0.5.7 (protocol 1)`).
+`memory.db` 하나에 대화·설정·문서 레지스트리·키워드 색인·(sqlite-vec 이면) 벡터가 다 있고, `converted/` 는 재인덱싱이 읽는 변환 MD 라 DB 와 같은
+시점으로 되돌려야 합니다. 업로드 원본(`docs/`)·이미지는 크고 업데이트가 바꾸지 않으므로 넣지 않습니다. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
+데이터 크기만큼 늘어납니다. 이 백업은 롤백용이고, 정기 백업(§6.2.2)은 그대로 둡니다.
 
-- **`.env`**: 줄 단위 `KEY=VALUE`, `#` 로 시작하는 줄은 주석, 값 바깥의 따옴표 한 쌍은 벗깁니다(값 안의 `=`·공백은 그대로). **같은 이름이면 `.env` 가 환경변수보다 우선**하고, 모든 값이 앱에도 환경변수로 넘어갑니다. 런처는 앱에 `RAG_SUPERVISED=1` · `UPDATE_DIR`(기본 `{DATA_DIR}/updates`) · `RAG_LAUNCHER_PID`/`RAG_LAUNCHER_STARTED` · `RAG_LAUNCHER_PROTOCOL`/`RAG_LAUNCHER_VERSION` 을 넘깁니다 — **직접 설정하지 마세요**(`.env` 에 있어도 런처의 값이 이깁니다). 런처 밖에서 실행하면 이 값이 없어 업데이트 버튼이 꺼집니다. 숫자 설정의 오타는 기본값으로 처리합니다(런처가 못 뜨는 것보다 낫습니다).
-- **다른 일**: 앱이 비정상 종료하면 다시 띄웁니다(`RAG_CRASH_WINDOW` 초 안에 `RAG_CRASH_LIMIT` 번 죽으면 포기하고 종료 코드 1). 런처가 정상 종료하면(Ctrl+C · SIGTERM · 콘솔 닫기) 앱에 종료를 요청하고 끝나기를 기다립니다. **Windows 의 Java 는 자식에게 "정상 종료 요청"을 보낼 방법이 없어**(`Process.destroy()` 가 강제 종료입니다) 서비스 중지 등에서는 앱이 강제로 끝날 수 있습니다 — 콘솔에서의 Ctrl+C 는 보통 앱에도 같이 전달됩니다(이 저장소에서 확인하지 못했습니다). SQLite 는 WAL 이라 강제 종료로 DB 가 깨지지는 않지만 진행 중이던 요청은 끊깁니다.
-- **런처가 강제로 끝나면 앱도 몇 초 안에 스스로 끝납니다**(작업 관리자의 "작업 끝내기" · `kill -9` 등 종료 훅이 돌지 못하는 경우). 앱이 런처의 PID 를 `RAG_LAUNCHER_WATCH_SECONDS`(기본 5초)마다 살펴 사라지면 정상 종료합니다 — 그렇지 않으면 앱이 고아로 남아 포트를 쥐고, 새 런처가 띄운 앱과 충돌합니다(Windows 에서 실측: 약 4초 만에 끝났습니다). 같은 설치 폴더에 런처가 이미 떠 있으면 두 번째 런처는 시작하지 않습니다(`launcher.lock`).
+| 앱 설정 | 환경변수 | 기본값 | 설명 |
+|------|------|------|------|
+| `app-launcher.enabled` | `LAUNCHER_ENABLED` | `true` | `false` 면 연동 전체(카드의 런처 호출 · 두 엔드포인트)를 끕니다. |
+| `app-launcher.url` | `LAUNCHER_API_URL` | (없음) | 런처가 넘깁니다 — 직접 적지 마세요. |
+| `app-launcher.token` | `LAUNCHER_APP_TOKEN` | (없음) | 런처가 넘깁니다. `/settings` 에는 앞뒤 세 글자만, 관리자에게만 보입니다. |
+| `app-launcher.app-id` | `LAUNCHER_APP_ID` | `rag-agent` | 런처 설정의 앱 id. |
 
-| 런처 설정(환경변수·`.env`) | 기본값 | 설명 |
-|---|---|---|
-| `JAVA_BIN` · `JAVA_OPTS` | 런처와 같은 JVM · 없음 | 앱을 띄울 java 와 JVM 옵션(예: `-Xmx3g -Dhttps.proxyHost=…`) |
-| `DATA_DIR` · `UPDATE_DIR` | `./data` · `{DATA_DIR}/updates` | 설치 폴더 기준 상대 경로 |
-| `RAG_HEALTH_URL` | `http://127.0.0.1:{SERVER_PORT}/api/v1/health` | 새 버전이 떴는지 묻는 주소(200 이면 정상). 프록시·다른 주소로 열려 있으면 바꾸세요 |
-| `RAG_HEALTH_TIMEOUT` · `RAG_HEALTH_INTERVAL` | `180` · `2` | 새 버전이 이 시간(초) 안에 정상 응답하지 못하면 롤백 |
-| `RAG_RESTART_DELAY` · `RAG_CRASH_LIMIT` · `RAG_CRASH_WINDOW` | `5` · `5` · `300` | 비정상 종료 뒤 재시작 대기(초) · 포기 기준 |
-| `RAG_KEEP_VERSIONS` | `3` | 업데이트가 성공한 뒤 `versions/` 에 남길 버전 수(지금 버전·이전 버전은 항상 남김) |
+**빌드에 필요한 것**: 라이브러리는 공개 Maven 저장소에 없어서 이 저장소의 `libs/maven/`(파일 기반 Maven 저장소, pom 의 `<repositories>` 의
+`app-launcher-libs`)에 동봉합니다 — 파일은 **두 개**(`libs/maven/com/applauncher/app-launcher-integration/<버전>/` 의 jar 와 pom)이고, 그 pom 은
+부모도 BOM 가져오기도 없어 Maven 이 다른 파일을 더 찾지 않습니다. 그래서 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없습니다.
 
-**버튼을 누르면 일어나는 일** (`/admin` 「새 버전」 카드의 **[새 버전으로 업데이트]** — 확인창에서 버전을 보여 주며, 화면에서 본 버전이 아니면 서버가 거절합니다):
+- **새 버전으로 바꾸기**: app-launcher 저장소에서 `./mvnw package -DskipTests` 뒤 `integration/target/app-launcher-integration-<버전>.jar` 와
+  `integration/pom.xml`(→ `app-launcher-integration-<버전>.pom`)을 위 폴더의 새 버전 폴더로 복사하고, 옛 버전 폴더를 지우고, pom 의
+  `app-launcher.version` 을 고칩니다. **릴리즈 버전만 넣습니다**(동봉 저장소는 SNAPSHOT 을 받지 않게 막혀 있습니다) — 같은 버전 이름으로 내용이
+  바뀌면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰이고, 릴리즈한 jar 가 어느 라이브러리로 빌드됐는지 알 수 없게 됩니다.
+- **폐쇄망에서 사내 Maven 미러를 쓸 때**: `settings.xml` 의 `<mirrorOf>*</mirrorOf>` 는 pom 에 적힌 이 파일 저장소까지 미러로 돌려, 동봉한 파일을
+  무시하고 미러에서 찾다가 실패합니다. 이 저장소만 빼 주세요:
 
-| 단계 | 하는 일 | 실패하면 |
-|---|---|---|
-| 1. 받기 | 릴리즈의 `.sha256` 파일과 jar 를 `UPDATE_DIR` 에 받습니다. 크기는 릴리즈가 알린 값과 **정확히 같아야** 합니다(빈 공간 확인 포함) | 지우고 멈춤 — 아무것도 바뀌지 않음 |
-| 2. 검증 | **SHA-256 이 체크섬 파일과 같은지**, jar 가 이 앱의 것인지(매니페스트 `Start-Class`), **jar 안의 빌드 버전이 릴리즈 태그와 같은지**, **지금 런처로 설치할 수 있는 버전인지**(매니페스트 `Min-Launcher-Protocol` ≤ 런처의 프로토콜 — 아래 「런처 자신의 업데이트」) | 지우고 멈춤 |
-| 3. 백업 | `/admin` 「DB 백업」과 같은 방식으로 `pre-update-{버전}` 백업 | **멈춤** — 되돌릴 지점 없이는 올리지 않음(마이그레이션은 앞으로만 감) |
-| 4. 설치·재시작 | `pending.properties` 를 쓰고 종료 코드 42 로 끝남 → 런처가 SHA-256 을 **다시** 확인하고, 업데이트 폴더 안의 파일인지·버전 이름이 폴더 이름으로 안전한지 보고, `versions/<버전>/` 에 설치한 뒤 `current.txt` 를 새 버전으로 바꾸고 새 버전을 기동(이전 버전은 폴더째 남음) | 어느 하나라도 어긋나면 설치하지 않고 지금 버전으로 계속(결과 `rejected`) |
-| 5. 시험(trial) | 새 버전이 `RAG_HEALTH_TIMEOUT` 안에 헬스에 200 으로 답하는지 봄 | **롤백** — 아래 |
+  ```xml
+  <mirror>
+    <id>internal</id>
+    <mirrorOf>*,!app-launcher-libs</mirrorOf>
+    <url>http://nexus.example.local/repository/maven-public/</url>
+  </mirror>
+  ```
+- **실행에는 필요 없습니다**: 릴리즈 jar(fat jar)에 라이브러리가 이미 들어 있어, 폐쇄망에서 *실행*만 할 때는 Maven 저장소가 전혀 필요 없습니다.
 
-- **자동 롤백**: 새 버전이 기동 중에 죽거나 제한 시간 안에 응답하지 않으면 런처가 ① `current.txt` 를 이전 버전으로 되돌리고 ② **업데이트 전 DB 백업을 `memory.db` 에 복원**(`-wal`·`-shm` 도 지움)한 뒤 ③ 이전 버전을 다시 띄웁니다. DB 까지 되돌리는 이유는 새 버전이 기동하면서 마이그레이션(Flyway)을 이미 적용했을 수 있고, 마이그레이션은 앞으로만 가서 이전 jar 가 그 DB 로는 뜨지 못할 수 있기 때문입니다. 새 버전이 한 번도 정상 응답하지 못했으니 사용자 요청을 받은 적이 없어 **잃는 데이터가 없습니다**. 실패한 버전의 폴더는 남습니다(포인터만 되돌렸습니다).
-- **롤백이 하지 않는 것**: 새 버전이 **한 번이라도 정상 응답한 뒤**의 문제(동작이 이상하다 등)는 자동으로 되돌리지 않습니다 — 그때부터는 사용자 데이터가 쌓이기 때문입니다. 직접 되돌리려면 런처와 앱을 멈추고 `current.txt` 를 이전 버전(예: `0.5.6`)으로 바꾼 뒤 다시 시작하세요(이전 버전은 `versions/` 에 파일째 있습니다). 업데이트 이후 데이터를 포기해도 되는 경우에만 DB 도 [§6.2.2](#622-db-백업과-복구) 로 복원하세요.
-- **중간에 멈췄다 다시 뜨면**: 런처가 교체 도중 끝났더라도 다음 시작에서 이어 갑니다 — 포인터를 바꾼 직후 `pending` 만 못 지웠으면 이미 적용된 것으로 보고 `pending` 만 버리고, 시험 도중이었으면 남은 `trial.properties` 로 시험을 이어 갑니다(되돌릴 때를 놓치지 않습니다).
-- **결과 확인**: 카드에 마지막 결과가 보입니다(성공은 지금 실행 중인 버전과 같을 때만, 롤백·거절은 다음 시도까지). 원본은 `{UPDATE_DIR}/result.properties`(`status=ok|rolled-back|rejected`, `reason` — 거절 사유는 `checksum-mismatch`·`missing-jar`·`copy-failed`·`invalid-pending`·`launcher-too-old`, `dbRestored`)이고 런처 로그에는 `[launcher]` 줄이 남습니다. 앱 로그는 `[UPDATE-APPLY]`, 감사 로그는 `admin.update.apply`.
-- **시작할 수 없는 경우**(카드가 사유를 보입니다): 런처 아래가 아님 · 릴리즈에 체크섬 파일이 없음 · 문서 인덱싱 또는 임베딩 재생성 진행 중(재시작이 작업을 끊습니다) · 이전 요청이 처리되지 않고 남아 있음 · 이미 진행 중.
-- **업데이트하는 동안**: 다시 뜰 때까지(보통 1~2분) 접속이 끊기고 진행 중인 대화는 중단됩니다. 화면은 서버가 한 번 끊겼다가 다시 응답하면 자동으로 새로 고쳐집니다.
-- **런처 자신의 업데이트**: 런처는 자기를 교체하지 못합니다(되돌려 줄 프로세스가 없고, Windows 는 실행 중인 jar 가 잠깁니다 — 그래서 작게 유지하고 앱과의 약속을 거의 바꾸지 않습니다). 릴리즈마다 "새 런처가 나왔다"고 알리지도 않습니다 — 런처는 거의 바뀌지 않아 알림이 늘 같은 내용이 되기 때문입니다. 대신 **필요할 때만 멈춥니다**: 앱↔런처 약속(`pending.properties` 형식·종료 코드·환경변수)이 호환되지 않게 바뀐 릴리즈는 jar 매니페스트에 `Min-Launcher-Protocol: N` 을 적고(런처의 세대는 `--version` 의 `protocol`), 지금 런처가 그보다 낮으면 **앱이 jar 를 받은 직후 DB 백업·종료 전에** 「런처를 먼저 새 것으로 바꿔야 합니다 — 필요한 런처 프로토콜 N, 지금 런처는 M」 으로 멈춥니다(런처도 설치 직전에 같은 검사를 해 `launcher-too-old` 로 거절합니다 — 어느 쪽이든 아무것도 바뀌지 않습니다). 카드 아래에 지금 런처의 버전·프로토콜이 보입니다. 그때는 런처와 앱을 멈추고 릴리즈의 `rag-agent-X.Y.Z-launcher.jar` 로 `rag-agent-launcher.jar` 를 바꾼 뒤 다시 시작하고 업데이트를 다시 누르세요(`versions/` 와 `current.txt` 는 그대로 쓰입니다). 속성이 없거나 숫자가 아니면 요구 없음(1)으로 봅니다.
-- **신뢰 범위**: 체크섬 파일은 **같은 릴리즈에 올라온** 것이라 손상·전송 중 끊김·CDN 변조는 막지만 **GitHub 계정이 탈취된 경우**(악성 jar 와 그 해시를 함께 올림)는 막지 못합니다(서명 검증은 하지 않습니다). 그래서 업데이트는 관리자가 버전을 확인하고 누를 때만 일어나고 감사 로그에 남습니다.
-- **Docker**: 자동 업데이트를 지원하지 않습니다 — 컨테이너가 스스로 갱신하려면 Docker 소켓(사실상 호스트 root 권한)이 필요해 비-root 로 굳힌 이미지와 맞지 않습니다. 알림만 보이니 `docker compose pull && docker compose up -d` 로 갱신하세요.
-- **릴리즈 쪽 규칙**: 릴리즈에 `rag-agent-{버전}.jar` 와 **`rag-agent-{버전}.jar.sha256`**(`sha256sum` 출력 형식 — `<해시>  <파일명>`) 두 파일을 첨부합니다(만드는 법은 README 「릴리즈 방법」과 [§6.2.4](#624-릴리즈-만들기-로컬-스크립트)). 첫 설치용으로 `rag-agent-{버전}-launcher.jar` 도 함께 올리는 것이 좋습니다 — 앱의 업데이트는 이 파일을 앱 jar 로 오인하지 않습니다. 태그 버전과 jar 안의 `build.version`(= `pom.xml` 버전)이 같아야 합니다. 앱 jar 의 `Min-Launcher-Protocol` 은 `pom.xml` 의 `min.launcher.protocol`(기본 1)이 실립니다 — 앱↔런처 약속을 호환되지 않게 바꾸는 릴리즈에서만 `Launcher.PROTOCOL` 과 함께 올리고(`LauncherProtocolConventionTest` 가 pom ≤ 코드를 지킵니다) 릴리즈 노트에 "런처 jar 교체 필요"를 적으세요. `release.sh` 는 이 값이 양의 정수가 아니면 릴리즈하지 않고, 1 보다 크면 알려 줍니다.
-- **GHE 등 `github.com` 이 아닌 저장소**: 알림은 되지만 내려받기 주소가 `https://github.com/{저장소}/releases/download/` 가 아니므로 jar 로 인정되지 않아 알리지 않습니다.
-- **문제 해결**: 「런처(rag-agent-launcher.jar)로 실행 중이 아니라…」→ 위 명령으로 다시 시작(IDE·`mvn`·Docker 는 불가). 롤백이 났는데 이유를 모르겠다면 런처 로그의 새 버전 기동 오류와 `result.properties` 의 `reason` 을 보세요(`exited-early` = 기동 중 종료, `unhealthy-timeout` = 응답 없음 — 느린 PC 면 `RAG_HEALTH_TIMEOUT` 을 늘리세요). 헬스가 200 이 아니라 막히면 `RAG_HEALTH_URL` 을 확인하세요. 「another launcher is already running」→ 같은 폴더에 런처가 이미 있습니다(강제 종료 직후라면 잠금은 곧 풀립니다).
+**[새 버전으로 업데이트] 버튼**은 런처 설정이 `app-api.allow-apply=true` 일 때만 켜집니다(아니면 알림만). 누르면 앱 서버가 화면에서 본 버전을
+그대로 런처에 넘기고 — 그 사이 최신이 바뀌었으면 런처가 거절합니다 — 런처가 받기 → 검증 → 정지 확인(인덱싱 등이 끝나기를 기다림) → 종료 → 데이터 백업 → 교체 → 시험을
+진행합니다. 기다리는 동안 카드에 사유가 보이고 [업데이트 취소] 로 멈출 수 있습니다. 다시 뜨는 동안(보통 1~2분) 접속이 끊기고 화면은 다시 응답하면 스스로 새로 고칩니다. 결과(성공 · 롤백 · 거절)와 사유는 카드에
+남습니다. 수동 확인은 런처 규칙대로 10초 간격입니다(429).
+
+**예전 방식에서 옮길 때**(`java -jar rag-agent-<버전>-launcher.jar` 로 띄우던 설치): 그 런처를 멈추고 app-launcher 의 앱 설정에
+`home`(지금 설치 폴더) · `env-file=${home}/.env` 를 적은 뒤 app-launcher 를 띄웁니다. `versions/<v>/` · `current.txt` 배치는 같아서 그대로 쓰입니다. `.env` 의
+`UPDATE_CHECK_*` · `UPDATE_REPO` · `UPDATE_API_BASE` · `RAG_HEALTH_*` · `RAG_CRASH_*` · `RAG_KEEP_VERSIONS` 는 더 이상 읽지 않으니 지워도 됩니다
+(같은 일은 런처 설정의 `update.*` · `health.*` · `restart.*` · `update.keep-versions` 가 합니다).
 
 #### 6.2.4 릴리즈 만들기 (로컬 스크립트)
 
-앱이 알리고 업데이트하는 대상([§6.2.3](#623-새-버전-알림-github-releases))은 GitHub 릴리즈입니다. 릴리즈는 **이 PC 에서** 만듭니다(GitHub Actions 를 쓰지 않으므로 빌드 비용이 들지 않고, 서명 키 같은 비밀이 GitHub 에 올라가지 않습니다). 손으로 하는 절차는 [README 「릴리즈 방법 (수작업)」](../README.kr.md#릴리즈-방법-수작업)에 있고, 아래 스크립트는 같은 일을 순서대로 하면서 **실수를 막는 검사**를 더한 것입니다.
+app-launcher 가 알리고 업데이트하는 대상([§6.2.3](#623-새-버전과-업데이트-app-launcher))은 GitHub 릴리즈입니다. 릴리즈는 **이 PC 에서** 만듭니다(GitHub Actions 를 쓰지 않으므로 빌드 비용이 들지 않고, 서명 키 같은 비밀이 GitHub 에 올라가지 않습니다). 손으로 하는 절차는 [README 「릴리즈 방법 (수작업)」](../README.kr.md#릴리즈-방법-수작업)에 있고, 아래 스크립트는 같은 일을 순서대로 하면서 **실수를 막는 검사**를 더한 것입니다.
 
 | 환경 | 명령 (저장소 루트에서) |
 |---|---|
 | Linux · macOS · Git Bash | `sh scripts/release.sh [버전] [옵션]` |
-| Windows | `scripts\release_windows.cmd [버전] [옵션]` — Git for Windows 의 bash 로 같은 `release.sh` 를 실행합니다(WSL 의 bash 는 쓰지 않습니다). 다른 bash 를 쓰려면 `RELEASE_BASH` |
+| Windows | `scripts\release.cmd [버전] [옵션]` — Git for Windows 의 bash 로 같은 `release.sh` 를 실행합니다(WSL 의 bash 는 쓰지 않습니다). 다른 bash 를 쓰려면 `RELEASE_BASH` |
 
-필요한 것: git, Maven 3.9+ 와 **Java 21**, `unzip`(또는 JDK 의 `jar`), 게시하려면 [GitHub CLI](https://cli.github.com)(`gh auth login` 한 번 — Windows: `winget install GitHub.cli`). Windows 는 Git for Windows.
+필요한 것: git, **Java 21**(Maven 은 프로젝트의 `./mvnw` 를 쓰고, 없을 때만 PATH 의 `mvn` — `RELEASE_MVN` 으로 바꿀 수 있습니다), `unzip`(또는 JDK 의 `jar`), 게시하려면 [GitHub CLI](https://cli.github.com)(`gh auth login` 한 번 — Windows: `winget install GitHub.cli`). Windows 는 Git for Windows.
 
 | 옵션 | 뜻 |
 |---|---|
 | `버전` | 릴리즈 버전 `X.Y.Z`. 생략하면 pom 버전에서 `-SNAPSHOT` 을 뗀 값 |
 | `--build-only` | **빌드·검증까지만** — 산출물을 `target/release/` 에 만들고 pom 은 되돌리며 git 은 건드리지 않습니다. 처음에는 이걸로 시험하세요 |
 | `--no-publish` | 커밋·태그·다음 SNAPSHOT 까지 로컬에서만 하고, 푸시·게시 명령은 출력만 합니다(`gh` 없이 쓸 때) |
-| `-st`, `--skip-test` | Maven 에 `-DskipTests` — 테스트를 건너뜁니다. 없으면 **오래 걸리는 테스트까지 전부** 수행합니다(`-Pall-tests` — 평소 `mvn test` 가 빼는 릴리즈 스크립트·런처 시나리오 테스트 포함, 20분 안팎). 예전 이름 `--skip-tests` 도 받습니다 |
+| `-st`, `--skip-test` | Maven 에 `-DskipTests` — 테스트를 건너뜁니다. 없으면 **오래 걸리는 테스트까지 전부** 수행합니다(`-Pall-tests` — 평소 `mvn test` 가 빼는 릴리즈 스크립트 테스트 포함, 15분 안팎). 예전 이름 `--skip-tests` 도 받습니다 |
 | `--next X.Y.Z-SNAPSHOT` | 이어 갈 버전. 기본은 patch + 1 (0.5.9 → 0.5.10-SNAPSHOT) |
 | `--notes-file 파일` | 릴리즈 노트 파일. 기본은 GitHub 이 자동 생성 |
 | `--pr` | **`main` 이 풀 리퀘스트로만 받는 저장소**용 — 아래 「PR 로만 받는 main」 |
@@ -2229,21 +2229,21 @@ launcher.lock                        ← 같은 폴더에 런처 둘을 막는 �
 
 1. **사전 점검** — 작업 트리가 깨끗한가(새 파일도 — jar 에 섞여 들어갑니다) · `main` 인가 · 원격보다 뒤처지지 않았나 · 태그가 비어 있나(로컬·원격) · Maven 이 Java 21 로 도는가 · `gh` 로그인. 통과하면 릴리즈 여부와 버전을 묻습니다(`--build-only` 는 묻지 않음). **아직 아무것도 바뀌지 않았습니다.**
 2. **빌드** — pom 의 버전을 릴리즈 버전으로 바꾸고 `mvn clean package`. 실패하면 pom 을 되돌립니다.
-3. **검증·산출물** — jar 안의 `build.version` 이 릴리즈 버전과 같고 `Start-Class` 가 이 앱의 것인지 확인합니다(앱도 같은 검사로 어긋난 릴리즈의 업데이트를 거절합니다). `target/release/` 에 `rag-agent-X.Y.Z.jar` 와 `rag-agent-X.Y.Z.jar.sha256`(`sha256sum` 형식)을 만들고, **런처 jar**(`rag-agent-X.Y.Z-launcher.jar` — `Main-Class` 를 확인하고 없으면 릴리즈하지 않습니다)와 그 `.sha256` 도 같은 곳에 둡니다.
+3. **검증·산출물** — jar 안의 `build.version` 이 릴리즈 버전과 같고 `Start-Class` 가 이 앱의 것인지 확인합니다(app-launcher 도 같은 검사로 어긋난 릴리즈의 업데이트를 거절합니다). `target/release/` 에 `rag-agent-X.Y.Z.jar` 와 `rag-agent-X.Y.Z.jar.sha256`(`sha256sum` 형식 — 없으면 app-launcher 가 설치하지 않습니다)을 만듭니다.
 4. **git** — 마지막 확인 질문 뒤에 `release: vX.Y.Z` 커밋 → 주석 태그 `vX.Y.Z` → pom 을 다음 SNAPSHOT 으로 올려 `chore: begin …` 커밋(안 올리면 이후 빌드가 계속 방금 릴리즈한 버전이라 자처합니다).
-5. **게시** — 브랜치와 태그를 푸시하고, **초안(draft)** 릴리즈에 네 파일을 올린 뒤 **업로드가 끝나면 게시**합니다(반쯤 올라간 릴리즈가 보이지 않게 — 앱은 업로드가 끝난 jar 가 있는 릴리즈만 알립니다).
+5. **게시** — 브랜치와 태그를 푸시하고, **초안(draft)** 릴리즈에 두 파일을 올린 뒤 **업로드가 끝나면 게시**합니다(반쯤 올라간 릴리즈가 보이지 않게).
 
 **PR 로만 받는 main (`--pr`)**: 보호 규칙이 `main` 으로의 직접 푸시를 막으면 기본 흐름은 4단계(로컬 커밋·태그)까지 가고 5단계의 `git push origin main` 에서 거절됩니다 — 원격에는 아무것도 올라가지 않고, 로컬 `main` 만 커밋 2개 앞서 있습니다. `--pr` 은 그 흐름을 PR 로 바꿉니다:
 
 1. 사전 점검·빌드·검증은 같고, 시작한 브랜치(`main`)는 **건드리지 않습니다** — 커밋은 새 브랜치 **`release/X.Y.Z`** 에 만듭니다(이미 있으면 빌드 전에 거절).
-2. 그 브랜치와 태그 `vX.Y.Z` 를 푸시하고, **초안(draft)** 릴리즈에 네 파일을 올린 뒤, `release/X.Y.Z` → 시작 브랜치로의 **PR 을 엽니다**(`gh pr create`).
+2. 그 브랜치와 태그 `vX.Y.Z` 를 푸시하고, **초안(draft)** 릴리즈에 두 파일을 올린 뒤, `release/X.Y.Z` → 시작 브랜치로의 **PR 을 엽니다**(`gh pr create`).
 3. **릴리즈를 게시하지 않습니다.** PR 을 **"Create a merge commit"** 으로 병합한 뒤(스쿼시·리베이스 병합은 커밋을 새로 만들어, 태그가 가리키는 릴리즈 커밋이 `main` 이력에서 빠집니다) `gh release edit vX.Y.Z --draft=false` 로 게시하세요 — 병합 전에는 앱이 새 버전을 알리지 않습니다.
 
 `--pr --no-publish` 는 브랜치에 커밋·태그까지만 로컬에서 하고 위 명령을 출력합니다(`gh` 없이 쓸 때). 이미 기본 흐름이 푸시에서 막혔다면(로컬 `main` 이 앞서 있고 태그가 있음) 스크립트가 출력한 대로 `git branch release/X.Y.Z && git push origin release/X.Y.Z vX.Y.Z` 로 같은 PR 흐름에 합류하면 됩니다.
 
 **중간에 멈췄을 때**: 사전 점검·빌드·검증 실패는 아무 흔적도 남기지 않습니다(pom 복원). 커밋 뒤에 실패하면 스크립트가 **어디까지 됐고 다음에 무엇을 칠지** 출력합니다 — 푸시 실패는 같은 푸시를, 초안 생성 실패는 출력된 `gh release create …` 를 다시, 게시 실패는 GitHub 의 Releases › Draft 에서 게시하면 됩니다. 산출물은 `target/release/` 에 남아 있습니다.
 
-**한계**: 서명은 하지 않습니다(체크섬은 같은 릴리즈의 파일이라 손상·변조는 막지만 계정 탈취는 못 막습니다 — [§6.2.3](#623-새-버전-알림-github-releases)). 이미 게시한 릴리즈의 태그를 옮기거나 파일을 바꾸지 마세요 — 고친 새 버전을 게시합니다.
+**한계**: 서명은 하지 않습니다(체크섬은 같은 릴리즈의 파일이라 손상·변조는 막지만 계정 탈취는 못 막습니다 — [§6.2.3](#623-새-버전과-업데이트-app-launcher)). 이미 게시한 릴리즈의 태그를 옮기거나 파일을 바꾸지 마세요 — 고친 새 버전을 게시합니다.
 
 ### 6.3 성능
 

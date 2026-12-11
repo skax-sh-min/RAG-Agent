@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * AGENT_MCP_DESIGN §7 Phase 3 <b>사전 평가</b> — 구현 전에 "Tool 선택을 네이티브 Tool Calling 으로 할지"를 정하는 측정이다. 결과와 판단은
- * {@code documents/AGENT_EVALUATION.md}.
+ * {@code docs/AGENT_EVALUATION.md}.
  *
  * <p>앱 컨텍스트도 DB 도 쓰지 않는다. OpenAI 호환 서버({@code llama-server})에 앱이 보낼 모양 그대로 — 계획 프롬프트
  * ({@code agent-eval/plan-prompt.txt}) + 질문 + {@code tools} + {@code parallel_tool_calls=false} + 생각 끔({@code chat_template_kwargs})

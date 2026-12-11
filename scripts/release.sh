@@ -1,23 +1,20 @@
 #!/bin/sh
 # release.sh - build, verify and publish a RAG Agent release from this machine (no GitHub Actions needed).
-# (Windows: scripts\release_windows.cmd runs this very script through Git for Windows' bash - same steps, same options.)
+# (Windows: scripts\release.cmd runs this very script through Git for Windows' bash - same steps, same options.)
 #
 # What it does, in this order:
-#   1. preflight   clean working tree, on main, not behind origin, tag not taken, mvn + Java 21, gh logged in.
+#   1. preflight   clean working tree, on main, not behind origin, tag not taken, Maven (./mvnw first) + Java 21, gh logged in.
 #                  Nothing has been changed yet - a failure here costs nothing.
 #   2. build       sets the pom version to the release version and runs "mvn clean package" with ALL tests - including the
-#                  long-running ones a normal "mvn test" leaves out (@Tag("long-running"): this script's own tests and the launcher
-#                  scenarios, pom profile all-tests) - unless -st/--skip-test. A failure puts pom.xml back.
-#   3. verify      jar build.version must equal the release version (the app refuses an update whose jar disagrees
-#                  with the tag), Start-Class must be the app's, and the manifest's Min-Launcher-Protocol (the launcher
-#                  generation this version needs) must be a positive integer. Writes the artifacts to target/release/:
-#                    rag-agent-<v>.jar            the file the running apps download
-#                    rag-agent-<v>.jar.sha256     sha256sum format - without it apps announce the release but cannot update
-#                    rag-agent-<v>-launcher.jar   the ~30 KB launcher a new install starts with (+ its .sha256);
-#                                                 apps never mistake it for the application jar
+#                  long-running ones a normal "mvn test" leaves out (@Tag("long-running"): this script's own tests,
+#                  pom profile all-tests) - unless -st/--skip-test. A failure puts pom.xml back.
+#   3. verify      jar build.version must equal the release version (app-launcher refuses an update whose jar disagrees
+#                  with the tag) and Start-Class must be the app's. Writes the artifacts to target/release/:
+#                    rag-agent-<v>.jar            the file app-launcher downloads
+#                    rag-agent-<v>.jar.sha256     sha256sum format - app-launcher does not install a release without it
 #   4. git         commit "release: v<v>", annotated tag v<v>, then bump the pom to the next -SNAPSHOT and commit that
 #                  (otherwise the freshly released build would keep announcing itself as an update).
-#   5. publish     pushes the branch and the tag, creates the GitHub release as a DRAFT with its four files and publishes it
+#   5. publish     pushes the branch and the tag, creates the GitHub release as a DRAFT with its two files and publishes it
 #                  once the upload is done, so nobody can see a half-uploaded release.
 #
 #   With --pr (the branch only accepts pull requests) steps 4-5 change: the commits go on a new branch release/<v>
@@ -41,7 +38,8 @@
 #                   It asks once more before committing. The answers cannot be skipped (-y/--yes is no longer accepted).
 #   -h, --help
 # Environment: RELEASE_MVN, RELEASE_GH (command names/paths), RELEASE_BRANCH (default main).
-# Publishing needs the GitHub CLI (https://cli.github.com, "gh auth login"); without it use --no-publish and upload the four
+#              Maven: RELEASE_MVN if set, else the project's ./mvnw, else mvn on PATH.
+# Publishing needs the GitHub CLI (https://cli.github.com, "gh auth login"); without it use --no-publish and upload the two
 # files from target/release/ on the release page by hand.
 
 POM="pom.xml"
@@ -51,6 +49,8 @@ POM_DIRTY=0
 
 die() { echo "release: ERROR: $*" >&2; exit 1; }
 info() { echo "release: $*"; }
+# run_mvn <args...> - runs the Maven chosen in preflight ($MVN); the wrapper through sh (see preflight).
+run_mvn() { if [ "$MVN" = "./mvnw" ]; then sh ./mvnw "$@"; else "$MVN" "$@"; fi; }
 
 usage() { sed -n '2,/^POM=/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
@@ -123,7 +123,6 @@ jar_entry() {  # jar_entry <jar> <entry>
 
 jar_build_version() { jar_entry "$1" META-INF/build-info.properties | tr -d '\r' | sed -n 's/^build\.version=//p' | head -n 1; }
 jar_start_class() { jar_entry "$1" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Start-Class: //p' | head -n 1; }
-jar_min_launcher_protocol() { jar_entry "$1" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Min-Launcher-Protocol: //p' | head -n 1; }
 
 confirm() {  # confirm <question> - always asks; anything but y/yes (or end of input) is a no
   printf '%s [y/N] ' "$1"
@@ -172,16 +171,19 @@ main() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$ROOT is not a git working tree"
   [ -f "$POM" ] || die "$POM not found in $ROOT"
 
+  # The project's Maven wrapper comes first: it pins the Maven version (.mvn/wrapper/maven-wrapper.properties), so the
+  # release is built by the same Maven on every machine. A system mvn is only a fallback for a checkout without it.
+  # The wrapper runs through sh: git keeps mvnw without the executable bit, so ./mvnw alone fails on macOS/Linux.
   if [ -n "${RELEASE_MVN:-}" ]; then
     MVN="$RELEASE_MVN"
+  elif [ -f ./mvnw ]; then
+    MVN="./mvnw"
   elif command -v mvn >/dev/null 2>&1; then
     MVN="mvn"
-  elif [ -x ./mvnw ]; then
-    MVN="./mvnw"
   else
-    die "Maven not found (install Maven 3.9+ or use the mvnw wrapper)"
+    die "Maven not found (the mvnw wrapper is missing and no mvn is on PATH)"
   fi
-  java_major=$("$MVN" -v 2>&1 | sed -n 's/^Java version: \([0-9][0-9]*\).*/\1/p' | head -n 1)
+  java_major=$(run_mvn -v 2>&1 | sed -n 's/^Java version: \([0-9][0-9]*\).*/\1/p' | head -n 1)
   [ -n "$java_major" ] || die "could not read the Java version from '$MVN -v'"
   [ "$java_major" -ge 21 ] || die "Java 21+ is required to build (Maven runs on Java $java_major)"
   if [ "$PUBLISH" -eq 1 ]; then
@@ -218,7 +220,6 @@ $(git status --short)"
 
   TAG="v$VERSION"
   JAR_NAME="rag-agent-$VERSION.jar"
-  LAUNCHER_NAME="rag-agent-$VERSION-launcher.jar"
   if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then die "tag $TAG already exists locally"; fi
   if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then die "tag $TAG already exists on origin"; fi
   RBRANCH="release/$VERSION"
@@ -253,11 +254,11 @@ $(git status --short)"
   POM_DIRTY=1
   if [ "$SKIP_TESTS" -eq 1 ]; then
     info "building (tests skipped): $MVN -B clean package -DskipTests"
-    "$MVN" -B clean package -DskipTests || die "build failed"
+    run_mvn -B clean package -DskipTests || die "build failed"
   else
-    # -Pall-tests: also the long-running tests a normal "mvn test" skips (@Tag("long-running") - release scripts, launcher scenarios)
+    # -Pall-tests: also the long-running tests a normal "mvn test" skips (@Tag("long-running") - release scripts)
     info "building with all tests: $MVN -B clean package -Pall-tests   (this takes a while - the long-running tests run too)"
-    "$MVN" -B clean package -Pall-tests || die "build failed"
+    run_mvn -B clean package -Pall-tests || die "build failed"
   fi
 
   # ---- 3. verify + artifacts --------------------------------------------------------------------------------------
@@ -270,30 +271,11 @@ $(git status --short)"
   [ "$built" = "$VERSION" ] || die "the jar says build.version='$built', expected '$VERSION' - not releasing"
   start=$(jar_start_class "$OUT/$JAR_NAME")
   [ "$start" = "com.example.ragagent.RagAgentApplication" ] || die "unexpected Start-Class '$start' in the jar - not releasing"
-  # which launcher generation this version needs (pom property min.launcher.protocol -> jar manifest). Launchers and apps read it from
-  # the downloaded jar; a missing or non-numeric value would make them treat the release as "any launcher will do".
-  minproto=$(jar_min_launcher_protocol "$OUT/$JAR_NAME")
-  case "$minproto" in
-    ''|*[!0-9]*|0) die "the jar's Min-Launcher-Protocol is '$minproto' (expected a positive integer; pom property min.launcher.protocol) - not releasing" ;;
-  esac
-  if [ "$minproto" -gt 1 ]; then
-    info "NOTE: this release needs launcher protocol $minproto - an older launcher stops the update with 'launcher-too-old'; say so in the release notes"
-  fi
   sum=$(sha256_of "$OUT/$JAR_NAME")
   printf '%s  %s\n' "$sum" "$JAR_NAME" > "$OUT/$JAR_NAME.sha256" || die "cannot write the checksum file"
   [ "$(sha256_of "$OUT/$JAR_NAME")" = "$sum" ] || die "checksum changed while writing"
   size=$(wc -c < "$OUT/$JAR_NAME" | tr -d ' ')
   info "built and verified: $OUT/$JAR_NAME ($size bytes, sha256 $(echo "$sum" | cut -c1-16)...)"
-
-  # the launcher jar (built next to the app jar by the second maven-jar-plugin execution): a new install starts with it
-  [ -f "target/$LAUNCHER_NAME" ] || die "the build did not produce target/$LAUNCHER_NAME (maven-jar-plugin 'launcher-jar' execution)"
-  cp "target/$LAUNCHER_NAME" "$OUT/$LAUNCHER_NAME" || die "cannot copy the launcher jar"
-  lmain=$(jar_entry "$OUT/$LAUNCHER_NAME" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Main-Class: //p' | head -n 1)
-  [ "$lmain" = "com.example.ragagent.launcher.Launcher" ] || die "unexpected Main-Class '$lmain' in the launcher jar - not releasing"
-  lsum=$(sha256_of "$OUT/$LAUNCHER_NAME")
-  printf '%s  %s\n' "$lsum" "$LAUNCHER_NAME" > "$OUT/$LAUNCHER_NAME.sha256" || die "cannot write the launcher checksum file"
-  lsize=$(wc -c < "$OUT/$LAUNCHER_NAME" | tr -d ' ')
-  info "built and verified: $OUT/$LAUNCHER_NAME ($lsize bytes)"
 
   if [ "$BUILD_ONLY" -eq 1 ]; then
     restore_pom
@@ -326,7 +308,7 @@ $(git status --short)"
     info "committed release: $TAG, now on $NEXT"
   fi
 
-  RELEASE_FILES="$OUT/$JAR_NAME $OUT/$JAR_NAME.sha256 $OUT/$LAUNCHER_NAME $OUT/$LAUNCHER_NAME.sha256"
+  RELEASE_FILES="$OUT/$JAR_NAME $OUT/$JAR_NAME.sha256"
   if [ -n "$NOTES_FILE" ]; then
     notes_args="--notes-file $NOTES_FILE"
   else
@@ -349,7 +331,7 @@ After merging, publish the draft release: $GH release edit $TAG --draft=false"
       echo "  git push origin $BRANCH && git push origin $TAG"
       echo "  $GH release create $TAG $RELEASE_FILES --title $VERSION --generate-notes --verify-tag --draft"
       echo "  $GH release edit $TAG --draft=false"
-      echo "  (or upload the four files from $OUT/ on the release page of tag $TAG)"
+      echo "  (or upload the two files from $OUT/ on the release page of tag $TAG)"
       echo "  ('$BRANCH' only accepts pull requests? run the whole script with --pr instead, or:"
       echo "   git branch $RBRANCH && git push origin $RBRANCH $TAG, open a pull request into $BRANCH and merge it with 'Create a merge commit')"
     fi
