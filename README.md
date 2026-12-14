@@ -133,6 +133,140 @@ See [USER_MANUAL.md](docs/USER_MANUAL.md) for chat and document usage, [ADMIN_MA
 
 > Contributors: [CLAUDE.md](CLAUDE.md) is the stable map (stack, file roles, conventions, hard constraints); [docs/PITFALLS.md](docs/PITFALLS.md) holds the reasoning behind each rule and the record of what broke — read the matching entry before changing a file it names. Tables, columns and the vector-store layout are described in [docs/DATABASE.md](docs/DATABASE.md); how the per-call-site thinking defaults were measured is in [docs/THINKING_EVALUATION.md](docs/THINKING_EVALUATION.md).
 
+## Releasing a new version (script)
+
+Step-by-step use of the release script, by situation. The examples release `0.5.7` while `pom.xml` says `0.5.7-SNAPSHOT`. Run every command from the repository root.
+
+| Environment | Command |
+|---|---|
+| Windows (cmd · PowerShell) | `scripts\release.cmd [options]` — runs `release.sh` through Git for Windows' bash |
+| Linux · macOS · Git Bash | `sh scripts/release.sh [options]` — read `scripts\release.cmd` in the examples below as this |
+
+### Which case are you in?
+
+| | **gh available** (`gh auth status` shows you logged in) | **no gh** |
+|---|---|---|
+| **You can push to `main` directly** | [Case 1](#case-1--direct-push-to-main-with-gh) — one command, published at the end | [Case 2](#case-2--direct-push-to-main-without-gh) — push and publish by hand |
+| **`main` only accepts pull requests** | [Case 3](#case-3--main-only-accepts-prs-with-gh) — merge the PR, then one publish command | [Case 4](#case-4--main-only-accepts-prs-without-gh) — push, PR and publish by hand |
+
+- **Is gh available?** If `gh auth status` prints `Logged in to github.com`, yes. Install with `winget install GitHub.cli`, then log in once with `gh auth login`.
+- **Does `main` only accept PRs?** In the repository's *Settings → Branches* (or *Rules*), "Require a pull request before merging" is on for `main`. If you are not sure, try Case 1 or 2: a rejected push leaves the remote untouched, and the "push to `main` rejected" row of [When something goes wrong](#when-something-goes-wrong) takes you on through a PR.
+
+### Before you start (every case)
+
+1. Start from an up-to-date `main` with a clean working tree (no new files either — the script refuses):
+   ```bash
+   git switch main
+   git pull
+   git status          # "nothing to commit, working tree clean"
+   ```
+2. Check that `pom.xml` says `0.5.7-SNAPSHOT`. The script releases `0.5.7` (the version without `-SNAPSHOT`) and leaves the pom on `0.5.8-SNAPSHOT`. For another version, pass it: `scripts\release.cmd 0.6.0`.
+3. (Optional) Do a trial build first. It touches nothing in git and only writes the jar and its checksum to `target\release\`:
+   ```bash
+   scripts\release.cmd --build-only
+   ```
+
+**The script asks three questions; answer `y` to each.** Any other answer means no: it undoes what it did so far and stops.
+
+| When | Question | Check |
+|---|---|---|
+| Before the build | `Make a release now? (…)` | The text in parentheses is what this run will do — whether it pushes and publishes |
+| Before the build | `Release version 0.5.7 (tag v0.5.7; …) - is this the right version?` | Version, tag and next SNAPSHOT |
+| After build and checks, before committing | `Commit, tag …?` / `Create branch release/0.5.7 …?` | Only a `y` here creates commits in git |
+
+The build runs every test, the long-running ones too, and takes around 15 minutes. If you have just run the full suite on the same commit, `-st` skips the tests (e.g. `scripts\release.cmd -st`).
+
+### Case 1 — direct push to main, with gh
+
+1. Run:
+   ```bash
+   scripts\release.cmd
+   ```
+2. Answer `y` three times.
+3. The script does the rest: `release: v0.5.7` commit on `main` → tag `v0.5.7` → `chore: begin 0.5.8-SNAPSHOT` commit → push `main` and the tag → upload both files to a draft release → publish it. When the last line is `release: published v0.5.7: …`, you are done.
+4. Go to [Check the release](#check-the-release).
+
+### Case 2 — direct push to main, without gh
+
+1. Run it so that it only commits and tags locally:
+   ```bash
+   scripts\release.cmd --no-publish
+   ```
+2. Answer `y` three times. Your local `main` gets two commits and the tag `v0.5.7`; the script prints the remaining commands and stops. Skip the printed `gh …` commands — you have no gh.
+3. Push:
+   ```bash
+   git push origin main
+   git push origin v0.5.7
+   ```
+4. Publish on GitHub — *Releases → Draft a new release* in the repository:
+   1. In *Choose a tag*, pick the `v0.5.7` you just pushed (do not create a new tag).
+   2. Title `0.5.7`, then *Generate release notes*.
+   3. Drag `rag-agent-0.5.7.jar` and `rag-agent-0.5.7.jar.sha256` from `target\release\` onto the page and **wait until both uploads have finished**.
+   4. Leave *Set as a pre-release* unchecked and press *Publish release*.
+5. Go to [Check the release](#check-the-release).
+
+### Case 3 — main only accepts PRs, with gh
+
+1. Run in PR mode:
+   ```bash
+   scripts\release.cmd --pr
+   ```
+2. Answer `y` three times. The script: two commits and the tag `v0.5.7` on a new branch `release/0.5.7` → pushes the branch and the tag → uploads both files to a **draft** release → opens a pull request `release/0.5.7` → `main` → switches you back to `main`. **The release is still a draft, so no install is told about it yet.**
+3. Open the printed PR on GitHub and merge it with **"Create a merge commit"** (pick it from the ▾ next to the merge button). Do not use *Squash and merge* or *Rebase and merge* — the commit the tag points at would drop out of `main`'s history. If that option is missing, turn on "Allow merge commits" in *Settings → General → Pull Requests*.
+4. Once merged, publish the release:
+   ```bash
+   gh release edit v0.5.7 --draft=false
+   ```
+5. Clean up locally:
+   ```bash
+   git switch main
+   git pull
+   git branch -d release/0.5.7
+   git push origin --delete release/0.5.7     # skip if you pressed "Delete branch" on the PR
+   ```
+   **Delete the `release/0.5.7` branch** — while it exists, running `--pr` again for the same version is refused (later versions are not affected).
+6. Go to [Check the release](#check-the-release).
+
+### Case 4 — main only accepts PRs, without gh
+
+1. Run in PR mode, locally only:
+   ```bash
+   scripts\release.cmd --pr --no-publish
+   ```
+2. Answer `y` three times. You get a local branch `release/0.5.7` (two commits) and the tag `v0.5.7`, and are switched back to `main` (unchanged). Skip the printed `gh …` commands.
+3. Push the branch and the tag:
+   ```bash
+   git push origin release/0.5.7
+   git push origin v0.5.7
+   ```
+4. Open the PR on GitHub: *Compare & pull request* on the repository page (or *Pull requests → New pull request*, base `main` ← compare `release/0.5.7`). Title `release: v0.5.7`.
+5. Merge the PR with **"Create a merge commit"** (same caution as step 3 of Case 3).
+6. Once merged, publish the release — same as step 4 of Case 2 (*Releases → Draft a new release* → tag `v0.5.7` → upload both files → *Publish release*). Here the release is created only after the merge, so there is no draft step.
+7. Clean up locally — same as step 5 of Case 3.
+8. Go to [Check the release](#check-the-release).
+
+### Check the release
+
+The release page shows `v0.5.7` marked **Latest** with both files attached. What app-launcher sees:
+
+```bash
+curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
+# "tag_name": "v0.5.7" and both assets with "state": "uploaded"
+```
+
+### When something goes wrong
+
+| Situation | State | What to do |
+|---|---|---|
+| You answered no before the build, or a preflight check failed (`working tree is not clean` · `behind origin` · `tag … already exists` · `branch release/… already exists` …) | **Nothing changed** | Fix what the message says and run again from the start (behind: `git pull`; leftover `release/…` branch: delete it as in step 5 of Case 3) |
+| Build or tests failed, or you answered no before committing | `pom.xml` restored, git untouched | Fix the cause and run again |
+| Case 1 or 2: `git push origin main` rejected (protected `main`) | Two commits + tag on local `main`, remote untouched | `git branch release/0.5.7`, then `git push origin release/0.5.7 v0.5.7`, and continue from step 4 of Case 4. After the merge, `git pull` brings your local `main` in line with the remote |
+| Case 1 or 3: `creating the draft release failed` | Branch and tag are pushed | Rerun the `gh release create …` the script printed, or create it on the web as in step 4 of Case 2 |
+| Case 1: `… was created with its files but not published` | A draft exists | `gh release edit v0.5.7 --draft=false`, or *Publish release* on the draft under *Releases* |
+| A bad release is already published | — | Do not move the tag or replace the files; publish a fixed next version — see the "If something went wrong" table of the manual steps below |
+
+All options and the script's exact behaviour: [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트).
+
 ## Releasing a new version (manual)
 
 Installs run by **app-launcher** learn about a new version from the **latest GitHub release** and update from it (see [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher)). A release is only picked up if it looks like this:
@@ -145,8 +279,7 @@ Installs run by **app-launcher** learn about a new version from the **latest Git
 | Asset 2 | `rag-agent-X.Y.Z.jar.sha256` — `sha256sum` format, `<64 hex digits>  rag-agent-X.Y.Z.jar`. Without it app-launcher does not install the release |
 | State | **published** — not a draft, not a pre-release. A release without the jar attached is not announced at all |
 
-> **Script:** `sh scripts/release.sh` (Linux / macOS / Git Bash) or `scripts\release.cmd` (Windows — runs the same script through Git for Windows' bash) does steps 1–7 below for you and refuses to start when something is off (dirty tree, not on `main`, behind origin, tag taken, jar version ≠ tag). It builds with all tests, the long-running ones too (`-Pall-tests`; `-st` / `--skip-test` skips the tests). Try `--build-only` first: it builds and verifies the release files (app jar and its checksum) and touches nothing in git. Options and the exact order: [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트). Publishing from the script needs the GitHub CLI (`gh auth login`); without it use `--no-publish` (it commits and tags locally, then prints the push / upload commands) and do steps 6–7 by hand.
-> **If `main` only accepts pull requests, use `--pr`**: it leaves `main` alone, puts the release commit, the tag and the version bump on a `release/X.Y.Z` branch, pushes that branch and the tag, creates the **draft** release and opens the pull request, then stops — merge the PR with **"Create a merge commit"** (a squash or rebase merge makes new commits, so the commit the tag points at would no longer be in `main`'s history), then publish with `gh release edit vX.Y.Z --draft=false`. The JAR files and their checksum files are located in the target\released directory.
+> Normally the script does steps 1–7 below for you — follow [Releasing a new version (script)](#releasing-a-new-version-script) above. Use these steps when the script cannot be used, or to see what it does.
 
 The steps below release `0.5.7` while `pom.xml` says `0.5.7-SNAPSHOT`. Run them from the repository root.
 
@@ -210,7 +343,7 @@ git push origin main
 git push origin v0.5.7
 ```
 
-**7. Publish on GitHub** — *Releases → Draft a new release*: choose the existing tag `v0.5.7`, title `0.5.7`, click *Generate release notes* (edit as needed), drag and drop `rag-agent-0.5.7.jar` and `rag-agent-0.5.7.jar.sha256` from target\released onto the release page, **wait until every upload has finished**, leave *pre-release* unchecked, then *Publish release*.
+**7. Publish on GitHub** — *Releases → Draft a new release*: choose the existing tag `v0.5.7`, title `0.5.7`, click *Generate release notes* (edit as needed), drag and drop `rag-agent-0.5.7.jar` and `rag-agent-0.5.7.jar.sha256` from `target/` onto the release page, **wait until every upload has finished**, leave *pre-release* unchecked, then *Publish release*.
 
 **8. Verify** — the release page lists every file you attached. app-launcher picks it up at its next check (`update.check` in its app config), or when an admin presses *Check now* on `/admin`. A quick look at what they see:
 

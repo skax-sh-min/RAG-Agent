@@ -23,7 +23,7 @@ REM
 REM Needs Git for Windows (it ships bash.exe). WSL's C:\Windows\System32\bash.exe
 REM is NOT used: it cannot read Windows paths. To use another bash, set RELEASE_BASH.
 REM Publishing also needs the GitHub CLI (winget install GitHub.cli, then gh auth login);
-REM without it use --no-publish and upload the four files from target\release\ by hand.
+REM without it use --no-publish and upload the two files from target\release\ by hand.
 REM
 REM No parenthesized blocks around the paths below on purpose: a path such as
 REM "C:\Program Files (x86)\Git\bin\bash.exe" would end the block at its ")".
