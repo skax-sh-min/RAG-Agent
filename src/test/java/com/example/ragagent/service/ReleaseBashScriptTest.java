@@ -202,6 +202,31 @@ class ReleaseBashScriptTest extends ReleaseHarness {
     }
 
     @Test
+    @DisplayName("--next 는 값이 있어야 하고 릴리즈 버전보다 높아야 한다 — 아니면 빌드 전에 거절한다(숫자 비교: 0.5.10 은 통과)")
+    void nextMustBeGivenAndAboveTheRelease() throws Exception {
+        // 맨 끝의 --next — 예전에는 조용히 기본값(patch + 1)으로 갔다
+        Result missing = run(args(opt(Opt.BUILD_ONLY), "--next"));
+        assertThat(missing.exit()).as(missing.out()).isNotZero();
+        assertThat(missing.out()).contains("--next needs a version");
+
+        // pom 은 0.5.6-SNAPSHOT → 릴리즈 0.5.6
+        for (String low : List.of("0.5.6-SNAPSHOT", "0.5.5-SNAPSHOT", "0.4.99-SNAPSHOT")) {
+            List<String> a = args(opt(Opt.BUILD_ONLY));
+            a.addAll(valueOpt("next", low));
+            Result r = run(a);
+            assertThat(r.exit()).as(low + "\n" + r.out()).isNotZero();
+            assertThat(r.out()).as(low).contains("must be above the release version 0.5.6");
+        }
+        assertThat(mvnLog).as("빌드 전에 거절한다").doesNotExist();
+        assertNothingChanged();
+
+        List<String> ok = args("0.5.9", opt(Opt.BUILD_ONLY));
+        ok.addAll(valueOpt("next", "0.5.10-SNAPSHOT"));
+        Result r = run(ok);
+        assertThat(r.exit()).as(r.out()).isZero();
+    }
+
+    @Test
     @DisplayName("기본 다음 버전은 patch + 1 이다 (0.5.9 → 0.5.10-SNAPSHOT — 문자열 정렬이 아니라 숫자)")
     void defaultNextVersionIsPatchPlusOne() throws Exception {
         Result r = run(args("0.5.9", opt(Opt.NO_PUBLISH), opt(Opt.YES)));
@@ -241,6 +266,51 @@ class ReleaseBashScriptTest extends ReleaseHarness {
         assertThat(r.exit()).as(r.out()).isZero();
         String create = ghCalls().get(1);
         assertThat(create).contains("--notes-file ").contains("notes.md").doesNotContain("--generate-notes");
+    }
+
+    @Test
+    @DisplayName("--no-publish 가 알려 주는 gh 명령도 --notes-file 을 따른다 — 예전에는 --generate-notes 를 박아 두어 노트 파일이 빠졌다(--pr 도 같다)")
+    void noPublishPrintsTheNotesFile() throws Exception {
+        Path notes = tmp.resolve("notes.md");
+        Files.writeString(notes, "- changed things\n");
+        List<String> a = args(opt(Opt.NO_PUBLISH), opt(Opt.YES));
+        a.addAll(valueOpt("notes-file", notes.toString()));
+
+        Result r = run(a);
+
+        assertThat(r.exit()).as(r.out()).isZero();
+        String createLine = r.out().lines().filter(l -> l.contains("release create v0.5.6")).findFirst().orElseThrow();
+        assertThat(createLine).contains("--notes-file ").contains("notes.md").doesNotContain("--generate-notes");
+        assertThat(ghCalls()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("pom 이 이미 릴리즈 버전이면 릴리즈 커밋 없이 현재 커밋에 태그하고 다음 SNAPSHOT 으로 올린다 — 예전에는 빌드 뒤 \"nothing to commit\" 으로 멈췄다 (--pr 도)")
+    void pomAlreadyAtReleaseVersionTagsTheCurrentCommit() throws Exception {
+        writePom("0.5.6", "\n");
+        exec(repo, "git", "add", "pom.xml");
+        exec(repo, "git", "commit", "-q", "-m", "pom release version");
+        exec(repo, "git", "push", "-q", "origin", "main");
+        String pomCommit = git("rev-parse", "HEAD");
+
+        Result r = run(args("0.5.6", opt(Opt.NO_PUBLISH), opt(Opt.YES)));
+
+        assertThat(r.exit()).as(r.out()).isZero();
+        assertThat(r.out()).contains("no release commit");                                         // 버전 확인 질문과 진행 줄이 알린다
+        assertThat(git("rev-parse", "v0.5.6^{commit}")).isEqualTo(pomCommit);                      // 태그는 그 커밋에
+        assertThat(git("log", "--format=%s", "-n", "3")).isEqualTo("chore: begin 0.5.7-SNAPSHOT\npom release version\ninitial");
+        assertThat(git("show", "HEAD:pom.xml")).contains("<version>0.5.7-SNAPSHOT</version>");
+        assertThat(git("status", "--porcelain")).isEmpty();
+
+        // --pr: release 브랜치에는 다음 SNAPSHOT 커밋 하나, 태그는 main 의 그 커밋, main 은 그대로
+        exec(repo, "git", "tag", "-d", "v0.5.6");
+        exec(repo, "git", "reset", "-q", "--hard", pomCommit);
+        Result pr = run(args("0.5.6", opt(Opt.PR), opt(Opt.NO_PUBLISH), opt(Opt.YES)));
+
+        assertThat(pr.exit()).as(pr.out()).isZero();
+        assertThat(git("rev-parse", "main")).isEqualTo(pomCommit);
+        assertThat(git("rev-parse", "v0.5.6^{commit}")).isEqualTo(pomCommit);
+        assertThat(git("log", "--format=%s", "-n", "2", "release/0.5.6")).isEqualTo("chore: begin 0.5.7-SNAPSHOT\npom release version");
     }
 
     @Test
@@ -289,17 +359,49 @@ class ReleaseBashScriptTest extends ReleaseHarness {
     }
 
     @Test
-    @DisplayName("main 이 아닌 브랜치는 거절하고, --any-branch 를 주면 허용한다")
-    void otherBranchNeedsAnyBranch() throws Exception {
+    @DisplayName("main 이 아닌 브랜치·detached HEAD 는 --build-only 도 거절하고, --any-branch·RELEASE_BRANCH 로 피할 수 없다")
+    void onlyMainIsAccepted() throws Exception {
         exec(repo, "git", "checkout", "-q", "-b", "feature");
 
         Result refused = run(args(opt(Opt.BUILD_ONLY)));
         assertThat(refused.exit()).isNotZero();
-        assertThat(refused.out()).contains("'feature'").contains("main");
-        assertThat(mvnLog).doesNotExist();
+        assertThat(refused.out()).contains("'feature'").contains("from 'main' only");
 
-        Result allowed = run(args(opt(Opt.BUILD_ONLY), opt(Opt.ANY_BRANCH)));
-        assertThat(allowed.exit()).as(allowed.out()).isZero();
+        Result anyBranch = run(args(opt(Opt.BUILD_ONLY), "--any-branch"));
+        assertThat(anyBranch.exit()).isNotZero();
+        assertThat(anyBranch.out()).contains("--any-branch is no longer accepted");
+
+        Result envBranch = run(args(opt(Opt.BUILD_ONLY)), Map.of("RELEASE_BRANCH", "feature"), "");
+        assertThat(envBranch.exit()).as("RELEASE_BRANCH 는 더 이상 기준 브랜치를 바꾸지 않는다").isNotZero();
+        assertThat(envBranch.out()).contains("'feature'").contains("from 'main' only");
+
+        exec(repo, "git", "checkout", "-q", "--detach", "main");
+        Result detached = run(args(opt(Opt.BUILD_ONLY)));
+        assertThat(detached.exit()).isNotZero();
+        assertThat(detached.out()).contains("detached HEAD");
+
+        assertThat(mvnLog).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("브랜치·작업 트리는 Maven·Java·gh 보다 먼저 본다 — 둘 다 틀렸으면 브랜치·작업 트리를 알린다")
+    void branchAndTreeAreCheckedBeforeTheTools() throws Exception {
+        // Java 17 · gh 없음 — 예전 순서라면 이 둘이 먼저 걸렸다
+        Map<String, String> brokenTools = Map.of("FAKE_MVN_JAVA", "17.0.9",
+                "RELEASE_GH", tmp.resolve("no-such-gh").toString().replace('\\', '/'));
+
+        Files.writeString(repo.resolve("stray.txt"), "x");
+        Result dirty = run(args(opt(Opt.YES)), brokenTools, "");
+        assertThat(dirty.exit()).isNotZero();
+        assertThat(dirty.out()).contains("working tree is not clean").doesNotContain("Java 21+").doesNotContain("GitHub CLI");
+        Files.delete(repo.resolve("stray.txt"));
+
+        exec(repo, "git", "checkout", "-q", "-b", "feature");
+        Result branch = run(args(opt(Opt.YES)), brokenTools, "");
+        assertThat(branch.exit()).isNotZero();
+        assertThat(branch.out()).contains("'feature'").doesNotContain("Java 21+").doesNotContain("GitHub CLI");
+
+        assertThat(mvnLog).doesNotExist();
     }
 
     @Test

@@ -517,6 +517,15 @@ public class QuestionReuseRepository {
         return out;
     }
 
+    /**
+     * 재사용 스냅샷의 청크 해시를 옛 값에서 새 값으로 — 내용이 그대로인데 검색 텍스트만 바뀐 경우(그림 링크의 위치 조각) 전용이다.
+     * 옛 해시와 같았던 스냅샷만 바꾸므로 이미 낡은 스냅샷은 낡은 채로 남는다.
+     */
+    public int replaceChunkHash(String chunkId, String oldHash, String newHash) {
+        return jdbc.update("UPDATE turn_source_ref SET chunk_hash = ? WHERE chunk_id = ? AND chunk_hash = ?",
+                newHash, chunkId, oldHash);
+    }
+
     /** Snapshot helper for current retrieval results when turn is being saved. */
     public Map<String, String> currentChunkHashesByDocs(List<org.springframework.ai.document.Document> docs) {
         if (docs == null || docs.isEmpty()) return Map.of();

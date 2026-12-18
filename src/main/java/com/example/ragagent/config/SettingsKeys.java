@@ -58,6 +58,8 @@ public final class SettingsKeys {
     public static final String INDEXING_KEYWORD_TIMEOUT       = "indexing.keyword-timeout-seconds";
     public static final String EMBEDDING_MAX_CHUNK_CHARS      = "embedding.max-chunk-chars";
     public static final String EMBEDDING_MAX_CONCURRENT_BATCHES = "embedding.max-concurrent-batches";
+    /** 새로 인덱싱하는 문서의 그림을 둘 곳 — {@code local}(디스크) / {@code db}. 다음 업로드부터, 이미 있는 그림은 그대로({@code ImageStorage}). */
+    public static final String IMAGE_STORAGE                  = "image-storage";
 
     // ── Document conversion (apply on the next upload) ────────────────────────
     public static final String PPTX_REMOVE_DUPLICATE_SLIDES   = "pptx-remove-duplicate-slides";
@@ -143,6 +145,7 @@ public final class SettingsKeys {
             INDEXING_KEYWORD_TIMEOUT,
             EMBEDDING_MAX_CHUNK_CHARS,
             EMBEDDING_MAX_CONCURRENT_BATCHES,
+            IMAGE_STORAGE,
             PPTX_REMOVE_DUPLICATE_SLIDES,
             PPTX_DROP_DIVIDER_SLIDES,
             PPTX_DROP_REDUNDANT_TITLE_SLIDES,

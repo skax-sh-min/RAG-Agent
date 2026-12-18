@@ -56,7 +56,9 @@ public class NoAuthAutoLoginFilter extends OncePerRequestFilter {
             new GatedRoute("GET", "/ui/documents/*/tags/edit"),
             new GatedRoute("PATCH", "/ui/documents/*/display-name"),
             new GatedRoute("GET", "/ui/documents/*/display-name/edit"),
-            new GatedRoute("GET", "/ui/documents/*/export")
+            new GatedRoute("GET", "/ui/documents/*/export"),
+            new GatedRoute("GET", "/ui/documents/*/images"),
+            new GatedRoute("POST", "/ui/documents/*/images/move")
     );
 
     private final SqliteUserDetailsService userDetailsService;

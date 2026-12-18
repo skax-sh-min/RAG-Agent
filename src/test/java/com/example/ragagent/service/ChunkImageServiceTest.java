@@ -147,4 +147,24 @@ class ChunkImageServiceTest {
         assertThat(views).extracting(ChunkImageService.MarkerView::exists).containsExactly(true, false, false);
         assertThat(views.get(2).unconvertible()).isTrue();
     }
+
+    @Test
+    @DisplayName("clear-description: 그림은 두고 딸린 설명만 걷어낸다(그림 내용을 바꾼 뒤)")
+    void clearDescriptionKeepsTheMarker() {
+        String text = "앞\n[이미지: " + A + "]\n[이미지 설명: 옛 그림]\n뒤";
+
+        ChunkImageService.EditResult r = service.edit(req("clear-description", text, 0, null, null, null));
+
+        assertThat(r.text()).isEqualTo("앞\n[이미지: " + A + "]\n뒤");
+        assertThat(r.markers()).singleElement().satisfies(m -> assertThat(m.described()).isFalse());
+    }
+
+    @Test
+    @DisplayName("overwritable — 문서 그림에만 참(내용 해시가 이름인 images/chunks/ 는 거짓)")
+    void overwritableOnlyForDocumentImages() {
+        String text = "[이미지: " + A + "]\n[이미지: images/abcd1234abcd1234/p1.png]\n[이미지: images/db/abcd1234abcd1234/p2.jpg]";
+
+        assertThat(service.markers(text)).extracting(ChunkImageService.MarkerView::overwritable)
+                .containsExactly(false, true, true);
+    }
 }
