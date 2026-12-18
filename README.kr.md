@@ -140,6 +140,8 @@ container system stop
 
 릴리즈는 이 PC 에서 `scripts\release.cmd`(Windows) 또는 `sh scripts/release.sh`(Linux · macOS · Git Bash)로 만들어 GitHub 릴리즈로 게시하고, 설치된 앱은 **app-launcher** 가 그 릴리즈를 받아 업데이트합니다. 상황별 절차(`main` 직접 push / PR 전용 × GitHub CLI `gh` 유무), 릴리즈가 갖춰야 할 모양, 문제 해결, 수작업 절차는 [docs/RELEASE.md](docs/RELEASE.md)에 있습니다.
 
+**다음 개발 버전 (`--next`)** — 릴리즈가 끝나면 스크립트가 `pom.xml` 을 다음 `-SNAPSHOT` 으로 올려 커밋합니다. 기본은 patch + 1(`0.5.7` → `0.5.8-SNAPSHOT`)이고, 다른 버전으로 이어 가려면 `--next X.Y.Z-SNAPSHOT` 을 줍니다. 다른 옵션과 함께 쓸 수 있습니다(예: `scripts\release.cmd --pr --next 0.6.0-SNAPSHOT`). 값은 릴리즈 버전보다 높아야 합니다(숫자 비교 — `0.5.7` 이면 `0.5.7-SNAPSHOT` 은 안 됩니다). 값이 없거나 낮으면 빌드 전에 거절합니다. 자세한 내용은 [RELEASE.md 「시작 전 준비」](docs/RELEASE.md#모든-경우에-공통--시작-전-준비).
+
 **`main` 이 PR 만 받고 `gh` 가 없을 때** ([경우 4](docs/RELEASE.md#경우-4--main-은-pr-만--gh-없음)) — 깨끗한 최신 `main` 에서:
 
 1. `scripts\release.cmd --pr --no-publish` 를 실행하고 질문 셋에 `y` → 로컬에 브랜치 `release/X.Y.Z` 와 태그 `vX.Y.Z` 가 생기고 `target\release\` 에 jar·`.sha256` 이 남습니다.

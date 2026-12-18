@@ -270,7 +270,6 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 | `--pr` | 보호 브랜치용 — 릴리즈 브랜치 + PR | |
 | `--next X.Y.Z-SNAPSHOT` | 다음 개발 버전 | 기본 patch+1 |
 | `--notes-file F` | 릴리즈 노트 파일 | 기본 자동 생성 |
-| `--any-branch` | 기준 브랜치 외에서 허용 | |
 | `-y`, `--yes` | **받지 않는다** | 되돌리기 어려운 동작의 확인은 건너뛸 수 없다 — 넘기면 명시적으로 거절 |
 
 옵션 해석 규칙(필수):
@@ -350,7 +349,7 @@ cd /d "%~dp0.."
 
 **단계**
 
-1. **사전 점검** — 깨끗한 작업 트리(새 파일 포함 — jar 에 섞인다) · 기준 브랜치(`main`, `RELEASE_BRANCH`) · 원격보다 뒤처지지 않음 · 태그가 로컬·원격에 없음 · Maven 이 Java 21 · `gh auth status`. 여기까지 아무것도 안 바뀐다. → 「릴리즈할까?」「버전 맞나?」 두 질문(`--build-only` 는 생략).
+1. **사전 점검** — **먼저** 브랜치(`main` 만 — 바꾸는 옵션·환경변수 없음, `--build-only` 도) · 깨끗한 작업 트리(새 파일 포함 — jar 에 섞인다)를 Maven 기동 전에 보고, 그다음 원격보다 뒤처지지 않음 · 태그가 로컬·원격에 없음 · Maven 이 Java 21 · `gh auth status`. 여기까지 아무것도 안 바뀐다. → 「릴리즈할까?」「버전 맞나?」 두 질문(`--build-only` 는 생략).
 2. **빌드** — pom 버전을 릴리즈 버전으로 → `mvn -B clean package -Pall-tests`(`-st` 면 `-DskipTests`). 실패 시 pom 원복.
 3. **검증·산출물** — jar 의 `build.version` = 릴리즈 버전, `Start-Class` = 앱(app-launcher 가 업데이트 때 같은 검사를 한다). `target/release/` 에 두 파일:
    - `<app>-X.Y.Z.jar` + `<app>-X.Y.Z.jar.sha256`(`sha256sum` 형식 `<해시>  <파일명>`)

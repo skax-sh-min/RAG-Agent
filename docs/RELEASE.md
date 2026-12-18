@@ -56,13 +56,21 @@ app-launcher 는 릴리즈가 아래 모양일 때만 인식합니다. 스크립
 
 ### 모든 경우에 공통 — 시작 전 준비
 
-1. 최신 `main` 에서 시작하고, 작업 트리가 깨끗해야 합니다(새 파일도 없어야 합니다 — 스크립트가 거절합니다):
+1. 최신 `main` 에서 시작하고, 작업 트리가 깨끗해야 합니다(새 파일도 없어야 합니다). 스크립트는 **시작하자마자** 이 둘을 확인하고(Maven 을 띄우기 전), 어긋나면 아무것도 하지 않고 멈춥니다. `--build-only` 도 마찬가지이고, 다른 브랜치에서 릴리즈하는 옵션(`--any-branch`)과 환경변수(`RELEASE_BRANCH`)는 없앴습니다:
    ```bash
    git switch main
    git pull
    git status          # "nothing to commit, working tree clean"
    ```
 2. `pom.xml` 의 버전이 `0.5.7-SNAPSHOT` 인지 확인합니다. 스크립트는 `-SNAPSHOT` 을 뗀 `0.5.7` 을 릴리즈하고, 끝나면 `0.5.8-SNAPSHOT` 으로 올려 둡니다. 다른 버전으로 하려면 `scripts\release.cmd 0.6.0` 처럼 버전을 줍니다.
+
+   pom 이 `-SNAPSHOT` 이 아닌 릴리즈 버전 그대로(예: 손으로 `0.5.7` 로 바꿔 커밋해 둔 경우)라면 그 버전을 꼭 적어야 합니다(`scripts\release.cmd 0.5.7`). 이때 스크립트는 릴리즈 커밋 없이 **현재 커밋**에 태그를 붙이고 다음 SNAPSHOT 으로 올립니다 — 버전 확인 질문 끝에 `no release commit` 이 덧붙습니다.
+
+   릴리즈 뒤 이어 갈 개발 버전을 patch + 1 이 아닌 것으로 하려면 `--next X.Y.Z-SNAPSHOT` 을 줍니다. 예를 들어 `0.5.7` 을 내고 다음 작업을 `0.6.0` 으로 시작하려면:
+   ```bash
+   scripts\release.cmd --next 0.6.0-SNAPSHOT
+   ```
+   값은 `X.Y.Z-SNAPSHOT` 모양이고 **릴리즈 버전보다 높아야** 합니다(`0.5.7` 이면 `0.5.8-SNAPSHOT`·`0.6.0-SNAPSHOT` 은 되고 `0.5.7-SNAPSHOT` 은 안 됩니다 — 그러면 이후 빌드가 방금 낸 릴리즈보다 새것이 아니게 됩니다). 어긋나면 빌드 전에 거절합니다. 경우 1~4 어느 명령에든 덧붙일 수 있습니다(예: `scripts\release.cmd --pr --next 0.6.0-SNAPSHOT`).
 3. (선택) 먼저 시험 빌드를 해 봅니다. git 은 건드리지 않고 `target\release\` 에 jar 와 체크섬만 만듭니다:
    ```bash
    scripts\release.cmd --build-only
@@ -73,7 +81,7 @@ app-launcher 는 릴리즈가 아래 모양일 때만 인식합니다. 스크립
 | 언제 | 질문 | 뜻 |
 |---|---|---|
 | 빌드 전 | `Make a release now? (…)` | 괄호 안이 이번 실행이 할 일입니다 — 푸시·게시 여부를 확인하세요 |
-| 빌드 전 | `Release version 0.5.7 (tag v0.5.7; …) - is this the right version?` | 버전·태그·다음 SNAPSHOT 확인 |
+| 빌드 전 | `Release version 0.5.7 (tag v0.5.7; …) - is this the right version?` | 버전·태그·다음 SNAPSHOT(`next will be …`) 확인. 다음 SNAPSHOT 이 원하는 것이 아니면 `n` 하고 `--next` 를 붙여 다시 실행합니다 |
 | 빌드·검증 뒤, 커밋 전 | `Commit, tag …?` / `Create branch release/0.5.7 …?` | 여기서 `y` 를 해야 git 에 커밋이 생깁니다 |
 
 빌드는 오래 걸리는 테스트까지 전부 돌려 15분 안팎 걸립니다. 방금 같은 커밋으로 테스트를 다 돌렸다면 `-st` 를 붙여 테스트를 건너뛸 수 있습니다(예: `scripts\release.cmd -st`).
@@ -96,7 +104,7 @@ app-launcher 는 릴리즈가 아래 모양일 때만 인식합니다. 스크립
    ```bash
    scripts\release.cmd --no-publish
    ```
-2. 질문 셋에 `y`. 로컬 `main` 에 커밋 둘과 태그 `v0.5.7` 이 생기고, 스크립트가 남은 명령을 출력하고 멈춥니다. 출력되는 `gh …` 명령은 gh 가 없으니 건너뜁니다.
+2. 질문 셋에 `y`. 로컬 `main` 에 커밋 둘(pom 이 이미 릴리즈 버전이었으면 하나)과 태그 `v0.5.7` 이 생기고, 스크립트가 남은 명령을 출력하고 멈춥니다. 출력되는 `gh …` 명령은 gh 가 없으니 건너뜁니다.
 3. 푸시합니다:
    ```bash
    git push origin main
@@ -166,7 +174,7 @@ app-launcher 는 다음 확인(앱 설정의 `update.check`) 때나 관리자가
 
 | 상황 | 상태 | 할 일 |
 |---|---|---|
-| 빌드 전 질문에서 아니오 · 사전 점검 실패(`working tree is not clean` · `behind origin` · `tag … already exists` · `branch release/… already exists` 등) | **아무것도 바뀌지 않음** | 메시지의 원인을 고치고 처음부터 다시 실행합니다(뒤처짐은 `git pull`, 남은 `release/…` 브랜치는 경우 3 의 5번처럼 삭제) |
+| 빌드 전 질문에서 아니오 · 사전 점검 실패(`releases are made from 'main' only` · `detached HEAD` · `working tree is not clean` · `behind origin` · `tag … already exists` · `branch release/… already exists` · `--next …` 등) | **아무것도 바뀌지 않음** | 메시지의 원인을 고치고 처음부터 다시 실행합니다(다른 브랜치면 `git switch main`, 커밋 안 된 것은 커밋하거나 `git stash -u`, 뒤처짐은 `git pull`, 남은 `release/…` 브랜치는 경우 3 의 5번처럼 삭제, `--next` 는 릴리즈 버전보다 높은 `X.Y.Z-SNAPSHOT` 으로) |
 | 빌드·테스트 실패, 또는 커밋 전 질문에서 아니오 | `pom.xml` 이 되돌려짐, git 불변 | 원인을 고치고 다시 실행합니다 |
 | 경우 1·2 에서 `git push origin main` 이 거절됨(보호된 `main`) | 로컬 `main` 에 커밋 둘 + 태그, 원격은 그대로 | `git branch release/0.5.7` 뒤 `git push origin release/0.5.7 v0.5.7` → 경우 4 의 4번부터 이어서 합니다. 병합 뒤 `git pull` 하면 로컬 `main` 이 원격과 맞춰집니다 |
 | 경우 1·3 에서 `creating the draft release failed` | 브랜치·태그는 푸시됨 | 스크립트가 출력한 `gh release create …` 를 다시 실행하거나, 경우 2 의 4번처럼 웹에서 만듭니다 |
@@ -212,7 +220,7 @@ git switch main && git pull
 git status          # "nothing to commit, working tree clean" 이어야 함
 ```
 
-**2. 릴리즈 버전 설정** — `pom.xml`에서 프로젝트 자신의 `<version>`(`<artifactId>rag-agent</artifactId>` 바로 다음 줄이며, Spring Boot 부모의 버전이 *아닙니다*)을 `0.5.7-SNAPSHOT`에서 `0.5.7`로 바꿉니다.
+**2. 릴리즈 버전 설정** — `pom.xml`에서 프로젝트 자신의 `<version>`(`<artifactId>rag-agent</artifactId>` 바로 다음 줄이며, Spring Boot 부모의 버전이 *아닙니다*)을 `0.5.7-SNAPSHOT`에서 `0.5.7`로 바꿉니다. pom 이 이미 `0.5.7` 이면 이 단계와 5단계의 릴리즈 커밋을 건너뛰고 현재 커밋에 태그를 붙입니다.
 
 **3. 테스트 포함 빌드**
 
