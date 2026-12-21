@@ -67,7 +67,8 @@
                 <option value="false" th:selected="${item.value == 'false'}">false</option>
             </select>
             <select th:if="${item.type == 'choice'}" name="value" class="form-select setting-value">
-                <option th:each="c : ${item.choices}" th:value="${c}" th:text="${c}"
+                <option th:each="c : ${item.choices}" th:value="${c}"
+                        th:text="${#messages.msgOrNull('settings.choice.' + item.key + '.' + c) ?: c}"
                         th:selected="${c == item.value}">choice</option>
             </select>
             <button type="button" class="btn btn-outline-secondary" th:if="${item.overridden}"

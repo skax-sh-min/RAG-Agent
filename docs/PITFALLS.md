@@ -915,11 +915,45 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **`image_paths` 는 본문 전체에서 다시 만들지 않는다** — `updateChunk()` 가 `옛 값 − 사라진 마커 + 새 마커` 로 맞춘다(본문에 마커 없이 `image_paths` 만 가진 스캔 PDF 청크가 본문 한 글자에 그림을 잃지 않게). 검색이 이 값으로 지연 Vision 대상과 답변 썸네일을 정하므로 안 맞추면 지운 그림이 답변에 붙는다.
 - **올린 파일은 `images/chunks/` 에 둔다**(`storeChunkImage`) — `images/submissions/` 에 두면 `sweepOrphans` 가 청크 본문의 마커를 참조로 못 봐 24시간 뒤 지운다. 경로는 `isResolvable()`(허용된 모양 + 실제 파일)을 통과해야 마커가 된다(사용자 경로를 그대로 넣으면 임의 경로가 청크에 박힌다). 마커를 지워도 파일은 남는다(다른 청크가 쓸 수 있고 저장 전에는 되돌릴 수 있다) — 고아 정리는 없다.
 
+### `service/DocumentImageOverwriteService.java` — 붙여넣기로 내용 바꾸기
+
+- **⇄ 교체와 다른 동작이다** — 교체는 새 파일 + 마커 변경(텍스트 편집, 「저장」 전까지 되돌릴 수 있다), 이것은 같은 이름의 파일 내용을 덮는다(링크 불변 → 재색인 불필요, **즉시 저장**, 청크 편집 취소와 무관).
+- **문서 그림만** — `images/chunks/`·`images/submissions/` 는 파일 이름이 내용 해시라 덮으면 이름이 거짓이 되고, 같은 그림을 올린 다른 곳이 몰래 바뀐다(`isDocumentImage`). 마커 목록의 `MarkerView.overwritable` 이 버튼을 정한다.
+- **원래 형식으로 다시 쓴다** — 클립보드는 거의 늘 PNG 인데 `.jpg` 이름에 PNG 바이트를 넣으면 화면은 브라우저 스니핑으로 보이지만 DOCX 내보내기(POI)가 확장자로 그림 종류를 정해 깨진다. jpg 는 알파가 없어 흰 바탕에 그린다(그냥 쓰면 투명 부분이 검게 나온다). webp 는 JDK ImageIO 가 못 써서 대상에서 뺀다.
+- **디코딩 전에 픽셀 수를 본다**(`ImageReader.getWidth/getHeight`, 4천만) — 5MB 상한은 압축된 크기라 작은 PNG 가 수 GB 로 풀릴 수 있다(문서 파싱의 그림 상한과 같은 이유).
+- **같은 링크를 쓰는 곳이 전부 바뀐다** — 같은 SHA-256 문서(`DocRegistry.docIdsByImageId`), 과거 답변 썸네일(`turn_image_ref`). 막지 않고 `info()` 로 보여 준 뒤 확인을 받는다.
+- **설명 캐시를 지운다**(`image_descriptions`, 키가 링크) — 남기면 질문 시점 Vision 이 옛 그림 설명을 계속 쓴다. 청크 본문의 `[이미지 설명: …]` 은 본문 편집이라 화면이 고른다(`describe` / `clear-description`) — 다른 청크 본문의 설명은 그대로다.
+- **원본은 처음 한 번만 떠 둔다**(`ImageStorage.overwrite` → `{DATA_DIR}/image-originals/{dir}/{file}`, 위치와 무관한 키). 디스크 그림은 DB 백업에 없어 유일한 되돌릴 거리다. `images/` 밖이라 저장 공간 상한·화면 엔드포인트가 보지 않는다. 문서 삭제(`deleteDir(dir)`)가 함께 지우고, DB↔디스크 옮기기(`deleteDir(dir, 위치)`)는 건드리지 않는다.
+- **브라우저 캐시 5분** — 같은 URL 이라 바꾼 사람 화면도 옛 그림을 쥔다. 화면은 썸네일에 `?v=` 를 붙이고 `fetch(url, {cache:'reload'})` 로 캐시 항목을 갈아 둔다(미리보기의 `<img>` 가 같은 URL). 다른 사용자는 최대 5분 늦다.
+- 붙여넣기는 `paste` 이벤트(`clipboardData.items`)로 받는다 — `navigator.clipboard.read()` 는 HTTPS·localhost 에서만 돼 폐쇄망 HTTP 배포에서 안 된다.
+- **미리보기는 `data:` URL 이다**(`FileReader.readAsDataURL`) — CSP 의 `img-src` 가 `'self' data:` 라 `URL.createObjectURL` 의 `blob:` 은 조용히 막힌다(콘솔에만 남는다; 실제로 그렇게 깨졌다). CSP 를 넓히지 말 것. 아이콘도 번들된 Bootstrap Icons 판에 있는 것만 — `bi-clipboard-image` 는 없어 버튼이 빈 칸(10px)으로 그려졌다.
+
 ### `/settings` 화면 표시 카드 · 컨텍스트 칸 · `/admin` 배치 (2026-11-04)
 
 - **언어 전환은 라디오가 아니라 링크다**(`?lang=` 로 페이지를 다시 열고 `CookieLocaleResolver("lang")` 이 쿠키로 남긴다). 화면 표시 카드의 id(`display-settings`)·글자 크기 라디오 id·`chat-font-preview` 는 테스트와 스크립트가 읽으므로 바꾸지 말 것.
 - **컨텍스트 창 칸은 숫자를 지어 보이지 않는다.** 앱에는 창을 모를 때 쓰는 기본값이 없다 — 모르면 0 으로 다뤄 입력 예산·사전 축소·질문 한도·출력 예약 보정이 전부 꺼진다. 칸은 `-` 가 아니라 `미탐지 (입력 제한 없음)`(`CONTEXT_UNKNOWN_LABEL`)이다("기본값 N" 같은 표시는 앱이 그 크기로 보호해 준다는 오해를 부른다).
 - **`/admin` 은 버전 목록과 문서 레지스트리가 한 줄, 청크 패널이 그 아래 전체 폭이다.** 청크 패널이 아래로 내려갔으므로 `scrollChunkPanelIntoView()` 가 처음 채울 때 스크롤한다(페이지 이동·건수 변경은 이미 보고 있어 제외). **표 셀의 `max-width` 는 자동 레이아웃에서 무시된다** — Doc ID 열 상한은 `<td>` 가 아니라 안쪽 `div.doc-id-cell` 에 걸어야 말줄임이 동작한다. 청크 목록의 **파일명**은 청크 메타데이터가 아니라 문서 레지스트리의 표시 이름이다(이름을 바꾼 문서에서 두 화면이 달라 보였다; 레지스트리에 없는 큐레이션 청크만 메타데이터 `filename`, `docLabels`). **수정일시**는 `max(edited_at, collected_at)`(`ChunkRow.lastModifiedAt()`) — `edited_at` 을 인덱싱 때 찍지 않는 이유는 재인덱싱 경고의 "편집된 청크 N개"가 그 키의 존재로 세기 때문이다.
+
+### 문서 그림의 저장 위치 — 링크 모양이 위치다 (`image/ImageRef` · `image/ImageStorage`)
+
+- **위치를 나르는 별도 칸이 없다 — 링크의 모양이 위치다.** 디스크 `images/{imageId}/{file}`(예전 그대로), DB `images/db/{imageId}/{file}`(`document_image`, V19). 둘은 조각 수(2 대 3)로 갈리므로 디스크에 `db` 라는 폴더가 있어도 헷갈리지 않는다. 문서 단위·청크 단위 플래그로 두었다면 한 문서 안에서 섞을 수 없고, 화면·답변 썸네일·`image_descriptions` 처럼 링크 문자열만 들고 다니는 소비자가 전부 위치를 따로 물어야 했다. 화면은 늘 `"/api/v1/" + 링크` 로 부르므로(JS·Thymeleaf 다섯 자리) DB 그림용 엔드포인트(`/api/v1/images/db/{dir}/{file}`)만 더하면 클라이언트는 바뀌지 않는다. `images/` 아래에 둔 덕에 레이트리밋(`/images/` → `image` 버킷)·보안 규칙(`/api/v1/**`)도 그대로 걸린다.
+- **두 모양이 같은 `dir`·`file` 을 쓴다** — 그래서 옮기기는 바이트 복사 + 링크에 `db/` 한 조각을 넣고 빼기다(`ImageStorage.copyDir` → `ImageRef.relocateMarkers`/`relocatePathList` → `deleteDir(dir, 옛쪽)`). 복사가 먼저라 중간에 멈춰도 링크가 깨지지 않는다. **마커 경로는 임베딩·FTS 입력과 `chunk_fts_key.content_hash` 에도 들어 있다**(`normalize()` 는 경로를 지우지 않는다 — 지우는 것은 프롬프트용 `normalizeForPrompt()` 뿐) — 옮긴 청크는 같은 id 로 다시 색인하되 재사용 "수정됨" 통지는 하지 말 것(내용은 그대로다). `image_descriptions`·`turn_image_ref` 의 링크도 함께 바꿔야 옛 답변의 썸네일이 깨지지 않는다.
+- **인덱싱은 늘 디스크 링크로 돌고, DB 로 둘 때는 청크로 나뉘기 직전에 바꾼다**(`DocumentIndexer.index` — 형식별 분기가 끝난 직후, `relocateImageRefs` + 임시 폴더의 변환 MD 둘). 추출기 넷·교정(그림 설명 — `MarkdownCorrectionService` 는 파일 경로로 읽는다)을 건드리지 않으려는 것이고, 그 자리가 청크·임베딩·registry 선기록보다 앞이라 저장되는 모든 사본이 같은 링크를 갖는다. 바이트는 `publishConverted` → `ImageStorage.publish` 가 옮긴다(있으면 건너뜀 — 내용이 같은 문서끼리 `dir` 을 나눠 쓴다). 설정은 한 인덱싱 안에서 **한 번만** 읽는다(핫이라 중간에 바뀌면 링크와 바이트가 갈린다).
+- **바이트를 읽는 자리는 전부 `ImageStorage` 를 지난다**: DB 그림 엔드포인트, `LazyVisionService`, `ChunkImageService`(→ `CuratedImageStore.readResolvable`), 문서 내보내기(`Materializer` — 렌더러가 파일 경로를 원해 DB 그림은 임시 사본, 렌더가 끝나면 지운다), 재인덱싱의 "없는 그림 마커" 정리(`DocumentIndexer.imageExists` — **여기를 빼먹으면 DB 그림 마커가 재인덱싱마다 지워진다**), 저장 공간 상한(`dbBytes()`). 새 소비자가 `dataDir.resolve(경로)` 로 파일을 열면 DB 그림만 조용히 "없는 그림"이 된다.
+- 받는 쪽은 전부 **세터 주입**(`@Autowired(required = false)`)이고 받지 못하면 `ImageStorage.localOnly(props)` — 디스크만 보는 예전 동작이다. 생성자를 직접 부르는 테스트가 많아서다.
+- **문서 삭제는 양쪽에서 지운다**(`deleteDir(dir)`) — 그 SHA-256 을 쓰는 마지막 문서일 때만. 설정을 `db` 로 바꾼 뒤 같은 문서를 다시 올리면 디스크의 옛 사본은 그 문서가 지워질 때까지 남는다(같은 `dir` 을 다른 문서가 디스크 링크로 쓸 수 있어 그 자리에서 지우지 않는다).
+- **지식 제안·청크 편집에서 올린 그림(`images/submissions/`·`images/chunks/`)은 이 설정을 따르지 않는다** — 문서 그림만이다. 청크 편집은 DB 그림 마커도 받는다(`CuratedImageStore.isResolvable` 의 `SAFE_DB_IMAGE_PATH`).
+- **DB 백업이 그만큼 커진다** — `VACUUM INTO` 와 런처의 `backup.paths`(`memory.db`)에 그림이 실린다. 반대로 디스크 그림은 DB 백업에 없다.
+
+### 문서 그림 옮기기 (`service/DocumentImageMoveService` — 문서 관리 「그림 위치」)
+
+- **순서가 안전의 전부다**: 복사 → 문서마다 청크(다시 색인) → 변환 MD → 썸네일·설명 캐시 → 옛 쪽 삭제. 어느 단계에서 멈춰도 옛 쪽이 남아 링크가 깨지지 않고, 다시 누르면 이어서 한다(이미 바뀐 링크는 `relocate*` 가 그대로 두고 복사는 있으면 건너뛴다). `copyDir` 은 **쓰기 전에** 모든 파일 이름이 DB 키로 받아지는지 본다 — 반쯤 복사된 채 멈추지 않게.
+- **청크를 레지스트리 수만큼 읽지 못하면 멈춘다** — `AdminService.getAllChunks()` 는 실패를 빈 목록으로 돌려준다. 그것을 "그림 없는 문서"로 읽고 넘어가면 바꾸지 못한 링크가 남은 채 옛 쪽을 지운다.
+- **같은 id 로 다시 임베딩한다**(`vectorStore.add` → FTS 갈이) — `updateChunk()` 처럼 벡터를 그대로 두고 본문만 바꾸면 "임베딩 입력 = 검색 텍스트"가 깨진다(경로 한 조각이라도). 대신 **재사용을 막지 않는다**: 내용은 그대로이므로 `QuestionReuseService.carryChunkHash()` 가 옛 해시와 같던 스냅샷만 새 해시로 옮긴다(`invalidateChunk*` 를 부르면 그림을 옮겼을 뿐인데 옛 답변이 전부 "수정됨"이 된다). `edited_at` 도 찍지 않는다(재인덱싱 경고가 그 키로 센다).
+- **내용이 같은 문서(같은 SHA-256)는 함께 옮긴다** — `dir` 을 나눠 쓰므로 한 문서만 옮기고 옛 쪽을 지우면 다른 문서의 링크가 깨진다. 그 문서들 모두의 `DocumentWriteLocks` 를 기다리지 않고 잡는다(재인덱싱·수정안 적용·재업로드와 겹치지 않게; 하나라도 못 잡으면 시작하지 않는다).
+- **큐레이션 Q&A 는 고치지 않는다** — 따로 임베딩되는 축이고 단일 출처가 `curated_qa` 다. 그 본문이 옛 링크를 품고 있으면 옛 쪽을 지우지 않고 다이얼로그가 그 건수를 말한다.
+- **관리 전용 인증 모드의 게이트는 두 곳이다** — `SecurityConfig.gateDocumentManagement()` 와 `NoAuthAutoLoginFilter.GATED_UI_DOCUMENT_ROUTES`. 뒤의 목록에 빠지면 익명 방문자가 게스트로 자동 로그인돼 로그인 화면 대신 403 을 받는다(`ManagementOnlyAuthorizationTest` 가 잡았다). 새 문서 관리 경로는 두 목록에 함께 넣을 것.
+- 요청 안에서 끝까지 돈다(비동기 작업·진행률 없음) — 다시 색인하는 것은 그림이 든 청크뿐이라 보통 몇 초다. 그림이 수백 장인 문서에서 프록시 타임아웃이 문제가 되면 그때 작업으로 뺄 것.
 
 ---
 

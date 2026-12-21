@@ -12,7 +12,7 @@
 #                  with the tag) and Start-Class must be the app's. Writes the artifacts to target/release/:
 #                    rag-agent-<v>.jar            the file app-launcher downloads
 #                    rag-agent-<v>.jar.sha256     sha256sum format - app-launcher does not install a release without it
-#   4. git         commit "release: v<v>", annotated tag v<v>, then bump the pom to the next -SNAPSHOT and commit that
+#   4. git         commit "release: v<v>" (skipped when the pom already says <v>), annotated tag v<v>, then bump the pom to the next -SNAPSHOT and commit that
 #                  (otherwise the freshly released build would keep announcing itself as an update).
 #   5. publish     pushes the branch and the tag, creates the GitHub release as a DRAFT with its two files and publishes it
 #                  once the upload is done, so nobody can see a half-uploaded release.
@@ -24,26 +24,29 @@
 #   of the branch history), then publish with: gh release edit v<v> --draft=false
 #
 # Usage:  scripts/release.sh [VERSION] [options]
-#   VERSION         release version X.Y.Z. Default: the pom version without -SNAPSHOT.
+#   VERSION         release version X.Y.Z. Default: the pom version without -SNAPSHOT. When the pom holds a plain X.Y.Z
+#                   (no -SNAPSHOT), give that version explicitly: the tag then goes on the current commit.
 #   --build-only    stop after step 3: artifacts are built and verified, pom.xml is restored, git is untouched.
 #   --no-publish    do steps 1-4 locally; print the push / gh commands instead of running them.
 #   --pr            release through a pull request (see above). Needs the GitHub CLI unless --no-publish is given.
 #   -st, --skip-test  pass -DskipTests to Maven (skip the tests; the full suite takes minutes). Default: run all tests,
 #                   the long-running ones too (-Pall-tests).
 #                   (--skip-tests is still accepted.)
-#   --next X.Y.Z-SNAPSHOT   version to continue with. Default: patch + 1.
+#   --next X.Y.Z-SNAPSHOT   version to continue with after the release. Default: patch + 1. It has to be above the
+#                   release version (releasing 0.5.7: 0.5.8-SNAPSHOT, 0.6.0-SNAPSHOT are fine, 0.5.7-SNAPSHOT is not).
 #   --notes-file F  release notes from file F. Default: let GitHub generate them from the merged work.
-#   --any-branch    allow releasing from a branch other than main.
 #                   Every run except --build-only asks before building: is this a release, and is the version right?
 #                   It asks once more before committing. The answers cannot be skipped (-y/--yes is no longer accepted).
 #   -h, --help
-# Environment: RELEASE_MVN, RELEASE_GH (command names/paths), RELEASE_BRANCH (default main).
+#   Every mode, --build-only included, runs only on main with a clean working tree - checked first, before Maven
+#   starts (--any-branch and RELEASE_BRANCH were removed).
+# Environment: RELEASE_MVN, RELEASE_GH (command names/paths).
 #              Maven: RELEASE_MVN if set, else the project's ./mvnw, else mvn on PATH.
 # Publishing needs the GitHub CLI (https://cli.github.com, "gh auth login"); without it use --no-publish and upload the two
 # files from target/release/ on the release page by hand.
 
 POM="pom.xml"
-RELEASE_BRANCH="${RELEASE_BRANCH:-main}"
+RELEASE_BRANCH="main"            # releases are made from main only - no option or variable changes this
 GH="${RELEASE_GH:-gh}"
 POM_DIRTY=0
 
@@ -96,6 +99,18 @@ next_snapshot() {  # X.Y.Z -> X.Y.(Z+1)-SNAPSHOT
   echo "$major.$minor.$((patch + 1))-SNAPSHOT"
 }
 
+version_gt() {  # version_gt A B - true when X.Y.Z A is above X.Y.Z B, part by part as numbers (0.5.10 > 0.5.9)
+  _a=$1
+  _b=$2
+  for _part in major minor patch; do
+    [ "${_a%%.*}" -gt "${_b%%.*}" ] && return 0
+    [ "${_a%%.*}" -lt "${_b%%.*}" ] && return 1
+    _a=${_a#*.}
+    _b=${_b#*.}
+  done
+  return 1
+}
+
 # --- files ------------------------------------------------------------------------------------------------------------
 
 # The file goes in through stdin on purpose: given a NAME, GNU sha256sum prefixes the hash with a backslash when the
@@ -138,7 +153,6 @@ main() {
   BUILD_ONLY=0
   NO_PUBLISH=0
   SKIP_TESTS=0
-  ANY_BRANCH=0
   VIA_PR=0
   NOTES_FILE=""
   while [ $# -gt 0 ]; do
@@ -147,9 +161,10 @@ main() {
       --no-publish) NO_PUBLISH=1 ;;
       --pr) VIA_PR=1 ;;
       -st | --skip-test | --skip-tests) SKIP_TESTS=1 ;;
-      --any-branch) ANY_BRANCH=1 ;;
+      --any-branch) die "--any-branch is no longer accepted: releases are made from '$RELEASE_BRANCH' only - git switch $RELEASE_BRANCH" ;;
       -y | --yes) die "$1 is no longer accepted: a release always asks for confirmation (use --build-only to build without asking)" ;;
-      --next) shift; NEXT="${1:-}" ;;
+      # without the guard a trailing "--next" would fall back to the default without a word
+      --next) shift; [ -n "${1:-}" ] || die "--next needs a version: --next X.Y.Z-SNAPSHOT"; NEXT="$1" ;;
       --notes-file) shift; NOTES_FILE="${1:-}" ;;
       -h | --help) usage; exit 0 ;;
       -*) die "unknown option: $1 (see --help)" ;;
@@ -169,6 +184,12 @@ main() {
   # ---- 1. preflight -----------------------------------------------------------------------------------------------
   command -v git >/dev/null 2>&1 || die "git not found"
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$ROOT is not a git working tree"
+  # The branch and the working tree come first: they are the usual mistakes, and nothing else is worth checking
+  # (or waiting for, like Maven starting) until they are right.
+  BRANCH=$(git symbolic-ref --quiet --short HEAD) || die "detached HEAD - releases are made from '$RELEASE_BRANCH': git switch $RELEASE_BRANCH"
+  [ "$BRANCH" = "$RELEASE_BRANCH" ] || die "on branch '$BRANCH' - releases are made from '$RELEASE_BRANCH' only: git switch $RELEASE_BRANCH"
+  [ -z "$(git status --porcelain)" ] || die "working tree is not clean - commit or stash first (a stray file would end up in the jar):
+$(git status --short)"
   [ -f "$POM" ] || die "$POM not found in $ROOT"
 
   # The project's Maven wrapper comes first: it pins the Maven version (.mvn/wrapper/maven-wrapper.properties), so the
@@ -191,14 +212,6 @@ main() {
     "$GH" auth status >/dev/null 2>&1 || die "GitHub CLI is not logged in - run: $GH auth login"
   fi
 
-  BRANCH=$(git rev-parse --abbrev-ref HEAD)
-  [ "$BRANCH" != "HEAD" ] || die "detached HEAD - check out a branch first"
-  if [ "$BRANCH" != "$RELEASE_BRANCH" ] && [ "$ANY_BRANCH" -ne 1 ]; then
-    die "on branch '$BRANCH', releases are made from '$RELEASE_BRANCH' (use --any-branch to override)"
-  fi
-  [ -z "$(git status --porcelain)" ] || die "working tree is not clean - commit or stash first (a stray file would end up in the jar):
-$(git status --short)"
-
   git fetch --quiet origin || die "git fetch origin failed"
   if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
     behind=$(git rev-list --count "HEAD..origin/$BRANCH")
@@ -216,6 +229,8 @@ $(git status --short)"
   is_release_version "$VERSION" || die "release version must look like 1.2.3 (got '$VERSION')"
   [ -n "$NEXT" ] || NEXT=$(next_snapshot "$VERSION")
   is_snapshot_version "$NEXT" || die "--next must look like 1.2.4-SNAPSHOT (got '$NEXT')"
+  # a next version at or below the release would make later builds pass for the release (or older) - the bump exists to avoid that
+  version_gt "$(strip_snapshot "$NEXT")" "$VERSION" || die "--next $NEXT must be above the release version $VERSION (e.g. $(next_snapshot "$VERSION"))"
   if [ -n "$NOTES_FILE" ]; then [ -f "$NOTES_FILE" ] || die "notes file not found: $NOTES_FILE"; fi
 
   TAG="v$VERSION"
@@ -228,6 +243,13 @@ $(git status --short)"
     if git ls-remote --exit-code --heads origin "refs/heads/$RBRANCH" >/dev/null 2>&1; then die "branch $RBRANCH already exists on origin (a previous --pr run? delete it or finish that release)"; fi
   fi
 
+  # the pom already holds the release version (a plain X.Y.Z committed by hand): there is nothing to commit for the
+  # release - "git commit" would fail after the whole build - so the tag goes on the current commit
+  if [ "$CURRENT" = "$VERSION" ]; then
+    same=" - the pom already says $VERSION: no release commit, the tag goes on the current commit"
+  else
+    same=""
+  fi
   if [ "$VIA_PR" -eq 1 ]; then
     info "releasing $VERSION through a pull request: commits go on $RBRANCH, '$BRANCH' stays untouched (pom is $CURRENT, next will be $NEXT)"
   else
@@ -246,7 +268,8 @@ $(git status --short)"
       what="build and commit on '$BRANCH' locally (nothing is pushed)"
     fi
     confirm "Make a release now? ($what)" || die "aborted before building (nothing changed)"
-    confirm "Release version $VERSION (tag $TAG; pom is $CURRENT, next will be $NEXT) - is this the right version?"       || die "aborted before building (nothing changed) - pass the version explicitly: scripts/release.sh X.Y.Z"
+    confirm "Release version $VERSION (tag $TAG; pom is $CURRENT, next will be $NEXT$same) - is this the right version?" \
+      || die "aborted before building (nothing changed) - pass the version explicitly: scripts/release.sh X.Y.Z"
   fi
 
   # ---- 2. build ---------------------------------------------------------------------------------------------------
@@ -297,9 +320,13 @@ $(git status --short)"
     # the uncommitted pom change comes along; the starting branch is not touched
     git checkout -q -b "$RBRANCH" || die "could not create branch $RBRANCH"
   fi
-  git add "$POM" && git commit -q -m "release: $TAG" || die "git commit failed (is user.name / user.email set?)"
+  if [ "$CURRENT" = "$VERSION" ]; then
+    info "the pom already says $VERSION - no release commit, $TAG goes on the current commit"
+  else
+    { git add "$POM" && git commit -q -m "release: $TAG"; } || die "git commit failed (is user.name / user.email set?)"
+  fi
   POM_DIRTY=0
-  git tag -a "$TAG" -m "Release $VERSION" || die "git tag failed - the release commit is already made, tag it by hand: git tag -a $TAG -m 'Release $VERSION'"
+  git tag -a "$TAG" -m "Release $VERSION" || die "git tag failed - tag the release commit by hand: git tag -a $TAG -m 'Release $VERSION'"
   set_pom_version "$NEXT" || die "could not set the next version - set the pom to $NEXT by hand and commit"
   git add "$POM" && git commit -q -m "chore: begin $NEXT" || die "git commit failed for the version bump - commit the pom ($NEXT) by hand"
   if [ "$VIA_PR" -eq 1 ]; then
@@ -314,7 +341,7 @@ $(git status --short)"
   else
     notes_args="--generate-notes"
   fi
-  PR_BODY="Release $VERSION ($TAG). Merge this pull request with \"Create a merge commit\" - not squash or rebase: the tag $TAG points at the release commit of this branch and has to stay reachable from $BRANCH.
+  PR_BODY="Release $VERSION ($TAG). Merge this pull request with \"Create a merge commit\" - not squash or rebase: the tag $TAG points at a commit of this branch and has to stay reachable from $BRANCH.
 
 After merging, publish the draft release: $GH release edit $TAG --draft=false"
 
@@ -322,14 +349,14 @@ After merging, publish the draft release: $GH release edit $TAG --draft=false"
     info "not publishing (--no-publish). To finish by hand:"
     if [ "$VIA_PR" -eq 1 ]; then
       echo "  git push origin $RBRANCH && git push origin $TAG"
-      echo "  $GH release create $TAG $RELEASE_FILES --title $VERSION --generate-notes --verify-tag --draft"
+      echo "  $GH release create $TAG $RELEASE_FILES --title $VERSION $notes_args --verify-tag --draft"
       echo "  $GH pr create --base $BRANCH --head $RBRANCH --title \"release: $TAG\" --body \"Merge with 'Create a merge commit' (not squash/rebase) so $TAG stays reachable from $BRANCH\""
       echo "  (merge the pull request with 'Create a merge commit', then publish the draft:)"
       echo "  $GH release edit $TAG --draft=false"
       git checkout -q "$BRANCH" || info "could not switch back to '$BRANCH' - run: git checkout $BRANCH"
     else
       echo "  git push origin $BRANCH && git push origin $TAG"
-      echo "  $GH release create $TAG $RELEASE_FILES --title $VERSION --generate-notes --verify-tag --draft"
+      echo "  $GH release create $TAG $RELEASE_FILES --title $VERSION $notes_args --verify-tag --draft"
       echo "  $GH release edit $TAG --draft=false"
       echo "  (or upload the two files from $OUT/ on the release page of tag $TAG)"
       echo "  ('$BRANCH' only accepts pull requests? run the whole script with --pr instead, or:"

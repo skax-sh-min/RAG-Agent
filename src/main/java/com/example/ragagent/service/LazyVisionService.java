@@ -34,6 +34,23 @@ import java.util.function.BooleanSupplier;
 @ConditionalOnProperty(name = "app.image-description.enabled", havingValue = "true")
 public class LazyVisionService {
 
+    /** 그림 저장소 — 세터로 받는다(테스트가 생성자를 직접 부른다). 없으면 예전처럼 data 폴더의 파일만 읽는다. */
+    private com.example.ragagent.image.ImageStorage imageStorage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setImageStorage(com.example.ragagent.image.ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
+    }
+
+    /** 링크가 가리키는 그림의 바이트(디스크 또는 DB — 링크 모양대로), 없으면 {@code null}. */
+    private byte[] readImage(Path dataDir, String imgPath) throws java.io.IOException {
+        if (imageStorage != null && com.example.ragagent.image.ImageRef.parse(imgPath).isPresent()) {
+            return imageStorage.read(imgPath).orElse(null);
+        }
+        Path fullPath = dataDir.resolve(imgPath);
+        return Files.exists(fullPath) ? Files.readAllBytes(fullPath) : null;
+    }
+
     private static final Logger log = LoggerFactory.getLogger(LazyVisionService.class);
 
     private final VisionDescriptionService visionService;
@@ -106,9 +123,8 @@ public class LazyVisionService {
                     try {
                         semaphore.acquire();
                         try {
-                            Path fullPath = dataDir.resolve(imgPath);
-                            if (!Files.exists(fullPath)) return;
-                            byte[] bytes = Files.readAllBytes(fullPath);
+                            byte[] bytes = readImage(dataDir, imgPath);
+                            if (bytes == null) return;
                             String mime = detectMime(imgPath);
                             // [LLM curl] logs (LoggingChatModel) only see the Prompt's text/Media
                             // bytes, never the source file path, so without this line a DEBUG

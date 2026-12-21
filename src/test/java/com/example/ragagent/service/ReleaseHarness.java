@@ -36,7 +36,7 @@ import java.util.zip.ZipFile;
 abstract class ReleaseHarness {
 
     /** {@code YES} 는 스크립트 옵션이 아니다 — 스크립트는 언제나 묻는다. 인자 목록에 표지로 넣으면 {@link #run} 이 빼고 모든 질문에 y 로 답한다. */
-    enum Opt { BUILD_ONLY, NO_PUBLISH, SKIP_TESTS, ANY_BRANCH, YES, PR }
+    enum Opt { BUILD_ONLY, NO_PUBLISH, SKIP_TESTS, YES, PR }
 
     /** 확인 질문 셋(릴리즈 여부 · 버전 · 커밋 전)에 모두 y. */
     static final String ANSWER_ALL_YES = "y\ny\ny\n";
@@ -269,7 +269,6 @@ abstract class ReleaseHarness {
             case BUILD_ONLY -> "--build-only";
             case NO_PUBLISH -> "--no-publish";
             case SKIP_TESTS -> "--skip-tests";
-            case ANY_BRANCH -> "--any-branch";
             case YES -> YES_MARKER;
             case PR -> "--pr";
         };

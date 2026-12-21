@@ -127,7 +127,17 @@ public class StorageQuotaService {
         for (String dir : MEASURED_DIRS) {
             total += treeSize(dataDir.resolve(dir), archived);
         }
+        // DB 에 둔 문서 그림(app.image-storage=db)도 같은 상한에 든다 — images/ 폴더 대신 memory.db 에 있을 뿐 같은 몫이다.
+        if (imageStorage != null) total += imageStorage.dbBytes();
         return total;
+    }
+
+    /** DB 에 둔 문서 그림의 크기를 세는 저장소 — 세터로 받는다(테스트가 생성자를 직접 부른다). 없으면 디스크만 센다. */
+    private com.example.ragagent.image.ImageStorage imageStorage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setImageStorage(com.example.ragagent.image.ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
     }
 
     /**

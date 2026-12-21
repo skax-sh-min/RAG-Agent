@@ -2,6 +2,7 @@ package com.example.ragagent.service;
 
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.export.DocxRenderer;
+import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.export.ExportFormat;
 import com.example.ragagent.export.ExportPreprocessor;
 import com.example.ragagent.export.ChunkReassembler;
@@ -106,23 +107,39 @@ public class DocumentExportService {
         boolean numbering = options.addHeadingNumbersAndToc() && !pptx;
         String baseName = stripExtension(sourceName == null || sourceName.isBlank() ? docId : sourceName);
 
-        return switch (format) {
-            case MD   -> renderMarkdown(rebuilt, options, numbering, baseName, docId);
-            case TXT  -> renderText(rebuilt, options, numbering, baseName);
-            case DOCX -> renderDocx(rebuilt, options, numbering, baseName, docId);
-        };
+        // DB 에 둔 그림은 렌더러(ZIP·DOCX)가 파일 경로로 읽도록 임시 사본을 만든다 — 그 사본은 렌더가 끝나면 지운다.
+        try (ImageStorage.Materializer images = imageStorage().materializer()) {
+            return switch (format) {
+                case MD   -> renderMarkdown(rebuilt, options, numbering, baseName, docId, images);
+                case TXT  -> renderText(rebuilt, options, numbering, baseName);
+                case DOCX -> renderDocx(rebuilt, options, numbering, baseName, docId, images);
+            };
+        }
+    }
+
+    /** 그림 저장소 — 세터로 받는다(테스트가 생성자를 직접 부른다). 받지 못하면 디스크 그림만 읽는 예전 동작. */
+    private ImageStorage imageStorage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setImageStorage(ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
+    }
+
+    private ImageStorage imageStorage() {
+        if (imageStorage == null) imageStorage = ImageStorage.localOnly(props);
+        return imageStorage;
     }
 
     // ── per-format rendering ─────────────────────────────────────────────────────────────────
 
     private Result renderMarkdown(String rebuilt, Options options, boolean numbering,
-                                  String baseName, String docId) {
+                                  String baseName, String docId, ImageStorage.Materializer images) {
         Set<Path> used = new LinkedHashSet<>();
         String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering,
                 (path, spot) -> {
                     // A link to a file that won't be in the ZIP renders as a broken image in every
                     // viewer — name it instead, the same note the DOCX export writes.
-                    Path resolved = resolveImage(path);
+                    Path resolved = images.resolve(path);
                     if (resolved == null) {
                         return ExportPreprocessor.ImageReplacement.inline("(이미지 없음: " + fileNameOf(path) + ")");
                     }
@@ -132,13 +149,13 @@ public class DocumentExportService {
                             "![" + fileNameOf(path) + "](images/" + fileNameOf(path) + ")");
                 });
 
-        List<Path> images = List.copyOf(used);
-        if (images.isEmpty()) {
+        List<Path> files = List.copyOf(used);
+        if (files.isEmpty()) {
             return new Result(md.getBytes(StandardCharsets.UTF_8),
                     baseName + ".md", ExportFormat.MD.contentType());
         }
-        byte[] zip = zip(baseName + ".md", md, images);
-        log.info("[EXPORT] docId={} format=md(zip) images={}", docId, images.size());
+        byte[] zip = zip(baseName + ".md", md, files);
+        log.info("[EXPORT] docId={} format=md(zip) images={}", docId, files.size());
         return new Result(zip, baseName + ".zip", ExportFormat.ZIP_CONTENT_TYPE);
     }
 
@@ -150,10 +167,10 @@ public class DocumentExportService {
     }
 
     private Result renderDocx(String rebuilt, Options options, boolean numbering,
-                              String baseName, String docId) {
+                              String baseName, String docId, ImageStorage.Materializer images) {
         String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering,
                 (path, spot) -> {
-                    Path resolved = resolveImage(path);
+                    Path resolved = images.resolve(path);
                     if (resolved == null) {
                         return ExportPreprocessor.ImageReplacement.inline("(이미지 없음: " + fileNameOf(path) + ")");
                     }
@@ -199,22 +216,6 @@ public class DocumentExportService {
      *  must agree on the identifier by construction. */
     private String collectionOf(String version) {
         return adminService.collectionFor(version);
-    }
-
-    /**
-     * Resolves an {@code images/{imageId}/{file}} marker path under the data directory. Returns
-     * {@code null} when the file is gone (manually cleaned up), which every caller renders as a
-     * note instead of failing the export.
-     */
-    private Path resolveImage(String markerPath) {
-        try {
-            Path base = Path.of(props.dataDir()).toAbsolutePath().normalize();
-            Path candidate = base.resolve(markerPath).normalize();
-            if (!candidate.startsWith(base)) return null;           // path-traversal guard
-            return Files.isRegularFile(candidate) ? candidate : null;
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     private static byte[] zip(String mdName, String markdown, List<Path> images) {

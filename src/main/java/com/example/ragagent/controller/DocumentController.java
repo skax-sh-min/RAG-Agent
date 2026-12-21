@@ -8,8 +8,12 @@ import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
 import com.example.ragagent.exception.UnsupportedFileTypeException;
 import com.example.ragagent.export.ExportFormat;
+import com.example.ragagent.image.ImageLocation;
+import com.example.ragagent.image.ImageRef;
+import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
+import com.example.ragagent.service.DocumentImageMoveService;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.RagService;
 import com.example.ragagent.service.StorageQuotaService;
@@ -17,6 +21,8 @@ import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.TaskType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -87,7 +93,9 @@ public class DocumentController {
 
     @GetMapping("/documents")
     public String documents(ThreadContext ctx, Model model) {
-        model.addAttribute("documents", ragService.listDocuments(ctx.userId()));
+        java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
+        model.addAttribute("documents", docs);
+        model.addAttribute("docsWithImages", docsWithImages(docs));
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
         model.addAttribute("imageDescriptionAvailable", imageDescriptionAvailable);
         return "documents";
@@ -355,9 +363,69 @@ public class DocumentController {
         return "fragments/doc-table-body :: nameView";
     }
 
+    // ── 그림 위치 (문서 하나의 그림 전부를 디스크↔DB 로) ─────────────────────────────────────────
+
+    private DocumentImageMoveService imageMoveService;
+
+    @Autowired(required = false)
+    public void setImageMoveService(DocumentImageMoveService imageMoveService) {
+        this.imageMoveService = imageMoveService;
+    }
+
+    /** 「그림 위치」 다이얼로그 본문(HTMX 조각) — 각 쪽의 파일 수·링크 수와 옮기기 버튼. 관리자 전용(SecurityConfig). */
+    @GetMapping("/ui/documents/{docId}/images")
+    public String imagesPanel(@PathVariable String docId, Model model) throws IOException {
+        model.addAttribute("status", requireImageMover().status(docId));
+        return "fragments/doc-images :: panel";
+    }
+
+    /**
+     * 이 문서(와 내용이 같은 문서들)의 그림 전부를 {@code target}({@code db}/{@code local}) 쪽으로 옮긴 뒤 같은 다이얼로그 본문을
+     * 결과와 함께 돌려준다. 다른 쓰기 작업이 진행 중이면 아무것도 바꾸지 않고 그 사유를 결과 자리에 싣는다(토스트가 아니라 다이얼로그에).
+     */
+    @PostMapping("/ui/documents/{docId}/images/move")
+    public String moveImages(@PathVariable String docId, @RequestParam String target, Model model) throws IOException {
+        ImageLocation location = switch (target) {
+            case "db" -> ImageLocation.DB;
+            case "local" -> ImageLocation.LOCAL;
+            default -> throw new IllegalArgumentException("target 은 db 또는 local 이어야 합니다: " + target);
+        };
+        DocumentImageMoveService mover = requireImageMover();
+        DocumentImageMoveService.Result result;
+        try {
+            result = mover.move(docId, location);
+        } catch (IllegalStateException busy) {
+            result = new DocumentImageMoveService.Result(location, 0, 0, 0, 0, false, 0, busy.getMessage());
+        }
+        auditLogger.log("document.images_move", docId, Map.of(
+                "target", location.value(), "completed", result.completed(),
+                "chunks", result.chunks(), "copied", result.copiedFiles()));
+        model.addAttribute("result", result);
+        model.addAttribute("status", mover.status(docId));
+        return "fragments/doc-images :: panel";
+    }
+
+    /** 「그림」 버튼을 켤 행 — 그림이 저장된 문서. 옮기기 서비스가 없거나 조회가 실패하면 빈 집합(버튼은 꺼진다). */
+    private java.util.Set<String> docsWithImages(java.util.List<DocumentInfo> docs) {
+        if (imageMoveService == null) return java.util.Set.of();
+        try {
+            return imageMoveService.docIdsWithImages(docs);
+        } catch (RuntimeException e) {
+            log.warn("[IMAGE] 그림 있는 문서 판정 실패: {}", e.getMessage());
+            return java.util.Set.of();
+        }
+    }
+
+    private DocumentImageMoveService requireImageMover() {
+        if (imageMoveService == null) throw new IllegalStateException("그림 옮기기를 쓸 수 없습니다");
+        return imageMoveService;
+    }
+
     @GetMapping("/ui/documents/list")
     public String documentList(ThreadContext ctx, Model model) {
-        model.addAttribute("documents", ragService.listDocuments(ctx.userId()));
+        java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
+        model.addAttribute("documents", docs);
+        model.addAttribute("docsWithImages", docsWithImages(docs));
         return "fragments/doc-table-body :: body";
     }
 
@@ -521,6 +589,55 @@ public class DocumentController {
                 .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
                 .header("X-Robots-Tag", "noindex, nofollow")
                 .body(new FileSystemResource(imgPath));
+    }
+
+    /** DB 에 둔 그림의 저장소 — 세터로 받는다(이 컨트롤러의 슬라이스 테스트가 협력자를 목으로 꾸린다). 없으면 DB 링크는 404. */
+    private ImageStorage imageStorage;
+
+    @Autowired(required = false)
+    public void setImageStorage(ImageStorage imageStorage) {
+        this.imageStorage = imageStorage;
+    }
+
+    /**
+     * DB 에 둔 문서 그림({@code images/db/{dir}/{file}} 링크 — 화면은 {@code "/api/v1/" + 링크}로 부른다). 응답 규칙은 디스크 그림
+     * ({@link #getImage})과 같다: 래스터 확장자만 inline, 나머지는 잠근 CSP 로 강제 다운로드. 경로 조각 검사는 {@link ImageRef#parse}
+     * 가 한다(DB 키 모양만 받는다).
+     */
+    @GetMapping("/api/v1/images/db/{dir}/{filename}")
+    @ResponseBody
+    public ResponseEntity<Resource> getDbImage(@PathVariable String dir, @PathVariable String filename) {
+        var ref = ImageRef.parse(ImageRef.DB_PREFIX + dir + "/" + filename);
+        if (ref.isEmpty()) return ResponseEntity.badRequest().build();
+        if (imageStorage == null) return ResponseEntity.notFound().build();
+        var bytes = imageStorage.read(ref.get());
+        if (bytes.isEmpty()) return ResponseEntity.notFound().build();
+        Resource body = new ByteArrayResource(bytes.get());
+        if (!SAFE_IMAGE_EXTENSIONS.contains(fileExtension(filename))) {
+            return ResponseEntity.ok()
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            ContentDisposition.attachment().filename(filename).build().toString())
+                    .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                    .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
+                    .header("X-Robots-Tag", "noindex, nofollow")
+                    .body(body);
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(rasterContentType(filename)))
+                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
+                .header("X-Robots-Tag", "noindex, nofollow")
+                .body(body);
+    }
+
+    private static String rasterContentType(String filename) {
+        return switch (fileExtension(filename)) {
+            case "png" -> "image/png";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "gif" -> "image/gif";
+            case "webp" -> "image/webp";
+            default -> "application/octet-stream";
+        };
     }
 
     private static String fileExtension(String filename) {

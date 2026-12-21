@@ -80,6 +80,8 @@ class DocumentControllerHtmxTest {
     @MockitoBean DocumentExportService documentExportService;
         @MockitoBean LlmRouter llmRouter;
     @MockitoBean StorageQuotaService storageQuotaService;
+    @MockitoBean com.example.ragagent.image.ImageStorage imageStorage;
+    @MockitoBean com.example.ragagent.service.DocumentImageMoveService imageMoveService;
 
     @TempDir Path tempDir;
 
@@ -393,6 +395,98 @@ class DocumentControllerHtmxTest {
                 .andExpect(header().string("Content-Type", "image/png"));
     }
 
+    // ── DB 에 둔 그림(images/db/{dir}/{file}) ───────────────────────
+
+    @Test
+    @DisplayName("GET /api/v1/images/db/{dir}/{filename} — DB 그림을 image/png inline 으로")
+    void getDbImage_png_inline() throws Exception {
+        when(imageStorage.read(com.example.ragagent.image.ImageRef.db("abcd1234abcd1234", "p1_1.png")))
+                .thenReturn(java.util.Optional.of(new byte[]{(byte) 0x89, 'P', 'N', 'G'}));
+
+        mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/p1_1.png"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "image/png"))
+                .andExpect(content().bytes(new byte[]{(byte) 0x89, 'P', 'N', 'G'}));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/images/db/{dir}/{filename} — .svg 는 디스크 그림과 같이 강제 다운로드")
+    void getDbImage_svg_forcesDownload() throws Exception {
+        when(imageStorage.read(com.example.ragagent.image.ImageRef.db("abcd1234abcd1234", "s1.svg")))
+                .thenReturn(java.util.Optional.of("<svg/>".getBytes()));
+
+        mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/s1.svg"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/octet-stream"))
+                .andExpect(header().string("Content-Security-Policy", "default-src 'none'; sandbox"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/images/db/{dir}/{filename} — 없으면 404, DB 키 모양이 아니면 400")
+    void getDbImage_missingOrInvalid() throws Exception {
+        when(imageStorage.read(org.mockito.ArgumentMatchers.any(com.example.ragagent.image.ImageRef.class)))
+                .thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/api/v1/images/db/abcd1234abcd1234/none.png")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/images/db/bad%20dir/x.png")).andExpect(status().isBadRequest());
+    }
+
+    // ── 그림 위치 다이얼로그 ─────────────────────────────────────────────
+
+    private static com.example.ragagent.service.DocumentImageMoveService.Status imageStatus(int local, int db) {
+        return new com.example.ragagent.service.DocumentImageMoveService.Status(
+                "guide.pdf_1", "guide.pdf", "abcd1234abcd1234", local, db, local, db, List.of(), true);
+    }
+
+    @Test
+    @DisplayName("GET /ui/documents/{id}/images — 각 쪽 개수와 옮기기 버튼(옮길 것이 없는 쪽은 비활성)")
+    void imagesPanel_rendersCounts() throws Exception {
+        when(imageMoveService.status("guide.pdf_1")).thenReturn(imageStatus(3, 0));
+
+        String html = mvc.perform(get("/ui/documents/guide.pdf_1/images"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("guide.pdf").contains("/ui/documents/guide.pdf_1/images/move?target=db")
+                .contains("/ui/documents/guide.pdf_1/images/move?target=local");
+        // 디스크로 옮길 것이 없다 → 그 버튼만 disabled
+        assertThat(html).containsPattern("disabled=\"disabled\"[^>]*target=local|target=local[^>]*disabled=\"disabled\"");
+        assertThat(html).doesNotContainPattern("disabled=\"disabled\"[^>]*target=db|target=db[^>]*disabled=\"disabled\"");
+    }
+
+    @Test
+    @DisplayName("POST /ui/documents/{id}/images/move — 옮기고 결과를 같은 조각으로, 감사 기록")
+    void moveImages_runsAndAudits() throws Exception {
+        when(imageMoveService.move("guide.pdf_1", com.example.ragagent.image.ImageLocation.DB))
+                .thenReturn(new com.example.ragagent.service.DocumentImageMoveService.Result(
+                        com.example.ragagent.image.ImageLocation.DB, 3, 1, 2, 2, true, 0, null));
+        when(imageMoveService.status("guide.pdf_1")).thenReturn(imageStatus(0, 3));
+
+        String html = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/ui/documents/guide.pdf_1/images/move").param("target", "db").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("alert-success");
+        verify(auditLogger).log(eq("document.images_move"), eq("guide.pdf_1"), any());
+    }
+
+    @Test
+    @DisplayName("POST …/images/move — 다른 쓰기 작업 중이면 사유를 다이얼로그에, 잘못된 target 은 400")
+    void moveImages_busyAndInvalid() throws Exception {
+        when(imageMoveService.move(any(), any())).thenThrow(new IllegalStateException("다른 쓰기 작업이 진행 중"));
+        when(imageMoveService.status("guide.pdf_1")).thenReturn(imageStatus(3, 0));
+
+        String html = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/ui/documents/guide.pdf_1/images/move").param("target", "db").with(csrf()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("alert-danger").contains("다른 쓰기 작업이 진행 중");
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/ui/documents/guide.pdf_1/images/move").param("target", "s3").with(csrf()))
+                .andExpect(status().isBadRequest());
+    }
+
     @Test
     @DisplayName("GET /api/v1/tags — 기본(excludeCommon 없음)은 전체 태그 목록 (업로드 태그 제안용)")
     void listTags_defaultsToFullList() throws Exception {
@@ -411,5 +505,35 @@ class DocumentControllerHtmxTest {
         mvc.perform(get("/api/v1/tags").param("version", "v1").param("excludeCommon", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", org.hamcrest.Matchers.containsInAnyOrder("billing", "policy")));
+    }
+
+    @Test
+    @DisplayName("GET /ui/documents/list — 그림이 없는 문서의 「그림」 버튼은 disabled + 흐리게, 인덱싱 시각 칸은 줄바꿈 없음")
+    void documentList_disablesImagesButtonWithoutImages() throws Exception {
+        when(ragService.listDocuments(any())).thenReturn(List.of(
+                new DocumentInfo("with.pdf_1", "with.pdf", "latest", 3, "2026-12-11 01:00:00", "a".repeat(64), List.of(), List.of()),
+                new DocumentInfo("plain.md_2", "plain.md", "latest", 1, "2026-12-11 01:00:00", "b".repeat(64), List.of(), List.of())));
+        when(imageMoveService.docIdsWithImages(any())).thenReturn(java.util.Set.of("with.pdf_1"));
+
+        String html = mvc.perform(get("/ui/documents/list"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        String on = imagesButton(html, "with.pdf_1");
+        String off = imagesButton(html, "plain.md_2");
+        assertThat(on).doesNotContain("disabled").doesNotContain("opacity-50");
+        assertThat(off).contains("disabled=\"disabled\"").contains("opacity-50");
+        assertThat(html).containsPattern("<span[^>]*title=\"[^\"]+\"[^>]*>\\s*<button[^>]*data-doc-id=\"plain.md_2\"");
+        assertThat(html.split("<td class=\"text-nowrap\"><time", -1)).hasSize(3);
+    }
+
+    /** 행의 「그림」 버튼 태그 하나(내보내기 버튼도 data-doc-id 를 가져서 onclick 으로 고른다). */
+    private static String imagesButton(String html, String docId) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<button[^>]*>").matcher(html);
+        while (m.find()) {
+            String tag = m.group();
+            if (tag.contains("openImagesDialog") && tag.contains("data-doc-id=\"" + docId + "\"")) return tag;
+        }
+        throw new AssertionError("그림 버튼 없음: " + docId);
     }
 }

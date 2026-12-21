@@ -133,99 +133,17 @@ See [USER_MANUAL.md](docs/USER_MANUAL.md) for chat and document usage, [ADMIN_MA
 
 > Contributors: [CLAUDE.md](CLAUDE.md) is the stable map (stack, file roles, conventions, hard constraints); [docs/PITFALLS.md](docs/PITFALLS.md) holds the reasoning behind each rule and the record of what broke — read the matching entry before changing a file it names. Tables, columns and the vector-store layout are described in [docs/DATABASE.md](docs/DATABASE.md); how the per-call-site thinking defaults were measured is in [docs/THINKING_EVALUATION.md](docs/THINKING_EVALUATION.md).
 
-## Releasing a new version (manual)
+## Releasing and deployment
 
-Installs run by **app-launcher** learn about a new version from the **latest GitHub release** and update from it (see [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher)). A release is only picked up if it looks like this:
+Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh scripts/release.sh` (Linux · macOS · Git Bash) and published as GitHub releases; installed copies are updated from those releases by **app-launcher**. The step-by-step procedures (direct push to `main` / PR-only `main`, with or without the GitHub CLI `gh`), the shape a release must have, troubleshooting and the manual procedure are in [docs/RELEASE.md](docs/RELEASE.md) (Korean).
 
-| What | Rule |
-|---|---|
-| Tag | `vX.Y.Z` — e.g. `v0.5.7`, on the release commit |
-| Version inside the jar | `X.Y.Z` — the tag without the `v`. The jar carries the `pom.xml` version it was built with (`build.version`), and app-launcher **refuses to update** when that differs from the tag |
-| Asset 1 | `rag-agent-X.Y.Z.jar` — Maven's output file, unchanged |
-| Asset 2 | `rag-agent-X.Y.Z.jar.sha256` — `sha256sum` format, `<64 hex digits>  rag-agent-X.Y.Z.jar`. Without it app-launcher does not install the release |
-| State | **published** — not a draft, not a pre-release. A release without the jar attached is not announced at all |
+**When `main` only accepts PRs and `gh` is not installed** ([case 4](docs/RELEASE.md#경우-4--main-은-pr-만--gh-없음)) — starting from a clean, up-to-date `main`:
 
-> **Script:** `sh scripts/release.sh` (Linux / macOS / Git Bash) or `scripts\release.cmd` (Windows — runs the same script through Git for Windows' bash) does steps 1–7 below for you and refuses to start when something is off (dirty tree, not on `main`, behind origin, tag taken, jar version ≠ tag). It builds with all tests, the long-running ones too (`-Pall-tests`; `-st` / `--skip-test` skips the tests). Try `--build-only` first: it builds and verifies the release files (app jar and its checksum) and touches nothing in git. Options and the exact order: [OPERATOR_MANUAL.md §6.2.4](docs/OPERATOR_MANUAL.md#624-릴리즈-만들기-로컬-스크립트). Publishing from the script needs the GitHub CLI (`gh auth login`); without it use `--no-publish` (it commits and tags locally, then prints the push / upload commands) and do steps 6–7 by hand.
-> **If `main` only accepts pull requests, use `--pr`**: it leaves `main` alone, puts the release commit, the tag and the version bump on a `release/X.Y.Z` branch, pushes that branch and the tag, creates the **draft** release and opens the pull request, then stops — merge the PR with **"Create a merge commit"** (a squash or rebase merge makes new commits, so the commit the tag points at would no longer be in `main`'s history), then publish with `gh release edit vX.Y.Z --draft=false`. The JAR files and their checksum files are located in the target\released directory.
-
-The steps below release `0.5.7` while `pom.xml` says `0.5.7-SNAPSHOT`. Run them from the repository root.
-
-**1. Prepare** — be on an up-to-date `main` with a clean working tree:
-
-```bash
-git switch main && git pull
-git status          # must say: nothing to commit, working tree clean
-```
-
-**2. Set the release version** — in `pom.xml` change the project's own `<version>` (the one right after `<artifactId>rag-agent</artifactId>`, *not* the Spring Boot parent's) from `0.5.7-SNAPSHOT` to `0.5.7`.
-
-**3. Build with tests**
-
-```bash
-mvn clean package -Pall-tests   # → target/rag-agent-0.5.7.jar (all tests, the long-running ones too)
-```
-
-Check that the jar carries the right version:
-
-```bash
-# Linux / macOS / Git Bash
-unzip -p target/rag-agent-0.5.7.jar META-INF/build-info.properties | grep build.version     # build.version=0.5.7
-```
-```bat
-:: Windows 10+ cmd
-tar -xOf target\rag-agent-0.5.7.jar META-INF/build-info.properties | findstr build.version
-```
-
-**4. Create the checksum file** — inside the folder that holds the jar, so the file name carries no path:
-
-```bash
-# Linux / Git Bash   (macOS: shasum -a 256 rag-agent-0.5.7.jar > rag-agent-0.5.7.jar.sha256)
-cd target
-sha256sum rag-agent-0.5.7.jar > rag-agent-0.5.7.jar.sha256
-```
-```bat
-:: Windows cmd without Git Bash   (inside a .cmd file write %%h instead of %h)
-cd target
-for /f %h in ('certutil -hashfile rag-agent-0.5.7.jar SHA256 ^| findstr /r "^[0-9a-f]*$"') do @echo %h  rag-agent-0.5.7.jar> rag-agent-0.5.7.jar.sha256
-```
-
-The `cmd` variant ends its line with CRLF — the app accepts that, but `sha256sum -c` does not. Both variants produce the same hash. Go back to the repository root (`cd ..`) before step 5 — the two files you upload in step 7 are in `target/`.
-
-**5. Commit, tag, and keep developing**
-
-```bash
-git commit -am "release: v0.5.7"              # pom.xml says 0.5.7 in this commit
-git tag -a v0.5.7 -m "Release 0.5.7"
-
-# now set pom.xml to 0.5.8-SNAPSHOT, so later builds from main do not call themselves 0.5.7
-git commit -am "chore: begin 0.5.8-SNAPSHOT"
-```
-
-> If `main` only accepts pull requests, put the release commit on a branch, merge it, tag **the merged commit that contains `0.5.7`**, and do the version bump in a second pull request.
-
-**6. Push**
-
-```bash
-git push origin main
-git push origin v0.5.7
-```
-
-**7. Publish on GitHub** — *Releases → Draft a new release*: choose the existing tag `v0.5.7`, title `0.5.7`, click *Generate release notes* (edit as needed), drag and drop `rag-agent-0.5.7.jar` and `rag-agent-0.5.7.jar.sha256` from target\released onto the release page, **wait until every upload has finished**, leave *pre-release* unchecked, then *Publish release*.
-
-**8. Verify** — the release page lists every file you attached. app-launcher picks it up at its next check (`update.check` in its app config), or when an admin presses *Check now* on `/admin`. A quick look at what they see:
-
-```bash
-curl -s https://api.github.com/repos/skax-sh-min/RAG-Agent/releases/latest
-# "tag_name": "v0.5.7" and every asset with "state": "uploaded"
-```
-
-**If something went wrong**
-
-| Situation | What to do |
-|---|---|
-| Tagged locally, nothing pushed | `git tag -d v0.5.7`, fix, tag again |
-| Tag pushed, release not published | delete the draft on GitHub, then `git push origin :refs/tags/v0.5.7` and `git tag -d v0.5.7`, and redo from step 5 |
-| Already published | **Do not move the tag or replace the files** — launchers may already have downloaded them and checked them against the old checksum. Publish `0.5.8` with the fix, and unpublish or delete the bad release so it is no longer announced |
+1. Run `scripts\release.cmd --pr --no-publish` and answer `y` to all three questions → you get a local branch `release/X.Y.Z` and tag `vX.Y.Z`, and the jar and `.sha256` in `target\release\`.
+2. `git push origin release/X.Y.Z` · `git push origin vX.Y.Z`
+3. On GitHub, open a PR `release/X.Y.Z` → `main` and merge it with **"Create a merge commit"** (no squash or rebase).
+4. *Releases → Draft a new release*: pick tag `vX.Y.Z`, upload the two files, leave pre-release unchecked, *Publish release*.
+5. `git switch main` · `git pull` · `git branch -d release/X.Y.Z` (delete the remote branch too)
 
 ## Environment Variables
 
