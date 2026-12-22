@@ -23,7 +23,7 @@
         <!-- app-launcher 연동 라이브러리(jar 하나 + 부모 없는 pom 하나) — Maven 저장소에 없어서 이 저장소의 libs/maven/
              (파일 기반 Maven 저장소, 아래 <repositories>)에 동봉한다(OPERATOR_MANUAL §6.2.3). 릴리즈 버전만 넣는다 —
              버전을 바꾸면 그 폴더의 두 파일도 함께 바꾼다 -->
-        <app-launcher.version>0.1.0</app-launcher.version>
+        <app-launcher.version>0.2.0</app-launcher.version>
 
         <!-- sqlite-vec 로더블 확장 — 버전의 유일한 출처. 빌드(maven-antrun-plugin, generate-resources)가 이 버전의 릴리즈 파일을
              받아 jar 의 native/sqlite-vec/ 에 넣고 같은 폴더에 VERSION 파일도 쓴다(VecExtension 이 그 파일을 읽는다 — 코드에 버전이 없다).

@@ -104,7 +104,7 @@ export $(grep -v '^#' .env | xargs)
 java -jar target/rag-agent-*.jar
 ```
 
-> **업데이트** — 새 버전 확인·받기·검증·설치·롤백은 **app-launcher**(이 앱과 같은 PC 의 다른 앱을 띄우고 감독하는 JDK 전용 작은 서비스, 별도 저장소)가 합니다. app-launcher 로 띄우면 `/admin` 「새 버전」 카드가 그 상태를 보이고 업데이트를 맡길 수 있고, 다른 방법으로 띄우면 앱은 업데이트 요청을 하지 않습니다. 설정은 [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher).
+> **업데이트** — 새 버전 확인·받기·검증·설치·롤백은 **app-launcher**(이 앱과 같은 PC 의 다른 앱을 띄우고 감독하는 JDK 전용 작은 서비스, 별도 저장소)가 합니다. app-launcher 로 띄우면 `/admin` 「새 버전」 카드가 그 상태를 보이고 업데이트를 맡길 수 있습니다. `java -jar` 로 직접 띄우면 같은 PC 에 런처가 있을 때 스스로 등록하고(`APP_LAUNCHER_REGISTER=false` 로 끔), IDE·`mvn`·Docker 로 띄우면 아무 요청도 하지 않습니다. 설정은 [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher).
 
 #### macOS — Apple Container (Apple Silicon 대안)
 

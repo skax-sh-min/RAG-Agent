@@ -461,10 +461,10 @@
             <div id="upd-result" class="mt-2 d-none"></div>
             <div class="text-muted mt-2">
                 새 버전 확인 · jar 받기 · SHA-256 체크섬 확인 · 업데이트 전 DB 백업 · 교체 · 롤백은 <strong>app-launcher</strong> 가 합니다(확인 주기와
-                소스는 런처의 <code>apps/rag-agent.properties</code>). 이 앱이 런처로 실행되면 런처가 넘긴 주소·토큰으로 이 카드가 런처에 묻고,
+                소스는 런처의 <code>apps/rag-agent.properties</code>). 이 앱이 런처로 실행되거나 런처에 스스로 등록하면 그 주소·토큰으로 이 카드가 런처에 묻고,
                 [새 버전으로 업데이트] 는 런처 설정이 <code>app-api.allow-apply=true</code> 일 때만 켜집니다. 문서 인덱싱·임베딩 재생성 중이면
                 런처가 끝날 때까지 기다렸다가(기본 최대 30분) 진행하고, 앱이 멈춘 뒤 데이터를 백업합니다. 새 버전이 정상 기동(헬스)하지 못하면
-                런처가 이전 버전과 그 백업으로 <strong>자동으로 되돌립니다</strong>. 런처 없이 실행 중이면 밖으로 아무 요청도 하지 않습니다
+                런처가 이전 버전과 그 백업으로 <strong>자동으로 되돌립니다</strong>. 런처가 없으면 등록만 몇 번 시도하고 그만둡니다
                 — 직접 교체하세요(운영자 매뉴얼 §6.2.3).
             </div>
         </div>
@@ -2648,7 +2648,8 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
                      switched: '교체됨', trial: '새 버전 시험 중', 'rolling-back': '되돌리는 중' };
     // 라이브러리의 사유는 영문이라 상태마다 한국어 머리말을 붙인다
     const MODES = { OFF: '런처 연동이 꺼져 있습니다(LAUNCHER_ENABLED=false).',
-                    UNMANAGED: 'app-launcher 로 실행되지 않았습니다 — 업데이트는 직접 교체하세요(운영자 매뉴얼 §6.2.3).',
+                    UNMANAGED: 'app-launcher 의 업데이트 기능에 연결되지 않았습니다 — 접속 상태와 [런처 접속]은 설정의 「앱 관리」 카드에 있습니다. '
+                             + '런처 없이 쓰면 직접 교체하세요(운영자 매뉴얼 §6.2.3).',
                     CONFIG_ERROR: '런처 연동 설정이 맞지 않습니다',
                     UNREACHABLE: '런처에 연결할 수 없습니다' };
     let lastStatus = null;

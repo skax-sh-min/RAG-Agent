@@ -2134,22 +2134,26 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 별도 저장소의 작은 Java 서비스(JDK 만 사용)로, 같은 PC 의 여러 앱을 띄우고 감독합니다. 설치·설정·서비스 등록은 그 저장소의 `README.md` 와
 `docs/DESIGN.md`, RAG Agent 용 앱 설정 예시는 그쪽 `examples/apps/rag-agent.properties` 입니다.
 
-**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-integration` — jar 하나, 그쪽 DESIGN §9.5)**가 합니다.** 이 앱은 의존성으로 넣고
-"지금 멈춰도 되는가"만 답합니다.
+**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-integration` 0.2.0 — jar 하나, 그쪽 DESIGN §9.5·§9.6)**가 합니다.** 이 앱은
+의존성으로 넣고 "지금 멈춰도 되는가"만 답합니다. 런처와 이어지는 길은 둘입니다 — **런처가 이 앱을 띄우거나**(설정 파일을 사람이 쓴다, 아래),
+**먼저 뜬 이 앱이 스스로 등록하거나**([자동 등록](#자동-등록--런처-밖에서-java--jar-로-띄웠을-때)).
 
 1. **묻기** — app-launcher 가 이 앱을 띄울 때 `LAUNCHER_API_URL`(예: `http://127.0.0.1:7070`) · `LAUNCHER_APP_TOKEN` · `LAUNCHER_APP_ID` 를
    환경변수로 넘깁니다. 앱 서버가 그 값으로 런처의 앱용 API 를 불러(30초 캐시) `/admin` 「새 버전」 카드와 관리 메뉴의 `NEW` 배지에 보입니다.
-   토큰은 브라우저로 나가지 않고, 주소가 루프백이 아니면 아무 요청도 보내지 않습니다. 런처 없이 실행하면(IDE · `mvn` · `run_by_jar` · Docker)
-   카드는 "app-launcher 로 실행되지 않음"만 보이고 밖으로 아무 요청도 하지 않습니다.
+   토큰은 브라우저로 나가지 않고, 주소가 **이 PC 나 같은 서브넷의 IP 주소**가 아니면 아무 요청도 보내지 않습니다. IDE · `mvn` · Docker 로
+   실행하면 카드는 "app-launcher 로 실행되지 않음"만 보이고 런처로 아무 요청도 하지 않습니다. `java -jar`(`run_by_jar` 포함)로 띄우면
+   아래 자동 등록이 한 번 묻습니다.
    `/settings` 의 「앱 관리」 카드(관리자 전용)도 같은 API 로 **[업데이트 확인]** 과 **[재시작]**(`POST /admin/update/restart` → 런처
    `POST /apps/{id}/restart`)을 합니다. 재시작은 런처 설정 `app-api.allow-restart=true` 가 있어야 켜지고, 런처가 약 5초 뒤 이 앱만 정상 종료
    (`shutdown.url`)하고 다시 띄웁니다 — 정지 확인은 묻지 않습니다. 30초 안의 재요청은 429 입니다.
-2. **런처가 부르는 두 엔드포인트** — 같은 토큰(`X-Launcher-Token`)과 루프백 접속만 받습니다. 토큰이 없으면 404 입니다.
+2. **런처가 부르는 세 엔드포인트** — 이 PC(다른 PC 의 런처에 등록했으면 그 런처의 주소)에서 온 접속만 받고 프록시를 거친 요청
+   (`X-Forwarded-For`)은 거절합니다. 앞의 둘은 같은 토큰(`X-Launcher-Token`)도 있어야 하고, 앱에 토큰이 없으면 404 입니다.
 
 | 엔드포인트 | 런처 설정 | 하는 일 |
 |------|------|------|
 | `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전 "지금 멈춰도 되는가". 문서 인덱싱·임베딩 재생성 중이면 `{"ready":false,"reason":"문서 인덱싱 중 (작업 2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다. |
 | `POST /internal/launcher/shutdown` | `shutdown.url=http://127.0.0.1:8080/internal/launcher/shutdown` | 202 를 돌려주고 정상 종료합니다(Windows 에서 강제 종료 대신). 감사 로그 `launcher.shutdown`. |
+| `GET /internal/launcher/health` | (자동 등록이 알려 준다) | 앱이 떠 있는지만 답합니다. **토큰이 필요 없습니다**. 사람이 쓴 설정의 `health.url` 은 지금처럼 `/api/v1/health` 를 쓰면 됩니다. |
 
 **업데이트 전 데이터 백업은 런처가 합니다** — 이 앱이 멈춘 뒤 런처 설정의 `backup.paths` 를 복사하고, 새 버전이 정상 기동하지 못하면 그 사본으로
 되돌립니다(새 버전이 남긴 데이터는 백업 폴더의 `rejected/` 에 남습니다). RAG Agent 의 권장 런처 설정:
@@ -2164,19 +2168,76 @@ health.url=http://127.0.0.1:8080/api/v1/health
 시점으로 되돌려야 합니다. 업로드 원본(`docs/`)·이미지는 크고 업데이트가 바꾸지 않으므로 넣지 않습니다. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
 데이터 크기만큼 늘어납니다. 이 백업은 롤백용이고, 정기 백업(§6.2.2)은 그대로 둡니다.
 
+##### 자동 등록 — 런처 밖에서 `java -jar` 로 띄웠을 때
+
+jar 로 직접 띄운 앱은 준비되면 런처(기본 `127.0.0.1:7070`)에 **스스로 등록합니다**. 런처가 답하지 않으면 1·2·4·8분 뒤 다시 묻고(모두 5번, 약 15분)
+그만둡니다 — 등록이 안 돼도 앱은 그대로 돕니다. 그 뒤에 런처를 띄웠거나 거절된 원인을 고쳤으면 `/settings` 「앱 관리」 카드의 **[런처 접속]** 으로
+다시 보냅니다(감사 로그 `admin.launcher.connect`).
+
+| 실행 방법 | 등록 |
+|------|------|
+| `java -jar` · `run_by_jar` | 합니다 |
+| app-launcher 가 띄움 | 하지 않습니다(이미 관리 중) |
+| IDE · `mvn` | 하지 않습니다 — 런처가 다시 띄울 jar 가 없습니다 |
+| Docker 이미지 | 하지 않습니다(`Dockerfile` 이 `APP_LAUNCHER_REGISTER=false`) |
+
+**등록할 때 보내는 정보**: 앱 id · 버전 · 작업 폴더 · 프로세스 번호(pid) · jar 경로 · java 실행 파일 경로 · **JVM 옵션과 실행 인자 전부** ·
+`SERVER_PORT`·`DATA_DIR` 의 값 · 상태 확인/정지 확인/종료 주소 · 라이브러리 버전(`APP_LAUNCHER_GITHUB_REPO` 를 적었으면 저장소도). `.env` 의 다른
+값(LLM 주소·API 키 등), 대화, 문서는 보내지 않습니다. JVM 옵션과 실행 인자는 런처 설정 파일에 평문으로 남으므로 `-D…key=` 나 `--…key=` 처럼 명령줄에 비밀 값을
+적지 마세요. 다른 PC 의 런처에는 id · 버전 · 작업 폴더 · 상태 확인/종료 주소 · 라이브러리 버전만 보냅니다.
+
+등록되면 런처에 `apps/rag-agent.properties` 가 생기고 런처가 상태를 감시합니다. **승인 전에는 감시와 종료만** 하고, 승인해야 런처가 앱을 다시
+띄웁니다. 승인하기 전에 그 파일에 한 줄을 더하세요:
+
+```properties
+env-file=${home}/.env
+```
+
+이 앱은 `.env` 를 스스로 읽지 않습니다(`run_by_jar` 가 읽어 환경변수로 넘깁니다). 이 줄이 없으면 런처가 다시 띄운 앱에는 LLM 주소와 API 키가
+없습니다. `${home}` 은 앱을 실행한 작업 폴더이므로 `.env` 가 다른 곳에 있으면 그 경로를 적습니다. 파일을 직접 고쳤으면 런처를 다시 시작해야
+읽힙니다(앱은 그대로 돕니다). 그 다음 승인합니다 — 승인 명령이 실행할 jar 와 옵션을 먼저 보여 줍니다:
+
+```powershell
+launcher --ctl approve rag-agent
+```
+
+`SERVER_PORT` 와 `DATA_DIR` 은 등록할 때 값까지 함께 넘어가므로 따로 적지 않아도 됩니다. 업데이트나 [재시작] 버튼까지 쓰려면 같은 파일에
+`update.source`·`app-api.*` 를 더합니다 — 둘 다 없으면 런처가 앱용 API 를 열지 않아, 감시는 되지만 「새 버전」 카드와 [업데이트 확인]·[재시작] 은
+꺼져 있습니다. 전체 설정은 app-launcher 의 `examples/apps/rag-agent.properties` 를 보세요.
+
+아래 변수는 앱의 실행 환경(또는 `.env`)에 적습니다. 보통은 하나도 적지 않아도 됩니다.
+
+| 환경변수 | 기본값 | 설명 |
+|------|------|------|
+| `APP_LAUNCHER_REGISTER` | `true` | `false` 면 등록하지 않습니다. |
+| `APP_LAUNCHER_HOST` · `APP_LAUNCHER_PORT` | `127.0.0.1` · `7070` | 런처 주소. IP 주소만 되고 이 PC 나 같은 서브넷이어야 합니다. |
+| `APP_LAUNCHER_APP_ID` | `rag-agent` | 등록할 앱 id. 같은 런처에 이 앱을 둘 이상 띄우면 서로 다르게 적습니다. |
+| `APP_LAUNCHER_REGISTER_ENV` | `SERVER_PORT,DATA_DIR` | 런처가 다시 띄울 때 줄 환경변수의 **이름**. 값이 런처 설정 파일에 **평문으로** 남으므로 API 키는 넣지 마세요(위의 `env-file` 을 씁니다). |
+| `APP_LAUNCHER_GITHUB_REPO` | (없음) | `owner/name` 을 적으면 업데이트 설정까지 함께 등록합니다. 이때 런처가 실행 중인 jar 를 `versions/` 로 복사하므로, 그 뒤 원래 jar(`run_by_jar`)로 띄우면 `409 jar-mismatch` 로 거절됩니다. |
+| `APP_LAUNCHER_LIFECYCLE` | `true` | `false` 면 아래의 종료 예고와 생존 알림을 보내지 않습니다. |
+
+- **종료 예고·생존 알림**: 런처와 이어진 앱은 스스로 끝날 때 런처에 알리고(최대 2초 — 런처가 장애로 오해해 다시 띄우지 않게), 약 5분마다 살아 있다고
+  알립니다. 앱에서 할 일은 없습니다.
+- **다른 PC 의 런처**에 등록하면(`APP_LAUNCHER_HOST=<그 PC 의 IP>`, 런처는 `register.remote=true`) 상태 감시와 종료 요청만 되고 기동·업데이트는 안
+  됩니다. TLS 가 없어 토큰이 내부망을 평문으로 지나가므로 믿을 수 있는 망에서만 쓰세요.
+- **등록 해제**: 앱을 멈추고 런처의 `apps/rag-agent.properties` 를 지운 뒤 런처를 다시 시작합니다. 앱을 다시 띄우면 또 등록되므로, 계속 빼 두려면
+  앱에 `APP_LAUNCHER_REGISTER=false` 를 적습니다.
+
+##### 설정과 빌드
+
 | 앱 설정 | 환경변수 | 기본값 | 설명 |
 |------|------|------|------|
-| `app-launcher.enabled` | `LAUNCHER_ENABLED` | `true` | `false` 면 연동 전체(카드의 런처 호출 · 두 엔드포인트)를 끕니다. |
+| `app-launcher.enabled` | `LAUNCHER_ENABLED` | `true` | `false` 면 연동 전체(카드의 런처 호출 · 세 엔드포인트 · 자동 등록)를 끕니다. |
 | `app-launcher.url` | `LAUNCHER_API_URL` | (없음) | 런처가 넘깁니다 — 직접 적지 마세요. |
 | `app-launcher.token` | `LAUNCHER_APP_TOKEN` | (없음) | 런처가 넘깁니다. `/settings` 에는 앞뒤 세 글자만, 관리자에게만 보입니다. |
-| `app-launcher.app-id` | `LAUNCHER_APP_ID` | `rag-agent` | 런처 설정의 앱 id. |
+| `app-launcher.app-id` | `LAUNCHER_APP_ID` → `APP_LAUNCHER_APP_ID` | `rag-agent` | 런처 설정의 앱 id. 앞의 것은 런처가 넘기고, 뒤의 것은 자동 등록에 쓸 id 를 직접 정할 때 적습니다. |
 
 **빌드에 필요한 것**: 라이브러리는 공개 Maven 저장소에 없어서 이 저장소의 `libs/maven/`(파일 기반 Maven 저장소, pom 의 `<repositories>` 의
 `app-launcher-libs`)에 동봉합니다 — 파일은 **두 개**(`libs/maven/com/applauncher/app-launcher-integration/<버전>/` 의 jar 와 pom)이고, 그 pom 은
 부모도 BOM 가져오기도 없어 Maven 이 다른 파일을 더 찾지 않습니다. 그래서 다른 PC · Docker 빌더 · 폐쇄망에서도 따로 받을 것이 없습니다.
 
-- **새 버전으로 바꾸기**: app-launcher 저장소에서 `./mvnw package -DskipTests` 뒤 `integration/target/app-launcher-integration-<버전>.jar` 와
-  `integration/pom.xml`(→ `app-launcher-integration-<버전>.pom`)을 위 폴더의 새 버전 폴더로 복사하고, 옛 버전 폴더를 지우고, pom 의
+- **새 버전으로 바꾸기**: app-launcher 의 GitHub 릴리즈에서 `app-launcher-integration-<버전>.jar` 와 `.pom` 을 받아(또는 그 저장소에서
+  `./mvnw package -DskipTests` 뒤 `integration/target/` 의 jar 와 `integration/pom.xml`) 위 폴더의 새 버전 폴더에 두고, 옛 버전 폴더를 지우고, pom 의
   `app-launcher.version` 을 고칩니다. **릴리즈 버전만 넣습니다**(동봉 저장소는 SNAPSHOT 을 받지 않게 막혀 있습니다) — 같은 버전 이름으로 내용이
   바뀌면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰이고, 릴리즈한 jar 가 어느 라이브러리로 빌드됐는지 알 수 없게 됩니다.
 - **폐쇄망에서 사내 Maven 미러를 쓸 때**: `settings.xml` 의 `<mirrorOf>*</mirrorOf>` 는 pom 에 적힌 이 파일 저장소까지 미러로 돌려, 동봉한 파일을

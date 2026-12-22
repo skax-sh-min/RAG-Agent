@@ -1099,13 +1099,19 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **연동 코드는 앱마다 쓰지 않는다** — 엔드포인트·토큰 확인·루프백·프록시 거절·클라이언트의 캐시와 루프백 확인은 앱마다 같고 보안 규칙이라, 한 앱에서만 고쳐지는 일이 없게 라이브러리 한 곳에 있다. 이 앱의 몫은 `StopGuard`·감사 기록·화면 카드뿐이다. 라이브러리를 고쳤으면 app-launcher 에서 새 릴리즈 버전으로 빌드한 jar·pom 을 `libs/maven/` 으로 복사하고 이 앱을 다시 빌드해야 반영된다.
 - **라이브러리는 이 저장소에 파일 기반 Maven 저장소로 동봉한다**(`libs/maven/`, pom `<repositories>` 의 `app-launcher-libs`, `.gitignore` 의 `!libs/maven/**/*.jar`, Dockerfile 의 `COPY libs`). 공개 저장소에 없어서 그대로 두면 다른 PC·Docker 빌더(`mvn dependency:go-offline` 을 빈 저장소에서 돈다)·폐쇄망 빌드가 `Could not find artifact com.applauncher:app-launcher-integration` 로 멈춘다. **처음 시도한 "validate 단계에서 `install-file` 로 로컬 저장소에 넣기" 는 동작하지 않았다** — Maven 3.10 이 의존성을 그 단계보다 먼저 해석해, `~/.m2` 에서 지우고 빌드하면 같은 오류였다(실측). 같은 SNAPSHOT 버전 안에서 파일만 바꾸면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰일 수 있으므로 **릴리즈 버전만 동봉한다**(동봉 저장소는 snapshots 를 꺼 두었다).
 - **jar 하나 · 부모 없는 pom 하나다**(2026-12, 처음엔 client · starter · parent pom 다섯 파일). Maven 은 의존성의 pom 을 읽을 때 그 **부모 pom 과 `<scope>import</scope>` BOM 까지** 받으려 하므로, 라이브러리 pom 에 부모나 Spring Boot BOM 가져오기가 있으면 그 파일까지 동봉하거나 받아야 한다(Spring Boot BOM 은 이 앱의 Spring Boot 버전과 달라 폐쇄망 미러에 없을 수 있다). 그래서 라이브러리 pom 이 Spring 버전을 직접 적고 전부 `provided` 다. **폐쇄망의 사내 미러가 `<mirrorOf>*</mirrorOf>` 면 이 파일 저장소까지 가로챈다** — `*,!app-launcher-libs` 로 뺀다(OPERATOR_MANUAL §6.2.3).
-- **토큰은 앱 서버 밖으로 나가지 않는다** — 카드·배지는 늘 `/admin/update*`(관리자) → `LauncherClient` → 런처다. 런처 주소가 루프백이 아니면 라이브러리가 요청을 아예 보내지 않는다(`CONFIG_ERROR`).
+- **토큰은 앱 서버 밖으로 나가지 않는다** — 카드·배지는 늘 `/admin/update*`(관리자) → `LauncherClient` → 런처다. 런처 주소가 이 PC 나 같은 서브넷의 IP 가 아니면 라이브러리가 요청을 아예 보내지 않는다(`CONFIG_ERROR`; 0.1.0 까지는 루프백만). `GET /admin/update/connection` 의 응답에도 등록으로 받은 토큰은 없다.
 - **공통 예외 처리기는 `ResponseStatusException` 의 사유를 버린다** — 카드가 "요청 실패 (429)" 밖에 못 말해 간격 제한·런처 아님·버전 불일치를 가르지 못했다(슬라이스 테스트가 잡았다). `UpdateController` 가 자기 `@ExceptionHandler` 로 사유를 `detail` 에 싣는다(받는 사람이 관리자뿐). 라이브러리의 사유는 영문이라 카드가 상태(`mode`)마다 한국어 머리말을 붙인다.
 - **스타터의 보안 체인은 이 앱의 세 모드 체인보다 먼저 잡힌다**(`HIGHEST_PRECEDENCE + 100` — MCP 체인 `@Order(1)` 보다도 앞, 경로가 겹치지 않는다). `NoAuthAutoLoginFilter` 는 서블릿 필터로도 돌아 관리자가 없으면 `/setup` 으로 302 하므로 `isPassThrough` 에 `/internal/` 이 있어야 한다 — 스타터가 알 수 없는 이 앱의 필터다.
-- **연동을 끄면(`LAUNCHER_ENABLED=false`) 스타터가 `LauncherClient` 빈을 만들지 않는다** — `UpdateController` 가 생성자에서 그 빈을 그대로 받았다면 기동이 실패한다. `ObjectProvider` 로 받고 없으면 "꺼짐" 클라이언트를 쓴다.
+- **연동을 끄면(`LAUNCHER_ENABLED=false`) 스타터가 `LauncherClient` 빈을 만들지 않는다** — `UpdateController` 가 생성자에서 그 빈을 그대로 받았다면 기동이 실패한다. `ObjectProvider` 로 받고 없으면 "꺼짐" 클라이언트를 쓴다. 0.2.0 의 `LauncherConnection` 도 같다.
+- **0.2.0 부터 `java -jar` 로 뜬 앱은 런처에 스스로 등록한다**(`POST /register`, 5번 · 약 15분). "런처 없이 뜨면 아무 요청도 하지 않는다"는 이제 IDE·`mvn`·Docker 에만 맞는 말이다. 여기서 걸리는 것 넷:
+  - **앱 id**: 라이브러리는 `app-launcher.app-id` 를 `APP_LAUNCHER_APP_ID` 보다 먼저 읽는다. 이 앱은 그 속성을 늘 채우므로(`rag-agent`) 그대로 두면 문서에 적힌 환경변수가 조용히 무시된다 → `${LAUNCHER_APP_ID:${APP_LAUNCHER_APP_ID:rag-agent}}`(`LauncherRegistrationPropertiesTest`).
+  - **`register.env` 는 `SERVER_PORT,DATA_DIR` 이고 API 키를 넣지 않는다**: 값이 런처의 `apps/<id>.properties` 에 평문으로 남는다(JVM 옵션·실행 인자는 이 목록과 무관하게 **전부** 간다 — 명령줄에 비밀 값을 적지 말 것). 앱은 `.env` 를 스스로 읽지 않으므로 나머지는 런처 설정의 `env-file=${home}/.env` 로 준다 — **승인 전에** 더해야 한다(빠지면 런처가 다시 띄운 앱에 LLM 주소가 없다). `SERVER_PORT` 를 싣는 이유는 `run_by_jar` 가 `.env` 와 다른 포트로 띄우기 때문이다(런처 우선순위는 `env.*` 가 `env-file` 을 이긴다).
+  - **`register.github-repo` 의 기본값을 넣지 않았다**: 넣으면 런처가 실행 중인 jar 를 `versions/` 로 복사하고, 다음에 원래 jar(`data/rag-agent.jar`)로 띄우는 순간 `409 jar-mismatch` 로 거절된다. `run_by_jar` 를 계속 쓰는 사람이 이유 없이 감시에서 빠진다.
+  - **그래서 등록만 된 앱은 `LauncherClient` 가 계속 `UNMANAGED` 다**: 런처는 `update.source` 나 `app-api.allow-restart` 가 있는 앱에만 앱용 API 주소를 준다. `mode` 만 보면 "런처로 실행되지 않음"이라 말하게 되므로, `/settings` 카드는 `LauncherConnection` 의 상태를 함께 읽어 "감시하지만 앱용 API 는 열려 있지 않다"고 따로 말한다.
 - **런처가 강제 종료돼도 앱은 남는다 — 옛 `LauncherWatchdog` 는 일부러 없앴다**: app-launcher 의 기본이 `on-shutdown=leave-running` 이고 다음 런처가 pid(+ 시작 시각)로 다시 입양한다.
-- **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 런처 없이 뜨면 카드는 "런처로 실행되지 않음"만 보이고 아무 요청도 하지 않는다.
-- **돌려 보지 못한 것**: 실제 app-launcher + 실제 이 앱의 엔드투엔드(정지 확인 대기·업데이트·롤백·데이터 복원). 양쪽 단위·슬라이스 테스트와 app-launcher 의 시나리오 테스트(가짜 앱)만 돌렸다.
+- **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 이미지도 `java -jar` 로 뜨므로 그대로 두면 컨테이너 자신의 `127.0.0.1` 에 다섯 번 헛되이 등록을 시도한다 → `Dockerfile` 이 `APP_LAUNCHER_REGISTER=false` 를 넣는다.
+- **돌려 본 것**(2026-12-22, 격리된 폴더): 런처 0.2.0 + 이 앱의 jar 로 자동 등록(런처를 늦게 띄운 재시도 포함)·재실행 때 다시 붙기·[런처 접속]·런처의 정상 종료 요청.
+- **돌려 보지 못한 것**: 실제 app-launcher + 실제 이 앱의 정지 확인 대기·업데이트·롤백·데이터 복원. 양쪽 단위·슬라이스 테스트와 app-launcher 의 시나리오 테스트(가짜 앱)만 돌렸다.
 
 ### 릴리즈 스크립트(release.sh) — 이 PC 에서 만들고, 실패하면 아무것도 바꾸지 않는다
 

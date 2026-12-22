@@ -8,6 +8,7 @@ import com.example.ragagent.context.ThreadContextResolver;
 import com.example.ragagent.security.AppUserDetails;
 import com.applauncher.client.LauncherClient;
 import com.applauncher.client.LauncherClient.Mode;
+import com.applauncher.client.LauncherConnection;
 import com.applauncher.client.LauncherException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.Instant;
 import java.util.Map;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -50,6 +52,7 @@ class UpdateControllerWebMvcTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean LauncherClient launcher;
+    @MockitoBean LauncherConnection connection;
     @MockitoBean AuditLogger auditLogger;
     @MockitoBean AppProperties props;                              // SecurityConfig 의존
     @MockitoBean ThreadContextResolver threadContextResolver;
@@ -187,6 +190,66 @@ class UpdateControllerWebMvcTest {
         mvc.perform(post("/admin/update/restart").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(post("/admin/update/restart").with(user(ADMIN))).andExpect(status().isForbidden());
         verifyNoInteractions(launcher);
+    }
+
+    private static LauncherConnection.Status conn(LauncherConnection.State state, String message, String code) {
+        return new LauncherConnection.Status(state, message, code, "http://127.0.0.1:7070", 5, Instant.parse("2026-12-22T00:00:00Z"), null);
+    }
+
+    @Test
+    @DisplayName("GET /admin/update/connection — 접속 상태와 버튼을 켤지. 런처도 등록 요청도 부르지 않는다")
+    void connectionStatus() throws Exception {
+        when(connection.status()).thenReturn(new LauncherConnection.Status(LauncherConnection.State.CONNECTING, "retry", null,
+                "http://127.0.0.1:7070", 1, Instant.parse("2026-12-22T00:00:00Z"), Instant.parse("2026-12-22T00:01:00Z")));
+        mvc.perform(get("/admin/update/connection").with(user(ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("CONNECTING"))
+                .andExpect(jsonPath("$.canConnect").value(true))
+                .andExpect(jsonPath("$.nextAttemptAt").value("2026-12-22T00:01:00Z"));
+
+        when(connection.status()).thenReturn(conn(LauncherConnection.State.MANAGED, "started by the launcher", null));
+        mvc.perform(get("/admin/update/connection").with(user(ADMIN)))
+                .andExpect(jsonPath("$.state").value("MANAGED"))
+                .andExpect(jsonPath("$.canConnect").value(false));
+        verify(connection, never()).connect(any());
+        verifyNoInteractions(launcher);
+    }
+
+    @Test
+    @DisplayName("POST /admin/update/connect — 지금 한 번 묻고 결과를 감사 로그에 남긴다. 거절은 오류가 아니라 상태 + 사유다")
+    void connectAsksOnce() throws Exception {
+        when(launcher.appId()).thenReturn("rag-agent");
+        when(connection.status()).thenReturn(conn(LauncherConnection.State.NO_LAUNCHER, "no launcher", null));
+        when(connection.connect(any())).thenReturn(conn(LauncherConnection.State.REFUSED, "already registered for C:/other", "id-taken"));
+
+        mvc.perform(post("/admin/update/connect").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("REFUSED"))
+                .andExpect(jsonPath("$.code").value("id-taken"))
+                .andExpect(jsonPath("$.message").value("already registered for C:/other"))
+                .andExpect(jsonPath("$.canConnect").value(true));
+        verify(connection).connect(UpdateController.CONNECT_WAIT);
+        verify(auditLogger).log(eq("admin.launcher.connect"), eq("rag-agent"),
+                eq(Map.of("state", "REFUSED", "launcher", "http://127.0.0.1:7070", "code", "id-taken")));
+    }
+
+    @Test
+    @DisplayName("connect — 이미 연결됐으면 요청이 나가지 않으므로 감사 로그도 없다")
+    void connectWhenAlreadyConnectedIsNotAudited() throws Exception {
+        when(connection.status()).thenReturn(conn(LauncherConnection.State.CONNECTED, "registered", "registered"));
+        when(connection.connect(any())).thenReturn(conn(LauncherConnection.State.CONNECTED, "registered", "registered"));
+        mvc.perform(post("/admin/update/connect").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.canConnect").value(false));
+        verifyNoInteractions(auditLogger);
+    }
+
+    @Test
+    @DisplayName("접속 상태·접속 — 관리자가 아니거나 CSRF 토큰이 없으면 거절하고 등록 요청을 보내지 않는다")
+    void connectIsAdminOnlyWithCsrf() throws Exception {
+        mvc.perform(get("/admin/update/connection").with(user(USER))).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/update/connect").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/update/connect").with(user(ADMIN))).andExpect(status().isForbidden());
+        verifyNoInteractions(connection);
     }
 
     @Test

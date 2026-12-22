@@ -240,6 +240,13 @@
             </div>
             <div id="am-state" class="mt-2 text-muted" th:text="#{settings.app-manage.loading}">Loading…</div>
             <div id="am-hint" class="mt-1 text-muted d-none"></div>
+            <!--/* 런처 접속 — 자동 등록의 진행·결과(LauncherConnection). 버튼은 등록을 지금 한 번 더 묻는다. */-->
+            <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
+                <div><span th:text="#{settings.app-manage.connection}">Launcher connection</span> : <span id="am-conn" class="text-muted">-</span></div>
+                <button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="am-connect" disabled>
+                    <i class="bi bi-plug me-1"></i><span th:text="#{settings.app-manage.connect}">Connect to launcher</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
+                </button>
+            </div>
             <div class="mt-2 text-muted" th:utext="#{settings.app-manage.help}">help</div>
         </div>
     </div>
@@ -315,15 +322,44 @@
             upToDate: /*[[#{settings.app-manage.js.up-to-date}]]*/ 'Up to date.',
             noCheck: /*[[#{settings.app-manage.js.hint-no-check}]]*/ 'Checking is off in the launcher settings.',
             noRestart: /*[[#{settings.app-manage.js.hint-no-restart}]]*/ 'Restart is off in the launcher settings.',
+            noAppApi: /*[[#{settings.app-manage.js.no-app-api}]]*/ 'The launcher watches this app but its app API is not open.',
             checkFailed: /*[[#{settings.app-manage.js.check-failed}]]*/ 'The check failed',
             requestFailed: /*[[#{settings.app-manage.js.request-failed}]]*/ 'Request failed ({0})',
             confirmRestart: /*[[#{settings.app-manage.js.confirm-restart}]]*/ 'Restart this app?',
             restarting: /*[[#{settings.app-manage.js.restarting}]]*/ 'Restart requested… ({0}s)',
             restartSlow: /*[[#{settings.app-manage.js.restart-slow}]]*/ 'No response for 10 minutes.'
         };
+        const CONN = {
+            NOT_READY: /*[[#{settings.app-manage.js.conn-not-ready}]]*/ 'The app is not ready yet',
+            MANAGED: /*[[#{settings.app-manage.js.conn-managed}]]*/ 'Started by the launcher',
+            OFF: /*[[#{settings.app-manage.js.conn-off}]]*/ 'Self-registration is off',
+            CONNECTING: /*[[#{settings.app-manage.js.conn-connecting}]]*/ 'Looking for the launcher',
+            RETRY: /*[[#{settings.app-manage.js.conn-retry}]]*/ 'The launcher did not answer - next try at {0}',
+            CONNECTED: /*[[#{settings.app-manage.js.conn-connected}]]*/ 'The launcher watches this app',
+            KNOWN: /*[[#{settings.app-manage.js.conn-known}]]*/ 'The launcher does not watch this process',
+            REFUSED: /*[[#{settings.app-manage.js.conn-refused}]]*/ 'The launcher refused the registration',
+            NO_LAUNCHER: /*[[#{settings.app-manage.js.conn-no-launcher}]]*/ 'No launcher answered'
+        };
         const el = id => document.getElementById(id);
         const fmt = (s, v) => s.replace('{0}', v);
         let restarting = false;
+        let conn = null;           // 마지막으로 읽은 접속 상태
+
+        function connText(c) {
+            if (c.state === 'CONNECTING' && c.nextAttemptAt) return fmt(CONN.RETRY, formatLocalTime(c.nextAttemptAt, 'second'));
+            const head = CONN[c.state] || M.unknown;
+            // 라이브러리·런처의 영문 사유는 읽는 사람이 할 일이 있는 상태에만 붙인다(승인 명령 · 거절 사유 · 등록하지 않는 이유)
+            const why = ['OFF', 'CONNECTED', 'KNOWN', 'REFUSED'].includes(c.state) && c.message ? ' — ' + c.message : '';
+            return head + why;
+        }
+
+        function renderConnection(c) {
+            conn = c;
+            el('am-conn').textContent = connText(c);
+            el('am-conn').className = c.state === 'REFUSED' ? 'text-danger'
+                : c.state === 'CONNECTED' || c.state === 'MANAGED' ? 'text-success' : 'text-muted';
+            el('am-connect').disabled = restarting || !c.canConnect;
+        }
 
         function setState(text, cls) {
             const box = el('am-state');
@@ -346,7 +382,9 @@
             el('am-hint').classList.toggle('d-none', hints.length === 0);
             if (restarting) return;
             if (!ok) {
-                const head = { OFF: M.off, UNMANAGED: M.unmanaged, CONFIG_ERROR: M.configError, UNREACHABLE: M.unreachable }[s.mode] || M.unknown;
+                // 런처가 감시는 하지만 앱용 API 를 열지 않은 앱도 라이브러리는 UNMANAGED 라고 답한다 — "연결할 수 없음" 은 틀린 말이다
+                const watched = conn && (conn.state === 'CONNECTED' || conn.state === 'MANAGED');
+                const head = { OFF: M.off, UNMANAGED: watched ? M.noAppApi : M.unmanaged, CONFIG_ERROR: M.configError, UNREACHABLE: M.unreachable }[s.mode] || M.unknown;
                 const bad = s.mode === 'CONFIG_ERROR' || s.mode === 'UNREACHABLE';
                 setState(bad && s.message ? head + ' — ' + s.message : head, bad ? 'text-danger' : 'text-muted');
             } else if (u.checkError) {
@@ -365,9 +403,10 @@
         }
 
         function refresh() {
-            return fetch('/admin/update', { cache: 'no-store' })
-                .then(r => r.ok ? r.json() : Promise.reject(r.status))
-                .then(render)
+            const json = r => r.ok ? r.json() : Promise.reject(r.status);
+            return Promise.all([fetch('/admin/update', { cache: 'no-store' }).then(json),
+                                fetch('/admin/update/connection', { cache: 'no-store' }).then(json)])
+                .then(([s, c]) => { renderConnection(c); render(s); })
                 .catch(() => setState(M.loadFailed, 'text-danger'));
         }
 
@@ -394,12 +433,29 @@
                 .catch(e => { showToast(e.message, 'danger'); refresh(); });
         });
 
+        el('am-connect').addEventListener('click', () => {
+            el('am-connect').disabled = true;
+            el('am-conn').textContent = CONN.CONNECTING;
+            post('/admin/update/connect')
+                .then(c => {
+                    showToast(connText(c), c.state === 'CONNECTED' ? 'success' : c.state === 'REFUSED' ? 'danger' : 'info');
+                    return refresh().then(() => followConnection(12));
+                })
+                .catch(e => { showToast(e.message, 'danger'); refresh(); });
+        });
+
+        // 런처가 10초 안에 답하지 못했으면(설정 파일을 쓰는 중 등) 결과가 나올 때까지 잠깐 더 읽는다
+        function followConnection(left) {
+            if (left <= 0 || !conn || conn.state !== 'CONNECTING') return;
+            setTimeout(() => refresh().then(() => followConnection(left - 1)), 3000);
+        }
+
         el('am-restart').addEventListener('click', () => {
             if (!confirm(M.confirmRestart)) return;
             el('am-restart').disabled = true;
             el('am-check').disabled = true;
             post('/admin/update/restart')
-                .then(() => { restarting = true; waitForRestart(); })
+                .then(() => { restarting = true; el('am-connect').disabled = true; waitForRestart(); })
                 .catch(e => { showToast(e.message, 'danger'); refresh(); });
         });
 

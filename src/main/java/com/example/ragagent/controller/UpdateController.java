@@ -2,6 +2,7 @@ package com.example.ragagent.controller;
 
 import com.example.ragagent.audit.AuditLogger;
 import com.applauncher.client.LauncherClient;
+import com.applauncher.client.LauncherConnection;
 import com.applauncher.client.LauncherException;
 import com.applauncher.client.LauncherSettings;
 import org.springframework.beans.factory.ObjectProvider;
@@ -14,6 +15,8 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.http.ProblemDetail;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -22,17 +25,32 @@ import java.util.Map;
  * app-launcher 연동 라이브러리가 주는 빈, 30초 캐시·루프백 확인·짧은 타임아웃은 그쪽이 지킨다).
  * 경로가 {@code /admin/**} 아래라 모든 인증 모드에서 관리자 전용이고 POST 는 CSRF 토큰이 필요하다. 런처 토큰은 브라우저로 나가지 않는다 —
  * 화면은 이 컨트롤러만 부르고 런처는 앱 서버가 부른다.
+ *
+ * <p>런처 밖에서 뜬 앱은 라이브러리가 스스로 런처에 등록한다({@link LauncherConnection} — 1·2·4·8분 간격 5회). 그보다 늦게 뜬 런처나
+ * 거절의 원인을 고친 뒤에는 {@code /settings} 「앱 관리」 카드의 [런처 접속]이 {@link #connect()} 로 지금 한 번 더 묻는다.
  */
 @RestController
 public class UpdateController {
 
+    /** [런처 접속]이 런처의 답을 기다리는 시간 — 연결 실패는 3초 안에 끝난다. 넘으면 {@code CONNECTING} 이고 화면이 상태를 다시 읽는다. */
+    static final Duration CONNECT_WAIT = Duration.ofSeconds(10);
+
     private final LauncherClient launcher;
+    private final LauncherConnection connection;
     private final AuditLogger auditLogger;
 
     /** 연동이 꺼져 있으면({@code app-launcher.enabled=false}) 라이브러리가 빈을 만들지 않는다 — 그때는 "꺼짐" 을 답하는 클라이언트. */
-    public UpdateController(ObjectProvider<LauncherClient> launcher, AuditLogger auditLogger) {
+    public UpdateController(ObjectProvider<LauncherClient> launcher, ObjectProvider<LauncherConnection> connection,
+                            AuditLogger auditLogger) {
         this.launcher = launcher.getIfAvailable(() -> new LauncherClient(new LauncherSettings(false, "", "", "rag-agent", null)));
+        this.connection = connection.getIfAvailable(UpdateController::turnedOff);
         this.auditLogger = auditLogger;
+    }
+
+    private static LauncherConnection turnedOff() {
+        LauncherConnection off = new LauncherConnection();
+        off.markOff("turned off (app-launcher.enabled=false)");
+        return off;
     }
 
     @GetMapping("/admin/update")
@@ -107,6 +125,39 @@ public class UpdateController {
         }
         auditLogger.log("admin.app.restart", launcher.appId(), Map.of());
         return Map.of("restarting", true, "delaySeconds", 5);
+    }
+
+    /** 런처 접속 상태 — 런처를 부르지 않고 라이브러리가 들고 있는 자동 등록의 진행·결과만 읽는다. */
+    @GetMapping("/admin/update/connection")
+    public ConnectionView connection() {
+        return ConnectionView.of(connection.status());
+    }
+
+    /**
+     * [런처 접속] — 자동 등록과 같은 요청을 지금 한 번 보낸다. 이미 연결됐거나 런처가 띄운 앱이거나 자동 등록을 하지 않는 앱이면
+     * 라이브러리가 아무것도 하지 않고 지금 상태를 돌려준다(그때는 감사 기록도 남기지 않는다). 런처의 거절은 오류가 아니라
+     * {@code REFUSED} 상태 + 사유다 — 화면이 그대로 보인다.
+     */
+    @PostMapping("/admin/update/connect")
+    public ConnectionView connect() {
+        boolean asks = connection.status().canConnect();
+        LauncherConnection.Status after = connection.connect(CONNECT_WAIT);
+        if (asks) {
+            Map<String, Object> details = new HashMap<>();
+            details.put("state", after.state().name());
+            if (after.launcherUrl() != null) details.put("launcher", after.launcherUrl());
+            if (after.code() != null) details.put("code", after.code());
+            auditLogger.log("admin.launcher.connect", launcher.appId(), details);
+        }
+        return ConnectionView.of(after);
+    }
+
+    /** 화면이 그리는 접속 상태. {@code message} 는 라이브러리·런처가 쓴 영문 사유이고, 받은 앱 토큰은 여기에 없다. */
+    public record ConnectionView(LauncherConnection.State state, boolean canConnect, String message, String code,
+                                 String launcherUrl, Instant nextAttemptAt) {
+        static ConnectionView of(LauncherConnection.Status s) {
+            return new ConnectionView(s.state(), s.canConnect(), s.message(), s.code(), s.launcherUrl(), s.nextAttemptAt());
+        }
     }
 
     /** 헤더 배지가 60초마다 묻는 값 — 런처 조회는 {@link LauncherClient} 가 30초 캐시하므로 폴링이 런처로 그대로 가지 않는다. */

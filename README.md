@@ -103,7 +103,7 @@ export $(grep -v '^#' .env | xargs)
 java -jar target/rag-agent-*.jar
 ```
 
-> **Updates** — new versions are checked, downloaded, verified, installed and rolled back by **app-launcher**, a separate small JDK-only service that starts this app (and others on the same machine). Started by app-launcher, the `/admin` "새 버전" card shows its status and can ask it to update; started any other way, the app makes no update requests at all. Setup: [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher).
+> **Updates** — new versions are checked, downloaded, verified, installed and rolled back by **app-launcher**, a separate small JDK-only service that starts this app (and others on the same machine). Started by app-launcher, the `/admin` "새 버전" card shows its status and can ask it to update. Started directly with `java -jar`, the app registers itself with a launcher on the same machine if there is one (`APP_LAUNCHER_REGISTER=false` turns this off); from an IDE, `mvn` or Docker it sends nothing. Setup: [OPERATOR_MANUAL.md §6.2.3](docs/OPERATOR_MANUAL.md#623-새-버전과-업데이트-app-launcher).
 
 #### macOS — Apple Container (Apple Silicon alternative)
 
