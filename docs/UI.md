@@ -270,6 +270,22 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 >
 > **읽기 전용은 화면 규칙이 아니라 서버 규칙이다.** 화면은 저장 시 열 때 받은 맵을 그대로 되돌려 보내지만, `AdminService.updateChunk()` 는 그 맵에서 `excerpt_keywords`·`chunk_context`(= 위 전용 필드 둘)만 골라 **저장된 메타데이터 위에** 얹는다. 그래서 요청 본문에 임의의 키를 넣어도 저장되지 않고, 반대로 화면이 보내지 않는 키도 편집으로 사라지지 않는다.
 
+### 3.4-bis 문서 편집 (DocumentEditController)
+
+문서 하나를 이어서 보면서 고치는 화면(`document-editor.html` · `js/document-editor.js`). 전부 `/admin/**` 라 관리자만. 설계는 [DOCUMENT_EDITOR_DESIGN.md](DOCUMENT_EDITOR_DESIGN.md).
+
+| 메서드 · 경로 | 하는 일 |
+|---|---|
+| `GET /admin/documents/{docId}/edit?chunk=` | 화면(그 청크 자리에서 열기) |
+| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장. `token` 은 이 시점 문서의 해시 |
+| `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
+| `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
+| `POST …/edit/plan` | 저장하면 바뀌는 청크. 아무것도 쓰지 않는다 |
+| `POST …/edit/save` · `POST …/edit/undo?token=` | 저장 · 마지막 저장 취소(202 + `taskId`, 진행은 `/ui/documents/progress/{taskId}`) |
+| `POST …/edit/rebase?token=` | 문서가 바뀐 뒤 초안을 다시 얹기 |
+
+거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용(사유 평문).
+
 ### 3.5 설정 관리 (SettingsController)
 
 조회(`GET /settings`)는 게스트에게도 열려 있다 — API 키 자체는 절대 노출하지 않고 "설정됨/없음" 배지만 보여준다.

@@ -1394,3 +1394,12 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 
 §6.33 4b-2 — 결정과 함정은 [4b-2](#유지보수-4b-2--changeapplyservice--applychunkedit--markdownwriteback)·[6a](#자연어-지식-수정-6a--관리자-고치기--줄-구간-md-되쓰기--청크-삭제-적용)·[6e](#수정안-검토-화면-6e--하나씩-확인--작업당-백업--강조-층). 요약: `approved` 수정안만 본다(`nothingHappensWithoutApproval`) · 문서 잠금(`DocumentWriteLocks`) → **DB 백업(실패하면 아무것도 쓰지 않는다)** → 청크마다 `applyChunkEdit`(해시 대조 → 임베딩 먼저 → 저장 → FTS → 재사용 표시, 큐레이션은 `CURATED` 로 거절) → 결과 `applied`/`stale`/`failed` → 변환 MD 되쓰기(`_corrected.md` 우선 — 재인덱싱이 읽는 순서, 발생 수 또는 줄 구간 대조, 아니면 `MD_CONFLICT`/`MD_MISSING`). 원본 파일은 고치지 않는다. 종단 확인 스크립트 `scripts/maintenance_e2e/`.
 
+## 문서 편집 화면 (`editor/` 패키지)
+
+- **청크를 이어 붙여 문서를 만들지 말 것.** 청크에는 MD 에 없는 숨은 줄(상위 제목 · `(2)` 제목 · 코드 이어짐 · 표 머리글)이 있고, 작은 청크를 합칠 때 **본문 중간**에도 남는다. 원천은 변환 MD 이고 `DocumentLineMap` 이 줄로 대응시킨다. `ChunkSplitter` 가 덧붙이는 줄의 종류를 바꾸면 이 클래스와 `EditPlanner` 의 `rule()` 도 함께 고쳐야 한다 — 안 고치면 그 청크들이 전부 "어긋남"으로 잠긴다.
+- **새 MD 의 줄 순서는 `EditPlanner` 가 만든다.** 경계에 넣은 글이 뒤 청크의 것이 되면 그 뒤의 빈 줄도 함께 넘겨야 한다(`keepOrder`). 처음에는 앞 청크에 남아 글과 다음 제목 사이의 빈 줄이 앞으로 올라갔고, 저장 취소의 해시 확인이 그것을 잡았다. `EditPlannerTest` 가 "계획의 MD = 수정을 그대로 적용한 MD"를 본다.
+- **임베딩을 트랜잭션 안에서 부르지 말 것.** 커넥션이 하나뿐이라 그 동안 앱 전체가 기다린다. 그래서 `VectorStoreProvider` 에 `embed()` 와 `write()` 가 따로 있다.
+- **`KeywordSearchRepository.updatePositions()` 는 실패를 던진다** — 다른 쓰기는 삼킨다. 순번(`chunk_index`)은 검색 결과의 중복 제거 키라 벡터 쪽과 어긋나면 안 된다.
+- **글자 모양은 `marked` 가 그리는 것과 같게 읽고 쓴다.** `**포트(기본)**은` 은 화면에서도 `**` 가 글자로 나온다. `InlineText.settle()` 이 끝의 문장부호를 밖으로 빼는 까닭이다. 밑줄 `<u>` 는 언제나 가장 바깥이다.
+- **화면은 글자를 치는 동안 블록을 다시 그리지 않는다** — 한글 조합이 깨진다. 계획을 받으면 블록 사이의 경계 표시만 갈아 끼운다. `document.execCommand()` 는 `beforeinput` 을 내지 않으므로 `input` 에서도 수정 시작을 잡는다.
+- 실제 데이터로 다시 재려면 `./mvnw test -Dtest=EditorCorpusTest -Deditor.corpus=<DATA_DIR>`(읽기 전용).
