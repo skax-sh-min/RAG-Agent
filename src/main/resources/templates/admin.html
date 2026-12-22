@@ -259,6 +259,9 @@
                                         onclick="loadChunksByDoc(this)">
                                     청크 보기
                                 </button>
+                                <a class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" style="font-size:0.75rem;"
+                                   th:href="@{/admin/documents/{id}/edit(id=${doc.docId()})}"
+                                   title="문서를 이어서 보면서 고치기">편집</a>
                                 <button type="button"
                                         class="btn btn-sm btn-outline-warning py-0 px-2 ms-1 reindex-btn"
                                         style="font-size:0.75rem;"
@@ -572,6 +575,7 @@
             <span class="text-nowrap"><i class="bi bi-pencil-square me-2"></i>청크 편집</span>
             <!-- 편집 영역 공간 절약을 위해 별도 필드 대신 헤더에 표시 — openChunkEdit()이 채운다. -->
             <code id="edit-chunk-id-label" class="text-muted fw-normal text-truncate" style="font-size:0.7rem;"></code>
+            <a id="edit-chunk-in-doc" class="small fw-normal text-nowrap d-none" href="#" title="이 청크 자리를 문서로 이어서 보면서 고치기">문서에서 보기</a>
         </h6>
         <!-- 이전/다음 청크 이동. offcanvas-header 가 space-between 이라 제목과 닫기 버튼 사이
              남는 공간의 가운데에 놓인다. 이동 범위는 목록에 "현재 렌더된" 청크들(=현재 페이지)이며,
@@ -964,6 +968,11 @@ function openChunkEdit(chunkId, collection) {
             const idLabel = document.getElementById('edit-chunk-id-label');
             idLabel.textContent = chunkId;
             idLabel.title = chunkId;
+            // 큐레이션 청크에는 문서가 없다
+            const inDoc = document.getElementById('edit-chunk-in-doc');
+            const ownerDoc = data.enrichmentEditable === false ? '' : (data.metadata && data.metadata.doc_id) || '';
+            inDoc.classList.toggle('d-none', !ownerDoc);
+            inDoc.href = ownerDoc ? '/admin/documents/' + encodeURIComponent(ownerDoc) + '/edit?chunk=' + encodeURIComponent(chunkId) : '#';
 
             const metaJson = metaJsonExcludingInlineFields(data.metadata);
             const hasBreadcrumb = data.enrichmentEditable !== false;
