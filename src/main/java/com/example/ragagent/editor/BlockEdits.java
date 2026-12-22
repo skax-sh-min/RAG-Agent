@@ -1,0 +1,161 @@
+package com.example.ragagent.editor;
+
+import com.example.ragagent.service.ChunkImageEditor;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 화면이 보낸 블록 단위 수정을 MD 줄 구간({@link EditPlanner.Hunk})으로 옮긴다. 원래 블록은 <b>시작 줄 번호</b>로 가리키고, 서버가 같은 MD 를 다시 나눠
+ * 그 번호의 블록을 찾는다 — 화면이 본 MD 와 지금의 MD 가 같은지는 부르는 쪽이 해시로 먼저 확인한다.
+ */
+public final class BlockEdits {
+
+    public static final String SET = "set";
+    public static final String DELETE = "delete";
+    public static final String KEEP = "keep";
+    /** {@link Touch#block()} — 문서 맨 앞(첫 블록보다 앞)에 넣기. */
+    public static final int TOP = -1;
+
+    /**
+     * 블록의 새 내용. {@code raw} 가 있으면 MD 글자 그대로(글자 편집·옮긴 블록)이고 나머지는 보지 않는다.
+     *
+     * @param type        {@link MarkdownBlocks.Type} 이름
+     * @param rows        표의 새 모양, {@code cols} 는 열마다 원래 열 번호(새 열은 -1)
+     * @param path        그림 경로 — 새 그림이거나 바꿀 때만
+     * @param description 그림 설명 — {@code null} 이면 그대로
+     */
+    public record Content(String type, int level, List<InlineText.Span> spans, List<MarkdownBlocks.Item> items, String code, String raw,
+                          List<List<TableEdit.NewCell>> rows, List<Integer> cols, String path, String description) {}
+
+    /** 원래 블록 하나에 일어난 일 — 그대로 두거나 고치거나 지우고, 그 뒤에 새 블록들을 넣는다. */
+    public record Touch(int block, String action, Content content, List<Content> after) {}
+
+    private BlockEdits() {}
+
+    /** @throws IllegalArgumentException 없는 블록을 가리키거나 쓸 수 없는 내용 */
+    public static List<EditPlanner.Hunk> toHunks(List<String> md, List<MarkdownBlocks.Block> blocks, List<Touch> touches) {
+        Map<Integer, MarkdownBlocks.Block> byStart = new HashMap<>();
+        for (MarkdownBlocks.Block b : blocks) byStart.put(b.start(), b);
+        Map<Integer, Touch> sorted = new TreeMap<>();
+        for (Touch t : touches == null ? List.<Touch>of() : touches) {
+            if (t.block() != TOP && !byStart.containsKey(t.block())) throw new IllegalArgumentException("문서에 없는 자리입니다: " + t.block());
+            if (sorted.put(t.block(), t) != null) throw new IllegalArgumentException("같은 자리를 두 번 고쳤습니다: " + t.block());
+        }
+        List<EditPlanner.Hunk> out = new ArrayList<>();
+        for (Touch t : sorted.values()) {
+            List<List<String>> added = new ArrayList<>();
+            for (Content c : t.after() == null ? List.<Content>of() : t.after()) {
+                List<String> l = render(c, null, md);
+                if (!l.isEmpty()) added.add(l);
+            }
+            if (t.block() == TOP) {
+                int at = blocks.isEmpty() ? md.size() : blocks.get(0).start();
+                if (!added.isEmpty()) out.add(new EditPlanner.Hunk(at, at, join(added, false, at < md.size())));
+                continue;
+            }
+            MarkdownBlocks.Block b = byStart.get(t.block());
+            String action = t.action() == null ? KEEP : t.action();
+            List<String> own = List.of();
+            if (SET.equals(action)) {
+                own = render(t.content(), b, md);
+                if (own.equals(md.subList(b.start(), b.end()))) action = KEEP;
+                else if (own.isEmpty()) action = DELETE;
+            }
+            boolean tight = b.end() < md.size() && !md.get(b.end()).isBlank();
+            if (KEEP.equals(action)) {
+                if (!added.isEmpty()) out.add(new EditPlanner.Hunk(b.end(), b.end(), join(added, true, tight)));
+            } else if (SET.equals(action)) {
+                if (added.isEmpty()) {
+                    out.add(new EditPlanner.Hunk(b.start(), b.end(), own));
+                } else {
+                    added.add(0, own);
+                    out.add(new EditPlanner.Hunk(b.start(), b.end(), join(added, false, tight)));
+                }
+            } else if (DELETE.equals(action)) {
+                if (b.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 지울 수 없습니다");
+                if (added.isEmpty()) {
+                    // 앞이 빈 줄이면 뒤따르는 빈 줄도 함께 지운다 — 빈 줄이 두 겹으로 남지 않게
+                    int end = b.end();
+                    if (b.start() == 0 || md.get(b.start() - 1).isBlank()) while (end < md.size() && md.get(end).isBlank()) end++;
+                    out.add(new EditPlanner.Hunk(b.start(), end, List.of()));
+                } else {
+                    out.add(new EditPlanner.Hunk(b.start(), b.end(), join(added, false, tight)));
+                }
+            } else {
+                throw new IllegalArgumentException("알 수 없는 작업입니다: " + action);
+            }
+        }
+        return out;
+    }
+
+    private static List<String> join(List<List<String>> parts, boolean before, boolean after) {
+        List<String> out = new ArrayList<>();
+        if (before) out.add("");
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) out.add("");
+            out.addAll(parts.get(i));
+        }
+        if (after) out.add("");
+        return out;
+    }
+
+    /** 블록 하나의 새 줄들. 비었으면 빈 목록(부르는 쪽이 지우기로 본다). */
+    static List<String> render(Content c, MarkdownBlocks.Block old, List<String> md) {
+        if (c == null) throw new IllegalArgumentException("내용이 없습니다");
+        if (old != null && old.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 고칠 수 없습니다");
+        List<String> was = old == null ? List.of() : md.subList(old.start(), old.end());
+        if (c.raw() != null) return raw(c.raw());
+        MarkdownBlocks.Type type;
+        try {
+            type = MarkdownBlocks.Type.valueOf(c.type() == null ? "" : c.type());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("알 수 없는 블록입니다: " + c.type());
+        }
+        boolean same = old != null && old.type() == type;
+        switch (type) {
+            case PAGE -> throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
+            case TABLE -> {
+                return TableEdit.write(same ? was : List.of(), c.rows(), c.cols());
+            }
+            case IMAGE -> {
+                String text = same ? String.join("\n", was) : "[이미지: " + requirePath(c.path()) + "]";
+                if (same && c.path() != null && !c.path().equals(old.image().path())) text = ChunkImageEditor.replace(text, 0, c.path());
+                if (c.description() != null) text = ChunkImageEditor.setDescription(text, 0, ChunkImageEditor.cleanDescription(c.description()));
+                return MdLines.split(text);
+            }
+            case CODE -> {
+                List<String> lines = new ArrayList<>(MarkdownBlocks.write(type, 0, null, null, c.code()));
+                if (same && old.rich()) {       // 언어 표시가 붙은 여는 줄과 닫는 줄은 원문 그대로
+                    lines.set(0, was.get(0));
+                    lines.set(lines.size() - 1, was.get(was.size() - 1));
+                }
+                return lines;
+            }
+            default -> {
+                return MarkdownBlocks.write(type, c.level(), c.spans(), c.items(), null);
+            }
+        }
+    }
+
+    private static List<String> raw(String raw) {
+        List<String> l = new ArrayList<>(MdLines.split(raw));
+        while (!l.isEmpty() && l.get(0).isBlank()) l.remove(0);
+        while (!l.isEmpty() && l.get(l.size() - 1).isBlank()) l.remove(l.size() - 1);
+        if (l.stream().filter(MdLines::fence).count() % 2 != 0) throw new IllegalArgumentException("코드 블록이 닫히지 않았습니다 — ``` 의 짝을 맞춰 주세요");
+        boolean code = false;
+        for (String line : l) {
+            if (MdLines.fence(line)) code = !code;
+            else if (!code && MdLines.marker(line)) throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
+        }
+        return l;
+    }
+
+    private static String requirePath(String path) {
+        if (path == null || path.isBlank()) throw new IllegalArgumentException("그림 파일이 없습니다");
+        return path.strip();
+    }
+}

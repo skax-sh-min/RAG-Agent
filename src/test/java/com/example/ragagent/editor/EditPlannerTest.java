@@ -1,0 +1,255 @@
+package com.example.ragagent.editor;
+
+import com.example.ragagent.editor.EditPlanner.Item;
+import com.example.ragagent.editor.EditPlanner.Kind;
+import com.example.ragagent.editor.EditPlanner.Plan;
+import com.example.ragagent.ingestion.ChunkSplitter;
+import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.service.DocumentLoaderService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** 저장 계획(DOCUMENT_EDITOR_DESIGN §5) — 손댄 청크만 바뀌고, 저장 뒤 다시 열어도 모든 청크가 MD 와 이어진다. */
+class EditPlannerTest {
+
+    private static final EditPlanner.Settings S = new EditPlanner.Settings(600, 200, 0, false, true);
+    private static final DocumentLoaderService LOADER = new DocumentLoaderService(null, Optional.empty());
+    private static final EditPlanner.Splitter SPLITTER = new SectionSplitter(LOADER, new ChunkSplitter(), "x.md", S);
+
+    private static String p(String word, int chars) {
+        String s = (word + " 절차를 설명하는 문장입니다. 순서대로 확인하고 결과를 적습니다. ").repeat(1 + chars / 30);
+        return s.substring(0, chars).strip();
+    }
+
+    private static final List<String> MD = MdLines.split(String.join("\n\n", "# 안내서", p("안내", 300), "## 점검", "### 매일", p("매일", 400), "### 주간", p("주간", 400),
+            "## 백업", p("백업 하나", 280), p("백업 둘", 280), p("백업 셋", 280), "### 복구", p("복구", 350), "## 장애", p("장애", 300)));
+    private static final List<String> CHUNKS = SPLITTER.split(String.join("\n", MD));
+    private static final DocumentLineMap MAP = DocumentLineMap.of(MD, CHUNKS);
+
+    private static int at(String text) {
+        for (int i = 0; i < MD.size(); i++) if (MD.get(i).startsWith(text)) return i;
+        throw new AssertionError(text);
+    }
+
+    private static int chunk(String text) {
+        for (int i = 0; i < CHUNKS.size(); i++) if (CHUNKS.get(i).contains(text)) return i;
+        throw new AssertionError(text);
+    }
+
+    private static EditPlanner.Hunk h(int a, int b, String... lines) {
+        return new EditPlanner.Hunk(a, b, List.of(lines));
+    }
+
+    private static Plan plan(EditPlanner.Hunk... hunks) {
+        return plan(Map.of(), hunks);
+    }
+
+    private static Plan plan(Map<String, String> choices, EditPlanner.Hunk... hunks) {
+        Plan plan = EditPlanner.plan(MD, MAP, CHUNKS, List.of(hunks), S, SPLITTER, choices);
+        // 언제나 지켜야 하는 것: 원래 청크를 잃거나 두 번 쓰지 않고, 저장한 뒤 다시 열면 빠짐없이 이어진다
+        assertThat(plan.items().stream().map(Item::from).filter(i -> i >= 0).sorted().toList()).isEqualTo(IntStream.range(0, CHUNKS.size()).boxed().toList());
+        assertThat(reopen(plan).regions()).isEmpty();
+        return plan;
+    }
+
+    private static DocumentLineMap reopen(Plan plan) {
+        return DocumentLineMap.of(plan.lines(), plan.items().stream().filter(i -> i.kind() != Kind.GONE).map(Item::text).toList());
+    }
+
+    private static List<Item> changed(Plan p) {
+        return p.items().stream().filter(i -> i.kind() != Kind.SAME).toList();
+    }
+
+    @Test
+    @DisplayName("분할기가 만든 청크는 숨은 줄까지 모두 MD 에 대응한다")
+    void mapsSplitterOutput() {
+        assertThat(CHUNKS).hasSizeGreaterThan(4);
+        assertThat(MAP.regions()).isEmpty();
+        assertThat(MAP.entries().stream().flatMap(e -> e.hidden().stream()).flatMap(g -> g.lines().stream()).map(DocumentLineMap.Hidden::kind))
+                .contains(DocumentLineMap.HiddenKind.PARENT, DocumentLineMap.HiddenKind.CONTINUED);
+    }
+
+    @Test
+    @DisplayName("고친 것이 없으면 계획도 비었다")
+    void nothing() {
+        assertThat(plan().changed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("한 줄 고치기 — 그 청크만 바뀌고 숨은 상위 제목은 남는다")
+    void fixInPlace() {
+        int l = at("주간 절차");
+        Plan p = plan(h(l, l + 1, MD.get(l) + " 고침"));
+        assertThat(changed(p)).singleElement().satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.EDIT);
+            assertThat(i.from()).isEqualTo(chunk("### 주간"));
+            assertThat(i.text()).startsWith("## 점검\n### 주간").endsWith("고침");
+            assertThat(i.why().code()).isEqualTo("edit.fits");
+        });
+    }
+
+    @Test
+    @DisplayName("길게 추가하면 그 청크만 나누고, 원래 글이 많이 남은 조각이 원래 청크다 — 나누지 않기를 고를 수 있다")
+    void splitsWhenTooLong() {
+        int l = at("주간 절차") + 1;
+        EditPlanner.Hunk hunk = h(l, l, "", p("추가 하나", 400), "", p("추가 둘", 400));
+        Plan p = plan(hunk);
+        assertThat(p.count(Kind.NEW)).isPositive();
+        assertThat(p.items().stream().filter(i -> i.from() == chunk("### 주간")).findFirst().orElseThrow().text()).contains("주간 절차");
+        assertThat(p.items().stream().filter(i -> i.kind() == Kind.NEW)).allMatch(i -> i.text().startsWith("### 주간 ("));
+        assertThat(changed(p).get(0).options()).contains(EditPlanner.ONE);
+
+        Plan one = plan(Map.of(changed(p).get(0).key(), EditPlanner.ONE), hunk);
+        assertThat(changed(one)).singleElement().extracting(Item::kind).isEqualTo(Kind.EDIT);
+    }
+
+    @Test
+    @DisplayName("경계에 충분히 긴 새 소제목 — 이웃을 건드리지 않고 새 청크 하나")
+    void newSectionAtBoundary() {
+        int l = at("## 백업");
+        assertThat(changed(plan(h(l, l, "### 월말", "", p("월말", 350), "")))).singleElement().satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.NEW);
+            assertThat(i.text()).startsWith("## 점검\n### 월말");
+        });
+    }
+
+    @Test
+    @DisplayName("경계에 짧은 새 소제목 — 앞 청크에 넣는다. '따로 두기'를 고르면 새 청크가 된다")
+    void tinySectionJoinsPrevious() {
+        int l = at("## 백업");
+        EditPlanner.Hunk hunk = h(l, l, "### 월말", "", "짧은 안내입니다.", "");
+        Plan p = plan(hunk);
+        assertThat(changed(p)).singleElement().satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.EDIT);
+            assertThat(i.from()).isEqualTo(chunk("### 주간"));
+            assertThat(i.options()).contains(EditPlanner.OWN, EditPlanner.NEXT);
+        });
+        Plan own = plan(Map.of(changed(p).get(0).key(), EditPlanner.OWN), hunk);
+        assertThat(changed(own)).singleElement().extracting(Item::kind).isEqualTo(Kind.NEW);
+    }
+
+    @Test
+    @DisplayName("거의 다 지우면 이웃과 합치고, 다 지우면 청크를 지운다")
+    void mergesAndDeletes() {
+        int l = at("주간 절차");
+        Plan small = plan(h(l, l + 1, "짧게 남김."));
+        assertThat(small.count(Kind.GONE)).isEqualTo(1);
+        assertThat(small.items().stream().filter(i -> i.kind() == Kind.EDIT)).singleElement()
+                .satisfies(i -> assertThat(i.text()).contains("매일 절차", "### 주간", "짧게 남김."));
+
+        assertThat(changed(plan(h(at("### 주간"), at("## 백업"))))).singleElement().satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.GONE);
+            assertThat(i.why().code()).isEqualTo("gone.deleted");
+        });
+    }
+
+    @Test
+    @DisplayName("상위 제목을 고치면 그 제목을 숨은 줄로 가진 청크가 따라 바뀐다 — 지우면 그 위의 제목이 된다")
+    void followsHeading() {
+        int l = at("## 점검");
+        assertThat(plan(h(l, l + 1, "## 정기 점검")).items().get(chunk("### 주간"))).satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.FOLLOW);
+            assertThat(i.text()).startsWith("## 정기 점검\n### 주간");
+        });
+        assertThat(plan(h(l, l + 1)).items().stream().filter(i -> i.from() == chunk("### 주간")).findFirst().orElseThrow().text())
+                .startsWith("# 안내서\n### 주간");
+    }
+
+    @Test
+    @DisplayName("제목 수준만 바꾸면 청크를 나누지 않는다")
+    void levelChangeDoesNotSplit() {
+        int l = at("### 주간");
+        Plan p = plan(h(l, l + 1, "#### 주간"));
+        assertThat(p.count(Kind.NEW)).isZero();
+        assertThat(p.count(Kind.GONE)).isZero();
+        assertThat(p.items().get(chunk("### 주간")).text()).startsWith("### 매일\n#### 주간");
+    }
+
+    @Test
+    @DisplayName("어긋난 구간은 고칠 수 없고, 그 밖은 고칠 수 있다")
+    void lockedRegion() {
+        List<String> chunks = new ArrayList<>(CHUNKS);
+        int c = chunk("### 주간");
+        chunks.set(c, chunks.get(c).replace("주간 절차", "따로 고친 절차"));
+        DocumentLineMap map = DocumentLineMap.of(MD, chunks);
+        assertThat(map.regions()).singleElement().satisfies(r -> assertThat(r.firstChunk()).isEqualTo(c));
+        int l = at("주간 절차");
+        assertThat(EditPlanner.plan(MD, map, chunks, List.of(h(l, l + 1, "x")), S, SPLITTER, Map.of()).problem().code()).isEqualTo("locked");
+        int d = at("복구 절차");
+        Plan p = EditPlanner.plan(MD, map, chunks, List.of(h(d, d + 1, MD.get(d) + " 고침")), S, SPLITTER, Map.of());
+        assertThat(p.problem()).isNull();
+        assertThat(p.items().get(c).kind()).isEqualTo(Kind.SAME);
+        assertThat(p.items().get(c).text()).isEqualTo(chunks.get(c));
+    }
+
+    @Test
+    @DisplayName("쪽 단위 문서 — 쪽을 넘어 합치지 않고, 쪽 표지 뒤에 넣은 글은 그 쪽의 것이다")
+    void respectsPages() {
+        EditPlanner.Settings s = new EditPlanner.Settings(600, 200, 0, false, false);
+        EditPlanner.Splitter sp = new SectionSplitter(LOADER, new ChunkSplitter(), "x.pptx", s);
+        List<String> md = MdLines.split("[페이지: 1]\n\n## 하나\n\n" + p("하나", 300) + "\n\n[페이지: 2]\n\n## 둘\n\n" + p("둘", 300));
+        List<String> chunks = sp.split(String.join("\n", md));
+        DocumentLineMap map = DocumentLineMap.of(md, chunks);
+        assertThat(chunks).hasSize(2);
+        Plan small = EditPlanner.plan(md, map, chunks, List.of(h(4, 5, "짧다")), s, sp, Map.of());
+        assertThat(small.items()).extracting(Item::kind).containsExactly(Kind.EDIT, Kind.SAME);
+        int after = md.indexOf("[페이지: 2]") + 1;
+        Plan own = EditPlanner.plan(md, map, chunks, List.of(h(after, after, "", "## 앞선 둘", "", p("앞선", 300))), s, sp, Map.of());
+        assertThat(own.items()).extracting(Item::kind).containsExactly(Kind.SAME, Kind.NEW, Kind.SAME);
+        assertThat(String.join("\n", own.lines())).contains("[페이지: 2]\n\n## 앞선 둘");
+    }
+
+    @Test
+    @DisplayName("여러 청크에 걸친 표 — 머리글을 고치면 뒤 조각이 따라 바뀌고, 열을 넣으면 모든 조각의 열 수가 같다")
+    void tableAcrossChunks() {
+        List<String> md = new ArrayList<>(List.of("## 표", "", "| 항목 | 값 |", "| --- | --- |"));
+        for (int i = 0; i < 40; i++) md.add("| 항목 이름 " + i + " | 값을 적은 칸 " + i + " 입니다 |");
+        List<String> chunks = SPLITTER.split(String.join("\n", md));
+        DocumentLineMap map = DocumentLineMap.of(md, chunks);
+        assertThat(chunks.size()).isGreaterThan(1);
+        assertThat(map.regions()).isEmpty();
+
+        Plan head = EditPlanner.plan(md, map, chunks, List.of(h(2, 3, "| 이름 | 값 |")), S, SPLITTER, Map.of());
+        assertThat(head.items().get(0).kind()).isEqualTo(Kind.EDIT);
+        assertThat(head.items().stream().skip(1)).isNotEmpty().allSatisfy(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.FOLLOW);
+            assertThat(i.text()).contains("| 이름 | 값 |").doesNotContain("| 항목 | 값 |");
+        });
+
+        List<String> wide = md.subList(2, md.size()).stream().map(l -> l + (l.contains("---") ? " --- |" : " 새 |")).toList();
+        Plan column = EditPlanner.plan(md, map, chunks, List.of(new EditPlanner.Hunk(2, md.size(), wide)), S, SPLITTER, Map.of());
+        assertThat(column.items().stream().filter(i -> i.text() != null).flatMap(i -> i.text().lines()).filter(MdLines::table))
+                .allMatch(l -> TableEdit.cells(l).size() == 3);
+        assertThat(reopen(column).regions()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("코드가 두 청크에 걸쳐 있을 때 여는 줄을 고치면 뒤 조각의 다시 연 줄도 바뀐다")
+    void codeAcrossChunks() {
+        List<String> md = new ArrayList<>(List.of("## 코드", "", "```java"));
+        for (int i = 0; i < 60; i++) md.add("int value" + i + " = compute(" + i + ");");
+        md.add("```");
+        List<String> chunks = SPLITTER.split(String.join("\n", md));
+        DocumentLineMap map = DocumentLineMap.of(md, chunks);
+        assertThat(chunks.size()).isGreaterThan(1);
+        assertThat(map.regions()).isEmpty();
+        Plan p = EditPlanner.plan(md, map, chunks, List.of(h(2, 3, "```kotlin")), S, SPLITTER, Map.of());
+        assertThat(p.items().stream().skip(1)).isNotEmpty().allSatisfy(i -> assertThat(i.text()).contains("```kotlin").doesNotContain("```java"));
+    }
+
+    @Test
+    @DisplayName("절 정보 — 인덱싱과 같은 장 번호를 줄마다 되짚는다")
+    void sectionMeta() {
+        SectionIndex x = SectionIndex.of(LOADER, MD, false);
+        assertThat(x.meta(at("### 주간"), at("### 주간") + 3)).containsEntry(MetaKey.HEADING, "주간").containsEntry(MetaKey.CHAPTER_NO, "1.2");
+        assertThat(x.meta(0, at("## 점검") + 1)).containsEntry(MetaKey.HEADING, "안내서").containsEntry(MetaKey.CHAPTER_NO, "1");
+    }
+}

@@ -1,0 +1,211 @@
+package com.example.ragagent.editor;
+
+import com.example.ragagent.editor.BlockEdits.Content;
+import com.example.ragagent.editor.BlockEdits.Touch;
+import com.example.ragagent.editor.InlineText.Span;
+import com.example.ragagent.editor.MarkdownBlocks.Block;
+import com.example.ragagent.editor.MarkdownBlocks.Type;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 블록 읽기·쓰기와 표·그림 편집 — 손댄 줄만 바뀐다(DOCUMENT_EDITOR_DESIGN §4.3~4.7). */
+class MarkdownBlocksTest {
+
+    private static final String MD = """
+            # 안내서
+
+            [페이지: 2]
+
+            ## 점검
+            첫 문단 **굵게**
+            이어지는 줄
+
+            - 하나
+              이어진 줄
+              - 안쪽
+            1. 둘
+
+            | 항목 | 값 |
+            | :--- | ---: |
+            | 가 | 1\\|2<br>둘째 줄 |
+            | 나 | [이미지: images/a/b.png]<br>[이미지 설명: 옛 설명] |
+
+            ```java
+            # 주석
+
+            int a;
+            ```
+
+            [이미지: images/a/c.png]
+            [이미지 설명: 순서도]
+
+            ---
+            끝""";
+
+    private static final List<String> LINES = MdLines.split(MD);
+    private static final List<Block> BLOCKS = MarkdownBlocks.parse(LINES);
+
+    private static Block block(Type t) {
+        return BLOCKS.stream().filter(b -> b.type() == t).findFirst().orElseThrow();
+    }
+
+    private static String apply(Touch... touches) {
+        List<String> out = new ArrayList<>(LINES);
+        List<EditPlanner.Hunk> h = BlockEdits.toHunks(LINES, BLOCKS, List.of(touches));
+        for (int i = h.size() - 1; i >= 0; i--) {
+            out.subList(h.get(i).start(), h.get(i).end()).clear();
+            out.addAll(h.get(i).start(), h.get(i).lines());
+        }
+        return String.join("\n", out);
+    }
+
+    private static Content text(String type, int level, String t) {
+        return new Content(type, level, List.of(Span.plain(t)), null, null, null, null, null, null, null);
+    }
+
+    private static Content raw(String t) {
+        return new Content(null, 0, null, null, null, t, null, null, null, null);
+    }
+
+    private static Content code(String t) {
+        return new Content("CODE", 0, null, null, t, null, null, null, null, null);
+    }
+
+    private static Content image(String path, String description) {
+        return new Content("IMAGE", 0, null, null, null, null, null, null, path, description);
+    }
+
+    @Test
+    @DisplayName("블록의 종류·줄 범위를 읽고, 단순한 모양은 전부 바로 고칠 수 있다")
+    void parses() {
+        assertThat(BLOCKS).extracting(Block::type).containsExactly(Type.HEADING, Type.PAGE, Type.HEADING, Type.PARAGRAPH, Type.LIST, Type.TABLE,
+                Type.CODE, Type.IMAGE, Type.RULE, Type.PARAGRAPH);
+        assertThat(BLOCKS).filteredOn(b -> b.type() != Type.PAGE && b.type() != Type.RULE).allMatch(Block::rich);
+        assertThat(block(Type.PAGE).page()).isEqualTo(2);
+        assertThat(block(Type.LIST).items()).extracting(MarkdownBlocks.Item::prefix).containsExactly("- ", "  - ", "1. ");
+        assertThat(block(Type.CODE).code()).isEqualTo("# 주석\n\nint a;");
+        assertThat(block(Type.IMAGE).image().description()).isEqualTo("순서도");
+        assertThat(block(Type.TABLE).rows().get(1).get(1).spans()).containsExactly(Span.plain("1|2\n둘째 줄"));
+        assertThat(block(Type.TABLE).rows().get(2).get(1).images()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("아무것도 바꾸지 않은 블록은 수정이 아니다")
+    void unchangedIsNoEdit() {
+        Block p = block(Type.PARAGRAPH);
+        Block l = block(Type.LIST);
+        assertThat(BlockEdits.toHunks(LINES, BLOCKS, List.of(
+                new Touch(p.start(), "set", new Content("PARAGRAPH", 0, p.spans(), null, null, null, null, null, null, null), null),
+                new Touch(l.start(), "set", new Content("LIST", 0, null, l.items(), null, null, null, null, null, null), null)))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("고친 블록만 바뀌고 나머지 줄은 글자까지 그대로다")
+    void onlyTouchedLinesChange() {
+        assertThat(apply(new Touch(BLOCKS.get(2).start(), "set", text("HEADING", 6, "정기 점검"), null))).isEqualTo(MD.replace("## 점검", "###### 정기 점검"));
+    }
+
+    @Test
+    @DisplayName("뒤에 넣기는 빈 줄을 사이에 두고, 붙어 있던 다음 줄과도 떨어뜨린다")
+    void insertsWithBlankLines() {
+        assertThat(apply(new Touch(BLOCKS.get(2).start(), "keep", null, List.of(text("PARAGRAPH", 0, "새 글")))))
+                .contains("## 점검\n\n새 글\n\n첫 문단");
+        assertThat(apply(new Touch(BlockEdits.TOP, "keep", null, List.of(text("PARAGRAPH", 0, "맨 앞"))))).startsWith("맨 앞\n\n# 안내서");
+    }
+
+    @Test
+    @DisplayName("지우면 뒤따르는 빈 줄도 함께 지워 빈 줄이 겹치지 않는다")
+    void deletesTrailingBlank() {
+        assertThat(apply(new Touch(block(Type.IMAGE).start(), "delete", null, null))).contains("```\n\n---").doesNotContain("순서도");
+    }
+
+    @Test
+    @DisplayName("다른 블록으로 읽힐 첫머리는 막는다 — 문단은 문단으로 남는다")
+    void guardsBlockStarts() {
+        for (String t : List.of("# 제목 아님", "- 목록 아님", "1. 목록 아님", "> 인용 아님", "| 표 | 아님 |", "[페이지: 3]", "---", "```")) {
+            List<String> l = MarkdownBlocks.write(Type.PARAGRAPH, 0, List.of(Span.plain(t)), null, null);
+            assertThat(MarkdownBlocks.parse(l)).as(t).singleElement().extracting(Block::type).isEqualTo(Type.PARAGRAPH);
+            assertThat(MdLines.marker(l.get(0))).as(t).isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("제목에는 코드만 남긴다")
+    void headingsKeepOnlyCode() {
+        assertThat(MarkdownBlocks.write(Type.HEADING, 4, List.of(new Span("굵은", true, true, true, false, null, null), Span.plain(" 제목 "),
+                new Span("code", false, false, false, true, null, null)), null, null)).containsExactly("#### 굵은 제목 `code`");
+    }
+
+    @Test
+    @DisplayName("코드는 여는 줄의 언어 표시를 지키고, 안에 ``` 줄을 넣을 수 없다")
+    void codeKeepsFence() {
+        int at = block(Type.CODE).start();
+        assertThat(apply(new Touch(at, "set", code("int b;"), null))).contains("```java\nint b;\n```");
+        assertThatThrownBy(() -> apply(new Touch(at, "set", code("```"), null))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("쪽 구분선은 고치거나 지우거나 넣을 수 없고, 짝 안 맞는 코드 펜스도 받지 않는다")
+    void refusals() {
+        int page = block(Type.PAGE).start();
+        for (Touch t : List.of(new Touch(page, "delete", null, null), new Touch(page, "set", raw("x"), null), new Touch(0, "set", raw("[페이지: 9]"), null),
+                new Touch(0, "set", raw("```\n코드"), null), new Touch(1, "delete", null, null))) {
+            assertThatThrownBy(() -> apply(t)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    @DisplayName("그림 설명 — 바꾸고, 구조를 깨는 글자는 바꿔 넣는다. 그림을 바꾸면 옛 설명은 지운다")
+    void imageDescription() {
+        int at = block(Type.IMAGE).start();
+        assertThat(apply(new Touch(at, "set", image(null, "새 [설명] | 둘\n째"), null)))
+                .contains("[이미지: images/a/c.png]\n[이미지 설명: 새 (설명) / 둘 째]");
+        assertThat(apply(new Touch(at, "set", image("images/chunks/n.png", null), null)))
+                .contains("[이미지: images/chunks/n.png]\n\n---").doesNotContain("순서도");
+    }
+
+    // ── 표 ──────────────────────────────────────────────────────────────────
+
+    private static TableEdit.NewCell o(int r, int c) {
+        return new TableEdit.NewCell(r, c, null, null);
+    }
+
+    private static TableEdit.NewCell n(String t) {
+        return new TableEdit.NewCell(-1, 0, List.of(Span.plain(t)), null);
+    }
+
+    private static String table(List<Integer> cols, List<List<TableEdit.NewCell>> rows) {
+        return apply(new Touch(block(Type.TABLE).start(), "set", new Content("TABLE", 0, null, null, null, null, rows, cols, null, null), null));
+    }
+
+    @Test
+    @DisplayName("행을 넣거나 지우면 그 줄만 바뀐다")
+    void rowEdits() {
+        String row = "| 가 | 1\\|2<br>둘째 줄 |";
+        assertThat(table(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), o(1, 1)), List.of(n("새 | 값"), n("")), List.of(o(2, 0), o(2, 1)))))
+                .isEqualTo(MD.replace(row, row + "\n| 새 \\| 값 |  |"));
+        assertThat(table(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(2, 0), o(2, 1))))).isEqualTo(MD.replace(row + "\n", ""));
+    }
+
+    @Test
+    @DisplayName("열을 넣어도 다른 칸의 글과 정렬 표시는 그대로다")
+    void columnEdits() {
+        assertThat(table(List.of(0, -1, 1), List.of(List.of(o(0, 0), n("새 열"), o(0, 1)), List.of(o(1, 0), o(-1, 0), o(1, 1)), List.of(o(2, 0), o(-1, 0), o(2, 1)))))
+                .contains("| 항목 | 새 열 | 값 |\n| :--- | --- | ---: |\n| 가 |  | 1\\|2<br>둘째 줄 |");
+        assertThatThrownBy(() -> table(List.of(0, 1), List.of(List.of(o(0, 0))))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("표 칸 안의 그림 설명은 <br> 로 이어 쓴다")
+    void descriptionInCell() {
+        assertThat(table(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), o(1, 1)),
+                List.of(o(2, 0), new TableEdit.NewCell(2, 1, null, List.of("새 설명"))))))
+                .contains("| 나 | [이미지: images/a/b.png]<br>[이미지 설명: 새 설명] |");
+    }
+}

@@ -86,7 +86,7 @@ public class VisionDescriptionService {
             line = line.substring(1, line.length() - 1).strip();
         }
         line = line.replaceFirst("^(?:이 )?(?:이미지|그림|사진)는\\s+", "");
-        line = line.replace('[', '(').replace(']', ')').replace('|', '/').replaceAll("\\s+", " ").strip();
+        line = ChunkImageEditor.cleanDescription(line);
         if (line.length() > MAX_CAPTION_CHARS) {
             int cut = line.lastIndexOf(' ', MAX_CAPTION_CHARS);
             line = line.substring(0, cut > MAX_CAPTION_CHARS / 2 ? cut : MAX_CAPTION_CHARS).strip() + "…";

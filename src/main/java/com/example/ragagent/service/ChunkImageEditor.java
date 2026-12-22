@@ -134,6 +134,16 @@ public final class ChunkImageEditor {
         return head + separator + "[이미지 설명: " + flat + "]" + tail;
     }
 
+    /**
+     * 설명을 {@code [이미지 설명: …]} 안에, 때로 표 칸 안에 넣어도 되는 글로 — 공백을 접고 {@code [ ]} 는 {@code ( )} 로, {@code |} 는 {@code /} 로 바꾼다.
+     * {@code ]} 가 그대로 들어가면 설명이 거기서 끊기고 {@code |} 는 표의 칸을 가른다. 모델이 쓴 설명({@code VisionDescriptionService.cleanCaption})과
+     * 사람이 쓴 설명(문서 편집 화면)이 같은 규칙을 쓴다.
+     */
+    public static String cleanDescription(String description) {
+        if (description == null) return "";
+        return WHITESPACE.matcher(description.replace('[', '(').replace(']', ')').replace('|', '/')).replaceAll(" ").strip();
+    }
+
     /** 본문에서 마커 경로만 — {@code image_paths} 메타데이터를 다시 계산하는 데 쓴다(중복 없이, 나온 순서대로). */
     public static List<String> paths(String text) {
         List<String> out = new ArrayList<>();
