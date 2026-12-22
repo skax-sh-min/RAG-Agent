@@ -34,10 +34,26 @@ public final class BlockEdits {
     /** 원래 블록 하나에 일어난 일 — 그대로 두거나 고치거나 지우고, 그 뒤에 새 블록들을 넣는다. */
     public record Touch(int block, String action, Content content, List<Content> after) {}
 
+    /**
+     * 고친 줄들 안에서 블록 하나가 놓인 자리 — 저장 계획의 청크 경계를 화면의 블록에 되짚는다.
+     *
+     * @param hunk   몇째 구간의
+     * @param offset 몇째 줄부터
+     * @param after  원래 블록 자신이면 -1, 그 뒤에 넣은 블록이면 그 순번
+     */
+    public record Placed(int hunk, int offset, int length, int block, int after) {}
+
+    public record Resolved(List<EditPlanner.Hunk> hunks, List<Placed> placed) {}
+
     private BlockEdits() {}
 
     /** @throws IllegalArgumentException 없는 블록을 가리키거나 쓸 수 없는 내용 */
     public static List<EditPlanner.Hunk> toHunks(List<String> md, List<MarkdownBlocks.Block> blocks, List<Touch> touches) {
+        return resolve(md, blocks, touches).hunks();
+    }
+
+    /** @throws IllegalArgumentException 없는 블록을 가리키거나 쓸 수 없는 내용 */
+    public static Resolved resolve(List<String> md, List<MarkdownBlocks.Block> blocks, List<Touch> touches) {
         Map<Integer, MarkdownBlocks.Block> byStart = new HashMap<>();
         for (MarkdownBlocks.Block b : blocks) byStart.put(b.start(), b);
         Map<Integer, Touch> sorted = new TreeMap<>();
@@ -46,15 +62,18 @@ public final class BlockEdits {
             if (sorted.put(t.block(), t) != null) throw new IllegalArgumentException("같은 자리를 두 번 고쳤습니다: " + t.block());
         }
         List<EditPlanner.Hunk> out = new ArrayList<>();
+        List<Placed> placed = new ArrayList<>();
         for (Touch t : sorted.values()) {
-            List<List<String>> added = new ArrayList<>();
+            List<Part> added = new ArrayList<>();
+            int k = 0;
             for (Content c : t.after() == null ? List.<Content>of() : t.after()) {
                 List<String> l = render(c, null, md);
-                if (!l.isEmpty()) added.add(l);
+                if (!l.isEmpty()) added.add(new Part(l, k));
+                k++;
             }
             if (t.block() == TOP) {
                 int at = blocks.isEmpty() ? md.size() : blocks.get(0).start();
-                if (!added.isEmpty()) out.add(new EditPlanner.Hunk(at, at, join(added, false, at < md.size())));
+                if (!added.isEmpty()) put(out, placed, at, at, t.block(), added, false, at < md.size());
                 continue;
             }
             MarkdownBlocks.Block b = byStart.get(t.block());
@@ -67,14 +86,11 @@ public final class BlockEdits {
             }
             boolean tight = b.end() < md.size() && !md.get(b.end()).isBlank();
             if (KEEP.equals(action)) {
-                if (!added.isEmpty()) out.add(new EditPlanner.Hunk(b.end(), b.end(), join(added, true, tight)));
+                if (!added.isEmpty()) put(out, placed, b.end(), b.end(), t.block(), added, true, tight);
             } else if (SET.equals(action)) {
-                if (added.isEmpty()) {
-                    out.add(new EditPlanner.Hunk(b.start(), b.end(), own));
-                } else {
-                    added.add(0, own);
-                    out.add(new EditPlanner.Hunk(b.start(), b.end(), join(added, false, tight)));
-                }
+                boolean more = !added.isEmpty();
+                added.add(0, new Part(own, -1));
+                put(out, placed, b.start(), b.end(), t.block(), added, false, more && tight);
             } else if (DELETE.equals(action)) {
                 if (b.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 지울 수 없습니다");
                 if (added.isEmpty()) {
@@ -83,24 +99,28 @@ public final class BlockEdits {
                     if (b.start() == 0 || md.get(b.start() - 1).isBlank()) while (end < md.size() && md.get(end).isBlank()) end++;
                     out.add(new EditPlanner.Hunk(b.start(), end, List.of()));
                 } else {
-                    out.add(new EditPlanner.Hunk(b.start(), b.end(), join(added, false, tight)));
+                    put(out, placed, b.start(), b.end(), t.block(), added, false, tight);
                 }
             } else {
                 throw new IllegalArgumentException("알 수 없는 작업입니다: " + action);
             }
         }
-        return out;
+        return new Resolved(List.copyOf(out), List.copyOf(placed));
     }
 
-    private static List<String> join(List<List<String>> parts, boolean before, boolean after) {
-        List<String> out = new ArrayList<>();
-        if (before) out.add("");
+    private record Part(List<String> lines, int after) {}
+
+    /** 블록들을 빈 줄 하나씩 사이에 두고 이어 한 구간으로 — 블록마다의 자리를 함께 적는다. */
+    private static void put(List<EditPlanner.Hunk> out, List<Placed> placed, int start, int end, int block, List<Part> parts, boolean before, boolean after) {
+        List<String> lines = new ArrayList<>();
+        if (before) lines.add("");
         for (int i = 0; i < parts.size(); i++) {
-            if (i > 0) out.add("");
-            out.addAll(parts.get(i));
+            if (i > 0) lines.add("");
+            placed.add(new Placed(out.size(), lines.size(), parts.get(i).lines().size(), block, parts.get(i).after()));
+            lines.addAll(parts.get(i).lines());
         }
-        if (after) out.add("");
-        return out;
+        if (after) lines.add("");
+        out.add(new EditPlanner.Hunk(start, end, List.copyOf(lines)));
     }
 
     /** 블록 하나의 새 줄들. 비었으면 빈 목록(부르는 쪽이 지우기로 본다). */

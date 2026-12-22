@@ -157,7 +157,7 @@ public final class MarkdownBlocks {
     // ── 쓰기 ────────────────────────────────────────────────────────────────
 
     /**
-     * 고친 블록을 MD 줄로. 표와 그림은 {@link TableEdit}·{@code ChunkImageEditor} 가 맡고 여기로 오지 않는다.
+     * 고친 블록을 MD 줄로 — 글이 없는 제목·문단·항목은 빈 목록이다(부르는 쪽이 지우기로 본다). 표와 그림은 {@link TableEdit}·{@code ChunkImageEditor} 가 맡고 여기로 오지 않는다.
      *
      * @throws IllegalArgumentException 쓸 수 없는 내용(코드 안의 ``` 줄 등)
      */
@@ -168,8 +168,7 @@ public final class MarkdownBlocks {
                 List<InlineText.Span> bare = nullSafe(spans).stream()
                         .map(s -> new InlineText.Span(s.text().replace('\n', ' '), false, false, false, s.c(), s.href(), null)).toList();
                 String text = InlineText.write(bare).strip();
-                if (text.isEmpty()) throw new IllegalArgumentException("제목이 비었습니다");
-                yield List.of("#".repeat(Math.max(1, Math.min(6, level))) + " " + text);
+                yield text.isEmpty() ? List.of() : List.of("#".repeat(Math.max(1, Math.min(6, level))) + " " + text);
             }
             case QUOTE -> paragraph(spans).stream().map(l -> "> " + l).toList();
             case LIST -> {

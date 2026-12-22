@@ -1,6 +1,7 @@
 package com.example.ragagent.editor;
 
 import com.example.ragagent.service.ChunkImageService;
+import org.springframework.context.MessageSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,8 +19,33 @@ public final class EditorView {
     /** 어긋난 구간. {@code block} 은 구간이 시작하는 블록 번호. */
     public record Diverged(int index, int block, int blocks, int firstChunk, int chunks) {}
 
-    public record Outline(String token, String title, String filename, String state, int blocks, List<Heading> headings, List<Chunk> chunks,
-                          List<Diverged> diverged) {}
+    /** 취소할 수 있는 마지막 저장 — {@code at} 은 UTC ISO. */
+    public record LastSave(String at, String editor, DocumentSaveService.Summary summary) {}
+
+    /**
+     * @param ids       블록마다의 이름(시작 줄 번호), 블록 번호 순서
+     * @param proposals 이 문서를 고치려고 검토를 기다리는 유지보수 수정안 수
+     */
+    public record Outline(String token, String title, String filename, String state, int blocks, List<Integer> ids, List<Heading> headings, List<Chunk> chunks,
+                          List<Diverged> diverged, int proposals, LastSave lastSave) {}
+
+    /**
+     * 저장하면 바뀌는 청크 하나.
+     *
+     * @param no     저장 뒤의 순번(1부터), 없어지는 청크는 지금의 순번
+     * @param anchor 화면의 블록 — {@code b줄번호}(원래 블록) 또는 {@code a줄번호:순번}(그 뒤에 넣은 블록), 없어지는 청크는 {@code null}
+     */
+    public record PlanItem(String kind, int no, String name, int before, int after, String why, String anchor) {}
+
+    /** 저장 뒤의 청크 경계. {@code inside} 는 블록 안에서 시작한다는 뜻. */
+    public record Border(int no, String kind, int length, String anchor, boolean inside) {}
+
+    /**
+     * @param changed     MD 가 한 글자라도 달라지는가 — 고쳤다가 되돌려 같아졌으면 거짓이다
+     * @param misnumbered 이 수정으로 번호가 순서와 어긋나는 제목 수
+     */
+    public record PlanView(boolean changed, String digest, String problem, int edited, int added, int removed, int followed, int same, List<PlanItem> items,
+                           List<Border> borders, int misnumbered) {}
 
     public record ImageView(int index, String path, String url, boolean unconvertible, String description, boolean described) {}
 
@@ -40,7 +66,7 @@ public final class EditorView {
 
     private EditorView() {}
 
-    public static Outline outline(EditorDocument d) {
+    public static Outline outline(EditorDocument d, int proposals, LastSave lastSave) {
         List<Heading> headings = new ArrayList<>();
         List<Diverged> diverged = new ArrayList<>();
         for (int i = 0; i < d.blocks().size(); i++) {
@@ -64,7 +90,71 @@ public final class EditorView {
             var row = d.chunks().get(e.index());
             chunks.add(new Chunk(e.index(), row.id(), e.start(), e.end(), row.chunkSize()));
         }
-        return new Outline(d.token(), d.title(), d.filename(), d.state().name(), d.blocks().size(), headings, chunks, diverged);
+        return new Outline(d.token(), d.title(), d.filename(), d.state().name(), d.blocks().size(), d.blocks().stream().map(MarkdownBlocks.Block::start).toList(), headings, chunks, diverged, proposals, lastSave);
+    }
+
+    /** 저장 계획을 화면의 말로. 이유는 요청 언어의 번들에서 푼다({@code editor.why.*}). */
+    public static PlanView plan(DocumentEditService.Planned p, int misnumbered, MessageSource messages, Locale locale) {
+        EditPlanner.Plan plan = p.plan();
+        if (plan.problem() != null) {
+            return new PlanView(true, null, why(plan.problem(), messages, locale), 0, 0, 0, 0, 0, List.of(), List.of(), 0);
+        }
+        List<PlanItem> items = new ArrayList<>();
+        List<Border> borders = new ArrayList<>();
+        int no = 0;
+        for (EditPlanner.Item i : plan.items()) {
+            boolean gone = i.kind() == EditPlanner.Kind.GONE;
+            if (!gone) no++;
+            Anchor at = i.start() < 0 ? null : anchor(p, i.start());
+            if (i.kind() != EditPlanner.Kind.SAME) {
+                items.add(new PlanItem(i.kind().name(), gone ? i.from() + 1 : no, name(gone ? MdLines.split(i.oldText()) : plan.lines().subList(i.start(), i.end())),
+                        i.oldText() == null ? 0 : i.oldText().length(), i.text() == null ? 0 : i.text().length(), why(i.why(), messages, locale),
+                        at == null ? null : at.name()));
+            }
+            if (at != null) borders.add(new Border(no, i.kind().name(), i.text().length(), at.name(), at.inside()));
+        }
+        return new PlanView(!plan.lines().equals(p.doc().lines()), p.digest(), null, (int) plan.count(EditPlanner.Kind.EDIT), (int) plan.count(EditPlanner.Kind.NEW),
+                (int) plan.count(EditPlanner.Kind.GONE), (int) plan.count(EditPlanner.Kind.FOLLOW), (int) plan.count(EditPlanner.Kind.SAME), items, borders, misnumbered);
+    }
+
+    private static String why(EditPlanner.Why w, MessageSource messages, Locale locale) {
+        return messages.getMessage("editor.why." + w.code(), w.args().toArray(), locale);
+    }
+
+    /** 청크의 이름 — 첫 제목, 없으면 글의 첫머리. */
+    private static String name(List<String> lines) {
+        String first = "";
+        for (String l : lines) {
+            if (MdLines.empty(l)) continue;
+            int level = MdLines.headingLevel(l);
+            if (level > 0) return InlineText.plain(InlineText.parse(l.substring(level).strip()).spans());
+            if (first.isEmpty()) first = InlineText.plain(InlineText.parse(l.strip()).spans());
+        }
+        return first.length() > 40 ? first.substring(0, 40) + "…" : first;
+    }
+
+    private record Anchor(String name, boolean inside) {}
+
+    /** 새 MD 의 줄이 화면의 어느 블록인가. */
+    private static Anchor anchor(DocumentEditService.Planned p, int line) {
+        int shift = 0;
+        List<EditPlanner.Hunk> hunks = p.edits().hunks();
+        for (int h = 0; h < hunks.size(); h++) {
+            EditPlanner.Hunk k = hunks.get(h);
+            int at = k.start() + shift;
+            if (line < at) break;
+            if (line < at + k.lines().size()) {
+                for (BlockEdits.Placed x : p.edits().placed()) {
+                    if (x.hunk() != h || line - at < x.offset() || line - at >= x.offset() + x.length()) continue;
+                    return new Anchor(x.after() < 0 ? "b" + x.block() : "a" + x.block() + ":" + x.after(), line - at > x.offset());
+                }
+                return null;
+            }
+            shift += k.lines().size() - (k.end() - k.start());
+        }
+        int was = line - shift;
+        for (MarkdownBlocks.Block b : p.doc().blocks()) if (was >= b.start() && was < b.end()) return new Anchor("b" + b.start(), was > b.start());
+        return null;
     }
 
     public static List<BlockView> blocks(EditorDocument d, int from, int to) {

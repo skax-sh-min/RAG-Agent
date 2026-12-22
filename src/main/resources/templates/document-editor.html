@@ -46,7 +46,62 @@
             <article class="ed-sheet show-chunks" id="ed-doc" th:attr="aria-label=#{editor.body.aria}"></article>
         </div>
         <aside class="ed-right" id="ed-right" th:attr="aria-label=#{editor.tools.aria}">
-            <div class="ed-sec" id="ed-notice" hidden></div>
+            <div class="ed-save">
+                <button type="button" class="btn btn-primary" id="ed-save" title="Ctrl+S" disabled th:text="#{editor.save}">Save</button>
+                <button type="button" class="btn btn-outline-secondary" id="ed-undo" title="Ctrl+Z" disabled th:text="#{editor.undo}">Undo</button>
+                <button type="button" class="btn btn-outline-secondary" id="ed-redo" title="Ctrl+Y" disabled th:text="#{editor.redo}">Redo</button>
+            </div>
+            <div class="ed-sec ed-notice" id="ed-notice" role="alert" hidden></div>
+            <div class="ed-sec" id="ed-progress" hidden>
+                <h2 th:text="#{editor.saving}">Saving</h2>
+                <ol class="ed-stages" id="ed-stages"></ol>
+            </div>
+            <div class="ed-sec">
+                <h2 th:text="#{editor.tools}">Editing tools</h2>
+                <div class="ed-tl" th:text="#{editor.tools.type}">Change this block to</div>
+                <div class="ed-tools">
+                    <button type="button" data-type="p" title="Ctrl+Alt+0" disabled th:text="#{editor.type.p}">Text</button>
+                    <button type="button" th:each="n : ${#numbers.sequence(1, 6)}" th:attr="data-type='h' + ${n}, title='Ctrl+Alt+' + ${n}" disabled
+                            th:text="#{editor.type.h(${n})}">Heading</button>
+                </div>
+                <div class="ed-tl" th:text="#{editor.tools.format}">Letters</div>
+                <div class="ed-tools">
+                    <button type="button" data-fmt="bold" title="Ctrl+B" disabled><b th:text="#{editor.fmt.bold}">Bold</b></button>
+                    <button type="button" data-fmt="italic" title="Ctrl+I" disabled><i th:text="#{editor.fmt.italic}">Italic</i></button>
+                    <button type="button" data-fmt="underline" title="Ctrl+U" disabled><u th:text="#{editor.fmt.underline}">Underline</u></button>
+                    <button type="button" data-fmt="code" disabled th:text="#{editor.fmt.code}">Code</button>
+                </div>
+                <div class="ed-tl" th:text="#{editor.tools.insert}">Insert below</div>
+                <div class="ed-tools">
+                    <button type="button" data-insert="p" disabled th:text="#{editor.insert.p}">Paragraph</button>
+                    <button type="button" data-insert="h" disabled th:text="#{editor.insert.h}">Heading</button>
+                    <button type="button" data-insert="ul" disabled th:text="#{editor.insert.ul}">List</button>
+                    <button type="button" data-insert="code" disabled th:text="#{editor.insert.code}">Code</button>
+                </div>
+                <div class="ed-tl" th:text="#{editor.tools.block}">This block</div>
+                <div class="ed-tools t3">
+                    <button type="button" data-op="up" disabled th:text="#{editor.op.up}">Up</button>
+                    <button type="button" data-op="down" disabled th:text="#{editor.op.down}">Down</button>
+                    <button type="button" data-op="del" disabled th:text="#{editor.op.del}">Delete</button>
+                </div>
+                <div class="ed-tools t1 mt-1"><button type="button" id="ed-md" aria-pressed="false" disabled th:text="#{editor.md}">Edit as Markdown</button></div>
+                <p class="ed-note" id="ed-hint"></p>
+            </div>
+            <div class="ed-sec">
+                <h2 id="ed-plan-title" th:text="#{editor.plan}">Chunks changed by saving</h2>
+                <div id="ed-plan"></div>
+            </div>
+            <div class="ed-sec">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="ed-keywords" checked/>
+                    <label class="form-check-label" for="ed-keywords" th:text="#{editor.keywords}">Rebuild context and keywords of changed chunks</label>
+                </div>
+                <p class="ed-note" id="ed-proposals" hidden></p>
+            </div>
+            <div class="ed-sec" id="ed-last" hidden>
+                <p class="ed-note mt-0 mb-2" id="ed-last-text"></p>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="ed-undo-save" th:text="#{editor.undo-save}">Undo last save</button>
+            </div>
             <div class="ed-sec">
                 <p class="ed-note mb-0" th:text="#{editor.original-note(${filename})}">The uploaded file is not changed.</p>
             </div>
@@ -79,6 +134,57 @@
         divergedNoMd: /*[[#{editor.diverged.no-md}]]*/ '{0} chunk(s) here have no matching text in the converted Markdown.',
         divergedNoChunk: /*[[#{editor.diverged.no-chunk}]]*/ 'This text exists only in the converted Markdown.',
         divergedDot:  /*[[#{editor.diverged.dot}]]*/ 'Chunks and Markdown differ',
+        dirty: /*[[#{editor.status.dirty}]]*/ 'Unsaved changes',
+        dirtyCount: /*[[#{editor.status.dirty-count}]]*/ 'Unsaved changes · {0} chunk(s)',
+        cannotSave: /*[[#{editor.status.cannot-save}]]*/ 'Cannot save',
+        saving: /*[[#{editor.saving}]]*/ 'Saving',
+        undoing: /*[[#{editor.undoing}]]*/ 'Undoing the save',
+        savedToast: /*[[#{editor.saved-toast}]]*/ 'Saved.',
+        undone: /*[[#{editor.undone}]]*/ 'The last save was undone.',
+        undoSaveConfirm: /*[[#{editor.undo-save.confirm}]]*/ 'Undo the last save and restore the previous text?',
+        undoSaveDirty: /*[[#{editor.undo-save.dirty}]]*/ 'There are unsaved changes. Save or undo them first.',
+        planFirst: /*[[#{editor.plan-first}]]*/ 'The plan was refreshed for your last edit. Check it and save again.',
+        plan: /*[[#{editor.plan}]]*/ 'Chunks changed by saving',
+        planCount: /*[[#{editor.plan.count}]]*/ 'Chunks changed by saving: {0}',
+        planNone: /*[[#{editor.plan.none}]]*/ 'Nothing changed yet. Click the document to edit it.',
+        planMdOnly: /*[[#{editor.plan.md-only}]]*/ 'Only blank lines or rules changed; no chunk changes.',
+        planSum: /*[[#{editor.plan.sum}]]*/ 'Edited {0} · new {1} · removed {2} · followed {3}. The text of the other {4} stays as it is.',
+        misnumbered: /*[[#{editor.misnumbered}]]*/ '{0} heading number(s) will be out of order. Saving keeps them; the next re-index renumbers headings.',
+        lenNew: /*[[#{editor.len.new}]]*/ '{0} chars',
+        lenGone: /*[[#{editor.len.gone}]]*/ '{0} → none',
+        lenEdit: /*[[#{editor.len.edit}]]*/ '{0} → {1} chars',
+        mdEdit: /*[[#{editor.md}]]*/ 'Edit as Markdown',
+        hintNone: /*[[#{editor.hint.none}]]*/ 'Click the document to choose a block.',
+        hintLocked: /*[[#{editor.hint.locked}]]*/ 'Chunks and Markdown differ here, so it cannot be edited.',
+        hintPage: /*[[#{editor.hint.page}]]*/ 'Page breaks cannot be edited.',
+        hintMd: /*[[#{editor.hint.md}]]*/ 'Editing Markdown text. Press the button again to go back.',
+        hintObject: /*[[#{editor.hint.object}]]*/ 'Tables and images are edited as Markdown.',
+        hintRaw: /*[[#{editor.hint.raw}]]*/ 'Editing this block in place could lose its formatting. Edit it as Markdown.',
+        selectFirst: /*[[#{editor.select-first}]]*/ 'Select some text first.',
+        moveEdge: /*[[#{editor.move.edge}]]*/ 'Cannot move further here.',
+        moveBlocked: /*[[#{editor.move.blocked}]]*/ 'Cannot move across a page break or a locked part.',
+        conflict: /*[[#{editor.conflict}]]*/ 'Document changed',
+        conflictHelp: /*[[#{editor.conflict.help}]]*/ 'Your edits are kept in this browser.',
+        conflictReload: /*[[#{editor.conflict.reload}]]*/ 'Reload and re-apply',
+        draft: /*[[#{editor.draft}]]*/ 'Unsaved edits from this browser were found.',
+        draftUse: /*[[#{editor.draft.use}]]*/ 'Continue',
+        draftDrop: /*[[#{editor.draft.drop}]]*/ 'Discard',
+        lost: /*[[#{editor.lost}]]*/ '{0} edit(s) could not be re-applied. Copy what you need.',
+        lostClose: /*[[#{editor.lost.close}]]*/ 'Close',
+        proposals: /*[[#{editor.proposals}]]*/ '{0} pending proposal(s) target this document. Editing those chunks here makes them stale.',
+        lastSave: /*[[#{editor.last-save}]]*/ 'Last save {0} · edited {1} · new {2} · removed {3} · followed {4}',
+        kind: {
+            EDIT: /*[[#{editor.kind.edit}]]*/ 'Edited',
+            NEW: /*[[#{editor.kind.new}]]*/ 'New',
+            GONE: /*[[#{editor.kind.gone}]]*/ 'Removed',
+            FOLLOW: /*[[#{editor.kind.follow}]]*/ 'Followed'
+        },
+        stage: {
+            backup: /*[[#{editor.stage.backup}]]*/ 'Backup',
+            enriching: /*[[#{editor.stage.enriching}]]*/ 'Context and keywords',
+            embedding: /*[[#{editor.stage.embedding}]]*/ 'Embedding',
+            storing: /*[[#{editor.stage.storing}]]*/ 'Saving'
+        },
         state: {
             DIVERGED:  /*[[#{editor.state.diverged}]]*/ 'More than half of the chunks differ from the converted Markdown.',
             NO_MD:     /*[[#{editor.state.no-md}]]*/ 'There is no converted Markdown for this document.',

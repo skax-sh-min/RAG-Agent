@@ -959,7 +959,7 @@ public class AdminService {
      *
      * @return 새 값, 남은 경로가 없으면 {@code null}(키를 지운다)
      */
-    static String syncImagePaths(String stored, String oldText, String newText) {
+    public static String syncImagePaths(String stored, String oldText, String newText) {
         java.util.LinkedHashSet<String> paths = new java.util.LinkedHashSet<>();
         if (stored != null && !stored.isBlank()) {
             for (String p : stored.split(",")) if (!p.isBlank()) paths.add(p.strip());

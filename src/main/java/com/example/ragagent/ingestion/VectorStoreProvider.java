@@ -3,6 +3,7 @@ package com.example.ragagent.ingestion;
 import org.springframework.ai.document.Document;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
@@ -41,6 +42,26 @@ public interface VectorStoreProvider {
     }
 
     void deleteByDocIds(String userId, String version, List<String> springDocIds);
+
+    // ── 문서 편집(DOCUMENT_EDITOR_DESIGN §6) — 임베딩과 쓰기를 나눈다 ──────────────
+    // add() 는 임베딩하면서 묶음마다 쓴다. 편집 저장은 여러 청크의 고침·추가·지움이 한 번에 바뀌거나 전혀 바뀌지 않아야 하므로, 임베딩을 전부
+    // 끝낸 뒤 쓰기만 따로 한다(sqlite-vec 에서는 호출자의 트랜잭션 하나에 들어간다 — 그 안에서 임베딩을 부르면 유일한 커넥션이 서버를 기다린다).
+
+    /** 청크들의 임베딩을 순서대로 만든다. 아무것도 쓰지 않는다. */
+    List<float[]> embed(List<Document> docs);
+
+    /** 이미 만든 임베딩으로 청크를 쓴다(같은 id 는 갈아 끼운다). 임베딩 서버를 부르지 않는다. */
+    void write(String version, List<Document> docs, List<float[]> embeddings);
+
+    /**
+     * 본문·벡터는 그대로 두고 메타데이터의 일부 키만 바꾼다. 값이 {@code null} 이면 그 키를 지운다. 실패하면 예외다({@link #updateTags} 는 삼킨다).
+     *
+     * @param changes 청크 id → 바꿀 키와 값
+     */
+    void updateMetadata(String version, Map<String, Map<String, Object>> changes);
+
+    /** 쓰기가 앱의 SQLite 트랜잭션에 들어가는가 — 거짓이면 도중에 실패했을 때 스스로 되돌아가지 않는다. */
+    boolean transactional();
 
     /**
      * Overwrites the {@code tags} metadata field on the given chunks in place — the stored

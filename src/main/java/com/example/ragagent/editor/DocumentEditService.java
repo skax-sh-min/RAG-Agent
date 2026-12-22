@@ -1,11 +1,15 @@
 package com.example.ragagent.editor;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.ingestion.ChunkSplitter;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.TextHash;
 import com.example.ragagent.service.AdminService;
+import com.example.ragagent.service.DocumentLoaderService;
+import com.example.ragagent.service.MarkdownCorrectionService;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -14,10 +18,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * 문서 편집 화면(DOCUMENT_EDITOR_DESIGN)의 문서 열기 — 변환 MD 와 저장된 청크를 읽어 줄로 잇는다. 아무것도 쓰지 않는다.
+ * 문서 편집 화면(DOCUMENT_EDITOR_DESIGN)의 문서 열기와 저장 계획 — 변환 MD 와 저장된 청크를 읽어 줄로 잇고,
+ * 화면이 보낸 수정이 어떤 청크를 바꾸는지 정한다. 아무것도 쓰지 않는다(쓰기는 {@link DocumentSaveService}).
  *
  * <p>고치는 대상은 <b>변환 MD</b> 이고 청크는 거기에 줄로 대응시킨다: 재인덱싱이 청크를 MD 에서 다시 만들므로, 청크만 고치면 다음 재인덱싱이 그 수정을 버린다.
  */
@@ -40,13 +50,114 @@ public class DocumentEditService {
     private final AdminService adminService;
     private final DocRegistry docRegistry;
     private final AppProperties props;
+    private final DocumentLoaderService loader;
+    private final ChunkSplitter splitter;
     /** 최근에 연 문서 — 구간을 나눠 받는 동안과 계획을 다시 세우는 동안 같은 것을 거듭 읽지 않는다. 저장은 이것을 쓰지 않고 새로 읽는다. */
     private final Cache<String, EditorDocument> opened = Caffeine.newBuilder().maximumSize(6).expireAfterAccess(Duration.ofMinutes(30)).build();
 
-    public DocumentEditService(AdminService adminService, DocRegistry docRegistry, AppProperties props) {
+    public DocumentEditService(AdminService adminService, DocRegistry docRegistry, AppProperties props, DocumentLoaderService loader, ChunkSplitter splitter) {
         this.adminService = adminService;
         this.docRegistry = docRegistry;
         this.props = props;
+        this.loader = loader;
+        this.splitter = splitter;
+    }
+
+    /**
+     * 화면이 모은 수정.
+     *
+     * @param token   화면이 연 문서의 표({@link EditorDocument#token()})
+     * @param touches 고친 블록들
+     * @param choices 청크마다 고른 처리 방법({@link EditPlanner.Item#key()} → {@code one}·{@code prev}·{@code next}·{@code own})
+     */
+    public record Draft(String token, List<BlockEdits.Touch> touches, Map<String, String> choices) {}
+
+    /** @param digest 계획의 지문 — 화면이 본 계획과 저장할 때 다시 세운 계획이 같은지 가린다 */
+    public record Planned(EditorDocument doc, BlockEdits.Resolved edits, EditPlanner.Plan plan, String digest) {}
+
+    /**
+     * 저장 계획을 세운다. 미리보기와 저장이 같은 이 함수를 부른다.
+     *
+     * @throws IllegalArgumentException 고칠 수 없는 문서·자리이거나 쓸 수 없는 내용
+     */
+    public Planned plan(EditorDocument d, Draft draft) {
+        if (d.state() != EditorDocument.State.OK) throw new IllegalArgumentException("이 문서는 여기서 고칠 수 없습니다");
+        BlockEdits.Resolved edits = BlockEdits.resolve(d.lines(), d.blocks(), draft.touches());
+        boolean pages = SectionSplitter.pageStructured(d.filename());
+        EditPlanner.Settings settings = new EditPlanner.Settings(props.chunkSizeSafe(), props.minChunkSizeSafe(), props.embeddingSafe().maxChunkChars(),
+                props.chunkSplitGranularSafe(), !pages);
+        EditPlanner.Plan plan = EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), edits.hunks(), settings,
+                new SectionSplitter(loader, splitter, d.filename(), settings), draft.choices());
+        if (plan.problem() == null) {
+            // 저장한 뒤 다시 열었을 때 모든 청크가 새 MD 와 이어져야 한다 — 이어지지 않는 계획은 쓰지 않는다
+            DocumentLineMap back = DocumentLineMap.of(plan.lines(),
+                    plan.items().stream().filter(i -> i.kind() != EditPlanner.Kind.GONE).map(EditPlanner.Item::text).toList());
+            if (back.divergedChunks() != d.map().divergedChunks() || back.regions().size() > d.map().regions().size()) {
+                plan = new EditPlanner.Plan(plan.lines(), plan.items(), EditPlanner.Why.of("mismatch"));
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (EditPlanner.Item i : plan.items()) if (i.kind() != EditPlanner.Kind.SAME) sb.append(i.kind()).append(i.from()).append(TextHash.sha256(i.text()));
+        return new Planned(d, edits, plan, TextHash.sha256(sb.append(String.join("\n", plan.lines())).toString()));
+    }
+
+    /** 제목 번호 규칙 — 세터 주입(없으면 어긋난 번호를 세지 않는다). */
+    private MarkdownCorrectionService numbering;
+
+    @Autowired(required = false)
+    public void setNumbering(MarkdownCorrectionService numbering) {
+        this.numbering = numbering;
+    }
+
+    /**
+     * 이 수정으로 번호가 순서와 어긋나는 제목 수. 저장은 번호를 고치지 않는다(뒤쪽 청크가 줄줄이 바뀐다) — 다음 재인덱싱이 다시 매긴다. 번호를 쓰지 않는
+     * 문서와 슬라이드·쪽 단위 문서는 0 이다.
+     */
+    public int misnumbered(Planned p) {
+        if (numbering == null || p.plan().problem() != null || SectionSplitter.pageStructured(p.doc().filename())) return 0;
+        if (p.plan().lines().equals(p.doc().lines())) return 0;
+        return Math.max(0, wrongNumbers(p.plan().lines()) - wrongNumbers(p.doc().lines()));
+    }
+
+    private int wrongNumbers(List<String> lines) {
+        List<String> right = MdLines.split(numbering.reapplyHeadingNumbers(String.join("\n", lines)));
+        int n = 0;
+        for (int i = 0; i < Math.min(lines.size(), right.size()); i++) if (!lines.get(i).equals(right.get(i))) n++;
+        return n;
+    }
+
+    /** 절마다의 제목·장 번호·쪽 — 저장이 청크 메타데이터를 맞출 때 쓴다. */
+    SectionIndex sections(EditorDocument d, List<String> lines) {
+        return SectionIndex.of(loader, lines, SectionSplitter.pageStructured(d.filename()));
+    }
+
+    /**
+     * 문서가 바뀐 뒤 앞서 모아 둔 수정을 새 문서에 다시 얹는다 — 고치기 전 글이 지금도 그대로인 블록에만. 같은 글이 여럿이면 원래 자리에 가까운 쪽이다.
+     *
+     * @param was 고칠 때의 블록 원문
+     */
+    public record Moved(BlockEdits.Touch touch, String was) {}
+
+    public record Rebased(List<Moved> placed, List<Moved> lost) {}
+
+    public Rebased rebase(EditorDocument d, List<Moved> moved) {
+        List<Moved> placed = new ArrayList<>();
+        List<Moved> lost = new ArrayList<>();
+        Set<Integer> used = new HashSet<>();
+        for (Moved m : moved == null ? List.<Moved>of() : moved) {
+            BlockEdits.Touch t = m.touch();
+            int at = BlockEdits.TOP;
+            if (t.block() != BlockEdits.TOP) {
+                at = d.blocks().stream().filter(b -> b.raw().equals(m.was()) && !used.contains(b.start()) && d.map().regionAt(b.start()) == null)
+                        .map(MarkdownBlocks.Block::start).min(Comparator.comparingInt(s -> Math.abs(s - t.block()))).orElse(-2);
+            }
+            if (at == -2) lost.add(m);
+            else {
+                used.add(at);
+                placed.add(new Moved(new BlockEdits.Touch(at, t.action(), t.content(), t.after()), m.was()));
+            }
+        }
+        return new Rebased(placed, lost);
     }
 
     /** 문서를 새로 읽는다. */

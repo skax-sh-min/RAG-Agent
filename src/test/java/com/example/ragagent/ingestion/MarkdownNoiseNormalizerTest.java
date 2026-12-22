@@ -167,4 +167,10 @@ class MarkdownNoiseNormalizerTest {
 
         assertThat(MarkdownNoiseNormalizer.normalize(text)).isEqualTo(text);
     }
+
+    @Test
+    @DisplayName("표 줄에서는 밑줄 태그만 빼고 나머지는 그대로 둔다")
+    void tableRow_dropsUnderlineOnly() {
+        assertThat(MarkdownNoiseNormalizer.normalize("| <u>포트</u> | **8080** | a < b |")).isEqualTo("| 포트 | **8080** | a < b |");
+    }
 }

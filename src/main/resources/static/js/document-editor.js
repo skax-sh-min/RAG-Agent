@@ -2,7 +2,7 @@
  * 문서 편집 화면(docs/DOCUMENT_EDITOR_DESIGN.md).
  *
  * 규칙은 여기 두지 않는다 — 블록 읽기·쓰기, 청크를 어떻게 나누고 합칠지, 무엇을 저장할지는 전부 서버의 editor 패키지가 정한다(이 저장소에는
- * JS 테스트 하네스가 없다). 이 파일은 받은 블록을 그리고, 고친 블록을 모아 보낸다. 문서 본문은 textContent 로만 넣는다.
+ * JS 테스트 하네스가 없다). 이 파일은 받은 블록을 그리고, 고친 블록을 모아 보낸다. 고친 글은 글자 조각 목록으로만 보내고 MD 로 쓰는 일은 서버가 한다. 문서 본문은 textContent 로만 넣는다.
  *
  * 큰 문서는 블록이 1만 개에 가까워 한 번에 그리지 않는다. 문서를 SEGMENT 개씩 자른 구간을 자리만 잡아 두고, 화면에 가까워지면 받아서 그린다.
  */
@@ -104,6 +104,7 @@
     }
 
     function body(b) {
+        if (b.md) return mdEditor(b);
         switch (b.type) {
             case 'HEADING': {
                 const h = putSpans(el('div', 'ed-h ed-h' + b.level), b.spans);
@@ -168,10 +169,12 @@
     }
 
     function blockEl(b) {
-        const e = el('div', 'ed-b' + (b.locked ? ' locked' : ''));
+        const e = el('div', 'ed-b' + (b.locked ? ' locked' : '') + (b === cur ? ' cur' : ''));
         e.dataset.i = b.index;
+        e.edBlock = b;
         e.appendChild(el('i', 'ed-g'));
         e.appendChild(body(b));
+        arm(e, b);
         return e;
     }
 
@@ -198,6 +201,7 @@
         if (s.blocks) return Promise.resolve(s);
         if (s.loading) return s.loading;
         s.loading = request('/blocks?token=' + outline.token + '&from=' + s.from + '&to=' + s.to).then(blocks => {
+            blocks.forEach(b => { b.was = b.raw; uidOf(b); });     // was: 받은 그대로의 MD — 바뀌었는지와 초안을 얹을 자리를 가린다
             s.blocks = blocks;
             io.unobserve(s.el);
             draw(s);
@@ -220,33 +224,61 @@
     function draw(s) {
         s.el.textContent = '';
         s.el.style.minHeight = '';
+        let at = s.from, k = 0;
         s.blocks.forEach(b => {
+            // 새 블록의 번호는 앞 원래 블록과 다음 사이의 소수 — 목차와 이동이 같은 번호를 쓴다
+            if (b.isNew) b.index = at + (++k) / 10000;
+            else { at = b.index; k = 0; }
+            b.el = null;
+            if (b.gone) return;
             b.el = blockEl(b);
             s.el.appendChild(b.el);
         });
+        if (cur && s.blocks.some(b => b.uid === cur.uid)) cur = s.blocks.find(b => b.uid === cur.uid && !b.gone) || null;
         borders(s);
     }
 
     /** 청크 경계와 어긋난 구간의 안내를 블록 사이에 끼운다 — 블록 자체는 다시 그리지 않는다. */
     function borders(s) {
         s.el.querySelectorAll(':scope > .ed-cb, :scope > .ed-lock').forEach(e => e.remove());
-        const first = s.blocks[0], last = s.blocks[s.blocks.length - 1];
-        if (!first) return;
-        outline.chunks.forEach(c => {
-            if (c.line < first.id || c.line >= last.end) return;
-            const b = s.blocks.find(x => c.line < x.end);
-            const inside = c.line > b.id;
-            const mark = el('div', 'ed-cb' + (inside ? ' inside' : ''), inside ? fmt(T.chunkInside, c.no + 1) : fmt(T.chunk, c.no + 1, c.length.toLocaleString()));
-            b.el.before(mark);
-        });
+        s.blocks.forEach(b => { if (b.el) { b.kind = null; b.el.firstChild.className = 'ed-g'; } });
+        const mark = (b, no, len, kind, inside) => {
+            if (!b || !b.el) return;
+            const k = kind && kind !== 'SAME' ? kind : null;
+            const m = el('div', 'ed-cb' + (inside ? ' inside' : '') + (k ? ' ' + KIND(k) : ''),
+                (inside ? fmt(T.chunkInside, no) : fmt(T.chunk, no, len.toLocaleString())) + (k ? ' · ' + T.kind[k] : ''));
+            b.el.before(m);
+            b.starts = { kind: k, inside: inside };
+        };
+        s.blocks.forEach(b => { b.starts = null; });
+        if (plan && !plan.problem) {
+            const mine = new Set(s.blocks);
+            plan.borders.forEach(c => {
+                const b = plan.byAnchor[c.anchor];
+                if (b && mine.has(b)) mark(b, c.no, c.length, c.kind, c.inside);
+            });
+            // 바뀐 청크의 블록들에 왼쪽 띠를 — 경계에서 다음 경계까지
+            let kind = null;
+            s.blocks.forEach(b => {
+                if (b.starts) kind = b.starts.kind;
+                if (b.el && kind) { b.kind = kind; b.el.firstChild.className = 'ed-g ' + KIND(kind); }
+            });
+        } else {
+            const first = s.blocks.find(b => !b.isNew), last = s.blocks.filter(b => !b.isNew).pop();
+            if (first) outline.chunks.forEach(c => {
+                if (c.line < first.id || c.line >= last.end) return;
+                const b = s.blocks.find(x => !x.isNew && c.line < x.end);
+                mark(b, c.no + 1, c.length, null, c.line > b.id);
+            });
+        }
         outline.diverged.forEach(d => {
             const b = s.blocks.find(x => x.index === d.block);
-            if (!b) return;
+            if (!b || !b.el) return;
             b.el.before(el('div', 'ed-lock', d.blocks === 0 ? fmt(T.divergedNoMd, d.chunks) : d.chunks === 0 ? T.divergedNoChunk : T.diverged));
         });
     }
 
-    const segmentOf = i => segments[Math.floor(i / SEGMENT)];
+    const segmentOf = i => segments[Math.floor(Math.floor(i) / SEGMENT)];
 
     function blockAt(i) {
         const s = segmentOf(i);
@@ -258,7 +290,7 @@
         if (!s) return;
         load(s).then(() => {
             const b = blockAt(i);
-            if (!b) return;
+            if (!b || !b.el) return;
             const put = () => { mid.scrollTop += b.el.getBoundingClientRect().top - mid.getBoundingClientRect().top - 70; };
             put();
             // 위쪽 구간이 뒤늦게 그려지면 자리가 밀린다 — 다 그려진 뒤 한 번 더 맞춘다
@@ -280,7 +312,8 @@
             at = s.from;
             if (r.bottom < top || !s.blocks) continue;
             for (const b of s.blocks) {
-                if (!b.el || b.el.getBoundingClientRect().top > top) break;
+                if (!b.el) continue;
+                if (b.el.getBoundingClientRect().top > top) break;
                 at = b.index;
             }
         }
@@ -289,12 +322,22 @@
 
     // ── 제목 목록 ────────────────────────────────────────────────────────────
 
+    /** 지금의 제목들 — 받아 둔 구간은 고친 모습에서, 아직 안 받은 구간은 처음 받은 목록에서. */
+    function headings() {
+        const out = [];
+        segments.forEach(s => {
+            if (s.blocks) live(s).forEach(b => { if (b.type === 'HEADING' && b.rich) out.push({ block: b.index, level: b.level, text: plainOf(b.spans), kind: b.kind }); });
+            else outline.headings.forEach(h => { if (h.block >= s.from && h.block < s.to) out.push(h); });
+        });
+        return out;
+    }
+
     function drawToc() {
         const q = $('ed-toc-q').value.trim().toLowerCase();
         tocEl.textContent = '';
         const path = [];                    // 지금까지의 상위 제목들: {level, shown, key}
         const frag = document.createDocumentFragment();
-        const heads = outline.headings;
+        const heads = headings();
         heads.forEach((h, k) => {
             while (path.length && path[path.length - 1].level >= h.level) path.pop();
             const up = path[path.length - 1];
@@ -322,6 +365,10 @@
             if (outline.diverged.some(d => d.block >= h.block && d.block < end)) {
                 const dot = el('span', 'ed-dot k-follow');
                 dot.title = T.divergedDot;
+                a.appendChild(dot);
+            } else if (h.kind) {
+                const dot = el('span', 'ed-dot ' + KIND(h.kind));
+                dot.title = T.kind[h.kind];
                 a.appendChild(dot);
             }
             frag.appendChild(a);
@@ -410,25 +457,843 @@
         }
     });
 
+    // ── 편집 상태 ─────────────────────────────────────────────────────────────
+    //
+    // 구간(segment)의 blocks 가 문서의 지금 모습이다. 원래 블록은 지워도 목록에 남겨 둔다(gone) — 새 블록이 "어느 원래 블록 뒤"인지로 자리를 말하기
+    // 때문이다. 글자를 치는 동안에는 화면을 다시 그리지 않는다(한글 조합이 깨진다). 구조가 바뀔 때만 그 구간을 다시 그린다.
+
+    let plan = null;            // 마지막으로 받은 저장 계획
+    let planned = null;         // 그 계획을 받을 때 보낸 수정
+    let planSeq = 0;
+    let planTimer = null;
+    let cur = null;             // 고른 블록
+    let undoStack = [], redoStack = [];
+    let typing = null;          // 이어서 치는 중인 블록 — 한 번에 되돌린다
+    let typingTimer = null;
+    let composing = false;
+    let busy = false;
+    let blocked = false;        // 문서가 그사이 바뀌어 더 진행할 수 없다
+    let newSeq = 0;
+    let dirty = false;
+    const DRAFT = 'doc-edit:' + root.dataset.docId;
+
+    const canEdit = () => !!outline && outline.state === 'OK' && !busy && !blocked;
+    const live = s => s.blocks.filter(b => !b.gone);
+    const segOf = b => segments.find(s => s.blocks && s.blocks.includes(b));
+    const editable = b => !b.locked && b.type !== 'PAGE';
+    const isText = b => b.rich && !b.md && ['HEADING', 'PARAGRAPH', 'QUOTE'].includes(b.type);
+    const uidOf = b => b.uid || (b.uid = 'b' + b.id);
+
+    function fresh(type, o) {
+        return Object.assign({ uid: 'n' + (++newSeq), isNew: true, type: type, level: 0, rich: true, spans: [], items: null, code: null, raw: null, locked: false }, o || {});
+    }
+
+    /** 화면의 글을 조각 목록으로 — putSpans 의 반대. */
+    function readSpans(node) {
+        const out = [];
+        const push = (text, st) => { if (text) out.push(Object.assign({ text: text }, st)); };
+        (function walk(n, st) {
+            n.childNodes.forEach(c => {
+                if (c.nodeType === 3) return push(c.data.replace(/\u00a0/g, ' '), st);
+                if (c.nodeType !== 1) return;
+                if (c.nodeName === 'BR') return push('\n', st);
+                const s = Object.assign({}, st);
+                switch (c.nodeName) {
+                    case 'B': case 'STRONG': s.b = true; break;
+                    case 'I': case 'EM': s.i = true; s.mark = c.dataset.mark || null; break;
+                    case 'U': s.u = true; break;
+                    case 'CODE': s.c = true; break;
+                    case 'A': s.href = c.dataset.href || null; break;
+                    case 'DIV': case 'P': if (out.length && !/\n$/.test(out[out.length - 1].text)) push('\n', st); break;
+                }
+                walk(c, s);
+            });
+        })(node, { b: false, i: false, u: false, c: false, href: null, mark: null });
+        // 줄 끝의 <br> 은 커서 자리로 브라우저가 넣는 것이다
+        while (out.length && /\n$/.test(out[out.length - 1].text)) {
+            const l = out.pop();
+            const t = l.text.replace(/\n$/, '');
+            if (t) { l.text = t; out.push(l); break; }
+        }
+        return out;
+    }
+
+    const plainOf = spans => (spans || []).map(s => s.text).join('');
+
+    /** 고치는 중인 블록의 화면 글을 모델로 옮긴다. */
+    function sync() {
+        clearTimeout(typingTimer);
+        if (!typing) return;
+        const b = typing;
+        typing = null;
+        if (!b.el) return;
+        if (b.md) b.raw = b.el.querySelector('textarea').value;
+        else if (b.type === 'LIST') b.items = [...b.el.querySelectorAll('.ed-item')].map((r, i) => ({ prefix: b.items[i].prefix, spans: readSpans(r.querySelector('.ed-text')) }));
+        else if (b.type === 'CODE') b.code = b.el.querySelector('.ed-code').innerText.replace(/\n$/, '');
+        else b.spans = readSpans(b.el.querySelector('[data-ed]'));
+    }
+
+    // ── 되돌리기 ──────────────────────────────────────────────────────────────
+
+    const copy = segs => segs.map(s => ({ s: s, blocks: s.blocks.map(b => Object.assign({}, b, { el: null })), cur: cur && cur.uid }));
+
+    /** 구조를 바꾸는 작업 하나 — 앞의 모습을 쌓고, 바꾸고, 그 구간만 다시 그린다. */
+    function change(blocks, work) {
+        if (!canEdit()) return;
+        sync();
+        const segs = [...new Set(blocks.map(segOf).filter(Boolean))];
+        if (!segs.length) return;
+        undoStack.push(copy(segs));
+        if (undoStack.length > 100) undoStack.shift();
+        redoStack = [];
+        const next = work();
+        segs.forEach(draw);
+        if (next) focusBlock(next.block, next.at, next.item);
+        changed();
+    }
+
+    function hop(from, to) {
+        if (!canEdit()) return;
+        sync();
+        const snap = from.pop();
+        if (!snap) return;
+        to.push(copy(snap.map(x => x.s)));
+        snap.forEach(x => {
+            x.s.blocks = x.blocks;
+            draw(x.s);
+        });
+        const b = snap[0].s.blocks.find(x => x.uid === snap[0].cur && !x.gone);
+        if (b) focusBlock(b, 'end');
+        else select(null);
+        changed();
+    }
+
+    // ── 그리기(편집) ──────────────────────────────────────────────────────────
+
+    function arm(e, b) {
+        if (!canEdit() || !editable(b)) return;
+        if (b.md) return;
+        if (b.rich && b.type === 'CODE') ready(e.querySelector('.ed-code'), true);
+        else if (isText(b)) ready(e.querySelector('.ed-h, .ed-text'));
+        else if (b.rich && b.type === 'LIST') e.querySelectorAll('.ed-text').forEach(x => ready(x));
+    }
+
+    function ready(x, plain) {
+        x.dataset.ed = '1';
+        x.spellcheck = false;
+        x.contentEditable = 'true';
+        if (plain) { try { x.contentEditable = 'plaintext-only'; } catch (ignored) { /* 옛 브라우저 — 그냥 편집 */ } }
+        if (!x.childNodes.length) x.appendChild(document.createElement('br'));
+    }
+
+    function mdEditor(b) {
+        const t = el('textarea', 'ed-md');
+        t.value = b.raw;
+        t.spellcheck = false;
+        t.setAttribute('aria-label', T.mdEdit);
+        const grow = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+        t.addEventListener('input', grow);
+        setTimeout(grow);
+        return t;
+    }
+
+    function focusBlock(b, at, item) {
+        select(b);
+        if (!b || !b.el) return;
+        const t = b.md ? b.el.querySelector('textarea') : b.type === 'LIST' ? b.el.querySelectorAll('[data-ed]')[item || 0] : b.el.querySelector('[data-ed]');
+        const r = b.el.getBoundingClientRect(), m = mid.getBoundingClientRect();
+        if (r.top < m.top + 10 || r.top > m.bottom - 60) mid.scrollTop += r.top - m.top - 120;
+        if (!t) return;
+        t.focus({ preventScroll: true });
+        if (b.md) return;
+        const sel = getSelection();
+        if (typeof at === 'number') {
+            const p = position(t, at);
+            sel.collapse(p.node, p.offset);
+        } else {
+            sel.selectAllChildren(t);
+            if (at === 'start') sel.collapseToStart(); else sel.collapseToEnd();
+        }
+    }
+
+    /** 글자 수 n 만큼 들어간 자리. */
+    function position(rootNode, n) {
+        const w = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT);
+        let last = null;
+        while (w.nextNode()) {
+            last = w.currentNode;
+            if (n <= last.length) return { node: last, offset: n };
+            n -= last.length;
+        }
+        return last ? { node: last, offset: last.length } : { node: rootNode, offset: 0 };
+    }
+
+    function select(b) {
+        if (cur && cur.el) cur.el.classList.remove('cur');
+        cur = b && !b.gone ? b : null;
+        if (cur && cur.el) cur.el.classList.add('cur');
+        tools();
+    }
+
+    function tools() {
+        const on = canEdit() && cur && editable(cur);
+        const text = on && isText(cur);
+        root.querySelectorAll('[data-type]').forEach(x => {
+            x.disabled = !text;
+            x.classList.toggle('on', !!cur && !cur.md && (cur.type === 'HEADING' ? 'h' + cur.level : cur.type === 'PARAGRAPH' ? 'p' : '') === x.dataset.type);
+        });
+        root.querySelectorAll('[data-fmt]').forEach(x => {
+            const list = on && cur.rich && cur.type === 'LIST' && !cur.md;
+            x.disabled = !(text || list) || cur.type === 'HEADING' && x.dataset.fmt !== 'code';
+        });
+        root.querySelectorAll('[data-insert]').forEach(x => { x.disabled = !canEdit() || !cur || cur.locked; });
+        root.querySelectorAll('[data-op]').forEach(x => { x.disabled = !on; });
+        const md = $('ed-md');
+        md.disabled = !on || cur.type === 'RULE' || !cur.md && (cur.isNew || cur.touched) && cur.raw === null;
+        md.setAttribute('aria-pressed', !!cur && !!cur.md);
+        $('ed-hint').textContent = !cur ? T.hintNone : cur.locked ? T.hintLocked : cur.type === 'PAGE' ? T.hintPage : cur.md ? T.hintMd
+            : cur.rich && ['TABLE', 'IMAGE'].includes(cur.type) ? T.hintObject : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
+        $('ed-undo').disabled = !canEdit() || !undoStack.length && !typing;
+        $('ed-redo').disabled = !canEdit() || !redoStack.length;
+        $('ed-save').disabled = !canEdit() || !plan || !!plan.problem || planned === null;
+    }
+
+    // ── 수정 모으기 ───────────────────────────────────────────────────────────
+
+    function contentOf(b) {
+        const c = { type: b.type, level: b.level || 0 };
+        if (b.md || !b.rich || ['TABLE', 'IMAGE', 'RULE'].includes(b.type) || !b.touched && b.raw !== null) return { raw: b.raw === null ? '---' : b.raw };
+        if (b.type === 'LIST') c.items = b.items;
+        else if (b.type === 'CODE') c.code = b.code;
+        else c.spans = b.spans;
+        return c;
+    }
+
+    /** 고친 블록들 — 원래 블록마다 "그대로·고침·지움"과 그 뒤에 넣은 블록들. byAnchor 는 서버가 말하는 자리 이름 → 블록. */
+    function collect() {
+        const touches = [];
+        const byAnchor = {};
+        segments.forEach(s => {
+            if (!s.blocks) return;
+            let t = null;
+            s.blocks.forEach(b => {
+                if (b.isNew) {
+                    byAnchor['a' + t.touch.block + ':' + t.touch.after.length] = b;
+                    t.touch.after.push(contentOf(b));
+                    return;
+                }
+                t = { touch: { block: b.id, action: b.gone ? 'delete' : b.touched || b.md && b.raw !== b.was ? 'set' : 'keep', after: [] }, was: b.was };
+                if (t.touch.action === 'set') t.touch.content = contentOf(b);
+                byAnchor['b' + b.id] = b;
+                touches.push(t);
+            });
+        });
+        return { moved: touches.filter(t => t.touch.action !== 'keep' || t.touch.after.length), byAnchor: byAnchor };
+    }
+
+    function changed() {
+        tools();
+        clearTimeout(planTimer);
+        dirty = collect().moved.length > 0;
+        if (dirty) status(T.dirty, 'dirty');
+        planTimer = setTimeout(askPlan, 450);
+    }
+
+    /** 저장할 것이 없는 상태로. */
+    function clean() {
+        plan = null;
+        planned = null;
+        dirty = false;
+        localStorage.removeItem(DRAFT);
+        status(T.saved);
+        drawPlan();
+    }
+
+    function askPlan() {
+        sync();
+        if (composing || !outline || blocked) return;
+        const got = collect();
+        const seq = ++planSeq;
+        if (!got.moved.length) return clean();
+        try { localStorage.setItem(DRAFT, JSON.stringify({ token: outline.token, moved: got.moved })); } catch (ignored) { /* 저장 공간이 없으면 초안만 못 남긴다 */ }
+        const draft = { token: outline.token, touches: got.moved.map(m => m.touch), choices: {} };
+        post('/plan', draft).then(p => {
+            if (seq !== planSeq) return;
+            if (!p.changed) return clean();         // 고쳤다가 되돌려 결국 같아졌다
+            plan = p;
+            planned = draft;
+            plan.byAnchor = got.byAnchor;
+            const n = p.items.length;
+            status(p.problem ? T.cannotSave : n ? fmt(T.dirtyCount, n) : T.dirty, p.problem ? 'bad' : 'dirty');
+            drawPlan();
+        }).catch(e => {
+            if (seq !== planSeq || e.name === 'AbortError') return;
+            if (e.status === 409) return conflict(e.message);
+            plan = { problem: e.message, items: [], borders: [], byAnchor: {} };
+            planned = null;
+            status(T.cannotSave, 'bad');
+            drawPlan();
+        });
+    }
+
+    function post(path, bodyValue) {
+        return request(path, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, getCsrfHeaders()), body: bodyValue === undefined ? undefined : JSON.stringify(bodyValue) });
+    }
+
+    const KIND = k => 'k-' + k.toLowerCase();
+
+    function drawPlan() {
+        const box = $('ed-plan');
+        box.textContent = '';
+        const n = plan ? plan.items.length : 0;
+        $('ed-plan-title').textContent = n ? fmt(T.planCount, n) : T.plan;
+        if (!plan) box.appendChild(el('p', 'ed-note mt-0', T.planNone));
+        else if (plan.problem) box.appendChild(el('p', 'ed-problem', plan.problem));
+        else {
+            box.appendChild(el('p', 'ed-note mt-0', n ? fmt(T.planSum, plan.edited, plan.added, plan.removed, plan.followed, plan.same) : T.planMdOnly));
+            if (plan.misnumbered) box.appendChild(el('p', 'ed-note', fmt(T.misnumbered, plan.misnumbered)));
+            plan.items.forEach(i => {
+                const c = el('button', 'ed-card');
+                c.type = 'button';
+                const top = el('span', 'top');
+                top.appendChild(el('span', 'ed-tag ' + KIND(i.kind), T.kind[i.kind]));
+                top.appendChild(el('b', '', i.name));
+                top.appendChild(el('span', 'len', i.kind === 'NEW' ? fmt(T.lenNew, i.after) : i.kind === 'GONE' ? fmt(T.lenGone, i.before) : fmt(T.lenEdit, i.before, i.after)));
+                c.appendChild(top);
+                c.appendChild(el('span', 'why', i.why));
+                const b = i.anchor && plan.byAnchor[i.anchor];
+                if (b) c.onclick = () => go(b.index, true);
+                else if (i.anchor) c.onclick = () => go(outline.ids.indexOf(+i.anchor.slice(1)), true);
+                else c.disabled = true;
+                box.appendChild(c);
+            });
+        }
+        segments.forEach(s => { if (s.blocks) borders(s); });
+        drawToc();
+        tools();
+    }
+
+    // ── 입력 ────────────────────────────────────────────────────────────────
+
+    const blockOf = node => {
+        const e = node && (node.nodeType === 1 ? node : node.parentElement);
+        const x = e && e.closest('.ed-b');
+        return x ? x.edBlock : null;
+    };
+
+    doc.addEventListener('focusin', e => { const b = blockOf(e.target); if (b && b !== cur) select(b); });
+    doc.addEventListener('mousedown', e => { const b = blockOf(e.target); if (b && b !== cur) { sync(); select(b); } });
+    doc.addEventListener('dblclick', e => {
+        const b = blockOf(e.target);
+        if (b && canEdit() && editable(b) && !b.md && !b.rich && b.type !== 'RULE') toggleMd(b);
+    });
+
+    /** 이 블록을 치기 시작한다 — 앞의 모습을 한 번만 쌓는다. */
+    function begin(b) {
+        if (typing === b) return;
+        sync();
+        undoStack.push(copy([segOf(b)]));
+        redoStack = [];
+        typing = b;
+        if (!b.md) b.touched = true;
+        $('ed-undo').disabled = false;
+    }
+
+    doc.addEventListener('beforeinput', e => {
+        const b = blockOf(e.target);
+        if (!b) return;
+        if (!canEdit()) return e.preventDefault();
+        if (/^history/.test(e.inputType)) {     // 되돌리기는 이 화면의 것을 쓴다
+            e.preventDefault();
+            return e.inputType === 'historyUndo' ? undo() : redo();
+        }
+        if (/^format/.test(e.inputType) && (b.type === 'HEADING' || b.type === 'CODE')) return e.preventDefault();
+        if (e.inputType === 'insertFromDrop' || e.inputType === 'deleteByDrag') return e.preventDefault();
+        begin(b);
+    });
+    doc.addEventListener('compositionstart', () => { composing = true; });
+    doc.addEventListener('compositionend', () => { composing = false; touchedNow(); });
+    doc.addEventListener('input', e => {
+        // beforeinput 없이 들어온 입력(execCommand 등)도 놓치지 않는다 — 모델은 아직 옛 글이라 지금 쌓아도 앞의 모습이다
+        const b = blockOf(e.target);
+        if (b && canEdit()) begin(b);
+        if (!composing) touchedNow();
+    });
+
+    function touchedNow() {
+        dirty = true;
+        status(T.dirty, 'dirty');
+        clearTimeout(planTimer);
+        clearTimeout(typingTimer);
+        planTimer = setTimeout(askPlan, 600);
+        // 잠시 쉬면 여기까지를 한 번의 되돌리기로 묶는다
+        typingTimer = setTimeout(() => { if (!composing) { sync(); tools(); } }, 1500);
+    }
+
+    function caret(ed) {
+        const sel = getSelection();
+        if (!sel.rangeCount || !ed.contains(sel.anchorNode)) return null;
+        const r = sel.getRangeAt(0);
+        const left = document.createRange(), right = document.createRange();
+        left.selectNodeContents(ed);
+        left.setEnd(r.startContainer, r.startOffset);
+        right.selectNodeContents(ed);
+        right.setStart(r.endContainer, r.endOffset);
+        const read = x => { const d = el('div'); d.appendChild(x.cloneContents()); return readSpans(d); };
+        return { left: read(left), right: read(right), collapsed: r.collapsed, atStart: !left.toString() && r.collapsed && !left.cloneContents().querySelector('br'), range: r };
+    }
+
+    const put = (s, at, b) => { s.blocks.splice(s.blocks.indexOf(at) + 1, 0, b); return b; };
+    /** 원래 블록은 표시만 하고 새 블록은 목록에서 뺀다. */
+    function drop(s, b) { if (b.isNew) s.blocks.splice(s.blocks.indexOf(b), 1); else b.gone = true; }
+
+    doc.addEventListener('keydown', e => {
+        const b = blockOf(e.target);
+        if (!b || !canEdit() || e.isComposing || e.keyCode === 229 || b.md) return;
+        const ed = e.target.closest('[data-ed]');
+        if (!ed) return;
+        const s = segOf(b);
+        if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+            if (b.type === 'CODE') return;
+            e.preventDefault();
+            if (b.type === 'QUOTE') { begin(b); document.execCommand('insertLineBreak'); return; }
+            const c = caret(ed);
+            if (!c) return;
+            if (b.type === 'LIST') return listEnter(b, s, ed, c);
+            change([b], () => {
+                // 제목 맨 앞에서 누르면 제목을 밀어 내리고 위에 빈 문단을 둔다
+                if (c.atStart && plainOf(c.right)) {
+                    const n = fresh(b.type, { level: b.level, spans: b.spans, touched: true });
+                    put(s, b, n);
+                    b.type = 'PARAGRAPH'; b.level = 0; b.spans = []; b.touched = true;
+                    return { block: n, at: 'start' };
+                }
+                b.spans = c.left;
+                b.touched = true;
+                return { block: put(s, b, fresh('PARAGRAPH', { spans: c.right, touched: true })), at: 'start' };
+            });
+        } else if (e.key === 'Enter' && e.shiftKey && b.type === 'HEADING') {
+            e.preventDefault();
+        } else if (e.key === 'Backspace') {
+            const c = caret(ed);
+            if (!c || !c.atStart) return;
+            if (b.type === 'LIST') return listBackspace(e, b, s, ed);
+            if (b.type === 'CODE') return;
+            e.preventDefault();
+            if (b.type === 'HEADING' || b.type === 'QUOTE') return setType('p');
+            const all = live(s);
+            const prev = all[all.indexOf(b) - 1];
+            if (!plainOf(readSpans(ed)).trim()) {
+                change([b], () => { drop(s, b); return prev ? { block: prev, at: 'end' } : null; });
+            } else if (prev && prev.rich && !prev.md && !prev.locked && ['HEADING', 'PARAGRAPH'].includes(prev.type)) {
+                change([b], () => {
+                    const n = plainOf(prev.spans).length;
+                    prev.spans = prev.spans.concat(b.spans);
+                    prev.touched = true;
+                    drop(s, b);
+                    return { block: prev, at: n };
+                });
+            }
+        } else if (e.key === 'Tab' && b.type === 'LIST') {
+            e.preventDefault();
+            const k = [...b.el.querySelectorAll('[data-ed]')].indexOf(ed);
+            change([b], () => {
+                b.items = b.items.map((it, i) => i !== k ? it : { prefix: e.shiftKey ? it.prefix.replace(/^ {1,2}/, '') : '  ' + it.prefix, spans: it.spans });
+                b.touched = true;
+                return { block: b, at: 'end', item: k };
+            });
+        } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+            const up = e.key === 'ArrowUp';
+            const sel = getSelection();
+            if (!sel.rangeCount) return;
+            const r = sel.getRangeAt(0).getClientRects()[0] || ed.getBoundingClientRect();
+            const box = ed.getBoundingClientRect();
+            if (up ? r.top - box.top > r.height * 0.8 : box.bottom - r.bottom > r.height * 0.8) return;
+            const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
+            const next = eds[eds.indexOf(ed) + (up ? -1 : 1)];
+            if (!next) return;
+            e.preventDefault();
+            next.focus();
+            if (next.dataset.ed) { sel.selectAllChildren(next); if (up) sel.collapseToEnd(); else sel.collapseToStart(); }
+        }
+    });
+
+    function listEnter(b, s, ed, c) {
+        const k = [...b.el.querySelectorAll('[data-ed]')].indexOf(ed);
+        change([b], () => {
+            b.touched = true;
+            if (!plainOf(c.left).trim() && !plainOf(c.right).trim() && b.items.length > 1 && k === b.items.length - 1) {
+                b.items = b.items.slice(0, k);      // 빈 마지막 항목에서 Enter — 목록을 끝낸다
+                return { block: put(s, b, fresh('PARAGRAPH', { touched: true })), at: 'start' };
+            }
+            const prefix = b.items[k].prefix.replace(/\d+/, d => +d + 1);
+            const items = b.items.slice();
+            items.splice(k, 1, { prefix: items[k].prefix, spans: c.left }, { prefix: prefix, spans: c.right });
+            b.items = items;
+            return { block: b, at: 'start', item: k + 1 };
+        });
+    }
+
+    function listBackspace(e, b, s, ed) {
+        const k = [...b.el.querySelectorAll('[data-ed]')].indexOf(ed);
+        e.preventDefault();
+        change([b], () => {
+            b.touched = true;
+            if (/^ {2}/.test(b.items[k].prefix)) {
+                b.items = b.items.map((it, i) => i === k ? { prefix: it.prefix.slice(2), spans: it.spans } : it);
+                return { block: b, at: 'start', item: k };
+            }
+            if (k > 0) {
+                const n = plainOf(b.items[k - 1].spans).length;
+                const items = b.items.slice();
+                items.splice(k - 1, 2, { prefix: items[k - 1].prefix, spans: items[k - 1].spans.concat(items[k].spans) });
+                b.items = items;
+                return { block: b, at: n, item: k - 1 };
+            }
+            const p = fresh('PARAGRAPH', { spans: b.items[0].spans, touched: true });
+            if (b.items.length > 1) {
+                const rest = fresh('LIST', { items: b.items.slice(1), touched: true });
+                put(s, b, rest);
+            }
+            put(s, b, p);
+            drop(s, b);
+            return { block: p, at: 'start' };
+        });
+    }
+
+    doc.addEventListener('paste', e => {
+        const b = blockOf(e.target);
+        if (!b || b.md) return;
+        e.preventDefault();
+        if (!canEdit()) return;
+        const text = ((e.clipboardData && e.clipboardData.getData('text/plain')) || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+        if (!text) return;
+        if (b.type !== 'CODE' && /\n\s*\n/.test(text.trim())) {       // 여러 문단 — MD 로 읽을 새 블록으로 넣는다
+            change([b], () => ({ block: put(segOf(b), b, fresh('PARAGRAPH', { rich: false, raw: text.trim(), touched: true })) }));
+            return;
+        }
+        begin(b);
+        const flat = b.type === 'HEADING' || b.type === 'LIST' ? text.replace(/\s*\n\s*/g, ' ').trim() : text.replace(/\n+$/, '');
+        if (b.type === 'CODE') document.execCommand('insertText', false, flat);
+        else flat.split('\n').forEach((l, i) => {
+            if (i) document.execCommand('insertLineBreak');
+            if (l) document.execCommand('insertText', false, l);
+        });
+    });
+
+    // ── 도구 ────────────────────────────────────────────────────────────────
+
+    function setType(t) {
+        const b = cur;
+        if (!b || !canEdit() || !isText(b)) return;
+        change([b], () => {
+            b.type = t === 'p' ? 'PARAGRAPH' : 'HEADING';
+            b.level = t === 'p' ? 0 : +t.slice(1);
+            // 제목 글은 목차·출처에 그대로 쓰여 코드 말고는 모양을 싣지 않는다
+            if (t !== 'p') b.spans = b.spans.map(s => ({ text: s.text.replace(/\n/g, ' '), b: false, i: false, u: false, c: s.c, href: s.href, mark: null }));
+            b.touched = true;
+            return { block: b, at: 'end' };
+        });
+    }
+
+    function format(f) {
+        if (!canEdit() || !cur) return;
+        const sel = getSelection();
+        if (!sel.rangeCount || sel.isCollapsed || !cur.el.contains(sel.anchorNode)) { showToast(T.selectFirst, 'info'); return; }
+        begin(cur);
+        if (f !== 'code') {
+            document.execCommand('styleWithCSS', false, false);
+            document.execCommand(f);
+            return;
+        }
+        const ed = sel.anchorNode.parentElement.closest('[data-ed]');
+        if (!ed || !ed.contains(sel.focusNode)) return;
+        const inside = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('code');
+        const r = sel.getRangeAt(0);
+        if (inside && ed.contains(inside)) {
+            const t = document.createTextNode(inside.textContent);
+            inside.replaceWith(t);
+            sel.selectAllChildren(t.parentNode);
+        } else {
+            const c = el('code', '', r.toString().replace(/\n/g, ' '));
+            r.deleteContents();
+            r.insertNode(c);
+            sel.selectAllChildren(c);
+        }
+        touchedNow();
+    }
+
+    /** 지금 절과 같은 수준(문서 제목 아래에서는 2). */
+    function nearLevel(s, b) {
+        const all = live(s);
+        for (let i = all.indexOf(b); i >= 0; i--) if (all[i].type === 'HEADING') return Math.max(2, all[i].level);
+        return 2;
+    }
+
+    function insert(kind) {
+        const b = cur;
+        if (!b || b.locked) return;
+        change([b], () => {
+            const s = segOf(b);
+            const n = kind === 'h' ? fresh('HEADING', { level: nearLevel(s, b) }) : kind === 'ul' ? fresh('LIST', { items: [{ prefix: '- ', spans: [] }] })
+                : kind === 'code' ? fresh('CODE', { code: '' }) : fresh('PARAGRAPH');
+            n.touched = true;
+            return { block: put(s, b, n), at: 'start' };
+        });
+    }
+
+    function op(name) {
+        const b = cur;
+        if (!b || !canEdit() || !editable(b)) return;
+        const s = segOf(b);
+        const all = live(s);
+        const i = all.indexOf(b);
+        if (name === 'del') {
+            const near = all[i + 1] || all[i - 1];
+            change([b], () => { drop(s, b); return near ? { block: near, at: 'start' } : null; });
+            return;
+        }
+        // 옮기기는 이웃과 자리 바꾸기 — 앞의 것을 지우고 뒤의 것 다음에 다시 넣는다. 그래야 원래 블록의 순서가 그대로여서 자리를 말할 수 있다
+        const pair = name === 'up' ? [all[i - 1], b] : [b, all[i + 1]];
+        if (!pair[0] || !pair[1]) { if (name === 'down' || s !== segments[0]) showToast(T.moveEdge, 'info'); return; }
+        if (pair.some(x => !editable(x))) { showToast(T.moveBlocked, 'info'); return; }
+        change(pair, () => {
+            const moved = Object.assign({}, pair[0], { uid: 'n' + (++newSeq), isNew: true, el: null });
+            drop(s, pair[0]);
+            put(s, pair[1], moved);
+            return { block: name === 'up' ? b : moved, at: 'end' };
+        });
+    }
+
+    function toggleMd(b) {
+        change([b], () => {
+            if (b.md) {
+                b.md = false;
+                if (b.isNew || b.raw !== b.was) { b.rich = false; b.touched = true; }      // 고친 글은 저장할 때 서버가 다시 읽는다
+            } else {
+                b.md = true;
+            }
+            return { block: b };
+        });
+    }
+
+    const undo = () => { sync(); hop(undoStack, redoStack); };
+    const redo = () => hop(redoStack, undoStack);
+
+    root.addEventListener('mousedown', e => { if (e.target.closest('[data-fmt], [data-type]')) e.preventDefault(); });
+    $('ed-right').addEventListener('click', e => {
+        const x = e.target.closest('button');
+        if (!x || x.disabled) return;
+        const d = x.dataset;
+        if (d.type) setType(d.type);
+        else if (d.fmt) format(d.fmt);
+        else if (d.insert) insert(d.insert);
+        else if (d.op) op(d.op);
+    });
+    $('ed-md').addEventListener('click', () => cur && toggleMd(cur));
+    $('ed-undo').addEventListener('click', undo);
+    $('ed-redo').addEventListener('click', redo);
+    document.addEventListener('keydown', e => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        const k = e.key.toLowerCase();
+        const n = /^(?:Digit|Numpad)([0-6])$/.exec(e.code);
+        if (e.altKey) {
+            if (n && cur && isText(cur)) { e.preventDefault(); setType(n[1] === '0' ? 'p' : 'h' + n[1]); }
+            return;
+        }
+        if (k === 's') { e.preventDefault(); save(); return; }
+        const inDoc = doc.contains(document.activeElement) || document.activeElement === document.body;
+        if (!inDoc) return;
+        if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+        if (k === 'y') { e.preventDefault(); redo(); }
+    });
+
+    // ── 저장 ────────────────────────────────────────────────────────────────
+
+    function setBusy(on) {
+        busy = on;
+        root.classList.toggle('busy', on);
+        doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = on ? 'false' : 'true'; });
+        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = on; });
+        $('ed-progress').hidden = !on;
+        if (on) $('ed-stages').textContent = '';
+        tools();
+    }
+
+    /** 작업의 진행을 보다가 끝나면 메시지를, 실패하면 예외를 돌려준다. */
+    function follow(taskId) {
+        const seen = [];
+        const show = e => {
+            const name = T.stage[e.stage];
+            if (!name) return;
+            if (!seen.includes(e.stage)) seen.push(e.stage);
+            const list = $('ed-stages');
+            list.textContent = '';
+            seen.forEach((s, i) => list.appendChild(el('li', i < seen.length - 1 ? 'done' : '', T.stage[s] + (i < seen.length - 1 ? ' ✓' : e.total ? ' ' + e.done + '/' + e.total : '…'))));
+        };
+        return new Promise((ok, fail) => {
+            const es = new EventSource('/ui/documents/progress/' + taskId);
+            es.addEventListener('progress', m => {
+                const e = JSON.parse(m.data);
+                if (e.stage === 'done') { es.close(); ok(e.message); }
+                else if (['error', 'cancelled', 'unknown'].includes(e.stage)) { es.close(); fail(new Error(e.message)); }
+                else show(e);
+            });
+        });
+    }
+
+    function save() {
+        if (!canEdit()) return;
+        sync();
+        clearTimeout(planTimer);
+        if (!plan || plan.problem || !planned) { askPlan(); return; }
+        // 마지막 입력이 계획에 들어갔는지 — 아니면 계획부터 다시 보여 준다
+        if (JSON.stringify(collect().moved.map(m => m.touch)) !== JSON.stringify(planned.touches)) {
+            askPlan();
+            showToast(T.planFirst, 'info');
+            return;
+        }
+        run(T.saving, () => post('/save', { draft: planned, digest: plan.digest, keywords: $('ed-keywords').checked }), T.savedToast);
+    }
+
+    function run(label, call, doneText) {
+        const at = Math.floor(currentBlock());
+        setBusy(true);
+        status(label);
+        call().then(r => follow(r.taskId)).then(message => {
+            localStorage.removeItem(DRAFT);
+            setBusy(false);
+            showToast(message || doneText, message ? 'warning' : 'success');
+            return start(at, true);
+        }).catch(e => {
+            setBusy(false);
+            if (e.name === 'AbortError') return;
+            if (e.status === 409) return conflict(e.message);
+            showToast(e.message, 'danger');
+            status(e.message, 'bad');
+            if (e.status === 423) askPlan();
+        });
+    }
+
+    $('ed-save').addEventListener('click', save);
+    $('ed-undo-save').addEventListener('click', () => {
+        if (!canEdit() || dirty) { showToast(T.undoSaveDirty, 'info'); return; }
+        if (confirm(T.undoSaveConfirm)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
+    });
+
+    // ── 초안·충돌 ─────────────────────────────────────────────────────────────
+
+    const readDraft = () => {
+        try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (ignored) { return null; }
+    };
+
+    function notice(text, buttons) {
+        const n = $('ed-notice');
+        n.textContent = '';
+        n.hidden = !text;
+        if (!text) return n;
+        n.appendChild(el('p', 'mb-2', text));
+        (buttons || []).forEach(b => {
+            const x = el('button', 'btn btn-sm me-1 ' + (b.main ? 'btn-primary' : 'btn-outline-secondary'), b.text);
+            x.type = 'button';
+            x.onclick = b.run;
+            n.appendChild(x);
+        });
+        return n;
+    }
+
+    /** 다른 사람이 먼저 저장했거나 재인덱싱했다 — 고친 것은 초안으로 남아 있다. */
+    function conflict(message) {
+        blocked = true;
+        doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = 'false'; });
+        status(T.conflict, 'bad');
+        notice(message + ' ' + T.conflictHelp, [{ text: T.conflictReload, main: true, run: () => start(Math.floor(currentBlock()), true).then(restore) }]);
+        tools();
+    }
+
+    /** 이 브라우저에 남은 초안을 지금 문서에 얹는다. */
+    function restore() {
+        const d = readDraft();
+        notice('');
+        if (!d || !d.moved || !d.moved.length) return;
+        const at = d.token === outline.token ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
+        at.then(r => {
+            const where = r.placed.map(m => m.touch.block === -1 ? 0 : outline.ids.indexOf(m.touch.block));
+            return Promise.all([...new Set(where.map(i => Math.floor(i / SEGMENT)))].map(k => load(segments[k]))).then(() => {
+                undoStack.push(copy([...new Set(where.map(i => segmentOf(i)))]));
+                r.placed.forEach((m, k) => apply(m.touch, blockAt(where[k])));
+                new Set(where.map(i => segmentOf(i))).forEach(draw);
+                if (where.length) go(where[0], true);
+                changed();
+                if (r.lost.length) lostList(r.lost);
+            });
+        }).catch(e => { if (e.name !== 'AbortError') showToast(e.message, 'danger'); });
+    }
+
+    function apply(t, b) {
+        if (!b) return;
+        const s = segOf(b);
+        const from = c => c.raw !== null && c.raw !== undefined ? fresh('PARAGRAPH', { rich: false, raw: c.raw, touched: true })
+            : fresh(c.type, { level: c.level, spans: c.spans || [], items: c.items, code: c.code, touched: true });
+        if (t.action === 'delete') b.gone = true;
+        if (t.action === 'set') {
+            const n = from(t.content);
+            ['type', 'level', 'rich', 'spans', 'items', 'code', 'touched'].forEach(k => { b[k] = n[k]; });
+            if (n.raw !== null) b.raw = n.raw;
+        }
+        let at = b;
+        (t.after || []).forEach(c => { at = put(s, at, from(c)); });
+    }
+
+    function lostList(lost) {
+        const n = notice(fmt(T.lost, lost.length), [{ text: T.lostClose, run: () => notice('') }]);
+        lost.forEach(m => {
+            const c = m.touch.content;
+            const mine = [c].concat(m.touch.after || []).filter(Boolean).map(x => x.raw || x.code || plainOf(x.spans) || (x.items || []).map(i => i.prefix + plainOf(i.spans)).join('\n')).join('\n\n');
+            const p = el('pre', 'ed-lost', mine || T.kind.GONE + ': ' + m.was);
+            n.appendChild(p);
+        });
+    }
+
+    window.addEventListener('beforeunload', e => {
+        if (busy || dirty && !blocked) e.preventDefault();
+    });
+
     // ── 시작 ────────────────────────────────────────────────────────────────
 
-    function start(at) {
+    function start(at, keepPlace) {
         status(T.loading);
+        plan = null;
+        planned = null;
+        cur = null;
+        typing = null;
+        blocked = false;
+        dirty = false;
+        undoStack = [];
+        redoStack = [];
+        planSeq++;
         return request('/outline').then(o => {
             outline = o;
-            const notice = $('ed-notice');
-            notice.hidden = o.state === 'OK';
-            notice.textContent = o.state === 'OK' ? '' : T.state[o.state] || '';
             status(o.state === 'OK' ? T.saved : T.readonly);
+            notice(o.state === 'OK' ? '' : T.state[o.state] || '');
+            $('ed-proposals').hidden = !o.proposals;
+            $('ed-proposals').textContent = o.proposals ? fmt(T.proposals, o.proposals) : '';
+            const last = o.lastSave;
+            $('ed-last').hidden = !last;
+            if (last) $('ed-last-text').textContent = fmt(T.lastSave, formatLocalTime(last.at, 'minute'), last.summary.edited, last.summary.added, last.summary.removed, last.summary.followed);
             if (!tocEl.childNodes.length) setLevel(o.headings.length > MANY_HEADINGS ? 2 : 6);
             buildSegments();
-            drawToc();
-            if (at) go(at, true);
+            drawPlan();
+            if (at) go(at, !keepPlace);
             if (!o.blocks) doc.appendChild(el('p', 'ed-note', T.state[o.state] || ''));
         }).catch(e => {
             if (e.name !== 'AbortError') status(e.message, 'bad');
         });
     }
 
-    start(+root.dataset.start || 0);
+    start(+root.dataset.start || 0).then(() => {
+        const d = readDraft();
+        if (!outline || outline.state !== 'OK' || !d || !d.moved || !d.moved.length) return;
+        notice(T.draft, [{ text: T.draftUse, main: true, run: restore }, { text: T.draftDrop, run: () => { localStorage.removeItem(DRAFT); notice(''); } }]);
+    });
 })();

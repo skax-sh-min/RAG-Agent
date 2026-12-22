@@ -57,7 +57,17 @@ class EditPlannerTest {
         // 언제나 지켜야 하는 것: 원래 청크를 잃거나 두 번 쓰지 않고, 저장한 뒤 다시 열면 빠짐없이 이어진다
         assertThat(plan.items().stream().map(Item::from).filter(i -> i >= 0).sorted().toList()).isEqualTo(IntStream.range(0, CHUNKS.size()).boxed().toList());
         assertThat(reopen(plan).regions()).isEmpty();
+        assertThat(plan.lines()).as("계획의 MD = 수정을 그대로 적용한 MD").isEqualTo(applied(MD, List.of(hunks)));
         return plan;
+    }
+
+    static List<String> applied(List<String> md, List<EditPlanner.Hunk> hunks) {
+        List<String> out = new ArrayList<>(md);
+        for (int i = hunks.size() - 1; i >= 0; i--) {
+            out.subList(hunks.get(i).start(), hunks.get(i).end()).clear();
+            out.addAll(hunks.get(i).start(), hunks.get(i).lines());
+        }
+        return out;
     }
 
     private static DocumentLineMap reopen(Plan plan) {
@@ -134,6 +144,18 @@ class EditPlannerTest {
         });
         Plan own = plan(Map.of(changed(p).get(0).key(), EditPlanner.OWN), hunk);
         assertThat(changed(own)).singleElement().extracting(Item::kind).isEqualTo(Kind.NEW);
+    }
+
+    @Test
+    @DisplayName("경계의 넣기·지우기가 겹쳐도 새 MD 의 줄 순서와 빈 줄은 고친 그대로다")
+    void keepsLineOrder() {
+        int l = at("## 백업");
+        plan(h(l - 1, l - 1, "", "넣은 글이 뒤로 가는 경우입니다."));
+        plan(h(l - 1, l - 1, "", "### 월말", "", p("월말", 350)));
+        plan(h(l - 1, l - 1, "", "### 월말", "", p("월말", 350)), h(l, l + 2));
+        plan(h(MD.size(), MD.size(), "", "### 끝", "", p("끝", 350)));
+        int k = at("백업 둘") - 1;
+        plan(h(k, k, "", "같은 절의 경계에 넣은 글입니다."));
     }
 
     @Test

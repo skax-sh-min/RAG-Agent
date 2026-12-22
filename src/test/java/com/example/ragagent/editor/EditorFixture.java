@@ -1,9 +1,11 @@
 package com.example.ragagent.editor;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.ingestion.ChunkSplitter;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.service.AdminService;
+import com.example.ragagent.service.DocumentLoaderService;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -49,6 +51,9 @@ final class EditorFixture {
                 List.of(), List.of(), 0, "운영 안내서")));
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(data.toString());
-        return new DocumentEditService(admin, registry, props);
+        when(props.chunkSizeSafe()).thenReturn(300);
+        when(props.minChunkSizeSafe()).thenReturn(20);
+        when(props.embeddingSafe()).thenReturn(new AppProperties.EmbeddingConfig(null, null, null, 4, 10, 120, true, 0, List.of(), 1));
+        return new DocumentEditService(admin, registry, props, new DocumentLoaderService(null, Optional.empty()), new ChunkSplitter());
     }
 }

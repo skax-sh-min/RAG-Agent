@@ -4,9 +4,11 @@ import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.context.ThreadContextResolver;
 import com.example.ragagent.editor.DocumentEditService;
 import com.example.ragagent.editor.DocumentLineMap;
+import com.example.ragagent.editor.DocumentSaveService;
 import com.example.ragagent.editor.EditorDocument;
 import com.example.ragagent.editor.MarkdownBlocks;
 import com.example.ragagent.security.AppUserDetails;
+import com.example.ragagent.security.CurrentUser;
 import com.example.ragagent.service.AdminService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +29,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -46,6 +50,8 @@ class DocumentEditControllerTest {
     @Autowired MockMvc mvc;
 
     @MockitoBean DocumentEditService service;
+    @MockitoBean DocumentSaveService saves;
+    @MockitoBean CurrentUser currentUser;
     @MockitoBean AppProperties props;
     @MockitoBean ThreadContextResolver threadContextResolver;
     @MockitoBean org.springframework.ai.chat.model.ChatModel chatModel;
@@ -98,5 +104,36 @@ class DocumentEditControllerTest {
                 .andExpect(status().isConflict()).andExpect(content().string(containsString("다시 불러와")));
         when(service.open(any())).thenThrow(new DocumentEditService.NotFoundException("x"));
         mvc.perform(get("/admin/documents/{id}/edit", "x").with(user(ADMIN))).andExpect(status().isNotFound());
+    }
+
+    private static final String BODY = """
+            {"draft":{"token":"tok","touches":[{"block":2,"action":"set","content":{"type":"PARAGRAPH","spans":[{"text":"새 글","b":true}]}}],"choices":{}},"digest":"d","keywords":true}""";
+
+    @Test
+    @DisplayName("저장 — 관리자와 CSRF 가 있어야 하고, 화면이 보낸 수정이 그대로 전달된다")
+    void saves() throws Exception {
+        when(currentUser.userId()).thenReturn("root");
+        when(saves.save(eq(DOC), any(), eq("d"), eq(true), eq("root"))).thenReturn("task-1");
+        mvc.perform(post("/admin/documents/{id}/edit/save", DOC).contentType("application/json").content(BODY).with(user(ADMIN))).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/documents/{id}/edit/save", DOC).contentType("application/json").content(BODY).with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/documents/{id}/edit/save", DOC).contentType("application/json").content(BODY).with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.taskId").value("task-1"));
+        var draft = org.mockito.ArgumentCaptor.forClass(DocumentEditService.Draft.class);
+        org.mockito.Mockito.verify(saves).save(any(), draft.capture(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        var span = draft.getValue().touches().get(0).content().spans().get(0);
+        org.assertj.core.api.Assertions.assertThat(span.text()).isEqualTo("새 글");
+        org.assertj.core.api.Assertions.assertThat(span.b()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(span.i()).isFalse();
+    }
+
+    @Test
+    @DisplayName("저장 거절 — 바뀐 문서 409, 다른 작업 중 423, 쓸 수 없는 내용 422. 모두 사유가 그대로 나간다")
+    void refusals() throws Exception {
+        for (var x : List.of(java.util.Map.entry(new DocumentEditService.ChangedException(), 409), java.util.Map.entry(new DocumentSaveService.BusyException(), 423),
+                java.util.Map.entry(new IllegalArgumentException("이유"), 422))) {
+            org.mockito.Mockito.doThrow(x.getKey()).when(saves).save(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+            mvc.perform(post("/admin/documents/{id}/edit/save", DOC).contentType("application/json").content(BODY).with(user(ADMIN)).with(csrf()))
+                    .andExpect(status().is(x.getValue())).andExpect(content().string(x.getKey().getMessage()));
+        }
     }
 }

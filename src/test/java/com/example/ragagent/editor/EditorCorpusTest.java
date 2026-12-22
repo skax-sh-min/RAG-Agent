@@ -177,12 +177,15 @@ class EditorCorpusTest {
         String at = kind + " " + d.id.substring(0, Math.min(14, d.id.length())) + "@" + t.get(0).block();
         try {
             EditPlanner.Plan p;
+            List<EditPlanner.Hunk> hunks;
             try {
-                p = EditPlanner.plan(d.md, d.map, d.chunks, BlockEdits.toHunks(d.md, blocks, t), d.settings, d.splitter, Map.of());
+                hunks = BlockEdits.toHunks(d.md, blocks, t);
+                p = EditPlanner.plan(d.md, d.map, d.chunks, hunks, d.settings, d.splitter, Map.of());
             } catch (IllegalArgumentException e) {
                 return;     // 쪽 구분선처럼 원래 못 고치는 것
             }
             if (p.problem() != null) return;
+            if (!p.lines().equals(EditPlannerTest.applied(d.md, hunks))) bad.add(at + " 계획의 MD 가 수정과 다르다");
             List<EditPlanner.Item> live = p.items().stream().filter(i -> i.kind() != EditPlanner.Kind.GONE).toList();
             DocumentLineMap back = DocumentLineMap.of(p.lines(), live.stream().map(EditPlanner.Item::text).toList());
             // 어긋난 구간 둘 사이의 청크를 지우면 하나로 붙으므로 구간 수는 줄 수 있다

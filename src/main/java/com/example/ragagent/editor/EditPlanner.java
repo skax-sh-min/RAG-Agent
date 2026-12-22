@@ -469,14 +469,32 @@ public final class EditPlanner {
             }
             if (h.lines().stream().anyMatch(l -> !MdLines.empty(l))) target.touched = true;
             at = Math.max(at, h.end());
+            if (h.end() == h.start()) keepOrder(h.start(), target, base, owner);
         }
         for (; at < old.size(); at++) base.get(owner[at]).lines.add(new Line(old.get(at), at, false, false));
         List<Unit> out = new ArrayList<>(own.getOrDefault(-1, List.of()));
         for (int i = 0; i < base.size(); i++) {
-            out.add(base.get(i));
+            if (!out.contains(base.get(i))) out.add(base.get(i));
             out.addAll(own.getOrDefault(i, List.of()));
         }
         return out;
+    }
+
+    /**
+     * 경계에 넣은 글이 앞 묶음의 것이 아니면, 그 뒤에 남은 빈 줄도 앞 묶음에서 뗀다 — 앞 묶음에 두면 새 MD 에서 넣은 글보다 앞으로 올라가 줄 순서가
+     * 바뀐다.
+     */
+    private void keepOrder(int at, Unit target, List<Unit> base, int[] owner) {
+        int after = at;
+        while (after < old.size() && MdLines.empty(old.get(after))) after++;
+        if (after == at || base.get(owner[at]) == target) return;
+        int prev = owner[at];
+        if (after < old.size()) {
+            for (int k = at; k < after && owner[k] == prev; k++) owner[k] = owner[after];
+        } else {
+            base.add(target);       // 문서 끝 — 뒤 묶음이 없어 넣은 묶음이 남은 빈 줄을 갖는다
+            for (int k = at; k < after; k++) owner[k] = base.size() - 1;
+        }
     }
 
     /** 넣기만 하는 수정이 어느 청크의 것인가(§5.1). */
