@@ -206,7 +206,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | POST | `/admin/submissions/{id}/reject` | `200` / `409` | 거부 — body의 `reason` 필수(작성자에게 전문 노출) |
 | GET | `/admin/chunk-reports` | `fragments/admin-chunk-reports :: panel` | §10.14 — 청크 오류 신고 대기열 지연 로딩(`offset`/`limit`). **행 단위는 신고가 아니라 청크**(배지 숫자 = 그 청크에 모인 신고 수) |
 | GET | `/admin/chunk-reports/open-count` | JSON `{"count":N}` | 헤더 배지·카드 pill 60초 폴링 — **열린 신고를 가진 청크 수** |
-| GET | `/admin/chunk-reports/chunks/{chunkId}` | `fragments/admin-chunk-reports :: detail` | 그 청크의 신고 전부 + 신고 시점 원문 스냅샷 ↔ 현재 내용(줄·낱말 단위 차이, `ChunkDiff`) + 수정/삭제 여부. 편집기는 없고 **청크 편집 열기**가 기존 오프캔버스를 연다 |
+| GET | `/admin/chunk-reports/chunks/{chunkId}` | `fragments/admin-chunk-reports :: detail` | 그 청크의 신고 전부 + 신고 시점 원문 스냅샷 ↔ 현재 내용(줄·낱말 단위 차이, `ChunkDiff`) + 수정/삭제 여부. 편집기는 없고 **청크 편집 열기**가 기존 오프캔버스를, **문서에서 고치기**가 문서 편집 화면을 신고된 자리에서 연다 |
 | POST | `/admin/chunk-reports/chunks/{chunkId}/resolve` | `200 {"closed":N}` / `409`(열린 신고 없음) | 「처리 완료」 — 그 청크의 열린 신고를 전부 닫는다(청크 자체는 건드리지 않음). 감사 `chunk.report.resolve` |
 | POST | `/admin/chunk-reports/chunks/{chunkId}/reject` | `200 {"closed":N}` / `409` | 「반려」 — body `{"reason"}` 필수. 감사 `chunk.report.reject` |
 
@@ -278,7 +278,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | 메서드 · 경로 | 하는 일 |
 |---|---|
 | `GET /admin/documents/{docId}/edit?chunk=` | 화면(그 청크 자리에서 열기) |
-| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장. `token` 은 이 시점 문서의 해시 |
+| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장 · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
 | `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
 | `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
 | `GET …/edit/region?token=&index=` | 청크와 MD 가 다른 구간의 차이(두 칸, 숨은 줄은 뺀다) |
