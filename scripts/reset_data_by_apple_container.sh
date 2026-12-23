@@ -37,7 +37,7 @@ echo ""
 # 두 서비스 모두 중지 상태일 때만 초기화 허용
 if $CHROMA_RUNNING || $SPRING_RUNNING; then
   echo "오류: 데이터를 초기화하려면 두 서비스가 모두 중지 상태여야 합니다."
-  echo "       macos_stop_by_apple_container.sh 를 먼저 실행하세요."
+  echo "       stop_by_apple_container.sh 를 먼저 실행하세요."
   exit 1
 fi
 
