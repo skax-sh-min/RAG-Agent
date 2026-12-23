@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -89,6 +90,7 @@ class DocumentControllerHtmxTest {
     void setUpImageDir() {
         when(ragService.userDocumentsDir(any())).thenReturn(tempDir.resolve("documents"));
         when(ragService.userDocumentsDir(any(), any())).thenReturn(tempDir.resolve("documents"));
+        doAnswer(inv -> { Thread.startVirtualThread(inv.getArgument(2)); return null; }).when(indexingProgressService).startWorker(any(), any(), any());
     }
 
     private Path writeImage(String docId, String filename, byte[] content) throws Exception {

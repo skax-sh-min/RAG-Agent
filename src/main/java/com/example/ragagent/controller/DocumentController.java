@@ -1,7 +1,6 @@
 package com.example.ragagent.controller;
 
 import com.example.ragagent.audit.AuditLogger;
-import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.model.*;
 import com.example.ragagent.exception.DocumentIndexingException;
@@ -177,7 +176,7 @@ public class DocumentController {
         String taskId = progressService.newTaskId();
         final String fname = dest.getFileName().toString();
 
-        Thread worker = Thread.ofVirtual().name("idx-upload-" + taskId).unstarted(MdcPropagation.wrap(() -> {
+        progressService.startWorker(taskId, "idx-upload-", () -> {
             try {
                 DocumentInfo info = ragService.indexUpload(userId, tmp, dest, ver, tagList,
                     addImageDescriptions, addHeadingNumbers, skipLlm,
@@ -198,9 +197,7 @@ public class DocumentController {
             } finally {
                 cleanStagedUpload(tmp);
             }
-        }));
-        progressService.registerWorker(taskId, worker);
-        worker.start();
+        });
 
         return ResponseEntity.accepted().body(Map.of("taskId", taskId));
     }
