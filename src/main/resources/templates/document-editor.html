@@ -129,6 +129,16 @@
                 <h2 id="ed-plan-title" th:text="#{editor.plan}">Chunks changed by saving</h2>
                 <div id="ed-plan"></div>
             </div>
+            <div class="ed-sec" id="ed-regions" hidden>
+                <h2 th:text="#{editor.region.title}">Chunks and Markdown differ</h2>
+                <p class="ed-note mt-0 mb-2" id="ed-regions-text"></p>
+                <div class="ed-tools t2">
+                    <button type="button" data-next th:text="#{editor.region.next}">Next place</button>
+                    <button type="button" data-all="" th:text="#{editor.region.all-keep}">Leave all as is</button>
+                    <button type="button" data-all="md" th:text="#{editor.region.all-md}">All to Markdown</button>
+                    <button type="button" data-all="chunks" th:text="#{editor.region.all-chunks}">All to chunks</button>
+                </div>
+            </div>
             <div class="ed-sec">
                 <div class="form-check mb-0">
                     <input class="form-check-input" type="checkbox" id="ed-keywords" checked/>
@@ -168,9 +178,35 @@
         expand:       /*[[#{editor.toc.expand}]]*/ 'Show sub-headings',
         findNone:     /*[[#{editor.find.none}]]*/ 'Nothing found',
         findMany:     /*[[#{editor.find.many}]]*/ 'Showing the first {0}',
-        diverged:     /*[[#{editor.diverged}]]*/ 'This part differs between the chunks and the converted Markdown.',
-        divergedNoMd: /*[[#{editor.diverged.no-md}]]*/ '{0} chunk(s) here have no matching text in the converted Markdown.',
-        divergedNoChunk: /*[[#{editor.diverged.no-chunk}]]*/ 'This text exists only in the converted Markdown.',
+        region: {
+            count:     /*[[#{editor.region.count}]]*/ '{0} place(s), {1} to be matched',
+            show:      /*[[#{editor.region.show}]]*/ 'Show difference',
+            hide:      /*[[#{editor.region.hide}]]*/ 'Hide difference',
+            keep:      /*[[#{editor.region.keep}]]*/ 'Leave as is',
+            mdSide:    /*[[#{editor.region.md-side}]]*/ 'Converted Markdown',
+            chunkSide: /*[[#{editor.region.chunk-side}]]*/ 'Chunk (what search uses)',
+            both: {
+                text:       /*[[#{editor.region.both}]]*/ 'The chunks and the converted Markdown differ here.',
+                md:         /*[[#{editor.region.both.md}]]*/ 'Use Markdown',
+                chunks:     /*[[#{editor.region.both.chunks}]]*/ 'Use chunks',
+                mdHelp:     /*[[#{editor.region.both.md-help}]]*/ 'Saving rebuilds {0} chunk(s) from the Markdown.',
+                chunksHelp: /*[[#{editor.region.both.chunks-help}]]*/ 'Saving writes the chunk text into the Markdown.'
+            },
+            noMd: {
+                text:       /*[[#{editor.region.no-md}]]*/ '{0} chunk(s) here have no matching text in the converted Markdown.',
+                md:         /*[[#{editor.region.no-md.md}]]*/ 'Delete the chunks',
+                chunks:     /*[[#{editor.region.no-md.chunks}]]*/ 'Add to Markdown',
+                mdHelp:     /*[[#{editor.region.no-md.md-help}]]*/ 'Saving deletes {0} chunk(s).',
+                chunksHelp: /*[[#{editor.region.no-md.chunks-help}]]*/ 'Saving adds this text to the Markdown.'
+            },
+            noChunk: {
+                text:       /*[[#{editor.region.no-chunk}]]*/ 'This text exists only in the converted Markdown and is not searched.',
+                md:         /*[[#{editor.region.no-chunk.md}]]*/ 'Add to chunks',
+                chunks:     /*[[#{editor.region.no-chunk.chunks}]]*/ 'Remove from Markdown',
+                mdHelp:     /*[[#{editor.region.no-chunk.md-help}]]*/ 'Saving makes this text searchable.',
+                chunksHelp: /*[[#{editor.region.no-chunk.chunks-help}]]*/ 'Saving removes this text from the Markdown.'
+            }
+        },
         divergedDot:  /*[[#{editor.diverged.dot}]]*/ 'Chunks and Markdown differ',
         dirty: /*[[#{editor.status.dirty}]]*/ 'Unsaved changes',
         dirtyCount: /*[[#{editor.status.dirty-count}]]*/ 'Unsaved changes · {0} chunk(s)',
@@ -186,6 +222,8 @@
         planCount: /*[[#{editor.plan.count}]]*/ 'Chunks changed by saving: {0}',
         planNone: /*[[#{editor.plan.none}]]*/ 'Nothing changed yet. Click the document to edit it.',
         planMdOnly: /*[[#{editor.plan.md-only}]]*/ 'Only blank lines or rules changed; no chunk changes.',
+        planMdFix: /*[[#{editor.plan.md-fix}]]*/ 'The chunks stay as they are; only the converted Markdown changes.',
+        lenMd: /*[[#{editor.len.md}]]*/ '+{0} −{1} lines',
         planSum: /*[[#{editor.plan.sum}]]*/ 'Edited {0} · new {1} · removed {2} · followed {3}. The text of the other {4} stays as it is.',
         misnumbered: /*[[#{editor.misnumbered}]]*/ '{0} heading number(s) will be out of order. Saving keeps them; the next re-index renumbers headings.',
         lenNew: /*[[#{editor.len.new}]]*/ '{0} chars',
@@ -231,6 +269,7 @@
         lost: /*[[#{editor.lost}]]*/ '{0} edit(s) could not be re-applied. Copy what you need.',
         lostClose: /*[[#{editor.lost.close}]]*/ 'Close',
         proposals: /*[[#{editor.proposals}]]*/ '{0} pending proposal(s) target this document. Editing those chunks here makes them stale.',
+        lastSaveMd: /*[[#{editor.last-save.md}]]*/ 'Last save {0} · only the converted Markdown changed',
         lastSave: /*[[#{editor.last-save}]]*/ 'Last save {0} · edited {1} · new {2} · removed {3} · followed {4}',
         choice: /*[[#{editor.choice}]]*/ 'Handling',
         choiceNote: /*[[#{editor.choice.note}]]*/ 'Your choices last until the document is re-indexed; the edited text stays.',
@@ -248,6 +287,7 @@
             EDIT: /*[[#{editor.kind.edit}]]*/ 'Edited',
             NEW: /*[[#{editor.kind.new}]]*/ 'New',
             GONE: /*[[#{editor.kind.gone}]]*/ 'Removed',
+            MD: /*[[#{editor.kind.md}]]*/ 'Markdown',
             FOLLOW: /*[[#{editor.kind.follow}]]*/ 'Followed'
         },
         stage: {

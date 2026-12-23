@@ -255,6 +255,8 @@
 
     /** 청크 경계와 어긋난 구간의 안내를 블록 사이에 끼운다 — 블록 자체는 다시 그리지 않는다. */
     function borders(s) {
+        const from = document.activeElement && document.activeElement.closest('.ed-lock');
+        const held = from && s.el.contains(from) ? [from.dataset.region, document.activeElement.dataset.fix] : null;       // 누른 단추 — 다시 그린 뒤 초점을 돌려준다
         s.el.querySelectorAll(':scope > .ed-cb, :scope > .ed-lock').forEach(e => e.remove());
         s.blocks.forEach(b => { if (b.el) { b.kind = null; b.el.firstChild.className = 'ed-g'; } });
         const mark = (b, no, len, kind, inside) => {
@@ -287,11 +289,128 @@
             });
         }
         outline.diverged.forEach(d => {
+            if (d.block >= outline.blocks) {        // 문서 끝에 있어야 할 청크 — 뒤에 블록이 없다
+                if (s === segments[segments.length - 1]) s.el.appendChild(regionBox(d));
+                return;
+            }
             const b = s.blocks.find(x => x.index === d.block);
-            if (!b || !b.el) return;
-            b.el.before(el('div', 'ed-lock', d.blocks === 0 ? fmt(T.divergedNoMd, d.chunks) : d.chunks === 0 ? T.divergedNoChunk : T.diverged));
+            if (b && b.el) b.el.before(regionBox(d));
+        });
+        const again = held && s.el.querySelector('.ed-lock[data-region="' + held[0] + '"] [data-fix="' + held[1] + '"]');
+        if (again) again.focus({ preventScroll: true });
+    }
+
+    // ── 청크와 MD 가 다른 구간 ───────────────────────────────────────────────────
+    //
+    // 어느 쪽으로 맞출지는 처리 방법(choices)에 r번호 로 담아 편집과 함께 보낸다 — 계획·저장·취소가 같은 길을 탄다.
+
+    const isRegion = k => k.charAt(0) === 'r';
+    const resolving = () => Object.keys(choices).some(isRegion);
+    let regionOpen = new Set();         // 차이를 펴 둔 구간
+    let regionData = {};                // 받아 둔 차이
+    let regionAt = null;                // [다음 곳 보기] 로 마지막에 간 구간
+
+    function regionBox(d) {
+        const how = choices['r' + d.index] || '';
+        const kind = d.blocks === 0 ? 'noMd' : d.chunks === 0 ? 'noChunk' : 'both';
+        const box = el('div', 'ed-lock');
+        box.dataset.region = d.index;
+        box.appendChild(el('p', 'mb-2', fmt(T.region[kind].text, d.chunks)));
+        if (outline.state !== 'OK') return box;
+        const row = el('div', 'ed-fix');
+        const add = (fix, text, on, run) => {
+            const b = el('button', 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-outline-secondary'), text);
+            b.type = 'button';
+            b.dataset.fix = fix;
+            b.disabled = !canEdit();
+            b.onclick = run;
+            row.appendChild(b);
+            return b;
+        };
+        const open = regionOpen.has(d.index);
+        if (kind !== 'noChunk') add('diff', open ? T.region.hide : T.region.show, false, () => toggleDiff(d)).setAttribute('aria-expanded', open);
+        ['', 'md', 'chunks'].forEach(x => {
+            add('to-' + x, x ? T.region[kind][x] : T.region.keep, how === x, () => fixRegion([d], x)).setAttribute('aria-pressed', how === x);
+        });
+        box.appendChild(row);
+        if (how) box.appendChild(el('p', 'mt-2 mb-0', fmt(T.region[kind][how + 'Help'], d.chunks)));
+        if (open) box.appendChild(diffView(d));
+        return box;
+    }
+
+    function fixRegion(list, how) {
+        if (!canEdit()) return;
+        list.forEach(d => { if (how) choices['r' + d.index] = how; else delete choices['r' + d.index]; });
+        segments.forEach(s => { if (s.blocks) borders(s); });
+        clearTimeout(planTimer);
+        dirty = collect().moved.length > 0 || resolving();
+        if (dirty) status(T.dirty, 'dirty');
+        askPlan();
+        drawRegions();
+    }
+
+    const redrawRegion = d => segments.forEach(s => { if (s.blocks && s.el.querySelector('.ed-lock[data-region="' + d.index + '"]')) borders(s); });
+
+    function toggleDiff(d) {
+        if (!regionOpen.delete(d.index)) regionOpen.add(d.index);
+        redrawRegion(d);
+        if (!regionOpen.has(d.index) || regionData[d.index]) return;
+        const token = outline.token;
+        request('/region?token=' + token + '&index=' + d.index).then(r => {
+            if (token !== outline.token) return;
+            regionData[d.index] = r;
+            redrawRegion(d);
+        }).catch(e => {
+            regionOpen.delete(d.index);
+            redrawRegion(d);
+            if (e.name !== 'AbortError') showToast(e.message, 'danger');
         });
     }
+
+    function diffView(d) {
+        const data = regionData[d.index];
+        if (!data) return el('p', 'ed-note', T.loading);
+        const view = el('div', 'ed-diff');
+        [[T.region.mdSide, data.md], [T.region.chunkSide, data.chunk]].forEach(p => {
+            const side = el('div', 'ed-diff-side');
+            side.appendChild(el('div', 'ed-diff-head', p[0]));
+            p[1].forEach(r => {
+                const line = el('div', r.mark ? 'rv-' + r.mark : '');
+                r.segs.forEach(x => line.appendChild(el('span', x.changed ? 'rv-ch' : '', x.text)));
+                if (!line.textContent) line.textContent = '\u00a0';
+                side.appendChild(line);
+            });
+            view.appendChild(side);
+        });
+        return view;
+    }
+
+    /** 오른쪽 칸의 요약 — 몇 곳이 다르고 몇 곳을 맞추기로 했나. */
+    function drawRegions() {
+        const n = outline ? outline.diverged.length : 0;
+        $('ed-regions').hidden = !n || outline.state !== 'OK';
+        if (!n) return;
+        $('ed-regions-text').textContent = fmt(T.region.count, n, Object.keys(choices).filter(isRegion).length);
+        $('ed-regions').querySelectorAll('[data-all]').forEach(b => { b.disabled = !canEdit(); });
+    }
+
+    $('ed-regions').addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b || !outline) return;
+        if (b.dataset.all !== undefined) return fixRegion(outline.diverged, b.dataset.all);
+        // 처음에는 지금 보는 곳 다음부터, 그다음부터는 차례로
+        const at = currentBlock();
+        regionAt = regionAt === null ? Math.max(0, outline.diverged.findIndex(d => d.block > at)) : (regionAt + 1) % outline.diverged.length;
+        const d = outline.diverged[regionAt];
+        load(segmentOf(Math.min(d.block, outline.blocks - 1))).then(s => {
+            const show = () => {
+                const box = s.el.querySelector('.ed-lock[data-region="' + d.index + '"]');
+                if (box) mid.scrollTop += box.getBoundingClientRect().top - mid.getBoundingClientRect().top - 40;
+            };
+            show();
+            Promise.all([segments[segments.indexOf(s) - 1], segments[segments.indexOf(s) + 1]].filter(Boolean).map(load)).then(show, () => {});
+        }, () => {});
+    });
 
     const segmentOf = i => segments[Math.floor(Math.floor(i) / SEGMENT)];
 
@@ -957,7 +1076,7 @@
         md.setAttribute('aria-pressed', !!cur && !!cur.md);
         $('ed-hint').textContent = !cur ? T.hintNone : cur.locked ? T.hintLocked : cur.type === 'PAGE' ? T.hintPage : cur.md ? T.hintMd
             : at && !letters ? T.hintCell : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
-        root.querySelectorAll('[data-choice]').forEach(x => { x.disabled = !canEdit(); });
+        root.querySelectorAll('[data-choice], [data-fix], [data-all]').forEach(x => { x.disabled = !canEdit(); });
         $('ed-undo').disabled = !canEdit() || !undoStack.length && !typing;
         $('ed-redo').disabled = !canEdit() || !redoStack.length;
         $('ed-save').disabled = !canEdit() || !plan || !!plan.problem || planned === null;
@@ -1008,7 +1127,7 @@
     function changed() {
         tools();
         clearTimeout(planTimer);
-        dirty = collect().moved.length > 0;
+        dirty = collect().moved.length > 0 || resolving();
         if (dirty) status(T.dirty, 'dirty');
         planTimer = setTimeout(askPlan, 450);
     }
@@ -1029,7 +1148,7 @@
         if (composing || !outline || blocked) return;
         const got = collect();
         const seq = ++planSeq;
-        if (!got.moved.length) return clean();
+        if (!got.moved.length && !resolving()) return clean();
         try { localStorage.setItem(DRAFT, JSON.stringify({ token: outline.token, moved: got.moved, choices: choices })); } catch (ignored) { /* 저장 공간이 없으면 초안만 못 남긴다 */ }
         const draft = { token: outline.token, touches: got.moved.map(m => m.touch), choices: Object.assign({}, choices) };
         post('/plan', draft).then(p => {
@@ -1044,7 +1163,7 @@
         }).catch(e => {
             if (seq !== planSeq || e.name === 'AbortError') return;
             if (e.status === 409) return conflict(e.message);
-            plan = { problem: e.message, items: [], borders: [], byAnchor: {} };
+            plan = { problem: e.message, items: [], md: [], borders: [], byAnchor: {} };
             planned = null;
             status(T.cannotSave, 'bad');
             drawPlan();
@@ -1093,16 +1212,16 @@
         if (!plan) box.appendChild(el('p', 'ed-note mt-0', T.planNone));
         else if (plan.problem) box.appendChild(el('p', 'ed-problem', plan.problem));
         else {
-            box.appendChild(el('p', 'ed-note mt-0', n ? fmt(T.planSum, plan.edited, plan.added, plan.removed, plan.followed, plan.same) : T.planMdOnly));
+            box.appendChild(el('p', 'ed-note mt-0', n ? fmt(T.planSum, plan.edited, plan.added, plan.removed, plan.followed, plan.same) : plan.md.length ? T.planMdFix : T.planMdOnly));
             if (plan.misnumbered) box.appendChild(el('p', 'ed-note', fmt(T.misnumbered, plan.misnumbered)));
-            plan.items.forEach(i => {
+            plan.items.concat(plan.md).forEach(i => {
                 const card = el('div', 'ed-card');
                 const c = el('button', 'go');
                 c.type = 'button';
                 const top = el('span', 'top');
                 top.appendChild(el('span', 'ed-tag ' + KIND(i.kind), T.kind[i.kind]));
                 top.appendChild(el('b', '', i.name));
-                top.appendChild(el('span', 'len', i.kind === 'NEW' ? fmt(T.lenNew, i.after) : i.kind === 'GONE' ? fmt(T.lenGone, i.before) : fmt(T.lenEdit, i.before, i.after)));
+                top.appendChild(el('span', 'len', i.kind === 'NEW' ? fmt(T.lenNew, i.after) : i.kind === 'GONE' ? fmt(T.lenGone, i.before) : i.kind === 'MD' ? fmt(T.lenMd, i.after, i.before) : fmt(T.lenEdit, i.before, i.after)));
                 c.appendChild(top);
                 c.appendChild(el('span', 'why', i.why));
                 const b = i.anchor && plan.byAnchor[i.anchor];
@@ -1115,18 +1234,20 @@
             });
         }
         // 고른 것이 하나라도 있으면 모두 되돌리는 길을 남긴다 — 고른 칸이 다른 수정에 가려졌거나, 고른 탓에 저장할 수 없게 됐을 때도
-        if (plan && Object.keys(choices).length) {
+        const chosen = Object.keys(choices).filter(k => !isRegion(k));
+        if (plan && chosen.length) {
             const n = el('p', 'ed-note', T.choiceNote + ' ');
             const b = el('button', 'btn btn-sm btn-outline-secondary', T.choiceReset);
             b.type = 'button';
             b.disabled = !canEdit();
-            b.onclick = () => { if (canEdit()) { choices = {}; clearTimeout(planTimer); askPlan(); } };
+            b.onclick = () => { if (canEdit()) { chosen.forEach(k => { delete choices[k]; }); clearTimeout(planTimer); askPlan(); } };
             n.appendChild(b);
             box.appendChild(n);
         }
         const again = held && [...box.querySelectorAll('[data-choice]')].find(x => x.dataset.choice === held);
         if (again) again.focus({ preventScroll: true });
         segments.forEach(s => { if (s.blocks) borders(s); });
+        drawRegions();
         drawToc();
         tools();
     }
@@ -1690,6 +1811,7 @@
 
     // ── 초안·충돌 ─────────────────────────────────────────────────────────────
 
+    const hasDraft = d => !!d && ((d.moved || []).length > 0 || Object.keys(d.choices || {}).some(isRegion));
     const readDraft = () => {
         try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (ignored) { return null; }
     };
@@ -1722,14 +1844,14 @@
     function restore() {
         const d = readDraft();
         notice('');
-        if (!d || !d.moved || !d.moved.length) return;
+        if (!hasDraft(d)) return;
         const same = d.token === outline.token;
         const at = same ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
         at.then(r => {
             const where = r.placed.map(m => m.touch.block === -1 ? 0 : outline.ids.indexOf(m.touch.block));
             const sources = r.placed.flatMap(m => (m.touch.after || []).filter(c => c.from !== null && c.from !== undefined).map(c => outline.ids.indexOf(c.from)));
             return Promise.all([...new Set(where.concat(sources).map(i => Math.floor(i / SEGMENT)))].map(k => load(segments[k]))).then(() => {
-                undoStack.push(copy([...new Set(where.map(i => segmentOf(i)))]));
+                if (where.length) undoStack.push(copy([...new Set(where.map(i => segmentOf(i)))]));
                 r.placed.forEach((m, k) => apply(m.touch, blockAt(where[k])));
                 new Set(where.map(i => segmentOf(i))).forEach(draw);
                 if (where.length) go(where[0], true);
@@ -1811,6 +1933,9 @@
         plan = null;
         planned = null;
         choices = {};
+        regionOpen = new Set();
+        regionData = {};
+        regionAt = null;
         cur = null;
         cell = null;
         caption = null;
@@ -1828,7 +1953,10 @@
             $('ed-proposals').textContent = o.proposals ? fmt(T.proposals, o.proposals) : '';
             const last = o.lastSave;
             $('ed-last').hidden = !last;
-            if (last) $('ed-last-text').textContent = fmt(T.lastSave, formatLocalTime(last.at, 'minute'), last.summary.edited, last.summary.added, last.summary.removed, last.summary.followed);
+            if (last) {
+                const n = last.summary, mdOnly = !(n.edited || n.added || n.removed || n.followed);
+                $('ed-last-text').textContent = fmt(mdOnly ? T.lastSaveMd : T.lastSave, formatLocalTime(last.at, 'minute'), n.edited, n.added, n.removed, n.followed);
+            }
             if (!tocEl.childNodes.length) setLevel(o.headings.length > MANY_HEADINGS ? 2 : 6);
             buildSegments();
             drawPlan();
@@ -1841,7 +1969,7 @@
 
     start(+root.dataset.start || 0).then(() => {
         const d = readDraft();
-        if (!outline || outline.state !== 'OK' || !d || !d.moved || !d.moved.length) return;
+        if (!outline || outline.state !== 'OK' || !hasDraft(d)) return;
         notice(T.draft, [{ text: T.draftUse, main: true, run: restore }, { text: T.draftDrop, run: () => { localStorage.removeItem(DRAFT); notice(''); } }]);
     });
 })();
