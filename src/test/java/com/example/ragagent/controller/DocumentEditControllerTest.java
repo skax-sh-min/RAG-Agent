@@ -81,6 +81,7 @@ class DocumentEditControllerTest {
         mvc.perform(get("/admin/documents/{id}/edit", DOC).param("chunk", "c0").with(user(ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-start=\"0\"")))
+                .andExpect(content().string(containsString("data-max-caption=\"300\"")))
                 .andExpect(content().string(containsString("/js/document-editor")))
                 .andExpect(content().string(not(containsString("editor.status.loading??"))))
                 .andExpect(content().string(not(containsString("??editor."))))

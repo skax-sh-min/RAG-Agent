@@ -10,7 +10,7 @@
 <!--/* 문서 편집 화면(DOCUMENT_EDITOR_DESIGN) — 제목 목록 : 이어진 문서 : 도구와 저장.
      본문은 JSON 으로 받아 js/document-editor.js 가 textContent 로만 그린다(문서 본문은 신뢰 경계 밖이다). 규칙은 전부 서버의 editor 패키지에 있다. */-->
 <section layout:fragment="content" class="doc-editor" id="doc-editor"
-         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-filename=${filename}">
+         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-filename=${filename}, data-max-caption=${maxCaption}">
     <header class="ed-bar">
         <button type="button" class="btn btn-sm btn-outline-secondary ed-only-narrow" id="ed-open-toc" th:text="#{editor.toc}">Contents</button>
         <h1 th:text="${docTitle}" th:title="${filename}">Document</h1>
@@ -73,6 +73,25 @@
                         <button type="button" data-table="col-del" disabled th:text="#{editor.table.col-del}">Delete column</button>
                     </div>
                 </div>
+                <div id="ed-for-image" hidden>
+                    <div class="ed-tl ed-cap-head"><span th:text="#{editor.caption}">Image caption</span><span id="ed-cap-len"></span></div>
+                    <div class="ed-tools mb-1" id="ed-pics" hidden></div>
+                    <p class="ed-cap-view" id="ed-cap-view"></p>
+                    <div id="ed-cap-edit" hidden>
+                        <textarea class="form-control form-control-sm" id="ed-cap-text" rows="5" th:attr="aria-label=#{editor.caption}" aria-describedby="ed-cap-note"></textarea>
+                        <p class="ed-note mb-2" id="ed-cap-note" role="status"></p>
+                        <div class="ed-tools t2">
+                            <button type="button" data-image="apply" th:text="#{editor.caption.apply}">Apply</button>
+                            <button type="button" data-image="cancel" title="Esc" th:text="#{editor.caption.cancel}">Cancel</button>
+                        </div>
+                    </div>
+                    <div class="ed-tools t3" id="ed-cap-tools">
+                        <button type="button" data-image="edit" disabled th:text="#{editor.caption.edit}">Edit caption</button>
+                        <button type="button" data-image="replace" disabled th:text="#{editor.image.replace}">Replace image</button>
+                        <button type="button" data-image="remove" disabled th:text="#{editor.image.remove}">Remove image</button>
+                    </div>
+                </div>
+                <input type="file" id="ed-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden/>
                 <div id="ed-for-text">
                 <div class="ed-tl" th:text="#{editor.tools.type}">Change this block to</div>
                 <div class="ed-tools">
@@ -89,12 +108,13 @@
                     <button type="button" data-fmt="code" disabled th:text="#{editor.fmt.code}">Code</button>
                 </div>
                 <div class="ed-tl" th:text="#{editor.tools.insert}">Insert below</div>
-                <div class="ed-tools t5">
+                <div class="ed-tools t3">
                     <button type="button" data-insert="p" disabled th:text="#{editor.insert.p}">Paragraph</button>
                     <button type="button" data-insert="h" disabled th:text="#{editor.insert.h}">Heading</button>
                     <button type="button" data-insert="ul" disabled th:text="#{editor.insert.ul}">List</button>
                     <button type="button" data-insert="table" disabled th:text="#{editor.insert.table}">Table</button>
                     <button type="button" data-insert="code" disabled th:text="#{editor.insert.code}">Code</button>
+                    <button type="button" data-insert="img" disabled th:text="#{editor.insert.img}">Image</button>
                 </div>
                 <div class="ed-tl" th:text="#{editor.tools.block}">This block</div>
                 <div class="ed-tools t3">
@@ -176,8 +196,20 @@
         hintLocked: /*[[#{editor.hint.locked}]]*/ 'Chunks and Markdown differ here, so it cannot be edited.',
         hintPage: /*[[#{editor.hint.page}]]*/ 'Page breaks cannot be edited.',
         hintMd: /*[[#{editor.hint.md}]]*/ 'Editing Markdown text. Press the button again to go back.',
-        hintObject: /*[[#{editor.hint.object}]]*/ 'Images are edited as Markdown.',
-        hintCell: /*[[#{editor.hint.cell}]]*/ 'This cell cannot be edited in place. Edit the table as Markdown.',
+        hintCell: /*[[#{editor.hint.cell}]]*/ 'The text of this cell cannot be edited in place. Edit the table as Markdown.',
+        captionNone: /*[[#{editor.caption.none}]]*/ 'No caption. Write one so that search can find this image.',
+        captionEdit: /*[[#{editor.caption.edit}]]*/ 'Edit caption',
+        captionWrite: /*[[#{editor.caption.write}]]*/ 'Write caption',
+        captionChar: /*[[#{editor.caption.chars}]]*/ '{0} chars',
+        captionLen: /*[[#{editor.caption.length}]]*/ '{0} / {1} chars',
+        captionHelp: /*[[#{editor.caption.help}]]*/ 'Saved as one line and used in search and answers. Press Enter to apply.',
+        captionChars: /*[[#{editor.caption.replaced}]]*/ '[ ] and | would break image marks and tables, so they become ( ) and /.',
+        captionLong: /*[[#{editor.caption.long}]]*/ 'Captions longer than {0} characters cannot be applied.',
+        captionKept: /*[[#{editor.caption.kept}]]*/ 'The caption is {0} characters long, so it was not applied. Edit that image again to shorten it.',
+        imageReplaced: /*[[#{editor.image.replaced}]]*/ 'The image was replaced and its old caption removed. Write a new one.',
+        imageReplacedNone: /*[[#{editor.image.replaced-none}]]*/ 'The image was replaced.',
+        uploading: /*[[#{editor.image.uploading}]]*/ 'Uploading the image',
+        uploadFailed: /*[[#{editor.image.upload-failed}]]*/ 'The image could not be uploaded.',
         cellNone: /*[[#{editor.table.none}]]*/ 'Table — click a cell',
         cellAt: /*[[#{editor.table.at}]]*/ 'Row {1}, column {0}',
         cellHead: /*[[#{editor.table.at-head}]]*/ 'Header, column {0}',

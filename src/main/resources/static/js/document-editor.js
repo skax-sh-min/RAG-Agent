@@ -19,6 +19,8 @@
     const EST_BLOCK_PX = 44;
     /** 제목이 이보다 많으면 2단계까지만 펼친 채로 연다. */
     const MANY_HEADINGS = 300;
+    /** 그림 설명의 글자 수 상한 — 서버의 값이다. */
+    const MAX_CAPTION = +root.dataset.maxCaption;
 
     let outline = null;
     let segments = [];
@@ -88,6 +90,7 @@
 
     function figure(image) {
         const f = el('div', 'ed-fig');
+        f.dataset.pic = image.index;
         const ext = (image.path.split('.').pop() || '').toLowerCase();
         if (image.unconvertible || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].indexOf(ext) < 0) {
             f.appendChild(el('div', 'ed-fig-none', '📎 ' + image.path + ' (' + T.noPreview + ')'));
@@ -116,8 +119,13 @@
                 return el('div', 'ed-page', fmt(T.page, b.page));
             case 'RULE':
                 return el('hr');
-            case 'IMAGE':
-                return figure(b.image);
+            case 'IMAGE': {
+                const f = figure(b.image);
+                f.tabIndex = 0;
+                f.setAttribute('role', 'group');
+                f.setAttribute('aria-label', T.image);
+                return f;
+            }
             case 'CODE':
                 if (b.rich) return el('pre', 'ed-code', b.code);
                 break;
@@ -159,7 +167,7 @@
             row.forEach(c => {
                 const x = el(r ? 'td' : 'th', 'ed-text');
                 putSpans(x, c.spans);
-                (c.images || []).forEach(i => x.appendChild(figure(i)));
+                c.images.forEach(i => { if (!i.gone) x.appendChild(figure(i)); });
                 x.dataset.cell = '1';
                 if (!c.rich) x.tabIndex = -1;       // 글자로 고치지 않는 칸도 Tab 으로 지나가며 고를 수 있게
                 tr.appendChild(x);
@@ -207,6 +215,7 @@
                 b.was = b.raw;          // 받은 그대로의 MD — 바뀌었는지와 초안을 얹을 자리를 가린다
                 uidOf(b);
                 if (b.type === 'TABLE' && b.rich) asTable(b);
+                if (b.type === 'IMAGE') b.base = b.image;       // 초안을 얹을 때 쓰는 받은 그대로의 그림
             });
             s.blocks = blocks;
             io.unobserve(s.el);
@@ -475,6 +484,10 @@
     let planTimer = null;
     let cur = null;             // 고른 블록
     let cell = null;            // 고른 표 칸 {uid, r, c} — r 0 은 머리글
+    let pic = 0;                // 고른 칸 안의 몇째 그림
+    let caption = null;         // 설명을 고치는 중인 그림 {uid, r, c, i, b, was}
+    const unsaid = {};          // 너무 길어 적용하지 못한 설명 — 그 그림을 다시 고치면 이어서 줄인다
+    let uploading = false;
     let undoStack = [], redoStack = [];
     let typing = null;          // 이어서 치는 중인 블록 — 한 번에 되돌린다
     let typingTimer = null;
@@ -485,7 +498,7 @@
     let dirty = false;
     const DRAFT = 'doc-edit:' + root.dataset.docId;
 
-    const canEdit = () => !!outline && outline.state === 'OK' && !busy && !blocked;
+    const canEdit = () => !!outline && outline.state === 'OK' && !busy && !blocked && !uploading;
     const live = s => s.blocks.filter(b => !b.gone);
     const segOf = b => segments.find(s => s.blocks && s.blocks.includes(b));
     const editable = b => !b.locked && b.type !== 'PAGE';
@@ -583,6 +596,7 @@
     /** 구조를 바꾸는 작업 하나 — 앞의 모습을 쌓고, 바꾸고, 그 구간만 다시 그린다. */
     function change(blocks, work) {
         if (!canEdit()) return;
+        leaveCaption();
         sync();
         const segs = [...new Set(blocks.map(segOf).filter(Boolean))];
         if (!segs.length) return;
@@ -645,6 +659,7 @@
         select(b);
         if (!b || !b.el) return;
         if (isTable(b)) return focusCell(b, item ? item.r : 0, item ? item.c : 0, at);
+        if (b.type === 'IMAGE' && !b.md) b.el.querySelector('.ed-fig').focus({ preventScroll: true });
         const t = b.md ? b.el.querySelector('textarea') : b.type === 'LIST' ? b.el.querySelectorAll('[data-ed]')[item || 0] : b.el.querySelector('[data-ed]');
         const r = b.el.getBoundingClientRect(), m = mid.getBoundingClientRect();
         if (r.top < m.top + 10 || r.top > m.bottom - 60) mid.scrollTop += r.top - m.top - 120;
@@ -682,8 +697,10 @@
     function pickCell(b, x) {
         const next = { uid: b.uid, r: x.parentNode.rowIndex, c: x.cellIndex };
         if (cell && cell.uid === next.uid && cell.r === next.r && cell.c === next.c) return;
+        leaveCaption();
         if (typing === b && !composing) sync();
         cell = next;
+        pic = 0;
         tools();
     }
 
@@ -691,6 +708,197 @@
     function cellNow() {
         if (!cur || !isTable(cur) || !cell || cell.uid !== cur.uid) return null;
         return cell.r < cur.rows.length && cell.c < cur.cols.length ? cell : null;
+    }
+
+    // 그림의 설명·파일은 원래 그림에 얹은 수정(p 새 파일, d 새 설명, gone 뺌)으로 들고 있다 — 손대지 않은 것은 서버가 원문에서 옮긴다.
+
+    const imageEdited = i => !!i.gone || !!i.p || i.d !== undefined;
+    const spotOf = t => [t.uid, t.r, t.c, t.i].join(':');
+
+    /** 고른 그림 — 그림 블록이거나 고른 표 칸 안의 그림. 없으면 null. */
+    function imageNow() {
+        if (!cur || cur.md || !cur.rich) return null;
+        if (cur.type === 'IMAGE') return { uid: cur.uid, b: cur, i: cur.image.index, image: cur.image, all: [cur.image] };
+        const at = cellNow();
+        const all = at ? cur.rows[at.r][at.c].images.filter(i => !i.gone) : [];
+        if (!all.length) return null;
+        const image = all.find(i => i.index === pic) || all[0];
+        return { uid: cur.uid, b: cur, r: at.r, c: at.c, i: image.index, image: image, all: all };
+    }
+
+    function figureOf(t) {
+        if (!t.b.el) return null;
+        return (t.r === undefined ? t.b.el : cellsOf(t.b)[t.r][t.c]).querySelector('.ed-fig[data-pic="' + t.i + '"]');
+    }
+
+    function patchImage(t, patch) {
+        const b = t.b;
+        b.touched = true;
+        if (t.r === undefined) b.image = Object.assign({}, b.image, patch);
+        else b.rows = b.rows.map((row, r) => r !== t.r ? row : row.map((x, c) => c !== t.c ? x
+            : Object.assign({}, x, { images: x.images.map(i => i.index === t.i ? Object.assign({}, i, patch) : i) })));
+    }
+
+    const newFile = up => ({ p: up.path, path: up.path, url: up.url, unconvertible: false, description: '', described: false, d: undefined });
+
+    /** 저장될 모습 그대로 — 바꾸는 규칙은 서버(ChunkImageEditor.cleanDescription)의 것이고, 여기서는 미리 보이려고 같은 글자를 바꾼다. */
+    const flat = s => s.replace(/[\[\]|]/g, m => ({ '[': '(', ']': ')', '|': '/' })[m]).replace(/\s+/g, ' ').trim();
+
+    /** 설명을 넣는다. 그림을 다시 그리지 않고 설명 글만 바꾼다 — 다른 곳을 누르는 도중에 불려도 그 누름이 끊기지 않게. */
+    function setCaption(t, text) {
+        sync();
+        undoStack.push(copy([segOf(t.b)]));
+        redoStack = [];
+        patchImage(t, { d: text, description: text, described: !!text });
+        const p = figureOf(t) && figureOf(t).querySelector('.ed-cap');
+        if (p) { p.textContent = text || T.noCaption; p.classList.toggle('none', !text); }
+        changed();
+    }
+
+    function openCaption() {
+        const t = imageNow();
+        if (!t || !canEdit()) return;
+        caption = { uid: t.uid, b: t.b, r: t.r, c: t.c, i: t.i, was: t.image.description || '' };
+        const x = $('ed-cap-text');
+        x.value = unsaid[spotOf(t)] || caption.was;
+        captionNote();
+        tools();
+        x.focus();
+        x.setSelectionRange(x.value.length, x.value.length);
+    }
+
+    function captionNote() {
+        const raw = $('ed-cap-text').value, n = flat(raw).length;
+        $('ed-cap-len').textContent = fmt(T.captionLen, n, MAX_CAPTION);
+        $('ed-cap-note').textContent = n > MAX_CAPTION ? fmt(T.captionLong, MAX_CAPTION) : /[\[\]|]/.test(raw) ? T.captionChars : T.captionHelp;
+        $('ed-cap-note').classList.toggle('ed-problem', n > MAX_CAPTION);
+        root.querySelector('[data-image="apply"]').disabled = n > MAX_CAPTION || !canEdit();
+    }
+
+    const captionDirty = () => !!caption && flat($('ed-cap-text').value) !== caption.was;
+
+    /** 설명 고치기를 끝낸다 — 고친 것이 있으면 넣는다. 너무 길면 넣지 않고 글을 맡아 둔다. */
+    function leaveCaption() {
+        const t = caption;
+        if (!t) return true;
+        const text = flat($('ed-cap-text').value), was = t.was;
+        caption = null;
+        delete unsaid[spotOf(t)];
+        if (text === was) return true;
+        if (text.length > MAX_CAPTION) {
+            unsaid[spotOf(t)] = text;
+            showToast(fmt(T.captionKept, text.length), 'warning');
+            return false;
+        }
+        setCaption(t, text);
+        return true;
+    }
+
+    function dropCaption() {
+        if (!caption) return;
+        delete unsaid[spotOf(caption)];
+        caption = null;
+        tools();
+        root.querySelector('[data-image="edit"]').focus();
+    }
+
+    function pickImage(i) {
+        if (pic === i) return;
+        leaveCaption();
+        pic = i;
+        tools();
+    }
+
+    let onFile = null;
+
+    function chooseFile(then) {
+        onFile = then;
+        $('ed-file').click();
+    }
+
+    $('ed-file').addEventListener('change', e => {
+        const file = e.target.files[0], then = onFile;
+        e.target.value = '';
+        onFile = null;
+        if (!file || !then || !canEdit()) return;
+        const body = new FormData();
+        body.append('file', file);
+        const before = $('ed-status').textContent, cls = $('ed-status').className;
+        uploading = true;
+        status(T.uploading);
+        tools();
+        fetch('/admin/chunk-images', { method: 'POST', headers: getCsrfHeaders(), body: body })
+            .then(r => r.json().catch(() => ({})).then(d => { if (!r.ok) throw new Error(d.message || d.detail || T.uploadFailed); return d; }))
+            .then(d => { uploading = false; $('ed-status').textContent = before; $('ed-status').className = cls; then(d); })
+            .catch(x => {
+                uploading = false;
+                $('ed-status').textContent = before;
+                $('ed-status').className = cls;
+                tools();
+                if (x.name !== 'AbortError') showToast(x.message || T.uploadFailed, 'danger');
+            });
+    });
+
+    function replaceImage() {
+        const t = imageNow();
+        if (!t) return;
+        chooseFile(up => {
+            const had = !!t.image.description;
+            change([t.b], () => {
+                patchImage(t, newFile(up));
+                return { block: t.b, at: 'end', item: t.r === undefined ? undefined : { r: t.r, c: t.c } };
+            });
+            pic = t.i;
+            showToast(had ? T.imageReplaced : T.imageReplacedNone, 'info');
+            openCaption();
+        });
+    }
+
+    function removeImage() {
+        const t = imageNow();
+        if (!t) return;
+        if (t.r === undefined) return op('del');
+        change([t.b], () => { patchImage(t, { gone: true }); return { block: t.b, at: 'end', item: { r: t.r, c: t.c } }; });
+    }
+
+    function insertImage(b) {
+        chooseFile(up => {
+            change([b], () => ({ block: put(segOf(b), b, fresh('IMAGE', { image: Object.assign({ index: 0 }, newFile(up)), touched: true })) }));
+            openCaption();
+        });
+    }
+
+    /** 그림의 도구 칸 — 설명 전문, 고치는 중이면 입력 칸. */
+    function imagePanel(on) {
+        const t = imageNow();
+        const editing = !!t && !!caption && spotOf(caption) === spotOf(t);
+        $('ed-for-image').hidden = !t;
+        doc.querySelectorAll('.ed-fig.pic').forEach(x => x.classList.remove('pic'));
+        if (!t) return;
+        const many = t.all.length > 1;
+        const pics = $('ed-pics');
+        pics.hidden = !many;
+        pics.textContent = '';
+        if (many) {
+            if (figureOf(t)) figureOf(t).classList.add('pic');
+            t.all.forEach((x, k) => {
+                const b = el('button', x.index === t.i ? 'on' : '', T.image + ' ' + (k + 1));
+                b.type = 'button';
+                b.dataset.pic = x.index;
+                b.setAttribute('aria-pressed', x.index === t.i);
+                pics.appendChild(b);
+            });
+        }
+        $('ed-cap-view').hidden = editing;
+        $('ed-cap-edit').hidden = !editing;
+        $('ed-cap-tools').hidden = editing;
+        root.querySelectorAll('[data-image]').forEach(x => { x.disabled = !on; });
+        if (editing) return captionNote();
+        const text = t.image.description || '';
+        $('ed-cap-len').textContent = text ? fmt(T.captionChar, text.length) : '';
+        $('ed-cap-view').textContent = text || T.captionNone;
+        $('ed-cap-view').classList.toggle('none', !text);
+        root.querySelector('[data-image="edit"]').textContent = text ? T.captionEdit : T.captionWrite;
     }
 
     /** 글자 수 n 만큼 들어간 자리. */
@@ -706,6 +914,7 @@
     }
 
     function select(b) {
+        if (caption && (!b || b.uid !== caption.uid)) leaveCaption();
         if (cur && cur.el) cur.el.classList.remove('cur');
         cur = b && !b.gone ? b : null;
         if (cur && cur.el) cur.el.classList.add('cur');
@@ -717,7 +926,8 @@
         const text = on && isText(cur);
         const at = on ? cellNow() : null;
         const table = !!cur && isTable(cur);
-        $('ed-for-text').hidden = table;
+        $('ed-for-text').hidden = table || !!cur && cur.type === 'IMAGE' && !cur.md;
+        imagePanel(on);
         $('ed-for-table').hidden = !table;
         doc.querySelectorAll('.ed-tw .at').forEach(x => x.classList.remove('at'));
         doom(null);
@@ -746,7 +956,7 @@
         md.disabled = !on || cur.type === 'RULE';
         md.setAttribute('aria-pressed', !!cur && !!cur.md);
         $('ed-hint').textContent = !cur ? T.hintNone : cur.locked ? T.hintLocked : cur.type === 'PAGE' ? T.hintPage : cur.md ? T.hintMd
-            : at && !letters ? T.hintCell : cur.rich && cur.type === 'IMAGE' ? T.hintObject : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
+            : at && !letters ? T.hintCell : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
         root.querySelectorAll('[data-choice]').forEach(x => { x.disabled = !canEdit(); });
         $('ed-undo').disabled = !canEdit() || !undoStack.length && !typing;
         $('ed-redo').disabled = !canEdit() || !redoStack.length;
@@ -757,14 +967,19 @@
 
     function contentOf(b) {
         const c = { type: b.type, level: b.level || 0 };
-        if (b.md || !b.rich || ['IMAGE', 'RULE'].includes(b.type) || !b.touched && b.raw !== null) return { raw: b.raw === null ? '---' : b.raw };
+        if (b.md || !b.rich || b.type === 'RULE' || !b.touched && b.raw !== null) return { raw: b.raw === null ? '---' : b.raw };
         if (b.type === 'TABLE') {
-            c.rows = b.rows.map(row => row.map(x => ({ row: x.row, col: x.col, spans: x.edited ? x.spans : null, descriptions: null })));
+            c.rows = b.rows.map(row => row.map(x => ({ row: x.row, col: x.col, spans: x.edited ? x.spans : null,
+                images: x.images.some(imageEdited) ? x.images.map(i => imageEdited(i) ? { gone: !!i.gone, path: i.p || null, description: i.d === undefined ? null : i.d } : null) : null })));
             c.cols = b.cols;
-            if (b.isNew && b.id !== undefined) c.from = b.id;       // 옮긴 표 — 손대지 않은 칸의 글이 있는 곳
+        } else if (b.type === 'IMAGE') {
+            c.path = b.image.p || null;
+            c.description = b.image.d === undefined ? null : b.image.d;
         } else if (b.type === 'LIST') c.items = b.items;
         else if (b.type === 'CODE') c.code = b.code;
         else c.spans = b.spans;
+        // 옮긴 표·그림 — 손대지 않은 칸의 글이나 그림이 있는 곳
+        if (['TABLE', 'IMAGE'].includes(b.type) && b.isNew && b.id !== undefined) c.from = b.id;
         return c;
     }
 
@@ -937,6 +1152,8 @@
         if (!b) return;
         if (b !== cur) { sync(); select(b); }
         if (isTable(b) && cellOf(e.target)) pickCell(b, cellOf(e.target));
+        const f = e.target.closest('.ed-fig');
+        if (f && isTable(b)) pickImage(+f.dataset.pic);
     });
     doc.addEventListener('dblclick', e => {
         const b = blockOf(e.target);
@@ -1007,6 +1224,11 @@
         const b = blockOf(e.target);
         if (!b || !canEdit() || e.isComposing || e.keyCode === 229 || b.md) return;
         if (isTable(b)) return tableKey(e, b);
+        if (b.type === 'IMAGE') {
+            if (e.key === 'Enter') { e.preventDefault(); openCaption(); }
+            if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); op('del'); }
+            return;
+        }
         const ed = e.target.closest('[data-ed]');
         if (!ed) return;
         const s = segOf(b);
@@ -1094,7 +1316,7 @@
         const r = x.parentNode.rowIndex, c = x.cellIndex, width = b.cols.length;
         if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {
             e.preventDefault();
-            if (!x.dataset.ed) return;
+            if (!x.dataset.ed) return openCaption();
             begin(b);
             document.execCommand('insertLineBreak');
         } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
@@ -1279,6 +1501,7 @@
     function insert(kind) {
         const b = cur;
         if (!b || b.locked) return;
+        if (kind === 'img') return insertImage(b);
         change([b], () => {
             const s = segOf(b);
             const n = kind === 'table' ? emptyTable() : kind === 'h' ? fresh('HEADING', { level: nearLevel(s, b) }) : kind === 'ul' ? fresh('LIST', { items: [{ prefix: '- ', spans: [] }] })
@@ -1312,9 +1535,10 @@
     }
 
     function toggleMd(b) {
+        leaveCaption();
         sync();
         // 화면에서 고친 블록은 고친 모습의 MD 를 서버에서 받아 연다 — 받아 둔 raw 는 고치기 전 글이다
-        if (!b.md && b.rich && b.touched && b.type !== 'IMAGE') {
+        if (!b.md && b.rich && b.touched) {
             const sent = JSON.stringify(contentOf(b));
             post('/markdown', { token: outline.token, block: b.isNew ? null : b.id, content: contentOf(b) }).then(r => {
                 if (cur !== b || JSON.stringify(contentOf(b)) !== sent) return;      // 그사이 더 고쳤거나 다른 곳으로 갔다
@@ -1333,8 +1557,8 @@
         });
     }
 
-    const undo = () => { sync(); hop(undoStack, redoStack); };
-    const redo = () => hop(redoStack, undoStack);
+    const undo = () => { leaveCaption(); sync(); hop(undoStack, redoStack); };
+    const redo = () => { leaveCaption(); hop(redoStack, undoStack); };
 
     root.addEventListener('mousedown', e => { if (e.target.closest('[data-fmt], [data-type], [data-table]')) e.preventDefault(); });
     ['pointerover', 'focusin'].forEach(n => $('ed-for-table').addEventListener(n, e => {
@@ -1351,6 +1575,26 @@
         else if (d.insert) insert(d.insert);
         else if (d.op) op(d.op);
         else if (d.table) tableOp(d.table);
+        else if (d.pic) pickImage(+d.pic);
+        else if (d.image === 'edit') openCaption();
+        else if (d.image === 'apply') applyCaption();
+        else if (d.image === 'cancel') dropCaption();
+        else if (d.image === 'replace') replaceImage();
+        else if (d.image === 'remove') removeImage();
+    });
+
+    function applyCaption() {
+        if (!canEdit() || flat($('ed-cap-text').value).length > MAX_CAPTION) return;
+        leaveCaption();
+        tools();
+        root.querySelector('[data-image="edit"]').focus();
+    }
+
+    $('ed-cap-text').addEventListener('input', captionNote);
+    $('ed-cap-text').addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); applyCaption(); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dropCaption(); }
     });
     $('ed-md').addEventListener('click', () => cur && toggleMd(cur));
     $('ed-undo').addEventListener('click', undo);
@@ -1406,6 +1650,7 @@
 
     function save() {
         if (!canEdit()) return;
+        if (!leaveCaption()) return tools();
         sync();
         clearTimeout(planTimer);
         if (!plan || plan.problem || !planned) { askPlan(); return; }
@@ -1500,13 +1745,14 @@
     function apply(t, b) {
         if (!b) return;
         const s = segOf(b);
-        const from = c => c.raw !== null && c.raw !== undefined ? fresh('PARAGRAPH', { rich: false, raw: c.raw, touched: true })
-            : c.type === 'TABLE' ? tableFrom(c, b)
+        const from = (c, own) => c.raw !== null && c.raw !== undefined ? fresh('PARAGRAPH', { rich: false, raw: c.raw, touched: true })
+            : c.type === 'TABLE' ? tableFrom(c, own)
+            : c.type === 'IMAGE' ? imageFrom(c, own)
             : fresh(c.type, { level: c.level, spans: c.spans || [], items: c.items, code: c.code, touched: true });
         if (t.action === 'delete') b.gone = true;
         if (t.action === 'set') {
-            const n = from(t.content);
-            ['type', 'level', 'rich', 'spans', 'items', 'code', 'rows', 'cols', 'touched'].forEach(k => { b[k] = n[k]; });
+            const n = from(t.content, b);
+            ['type', 'level', 'rich', 'spans', 'items', 'code', 'rows', 'cols', 'image', 'touched'].forEach(k => { b[k] = n[k]; });
             if (n.raw !== null) b.raw = n.raw;
         }
         let at = b;
@@ -1520,9 +1766,27 @@
         const base = src && src.base || [];
         const n = fresh('TABLE', { cols: c.cols, touched: true, rows: c.rows.map(row => row.map(x => {
             const was = x.row >= 0 && base[x.row] && base[x.row][x.col];
-            return Object.assign(was ? Object.assign({}, was) : blankCell(), x.spans ? { spans: x.spans, edited: true } : {});
+            const y = Object.assign(was ? Object.assign({}, was) : blankCell(), x.spans ? { spans: x.spans, edited: true } : {});
+            if (x.images) y.images = y.images.map((i, k) => patched(i, x.images[k]));
+            return y;
         })) });
         if (moved) { n.id = c.from; n.base = base; }
+        return n;
+    }
+
+    /** 초안에 남은 그림 수정을 원래 그림에 얹는다. */
+    function patched(i, e) {
+        if (!e) return i;
+        if (e.gone) return Object.assign({}, i, { gone: true });
+        const n = Object.assign({}, i, e.path ? newFile({ path: e.path, url: '/api/v1/' + e.path }) : {});
+        return e.description === null || e.description === undefined ? n : Object.assign(n, { d: e.description, description: e.description, described: !!e.description });
+    }
+
+    function imageFrom(c, b) {
+        const moved = c.from !== null && c.from !== undefined;
+        const src = moved ? blockAt(outline.ids.indexOf(c.from)) : b;
+        const n = fresh('IMAGE', { touched: true, image: patched(src && src.base || { index: 0, description: '' }, c) });
+        if (moved) { n.id = c.from; n.base = src && src.base; }
         return n;
     }
 
@@ -1530,14 +1794,14 @@
         const n = notice(fmt(T.lost, lost.length), [{ text: T.lostClose, run: () => notice('') }]);
         lost.forEach(m => {
             const c = m.touch.content;
-            const mine = [c].concat(m.touch.after || []).filter(Boolean).map(x => x.raw || x.code || plainOf(x.spans) || (x.rows || []).map(r => r.map(y => y.spans ? plainOf(y.spans) : '…').join(' | ')).join('\n') || (x.items || []).map(i => i.prefix + plainOf(i.spans)).join('\n')).join('\n\n');
+            const mine = [c].concat(m.touch.after || []).filter(Boolean).map(x => x.raw || x.code || x.description || x.path || plainOf(x.spans) || (x.rows || []).map(r => r.map(y => y.spans ? plainOf(y.spans) : '…').join(' | ')).join('\n') || (x.items || []).map(i => i.prefix + plainOf(i.spans)).join('\n')).join('\n\n');
             const p = el('pre', 'ed-lost', mine || T.kind.GONE + ': ' + m.was);
             n.appendChild(p);
         });
     }
 
     window.addEventListener('beforeunload', e => {
-        if (busy || dirty && !blocked) e.preventDefault();
+        if (busy || uploading || (dirty || captionDirty()) && !blocked) e.preventDefault();
     });
 
     // ── 시작 ────────────────────────────────────────────────────────────────
@@ -1549,6 +1813,7 @@
         choices = {};
         cur = null;
         cell = null;
+        caption = null;
         typing = null;
         blocked = false;
         dirty = false;
