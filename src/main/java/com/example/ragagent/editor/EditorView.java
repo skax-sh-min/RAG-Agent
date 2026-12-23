@@ -25,8 +25,13 @@ public final class EditorView {
     /** 어긋난 구간. {@code block} 은 구간이 시작하는 블록 번호. */
     public record Diverged(int index, int block, int blocks, int firstChunk, int chunks) {}
 
-    /** 취소할 수 있는 마지막 저장 — {@code at} 은 UTC ISO, {@code retouched} 는 그 뒤에 맥락·키워드를 손질한 청크의 수(취소하면 함께 돌아간다). */
-    public record LastSave(String at, String editor, DocumentSaveService.Summary summary, int retouched) {}
+    /**
+     * 취소할 수 있는 마지막 저장 — {@code at} 은 UTC ISO.
+     *
+     * @param by        다른 사람이 저장했으면 그 이름, 내가 저장했으면 {@code null}
+     * @param retouched 그 뒤에 맥락·키워드를 손질한 청크의 수(취소하면 함께 돌아간다)
+     */
+    public record LastSave(String at, String by, DocumentSaveService.Summary summary, int retouched) {}
 
     /** 신고 1건 — {@code at} 은 UTC ISO, {@code changed} 는 신고한 뒤 청크가 바뀌었다는 뜻. */
     public record ReportItem(String reason, String comment, String question, String at, boolean changed) {}

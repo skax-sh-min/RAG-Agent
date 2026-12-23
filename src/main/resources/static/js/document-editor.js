@@ -2021,8 +2021,9 @@
     $('ed-save').addEventListener('click', save);
     $('ed-undo-save').addEventListener('click', () => {
         if (!canEdit() || dirty) { showToast(T.undoSaveDirty, 'info'); return; }
-        const n = outline.lastSave ? outline.lastSave.retouched : 0;
-        if (confirm(n ? fmt(T.undoSaveRetouched, n) : T.undoSaveConfirm)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
+        const last = outline.lastSave;
+        const ask = [last.by && fmt(T.undoSaveOther, last.by), last.retouched ? fmt(T.undoSaveRetouched, last.retouched) : T.undoSaveConfirm].filter(Boolean).join('\n\n');
+        if (confirm(ask)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
     });
 
     // ── 초안·충돌 ─────────────────────────────────────────────────────────────
@@ -2293,7 +2294,8 @@
             $('ed-last').hidden = !last;
             if (last) {
                 const n = last.summary, mdOnly = !(n.edited || n.added || n.removed || n.followed);
-                $('ed-last-text').textContent = fmt(mdOnly ? T.lastSaveMd : T.lastSave, formatLocalTime(last.at, 'minute'), n.edited, n.added, n.removed, n.followed);
+                const when = formatLocalTime(last.at, 'minute') + (last.by ? ' · ' + fmt(T.lastSaveBy, last.by) : '');
+                $('ed-last-text').textContent = fmt(mdOnly ? T.lastSaveMd : T.lastSave, when, n.edited, n.added, n.removed, n.followed);
             }
             if (!tocEl.childNodes.length) setLevel(o.headings.length > MANY_HEADINGS ? 2 : 6);
             buildSegments();

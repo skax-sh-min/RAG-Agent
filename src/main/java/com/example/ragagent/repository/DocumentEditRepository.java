@@ -68,6 +68,11 @@ public class DocumentEditRepository {
                 .stream().findFirst();
     }
 
+    /** 이력에 적힌 편집자의 이름(표시 이름, 없으면 이메일). 지워진 계정이면 {@code null}. */
+    public String editorName(String editor) {
+        return jdbc.queryForList("SELECT COALESCE(NULLIF(display_name, ''), email) FROM users WHERE id = ?", String.class, editor).stream().findFirst().orElse(null);
+    }
+
     /** 끝나지 않은 저장(앱이 도중에 멈췄다). */
     public List<Edit> unfinished() {
         return jdbc.query("SELECT * FROM document_edit WHERE status IN ('saving', 'stored', 'undoing') ORDER BY id", ROW);

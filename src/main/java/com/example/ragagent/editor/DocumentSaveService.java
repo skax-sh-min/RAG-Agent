@@ -597,9 +597,16 @@ public class DocumentSaveService {
         return d.state() == EditorDocument.State.OK ? history.undoable(d.docId(), d.token()) : Optional.empty();
     }
 
-    /** 화면이 [마지막 저장 취소] 옆에 보일 것 — 취소할 수 없으면 {@code null}. */
-    public EditorView.LastSave lastSave(EditorDocument d) {
-        return undoable(d).map(e -> new EditorView.LastSave(UtcTime.iso(e.createdAt()), e.editor(), summaryOf(e), retouched(d, e))).orElse(null);
+    /**
+     * 화면이 [마지막 저장 취소] 옆에 보일 것 — 취소할 수 없으면 {@code null}.
+     *
+     * @param viewer 보는 사람 — 다른 사람이 저장한 것이면 그 이름을 함께 알린다. 모르고 남의 저장을 취소하지 않게
+     */
+    public EditorView.LastSave lastSave(EditorDocument d, String viewer) {
+        return undoable(d).map(e -> {
+            String by = Objects.equals(e.editor(), viewer) ? null : Objects.requireNonNullElse(history.editorName(e.editor()), "?");
+            return new EditorView.LastSave(UtcTime.iso(e.createdAt()), by, summaryOf(e), retouched(d, e));
+        }).orElse(null);
     }
 
     /** 이 저장 뒤에 맥락·키워드를 손질한 청크의 수 — 본문이 그대로라 취소할 수 있지만, 취소하면 그 손질도 저장 전으로 돌아가므로 먼저 알린다. */

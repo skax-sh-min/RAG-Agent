@@ -72,7 +72,7 @@ public class DocumentEditController extends EditorErrors {
     @ResponseBody
     public EditorView.Outline outline(@PathVariable String docId, Locale locale) {
         EditorDocument d = service.open(docId);
-        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d), EditorView.reports(d, reports.openForDocument(docId), messages, locale),
+        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d, currentUser.userId()), EditorView.reports(d, reports.openForDocument(docId), messages, locale),
                 service.misnumbered(d, d.lines()));
     }
 

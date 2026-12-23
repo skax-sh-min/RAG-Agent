@@ -479,6 +479,19 @@ class DocumentSaveServiceTest {
     }
 
     @Test
+    @DisplayName("마지막 저장을 다른 사람이 했으면 이름을 알려 준다 — 내 것이면 비어 있다")
+    void namesWhoMadeTheLastSave() throws Exception {
+        jdbc.update("INSERT INTO users (id, email, password_hash, display_name, role, created_at, updated_at) VALUES ('root', 'root@example.com', 'x', '첫 관리자', 'ADMIN', '2026-12-23 00:00:00', '2026-12-23 00:00:00')");
+        save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false);
+        assertThat(saves.lastSave(edits.open(DOC), "root").by()).isNull();
+        assertThat(saves.lastSave(edits.open(DOC), "other").by()).isEqualTo("첫 관리자");
+        jdbc.update("UPDATE users SET display_name = NULL");
+        assertThat(saves.lastSave(edits.open(DOC), "other").by()).isEqualTo("root@example.com");
+        jdbc.update("DELETE FROM users");
+        assertThat(saves.lastSave(edits.open(DOC), "other").by()).isEqualTo("?");
+    }
+
+    @Test
     @DisplayName("너무 긴 청크 — 서버 탓이 아니라 길이 탓이라고 말한다(다시 해도 같다)")
     void saysTheChunkIsTooLong() throws Exception {
         String longText = "## 점검\n\n### 매일\n\n" + "설정을 바꾸면 다음 요청부터 바로 반영되고 재시작은 필요하지 않습니다. ".repeat(700);
@@ -561,12 +574,12 @@ class DocumentSaveServiceTest {
     @DisplayName("저장한 뒤에 맥락·키워드를 손질한 청크의 수를 알려 준다 — 취소하면 그것도 돌아가므로 먼저 묻는다")
     void countsChunksRetouchedAfterTheSave() throws Exception {
         save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false);
-        assertThat(saves.lastSave(edits.open(DOC)).retouched()).isZero();
+        assertThat(saves.lastSave(edits.open(DOC), "root").retouched()).isZero();
 
         admin.updateChunk("latest", "chunk-2", null, Map.of(MetaKey.CHUNK_CONTEXT, "이 저장이 건드리지 않은 청크"));
-        assertThat(saves.lastSave(edits.open(DOC)).retouched()).isZero();
+        assertThat(saves.lastSave(edits.open(DOC), "root").retouched()).isZero();
         admin.updateChunk("latest", "chunk-1", null, Map.of(MetaKey.EXCERPT_KEYWORDS, "손으로 고친 낱말"));
-        assertThat(saves.lastSave(edits.open(DOC)).retouched()).isEqualTo(1);
+        assertThat(saves.lastSave(edits.open(DOC), "root").retouched()).isEqualTo(1);
     }
 
     @Test
