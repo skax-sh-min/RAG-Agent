@@ -35,7 +35,8 @@ props = proposals(jid)
 print('B: proposals', len(props), 'md before', before['md'])
 victim = props[0][2]
 edited = chunk_text(victim) + '\n(다른 관리자가 직접 고침)'
-st, _, _ = http('POST', '/admin/chunks/%s?collection=latest' % victim, json_body={'text': edited})
+# chunkOnly — 변환 MD 는 두고 청크만 바꾼다. 없으면 문서 편집과 같은 저장이 되어 MD 까지 함께 바뀌고(202) 이 시나리오가 보려는 것이 달라진다.
+st, _, _ = http('POST', '/admin/chunks/%s?collection=latest' % victim, json_body={'text': edited, 'chunkOnly': True, 'confirmed': True})
 check('B: 다른 사람이 청크를 직접 고쳤다', st == 200 and chunk_text(victim) == edited, st)
 for d in sorted({p[1] for p in props}):
     http('POST', '/admin/change-jobs/%d/docs/approve' % jid, data={'docId': d})
