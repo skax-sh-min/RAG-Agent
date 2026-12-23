@@ -128,7 +128,7 @@
                 return el('hr');
             case 'IMAGE': {
                 const f = figure(b.image);
-                f.tabIndex = 0;
+                f.tabIndex = -1;
                 f.setAttribute('role', 'group');
                 f.setAttribute('aria-label', T.image);
                 return f;
@@ -176,7 +176,7 @@
                 putSpans(x, c.spans);
                 c.images.forEach(i => { if (!i.gone) x.appendChild(figure(i)); });
                 x.dataset.cell = '1';
-                if (!c.rich) x.tabIndex = -1;       // 글자로 고치지 않는 칸도 Tab 으로 지나가며 고를 수 있게
+                if (!c.rich) x.tabIndex = -1;       // 글자로 고치지 않는 칸도 고를 수 있게
                 tr.appendChild(x);
             });
             t.appendChild(tr);
@@ -915,6 +915,7 @@
 
     function ready(x, plain) {
         x.dataset.ed = '1';
+        x.tabIndex = -1;        // Tab 은 문서를 한 번에 지나간다 — 블록 사이는 화살표로 오간다
         x.spellcheck = false;
         x.contentEditable = 'true';
         if (plain) { try { x.contentEditable = 'plaintext-only'; } catch (ignored) { /* 옛 브라우저 — 그냥 편집 */ } }
@@ -1513,9 +1514,11 @@
         const b = blockOf(e.target);
         if (!b || !canEdit() || e.isComposing || e.keyCode === 229 || b.md) return;
         if (isTable(b)) return tableKey(e, b);
+        const arrow = (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey;
         if (b.type === 'IMAGE') {
             if (e.key === 'Enter') { e.preventDefault(); openCaption(); }
             if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); op('del'); }
+            if (arrow && step(e.target, e.key === 'ArrowUp')) e.preventDefault();
             return;
         }
         const ed = e.target.closest('[data-ed]');
@@ -1570,16 +1573,22 @@
                 b.touched = true;
                 return { block: b, at: 'end', item: k };
             });
-        } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+        } else if (arrow) {
             const up = e.key === 'ArrowUp';
-            if (!atEdge(ed, up)) return;
-            const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
-            const next = eds[eds.indexOf(ed) + (up ? -1 : 1)];
-            if (!next) return;
-            e.preventDefault();
-            leaveTo(next, up);
+            if (atEdge(ed, up) && step(ed, up)) e.preventDefault();
         }
     });
+
+    /** 화살표로 오가는 자리들 — 글 칸, MD 로 고치는 칸, 그림 블록. */
+    const stops = () => [...doc.querySelectorAll('[data-ed], .ed-md, .ed-b > .ed-fig')];
+
+    /** 바로 위아래 자리로 옮긴다. 옮겼으면 true. */
+    function step(from, up) {
+        const all = stops();
+        const next = all[all.indexOf(from) + (up ? -1 : 1)];
+        if (next) leaveTo(next, up);
+        return !!next;
+    }
 
     /** 커서가 이 편집 칸의 첫 줄(위로)이나 마지막 줄(아래로)에 있는가. */
     function atEdge(ed, up) {
@@ -1620,10 +1629,8 @@
             e.preventDefault();
             const to = r + (up ? -1 : 1);
             if (to >= 0 && to < b.rows.length) return focusCell(b, to, c, up ? 'end' : 'start');
-            const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
-            const own = eds.filter(y => b.el.contains(y));
-            const next = own.length ? eds[up ? eds.indexOf(own[0]) - 1 : eds.indexOf(own[own.length - 1]) + 1] : null;
-            if (next) leaveTo(next, up);
+            const own = stops().filter(y => b.el.contains(y));
+            if (own.length) step(up ? own[0] : own[own.length - 1], up);
         }
     }
 
@@ -1846,6 +1853,32 @@
         });
     }
 
+    // ── 글자판으로 다니기 ─────────────────────────────────────────────────────
+    //
+    // 문서는 Tab 하나로 지나간다(#ed-mid). 거기서 Enter 를 누르면 보이는 블록에 커서가 들어가고, 블록 사이는 화살표로 오간다. 목록과 표는 Tab 을 들여쓰기와
+    // 다음 칸에 쓰므로, 어디서든 도구로 가는 길(Alt+F10)과 돌아오는 길(Esc)을 따로 둔다.
+
+    function toTools() {
+        const first = [...$('ed-right').querySelectorAll('button, input, textarea, select')].find(x => !x.disabled && x.offsetParent);
+        (first || $('ed-right')).focus();
+    }
+
+    function toDocument() {
+        if (cur && !cur.gone && cur.el) return focusBlock(cur, 'end', cell && cell.uid === cur.uid ? cell : undefined);
+        const top = mid.getBoundingClientRect().top;
+        const seen = stops().find(x => x.getBoundingClientRect().bottom > top + 10);
+        if (seen) leaveTo(seen, false); else mid.focus();
+    }
+
+    mid.addEventListener('keydown', e => { if (e.target === mid && e.key === 'Enter') { e.preventDefault(); toDocument(); } });
+    root.querySelectorAll('[data-skip]').forEach(x => x.addEventListener('click', () => x.dataset.skip === 'tools' ? toTools() : mid.focus()));
+    document.addEventListener('keydown', e => {
+        if (e.key === 'F10' && e.altKey) { e.preventDefault(); toTools(); }
+    });
+    $('ed-right').addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); toDocument(); }
+    });
+
     const undo = () => { leaveCaption(); sync(); hop(undoStack, redoStack); };
     const redo = () => { leaveCaption(); hop(redoStack, undoStack); };
 
@@ -1898,7 +1931,7 @@
         }
         if (k === 's') { e.preventDefault(); save(); return; }
         if (document.activeElement.closest('.ed-report')) return;       // 반려 사유를 치는 중 — 되돌리기는 그 칸의 것이다
-        const inDoc = doc.contains(document.activeElement) || document.activeElement === document.body;
+        const inDoc = mid.contains(document.activeElement) || document.activeElement === document.body;
         if (!inDoc) return;
         if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
         if (k === 'y') { e.preventDefault(); redo(); }
