@@ -281,6 +281,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
 | `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
 | `POST …/edit/plan` | 저장하면 바뀌는 청크. 아무것도 쓰지 않는다 |
+| `POST …/edit/markdown` | 화면에서 고치던 블록 하나의 MD 글자(`{"raw"}`) — [MD 글자로 고치기]가 고친 내용을 이어받는다. 아무것도 쓰지 않는다 |
 | `POST …/edit/save` · `POST …/edit/undo?token=` | 저장 · 마지막 저장 취소(202 + `taskId`, 진행은 `/ui/documents/progress/{taskId}`) |
 | `POST …/edit/rebase?token=` | 문서가 바뀐 뒤 초안을 다시 얹기 |
 
