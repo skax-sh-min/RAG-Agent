@@ -498,7 +498,7 @@ public class ProviderCatalog {
 
     /** 재기동 뒤 등록될 프로바이더가 하나는 남아야 한다 — LOCAL_ONLY 배포면 LOCAL 이. 없으면 기동이 실패한다. */
     private void requireAProviderLeft(Map<String, ProviderOverride> after) {
-        boolean localOnly = "LOCAL_ONLY".equals(props.llmSafe().defaultRoutingMode());
+        boolean localOnly = props.llmSafe().localOnly();
         boolean any = ProviderOverlay.apply(base, after).stream()
                 .anyMatch(c -> c.isEnabled() && (!localOnly || c.isLocal()));
         if (!any) {

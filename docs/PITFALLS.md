@@ -46,7 +46,7 @@
 
 ### `service/SettingsService.java`
 
-`providerRows()`/`setProviderEnabled()` 는 `app.llm.default-routing-mode=LOCAL_ONLY` 일 때 LOCAL 역할만 노출한다(NORMAL/PREMIUM 은 properties 에 남아 있어도 라우팅이 고르지 않는다). 숨긴 프로바이더는 토글 엔드포인트에서도 "모르는 프로바이더"로 거절한다.
+`providerRows()`/`setProviderEnabled()` 는 `app.llm.default-routing-mode=LOCAL_ONLY` 일 때 LOCAL 역할만 노출한다(NORMAL/PREMIUM 은 properties 에 남아 있어도 등록되지 않는다). **막는 자리는 둘이다** — `LlmConfig` 가 LOCAL 아닌 프로바이더를 만들지 않고, `LlmRouter.roleOrder()` 가 배포의 모드를 부르는 쪽의 모드보다 앞세운다. 예전에는 이 설정이 화면의 선택지만 숨겼고 호출 지점 대부분은 `COST_FIRST` 고정이라, 로컬 서버가 차단되는 순간 질문과 문서가 클라우드로 나갔다. 값은 `LlmConfig.localOnly()`/`routingModeOrDefault()` 로만 읽는다 — 문자열로 직접 비교하면 `local-only` 를 한쪽만 로컬 전용으로 안다. 숨긴 프로바이더는 토글 엔드포인트에서도 "모르는 프로바이더"로 거절한다.
 
 **상태 열은 "설정"과 "접속"을 합친 3단계다**(미설정 · 접속불가 · 정상, 묻는 중이면 "확인 중"). `buildView()` 는 설정이 갖춰진 프로바이더를 **늘 "확인 중"으로** 그린다 — 화면을 열 때마다 서버에 새로 물어야 하는데 묻는 동안 페이지가 막히면 안 되므로 `refreshProviderConnections()` 가 나중에 칸만 바꿔 끼운다. 반대로 `providerRows()`(토글·재탐지 뒤의 표 조각)는 **마지막 확인을 나이와 무관하게** 쓴다 — 클릭 한 번에 칸이 "확인 중"으로 되돌아가면 안 된다. 서킷 브레이커 차단은 3단계에 섞지 않고 "차단 중" 배지로 덧붙인다(접속과 별개의 사실이다). "재기동 필요" 배지는 고칠 수 있는데 재기동해야 반영되는 칸(프로바이더 편집)에만 단다 — 조회 전용 줄·그룹에는 달지 않는다(고칠 수 없는 값에는 뜻이 없다).
 

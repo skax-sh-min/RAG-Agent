@@ -106,4 +106,36 @@ class LlmConfigTest {
         }
         assertThat(router.findProviderName(TaskType.TEXT, RoutingMode.LOCAL_ONLY)).isEqualTo("local");
     }
+
+    private static LlmRouter build(AppProperties props, CircuitBreaker breaker) {
+        return new LlmConfig().llmRouter(props, USAGE, breaker, new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+                new ProviderThinkingDialects(), new ThinkingObservations());
+    }
+
+    @Test
+    @DisplayName("LOCAL_ONLY 배포 — 클라우드 키가 있어도 외부 프로바이더를 만들지 않고, 로컬이 막혀도 밖으로 나가지 않는다")
+    void localOnlyDeploymentNeverRegistersExternalProviders() {
+        for (String configured : List.of("LOCAL_ONLY", "local-only", " local_only ")) {
+            CircuitBreaker breaker = new CircuitBreaker(2);
+            LlmRouter router = build(propsWith(configured,
+                    provider("local", "LOCAL", "BOTH", ""),
+                    provider("gemini", "NORMAL", "BOTH", "real-key"),
+                    provider("openai", "PREMIUM", "BOTH", "real-key")), breaker);
+
+            assertThat(router.allProviders()).as(configured).extracting(p -> p.name()).containsExactly("local");
+            breaker.block("local", null);
+            for (RoutingMode mode : RoutingMode.values()) {
+                assertThat(router.findProviderName(TaskType.TEXT, mode)).as(configured + " / " + mode).isEqualTo("unknown");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("모르는 라우팅 모드 이름이면 COST_FIRST 로 동작한다")
+    void unknownRoutingModeFallsBackToCostFirst() {
+        assertThat(build(propsWith("LOCALONLY", provider("local", "LOCAL", "BOTH", "")), new CircuitBreaker(2)).getDefaultMode())
+                .isEqualTo(RoutingMode.COST_FIRST);
+        assertThat(build(propsWith((String) null, provider("local", "LOCAL", "BOTH", "")), new CircuitBreaker(2)).getDefaultMode())
+                .isEqualTo(RoutingMode.COST_FIRST);
+    }
 }

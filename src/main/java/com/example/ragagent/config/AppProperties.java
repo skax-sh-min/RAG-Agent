@@ -1,5 +1,6 @@
 package com.example.ragagent.config;
 
+import com.example.ragagent.llm.RoutingMode;
 import com.example.ragagent.llm.ThinkingDialect;
 import com.example.ragagent.llm.ThinkingLevel;
 import com.example.ragagent.llm.ThinkingSite;
@@ -7,6 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.util.unit.DataSize;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -280,6 +282,25 @@ public record AppProperties(
                     defaultProviderConcurrency, permitWaitTimeoutSeconds, temperature, directTemperature,
                     indexingTemperature, creativeTemperature, creativeModeEnabled, maxTokens, shrinkStep,
                     verifyLocalModelsOnStartup, Map.of());
+        }
+
+        /**
+         * 배포의 기본 라우팅 모드({@code app.llm.default-routing-mode}). 비었거나 모르는 값이면 {@code COST_FIRST} — 모르는 값의
+         * 경고는 기동 때 {@code LlmConfig} 가 한 번 남긴다. 이 설정은 여기서만 읽는다(대소문자·{@code -} 를 자리마다 다르게 받으면
+         * 화면은 로컬 전용이라 하고 라우터는 아니라고 하게 된다).
+         */
+        public RoutingMode routingModeOrDefault() {
+            return parseRoutingMode(defaultRoutingMode).orElse(RoutingMode.COST_FIRST);
+        }
+
+        /** 로컬 전용 배포인가 — 참이면 LOCAL 아닌 프로바이더는 등록되지 않고 라우터도 고르지 않는다. */
+        public boolean localOnly() {
+            return routingModeOrDefault() == RoutingMode.LOCAL_ONLY;
+        }
+
+        static Optional<RoutingMode> parseRoutingMode(String raw) {
+            String v = raw == null ? "" : raw.strip().toUpperCase(Locale.ROOT).replace('-', '_');
+            return Arrays.stream(RoutingMode.values()).filter(m -> m.name().equals(v)).findFirst();
         }
 
         /**

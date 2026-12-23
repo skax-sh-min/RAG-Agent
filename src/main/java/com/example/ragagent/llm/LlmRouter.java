@@ -621,8 +621,9 @@ public class LlmRouter {
 
     // ── Private ────────────────────────────────────────────────────────────
 
-    private static List<ProviderRole> roleOrder(RoutingMode mode) {
-        return switch (mode) {
+    /** 배포가 로컬 전용이면 부르는 쪽이 어떤 모드를 말하든 LOCAL 만이다 — 대화의 모드도, 호출 지점에 고정된 모드도 그것을 넓히지 못한다. */
+    private List<ProviderRole> roleOrder(RoutingMode mode) {
+        return switch (defaultMode == RoutingMode.LOCAL_ONLY ? RoutingMode.LOCAL_ONLY : mode) {
             case COST_FIRST, PROGRESSIVE -> List.of(LOCAL, NORMAL, PREMIUM);
             case QUALITY_FIRST           -> List.of(PREMIUM, NORMAL, LOCAL);
             case LOCAL_ONLY              -> List.of(LOCAL);

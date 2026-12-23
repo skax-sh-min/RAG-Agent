@@ -740,7 +740,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     /** {@code app.llm.default-routing-mode} pinned to {@code LOCAL_ONLY} for this whole deployment. */
     private boolean isLocalOnlyDeployment() {
-        return "LOCAL_ONLY".equals(props.llmSafe().defaultRoutingMode());
+        return props.llmSafe().localOnly();
     }
 
     /**
