@@ -394,12 +394,7 @@ public class DocumentIndexer {
             publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath);
             if (publication != null) publication.publishSource();
         } catch (IOException | RuntimeException e) {
-            boolean interrupted = Thread.interrupted();
-            try {
-                cleanupFailedGeneration(req.version(), docIds, e);
-            } finally {
-                if (interrupted) Thread.currentThread().interrupt();
-            }
+            cleanupFailedGeneration(req.version(), docIds, e);
             throw e;
         }
 
@@ -632,10 +627,17 @@ public class DocumentIndexer {
         enriched = enriched.stream().map(SearchTextBuilder::precompute).toList(); // §10.8.5
 
         log.debug("[REINDEX] 벡터 스토어 저장 중: {}개 청크", enriched.size());
-        vectorStore.add(DocRegistry.SHARED, version, enriched, (done, total) ->
-                onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
-                        done + "/" + total + " 벡터 저장 완료")));
-        keywordRepo.indexChunks(enriched);   // populate FTS keyword index
+        List<String> springIds = enriched.stream().map(Document::getId).toList();
+        try {
+            vectorStore.add(DocRegistry.SHARED, version, enriched, (done, total) ->
+                    onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
+                            done + "/" + total + " 벡터 저장 완료")));
+            keywordRepo.indexChunks(enriched);   // populate FTS keyword index
+        } catch (RuntimeException e) {
+            // 묶음으로 저장하므로 앞 묶음은 이미 들어가 있다. 레지스트리가 모르는 청크라 여기서 지우지 않으면 다음 재인덱싱도 지우지 못한다.
+            cleanupFailedGeneration(version, springIds, e);
+            throw e;
+        }
 
         // Only now remove the old chunks — by their captured spring_doc_ids, not by doc_id (both
         // old and new rows share the same doc_id string; a doc_id-based delete would also wipe
@@ -646,7 +648,6 @@ public class DocumentIndexer {
             if (questionReuseService != null) questionReuseService.markChunksDeleted(oldSpringDocIds);
         }
 
-        List<String> springIds = enriched.stream().map(Document::getId).toList();
         docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                 sha256, version, Instant.now().toString(), tagged.size(), springIds, List.of(),
                 usedOverlap, existing.displayName()));
@@ -973,7 +974,17 @@ public class DocumentIndexer {
         }
     }
 
+    /** 저장하다 실패한 새 청크를 걷는다. 취소로 실패했으면(인터럽트) 그 표시가 정리까지 막지 않게 잠시 내려 둔다. */
     private void cleanupFailedGeneration(String version, List<String> ids, Exception failure) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            deleteFailedGeneration(version, ids, failure);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private void deleteFailedGeneration(String version, List<String> ids, Exception failure) {
         try {
             vectorStore.deleteByDocIds(DocRegistry.SHARED, version, ids);
         } catch (RuntimeException e) {

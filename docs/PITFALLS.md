@@ -1013,7 +1013,7 @@ public class Deep {
 
 ### DocumentIndexer.index
 
-`index(IndexRequest)` 는 일괄 동기화(`IndexRequest.parallel(...)`)와 단일 업로드(`IndexRequest.single(...)`) 둘의 단일 진입점이다. 레지스트리는 `DocRegistry.put()` 이 곧바로 SQLite 에 쓴다 — JSON 파일 시절의 "끝에 한 번만 저장" 규칙은 없어졌고 `docRegistry.save()` 는 빈 메서드로 남은 흔적이다(불러도 아무 일도 없다).
+`index(IndexRequest)` 는 일괄 동기화(`IndexRequest.parallel(...)`)와 단일 업로드(`IndexRequest.single(...)`) 둘의 단일 진입점이다. 레지스트리는 `DocRegistry.put()` 이 곧바로 SQLite 에 쓴다 — JSON 파일 시절의 "끝에 한 번만 저장" 규칙은 없어졌고 `docRegistry.save()` 는 빈 메서드로 남은 흔적이다(불러도 아무 일도 없다). **저장하다 실패하면 두 경로 모두 그 세대의 새 청크를 걷는다**(`cleanupFailedGeneration`) — 벡터는 묶음마다 확정되므로 뒤쪽 묶음에서 임베딩이 끊기면 앞 묶음이 남는데, 레지스트리가 모르는 청크라 다음 재인덱싱이 성공해도 지워지지 않고 검색에 계속 나왔다(재인덱싱 쪽에만 이 정리가 없었다). 이미 남은 것이 있으면 `/admin` 의 청크 수 재계산을 누른 뒤 그 문서를 재인덱싱하면 없어진다.
 
 ### PPTX · 스캔본 아닌 PDF 의 마크다운 변환
 

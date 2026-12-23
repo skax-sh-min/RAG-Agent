@@ -472,7 +472,11 @@ class DocumentIndexerTest {
         // successful add()+indexChunks(), which never happened here.
         assertThat(keywordRepo.tagsByDocIds(List.of(info.docId())).get(info.docId()))
                 .containsExactlyInAnyOrder("faq", "guide");
-        verify(vectorStore, never()).deleteByDocIds(any(), any(), any());
+        // 저장은 묶음마다 확정되므로 실패 전에 들어간 새 청크가 있을 수 있다 — 그것만 지우고 옛 청크는 건드리지 않는다.
+        List<String> old = docRegistry.findByDocId(info.docId(), DocRegistry.SHARED).orElseThrow().springDocIds();
+        org.mockito.ArgumentCaptor<List<String>> removed = org.mockito.ArgumentCaptor.captor();
+        verify(vectorStore).deleteByDocIds(eq(DocRegistry.SHARED), eq("v1"), removed.capture());
+        assertThat(removed.getValue()).isNotEmpty().doesNotContainAnyElementsOf(old);
     }
 
     @Test
