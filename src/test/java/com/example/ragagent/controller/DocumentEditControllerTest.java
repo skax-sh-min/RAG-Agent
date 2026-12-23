@@ -128,6 +128,17 @@ class DocumentEditControllerTest {
     }
 
     @Test
+    @DisplayName("거절한 까닭은 보는 사람의 언어로 나간다")
+    void reasonsFollowTheLanguage() throws Exception {
+        mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "7").param("lang", "en").with(user(ADMIN)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(content().string("There is no such part: 7"));
+        mvc.perform(get("/admin/documents/{id}/edit/blocks", DOC).param("token", "old").param("from", "0").param("to", "9").param("lang", "en").with(user(ADMIN)))
+                .andExpect(status().isConflict()).andExpect(content().string("The document has changed since — reload it"));
+        mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "7").param("lang", "ko").with(user(ADMIN)))
+                .andExpect(content().string("없는 구간입니다: 7"));
+    }
+
+    @Test
     @DisplayName("그사이 바뀐 문서는 409 와 사유, 없는 문서는 404")
     void conflictAndMissing() throws Exception {
         mvc.perform(get("/admin/documents/{id}/edit/blocks", DOC).param("token", "old").param("from", "0").param("to", "50").with(user(ADMIN)))

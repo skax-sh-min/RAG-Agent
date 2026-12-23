@@ -212,7 +212,7 @@ public final class MarkdownBlocks {
             }
             case CODE -> {
                 String body = code == null ? "" : code.replace("\r\n", "\n");
-                if (body.lines().anyMatch(MdLines::fence)) throw new IllegalArgumentException("코드 안에는 ``` 로 시작하는 줄을 넣을 수 없습니다");
+                if (body.lines().anyMatch(MdLines::fence)) throw new RefusedException("editor.why.fence-inside");
                 List<String> out = new ArrayList<>();
                 out.add("```");
                 if (!body.isEmpty()) out.addAll(List.of(body.split("\n", -1)));

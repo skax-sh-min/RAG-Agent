@@ -38,15 +38,30 @@ import java.util.Set;
 public class DocumentEditService {
 
     /** 화면이 연 뒤 문서가 바뀌었다 — 화면은 다시 불러와야 한다. */
-    public static final class ChangedException extends RuntimeException {
+    public static final class ChangedException extends RuntimeException implements Reason.Explained {
+        private static final Reason WHY = Reason.of("editor.why.changed");
+
         public ChangedException() {
-            super("문서가 그사이 바뀌었습니다 — 다시 불러와 주세요");
+            super(WHY.korean());
+        }
+
+        @Override
+        public Reason reason() {
+            return WHY;
         }
     }
 
-    public static final class NotFoundException extends RuntimeException {
+    public static final class NotFoundException extends RuntimeException implements Reason.Explained {
+        private final Reason why;
+
         public NotFoundException(String docId) {
-            super("문서나 청크를 찾을 수 없습니다: " + docId);
+            super(Reason.of("editor.why.not-found", docId).korean());
+            this.why = Reason.of("editor.why.not-found", docId);
+        }
+
+        @Override
+        public Reason reason() {
+            return why;
         }
     }
 
@@ -96,7 +111,7 @@ public class DocumentEditService {
      * @throws IllegalArgumentException 고칠 수 없는 문서·자리이거나 쓸 수 없는 내용
      */
     public Planned plan(EditorDocument d, Draft draft) {
-        if (d.state() != EditorDocument.State.OK) throw new IllegalArgumentException("이 문서는 여기서 고칠 수 없습니다");
+        if (d.state() != EditorDocument.State.OK) throw new RefusedException("editor.why.not-editable");
         for (BlockEdits.Touch t : draft.touches() == null ? List.<BlockEdits.Touch>of() : draft.touches()) {
             checkImages(t.content());
             if (t.after() != null) t.after().forEach(this::checkImages);
@@ -128,7 +143,7 @@ public class DocumentEditService {
 
     /** 청크 화면에서 지우는 계획 — MD 에서도 이 청크의 글을 지운다. */
     public Planned planRemoval(EditorDocument d, int chunk) {
-        if (d.chunks().size() == 1) throw new IllegalArgumentException("이 문서에 하나뿐인 청크입니다. 문서를 없애려면 문서 관리에서 문서를 삭제해 주세요");
+        if (d.chunks().size() == 1) throw new RefusedException("editor.why.only-chunk");
         EditPlanner.Hunk h = ChunkTextEdit.remove(d.lines(), d.map(), chunk, settings(d).chapters());
         Planned p = focused(d, List.of(h), new EditPlanner.Focus(chunk, true));
         if (p.plan().items().stream().noneMatch(i -> i.from() == chunk && i.kind() == EditPlanner.Kind.GONE)) throw notLinked();
@@ -144,7 +159,7 @@ public class DocumentEditService {
     }
 
     private static IllegalArgumentException notLinked() {
-        return new IllegalArgumentException("이 수정은 변환 MD 의 그 자리와 이어지지 않습니다. 문서 편집 화면에서 고쳐 주세요");
+        return new RefusedException("editor.why.not-linked");
     }
 
     private EditPlanner.Settings settings(EditorDocument d) {
@@ -194,7 +209,7 @@ public class DocumentEditService {
     }
 
     private void checkImage(String path) {
-        if (images == null || !images.isResolvable(path)) throw new IllegalArgumentException("사용할 수 없는 그림입니다: " + path);
+        if (images == null || !images.isResolvable(path)) throw new RefusedException("editor.why.bad-image", String.valueOf(path));
     }
 
     /** 제목 번호 규칙 — 세터 주입(없으면 어긋난 번호를 세지 않는다). */

@@ -111,7 +111,7 @@ public final class TableEdit {
      * @param cols 새 열마다 원래 열 번호, 새 열이면 -1 — 구분선의 정렬 표시를 옮긴다
      */
     static List<String> write(List<String> old, List<List<NewCell>> rows, List<Integer> cols) {
-        if (rows == null || rows.isEmpty() || cols == null || cols.isEmpty()) throw new IllegalArgumentException("표가 비었습니다");
+        if (rows == null || rows.isEmpty() || cols == null || cols.isEmpty()) throw new RefusedException("editor.why.table-empty");
         List<List<String>> was = new ArrayList<>();
         for (int i = 0; i < old.size(); i++) if (i != 1) was.add(cells(old.get(i)));
         List<String> sep = old.size() > 1 ? cells(old.get(1)) : List.of();
@@ -121,7 +121,7 @@ public final class TableEdit {
         List<String> out = new ArrayList<>();
         for (int r = 0; r < rows.size(); r++) {
             List<NewCell> row = rows.get(r);
-            if (row.size() != cols.size()) throw new IllegalArgumentException("표의 열 수가 줄마다 다릅니다");
+            if (row.size() != cols.size()) throw new RefusedException("editor.why.table-width");
             boolean untouched = sameCols;
             for (int c = 0; c < row.size() && untouched; c++) {
                 NewCell x = row.get(c);

@@ -189,7 +189,7 @@ public final class EditorView {
     }
 
     public static RegionView region(EditorDocument d, int index) {
-        if (index < 0 || index >= d.map().regions().size()) throw new IllegalArgumentException("없는 구간입니다: " + index);
+        if (index < 0 || index >= d.map().regions().size()) throw new RefusedException("editor.why.no-region", index);
         RegionMerge m = new RegionMerge(d.lines(), d.map().regions().get(index), d.chunkTexts(), !SectionSplitter.pageStructured(d.filename()));
         ReviewDiff.Panes panes = ReviewDiff.of(m.mdText(), m.chunkText());
         return new RegionView(index, panes.before(), panes.after());

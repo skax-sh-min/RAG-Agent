@@ -46,14 +46,14 @@ final class ChunkTextEdit {
         checkHidden(e, was, src, kept);
         int[] fence = MdLines.fenceOpen(now);
         for (int j = 0; j < from.length; j++) {
-            if (from[j] < 0 && fence[j] < 0 && MdLines.marker(now.get(j))) throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
+            if (from[j] < 0 && fence[j] < 0 && MdLines.marker(now.get(j))) throw new RefusedException("editor.why.page-insert");
         }
 
         List<Piece> before = visible(was, src);
         int[] at = new int[now.size()];
         for (int j = 0; j < at.length; j++) at[j] = from[j] >= 0 ? src[from[j]] : BLANK;
         List<Piece> after = visible(now, at);
-        if (after.isEmpty()) throw new IllegalArgumentException("본문이 비었습니다. 청크를 없애려면 목록에서 삭제해 주세요");
+        if (after.isEmpty()) throw new RefusedException("editor.why.chunk-empty");
 
         List<Hunk> out = new ArrayList<>();
         int i = 0;
@@ -73,7 +73,7 @@ final class ChunkTextEdit {
         }
         List<String> made = applied(md, out);
         if (openAfter(made, e.end() - 1 + made.size() - md.size()) != openAfter(md, e.end() - 1)) {
-            throw new IllegalArgumentException("코드 블록의 ``` 짝이 맞지 않습니다. 그대로 넣으면 문서의 뒷부분까지 코드로 바뀝니다");
+            throw new RefusedException("editor.why.chunk-fence");
         }
         return out;
     }
@@ -104,7 +104,7 @@ final class ChunkTextEdit {
         for (int k = 0; k < was.size(); k++) if (src[k] != BLANK) a.add(k);
         List<Integer> b = new ArrayList<>();
         for (int j = 0; j < now.size(); j++) if (!now.get(j).isBlank()) b.add(j);
-        if ((long) a.size() * b.size() > MAX_CELLS) throw new IllegalArgumentException("본문이 너무 길어 바뀐 곳을 찾지 못했습니다");
+        if ((long) a.size() * b.size() > MAX_CELLS) throw new RefusedException("editor.why.chunk-long");
         long[][] best = new long[a.size() + 1][b.size() + 1];
         for (int x = a.size() - 1; x >= 0; x--) {
             for (int y = b.size() - 1; y >= 0; y--) {
@@ -135,7 +135,7 @@ final class ChunkTextEdit {
             for (int k = 0; k < src.length; k++) if (src[k] >= 0 && (g.before() < 0 || src[k] == g.before())) anchor = k;     // 뒤에 붙은 묶음이면 마지막 본문 줄
             for (Hidden h : g.lines()) {
                 if (h.kind() == HiddenKind.BLANK || h.kind() == HiddenKind.PAGE || kept[h.at()] || anchor >= 0 && !kept[anchor]) continue;
-                throw new IllegalArgumentException("\"" + shorten(was.get(h.at()).strip()) + "\" 줄은 나뉜 청크에 자동으로 붙는 사본이라 여기서 고칠 수 없습니다. 원래 줄을 문서 편집 화면에서 고쳐 주세요");
+                throw new RefusedException("editor.why.copied-line", shorten(was.get(h.at()).strip()));
             }
         }
     }
@@ -258,7 +258,7 @@ final class ChunkTextEdit {
         int[] fence = MdLines.fenceOpen(md);
         for (int i = e.start(); i < e.end(); i++) {
             if (fence[i] >= 0 && fence[i] < e.start() && MdLines.fence(md.get(i))) {
-                throw new IllegalArgumentException("앞 청크에서 시작한 코드 블록이 이 청크에서 끝납니다. 문서 편집 화면에서 그 코드 블록을 고쳐 주세요");
+                throw new RefusedException("editor.why.code-from-before");
             }
         }
         Set<Integer> stay = new TreeSet<>();
@@ -274,7 +274,7 @@ final class ChunkTextEdit {
             if (fence[i] < 0 && MdLines.headingLevel(md.get(i)) > 0 && continues(md, fence, i, e.end(), chapters)) stay.add(i);
         }
         if (!stay.isEmpty() && !joinsNext(md, map, index, stay)) {
-            if (structure) throw new IllegalArgumentException("이 청크의 표나 코드 블록이 다음 청크로 이어지는데, 다음 청크가 변환 MD 와 달라 머리글을 옮길 수 없습니다");
+            if (structure) throw new RefusedException("editor.why.continues");
             stay.clear();
         }
         List<String> lines = new ArrayList<>();

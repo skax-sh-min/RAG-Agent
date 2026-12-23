@@ -479,6 +479,26 @@ class DocumentSaveServiceTest {
     }
 
     @Test
+    @DisplayName("저장이 실패한 까닭은 부탁한 사람의 언어로 온다 — 저장은 워커 스레드가 하지만 언어는 요청에서 떠 둔다")
+    void failuresSpeakTheAskersLanguage() throws Exception {
+        org.springframework.context.support.ReloadableResourceBundleMessageSource bundles = new org.springframework.context.support.ReloadableResourceBundleMessageSource();
+        bundles.setBasename("classpath:messages");
+        bundles.setDefaultEncoding("UTF-8");
+        bundles.setFallbackToSystemLocale(false);
+        saves.setMessages(bundles);
+        when(embedding.embed(anyList())).thenThrow(new IllegalStateException("connection refused"));
+        DocumentEditService.Draft draft = draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null));
+        try {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+            assertThat(save(draft, false).message()).isEqualTo("Not saved: the embedding server did not answer. The document was not changed");
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREAN);
+            assertThat(save(draft, false).message()).startsWith("임베딩 서버에서 답을 받지 못해");
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+        }
+    }
+
+    @Test
     @DisplayName("마지막 저장을 다른 사람이 했으면 이름을 알려 준다 — 내 것이면 비어 있다")
     void namesWhoMadeTheLastSave() throws Exception {
         jdbc.update("INSERT INTO users (id, email, password_hash, display_name, role, created_at, updated_at) VALUES ('root', 'root@example.com', 'x', '첫 관리자', 'ADMIN', '2026-12-23 00:00:00', '2026-12-23 00:00:00')");
