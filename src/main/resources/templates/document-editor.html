@@ -10,7 +10,7 @@
 <!--/* 문서 편집 화면(DOCUMENT_EDITOR_DESIGN) — 제목 목록 : 이어진 문서 : 도구와 저장.
      본문은 JSON 으로 받아 js/document-editor.js 가 textContent 로만 그린다(문서 본문은 신뢰 경계 밖이다). 규칙은 전부 서버의 editor 패키지에 있다. */-->
 <section layout:fragment="content" class="doc-editor" id="doc-editor"
-         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-chunk=${startChunk}, data-filename=${filename}, data-max-caption=${maxCaption}">
+         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-chunk=${startChunk}, data-filename=${filename}, data-max-caption=${maxCaption}, data-user=${userId}">
     <header class="ed-bar">
         <button type="button" class="btn btn-sm btn-outline-secondary ed-only-narrow" id="ed-open-toc" th:text="#{editor.toc}">Contents</button>
         <h1 th:text="${docTitle}" th:title="${filename}">Document</h1>
@@ -300,10 +300,10 @@
         conflict: /*[[#{editor.conflict}]]*/ 'Document changed',
         conflictHelp: /*[[#{editor.conflict.help}]]*/ 'Your edits are kept in this browser.',
         conflictReload: /*[[#{editor.conflict.reload}]]*/ 'Reload and re-apply',
-        draft: /*[[#{editor.draft}]]*/ 'Unsaved edits from this browser were found.',
+        draft: /*[[#{editor.draft}]]*/ 'Unsaved edits are left in this browser ({0}).',
         draftUse: /*[[#{editor.draft.use}]]*/ 'Continue',
         draftDrop: /*[[#{editor.draft.drop}]]*/ 'Discard',
-        lost: /*[[#{editor.lost}]]*/ '{0} edit(s) could not be re-applied. Copy what you need.',
+        lost: /*[[#{editor.lost}]]*/ '{0} edit(s) could not be re-applied: the document changed there, or you already edited it again here. Copy what you need.',
         lostClose: /*[[#{editor.lost.close}]]*/ 'Close',
         proposals: /*[[#{editor.proposals}]]*/ '{0} pending proposal(s) target this document. Editing those chunks here makes them stale.',
         lastSaveMd: /*[[#{editor.last-save.md}]]*/ 'Last save {0} · only the converted Markdown changed',

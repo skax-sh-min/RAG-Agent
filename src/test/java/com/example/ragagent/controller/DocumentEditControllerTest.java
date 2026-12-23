@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -80,11 +81,15 @@ class DocumentEditControllerTest {
     @Test
     @DisplayName("화면에는 본문이 없고(JSON 으로 따로 받는다) 문구가 들어 있다")
     void page() throws Exception {
+        when(currentUser.userId()).thenReturn("root");
         mvc.perform(get("/admin/documents/{id}/edit", DOC).param("chunk", "c0").with(user(ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-start=\"0\"")))
                 .andExpect(content().string(containsString("data-chunk=\"c0\"")))
                 .andExpect(content().string(containsString("data-max-caption=\"300\"")))
+                // 브라우저에 남기는 초안은 사용자별로 갈리고, 로그아웃 단추가 같은 이름으로 그것을 지운다
+                .andExpect(content().string(matchesPattern("(?s).*id=\"doc-editor\"[^>]*data-user=\"root\".*")))
+                .andExpect(content().string(matchesPattern("(?s).*id=\"logout-form\"[^>]*data-user=\"root\"[^>]*data-drafts=\"[^\"?]+.*")))
                 .andExpect(content().string(containsString("/js/document-editor")))
                 .andExpect(content().string(not(containsString("editor.status.loading??"))))
                 .andExpect(content().string(not(containsString("??editor."))))

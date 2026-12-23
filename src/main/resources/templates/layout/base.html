@@ -159,7 +159,8 @@
                     <i class="bi bi-person-circle me-1"></i>
                     <span sec:authentication="principal.displayName">User</span>
                 </span>
-                <form th:if="${authEnabled or (managementOnly and isAdmin)}" th:action="@{/logout}" method="post" class="mb-0">
+                <form th:if="${authEnabled or (managementOnly and isAdmin)}" th:action="@{/logout}" method="post" class="mb-0"
+                      id="logout-form" th:attr="data-user=${#authentication.principal.id}, data-drafts=#{auth.logout.drafts}">
                     <input type="hidden" th:name="${_csrf != null ? _csrf.parameterName : '_csrf'}"
                            th:value="${_csrf != null ? _csrf.token : ''}"/>
                     <button type="submit" class="btn btn-sm btn-outline-light border-0 py-0"
@@ -309,6 +310,18 @@ const I18N = {
     }
     document.addEventListener('themechange', syncHljsTheme);
     syncHljsTheme();
+
+    /* 문서 편집 화면이 이 브라우저에 남긴 초안(doc-edit:<사용자>:…)은 로그아웃할 때 지운다.
+       세션만 끝났을 때는 남겨 둔다 — 다시 로그인하면 이어서 고칠 수 있어야 한다. */
+    (function () {
+        const form = document.getElementById('logout-form');
+        if (form) form.addEventListener('submit', e => {
+            const keys = Object.keys(localStorage).filter(k => k.startsWith('doc-edit:' + form.dataset.user + ':'));
+            if (keys.length && !confirm(form.dataset.drafts)) { e.preventDefault(); return; }
+            window.loggingOut = true;       // 떠나는 동안 편집 화면이 다시 남기지 않게
+            keys.forEach(k => localStorage.removeItem(k));
+        });
+    })();
 
     /* fetch() 에서 공통으로 사용하는 CSRF 헤더 빌더 */
     function getCsrfHeaders() {
