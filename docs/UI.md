@@ -280,7 +280,8 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장. `token` 은 이 시점 문서의 해시 |
 | `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
 | `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
-| `POST …/edit/plan` | 저장하면 바뀌는 청크. 아무것도 쓰지 않는다 |
+| `GET …/edit/region?token=&index=` | 청크와 MD 가 다른 구간의 차이(두 칸, 숨은 줄은 뺀다) |
+| `POST …/edit/plan` | 저장하면 바뀌는 청크. 아무것도 쓰지 않는다. `choices` 에 청크의 처리 방법과 어긋난 구간의 방향(`r번호` → `md`·`chunks`)을 함께 보낸다 |
 | `POST …/edit/markdown` | 화면에서 고치던 블록 하나의 MD 글자(`{"raw"}`) — [MD 글자로 고치기]가 고친 내용을 이어받는다. 아무것도 쓰지 않는다 |
 | `POST …/edit/save` · `POST …/edit/undo?token=` | 저장 · 마지막 저장 취소(202 + `taskId`, 진행은 `/ui/documents/progress/{taskId}`) |
 | `POST …/edit/rebase?token=` | 문서가 바뀐 뒤 초안을 다시 얹기 |
