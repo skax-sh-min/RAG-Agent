@@ -285,6 +285,8 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | `POST …/edit/save` · `POST …/edit/undo?token=` | 저장 · 마지막 저장 취소(202 + `taskId`, 진행은 `/ui/documents/progress/{taskId}`) |
 | `POST …/edit/rebase?token=` | 문서가 바뀐 뒤 초안을 다시 얹기 |
 
+그림 올리기는 청크 화면의 `POST /admin/chunk-images` 를 함께 쓴다.
+
 거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용(사유 평문).
 
 ### 3.5 설정 관리 (SettingsController)

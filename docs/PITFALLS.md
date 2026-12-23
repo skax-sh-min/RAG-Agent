@@ -1405,5 +1405,7 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 - **표의 칸은 글이 아니라 "원래 몇 행 몇 열"로 보낸다.** 손대지 않은 칸은 서버가 원문에서 옮긴다. 그래서 표를 새 자리로 옮긴 블록은 원래 블록(`BlockEdits.Content.from`)도 함께 보내야 한다 — 빠뜨리면 고치지 않은 칸이 전부 빈칸으로 저장된다. 문서가 바뀌어 초안을 다시 얹을 때는 `rebase()` 가 `from` 도 새 줄 번호로 바꾼다.
 - **고를 수 있는 처리 방법은 `EditPlanner` 가 정하고, 내놓은 것은 반드시 지켜야 한다.** 지킬 수 없는 선택을 내놓으면 고른 것이 말없이 자동으로 처리된다. 새 방법을 더하면 `Room.settle()` 과 `options()` 를 함께 고친다. `EditorCorpusTest` 17번이 내놓은 방법을 전부 골라 본다.
 - **앞 청크와 합치기는 그 청크가 통째로 하나일 때만 한다**(`absorbable()`). 나뉜 청크는 끝 조각이 원래 id 를 갖기도 해서, id 만 보고 합치면 앞 조각의 글이 두 번 들어간다.
+- **새로 쓰는 그림 경로는 서버가 확인한다**(`DocumentEditService.checkImages` → `CuratedImageStore.isResolvable`). `BlockEdits.Content` 에 그림을 싣는 자리를 더하면 `BlockEdits.newImages()` 에도 더해야 한다 — 빠뜨리면 화면이 보낸 임의 경로가 청크에 박힌다.
+- **그림 설명을 넣을 때 그림을 다시 그리지 않는다**(`setCaption()`). 다른 블록을 누르는 순간(`mousedown`)에 불리므로, 그 구간을 다시 그리면 누르던 요소가 사라져 커서가 옮겨 가지 않는다.
 - **화면이 받아 둔 `raw` 는 고치기 전 글이다.** 고친 블록을 MD 글자로 열 때는 서버에 물어야 한다(`/edit/markdown`). 그냥 열면 고친 내용이 사라진 채 저장된다.
 - 실제 데이터로 다시 재려면 `./mvnw test -Dtest=EditorCorpusTest -Deditor.corpus=<DATA_DIR>`(읽기 전용).
