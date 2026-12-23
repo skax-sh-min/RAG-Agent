@@ -376,7 +376,7 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
   │    변환이 새로 만드는 이미지/MD 파일을 바로 뒤에서 지워 버리지 않기 위함
   │
   ├─ 파일 타입별 파싱  (DOCX·TXT·PPTX·PDF[비스캔] 는 모두 Markdown 으로 정규화 후 처리)
-  │    PDF   → 스캔 감지(50자 미만인 페이지가 과반(50% 초과)) 시 페이지 단위 + OCR 자동 적용 (MD 변환 없음)
+  │    PDF   → 스캔 감지(50자 미만인 페이지가 과반(50% 초과)) 시 페이지 단위 + OCR 자동 적용 (MD 변환 없음, 글자 없는 쪽도 센다. OCR 이 꺼져 있으면 비스캔과 같은 길)
   │            비스캔 시 PdfToMarkdownConverter 로 페이지별 [페이지: N] 마커(합성 헤딩 없음 — 마커가
   │            섹션 경계 겸함) + [이미지: ...] 인라인 마커 삽입 → LLM 포맷 교정 → 섹션 분할
   │    PPTX  → PptxToMarkdownConverter 로 슬라이드별 [페이지: N] 마커 + 제목 헤딩(##, 제목 없는 슬라이드는

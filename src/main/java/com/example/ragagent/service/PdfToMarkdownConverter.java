@@ -50,8 +50,9 @@ public class PdfToMarkdownConverter {
     }
 
     /**
-     * @param pages    per-page text, one {@link Document} per PDF page in order (as returned by
-     *                 {@code DocumentLoaderService.loadPdfPagesForConversion})
+     * @param pages    per-page text, one {@link Document} per PDF page in order, blank for a page
+     *                 without text (as returned by
+     *                 {@code DocumentLoaderService.loadPdfPagesForConversion}) — the index is the page number
      * @param pdfPath  source PDF file, used to extract images and to derive the document-title
      *                 fallback from its filename
      * @param imageId  content-hash key for the images subdirectory (see DocumentIndexer.imageId)

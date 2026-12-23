@@ -1052,9 +1052,10 @@ public class DocumentIndexer {
     private List<Document> injectImagePaths(List<Document> docs, Map<Integer, List<String>> imageMap) {
         if (imageMap.isEmpty()) return docs;
         List<Document> result = new ArrayList<>(docs.size());
-        for (int i = 0; i < docs.size(); i++) {
-            Document doc = docs.get(i);
-            List<String> imgs = imageMap.getOrDefault(i + 1, List.of());
+        for (Document doc : docs) {
+            // 쪽 번호는 문서가 들고 있다 — 글자를 못 읽은 쪽은 목록에 없어 순서로 세면 그 뒤가 한 쪽씩 당겨진다
+            List<String> imgs = doc.getMetadata().get(MetaKey.PAGE_OR_SLIDE) instanceof Integer page
+                    ? imageMap.getOrDefault(page, List.of()) : List.of();
             if (imgs.isEmpty()) {
                 result.add(doc);
             } else {

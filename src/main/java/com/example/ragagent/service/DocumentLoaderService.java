@@ -124,10 +124,9 @@ public class DocumentLoaderService {
     }
 
     /**
-     * Per-page PDF text extracted via {@link PagePdfDocumentReader}, plus whether the PDF looks
-     * scanned ({@link #isScannedByEmptyPageRatio}). No OCR is run here — callers pick between the
-     * OCR path ({@link #load}) and Markdown conversion ({@code PdfToMarkdownConverter}) using
-     * {@code scanned()} before committing to either.
+     * PDF 의 쪽마다 하나씩, <b>빠짐없이</b> — {@code pages.get(i)} 가 언제나 {@code i + 1} 쪽이고 글자가 없는 쪽은 빈 글이다.
+     * {@code scanned} 는 OCR 로 읽어야 하는 문서라는 뜻이다: 글자가 거의 없는 쪽이 과반이고({@link #isScannedByEmptyPageRatio})
+     * OCR 을 쓸 수 있을 때만 참이다. OCR 이 꺼져 있으면 거짓 — 글자 없는 쪽의 그림이라도 남도록 MD 변환 쪽으로 보낸다.
      */
     public record PdfPages(List<Document> pages, boolean scanned) {}
 
@@ -138,15 +137,35 @@ public class DocumentLoaderService {
      */
     public PdfPages loadPdfPagesForConversion(Path filePath) {
         List<Document> pages = extractPdfPages(filePath);
-        return new PdfPages(pages, isScannedByEmptyPageRatio(pages));
+        boolean looksScanned = isScannedByEmptyPageRatio(pages);
+        if (looksScanned && ocrService == null) {
+            log.info("[LOADER:PDF] {} — 글자가 거의 없는 쪽이 과반이지만 OCR 이 꺼져 있어(app.image-description.ocr-enabled) "
+                    + "글자와 그림만 뽑는다", filePath.getFileName());
+        }
+        return new PdfPages(pages, looksScanned && ocrService != null);
     }
 
+    /**
+     * 쪽마다 하나씩 뽑는다. {@link PagePdfDocumentReader} 는 글자가 없는 쪽을 결과에서 <b>빼므로</b> 받은 순서를 쪽 번호로 쓰면 그
+     * 뒤가 전부 한 쪽씩 당겨지고, 글자 없는 쪽을 세는 스캔 판정도 0 쪽으로 센다. 그래서 리더가 적어 준 쪽 번호로 제자리에 놓고 빈자리를 채운다.
+     */
     private List<Document> extractPdfPages(Path filePath) {
         var config = PdfDocumentReaderConfig.builder()
                 .withPagesPerDocument(1)
                 .build();
-        var reader = new PagePdfDocumentReader(new FileSystemResource(filePath.toFile()), config);
-        return reader.get();
+        var reader = new PagePdfDocumentReader(new FileSystemResource(filePath.toFile()), config) {
+            int pageCount() {
+                return document.getNumberOfPages();
+            }
+        };
+        List<Document> pages = new ArrayList<>(java.util.Collections.nCopies(reader.pageCount(), new Document("", Map.of())));
+        for (Document d : reader.get()) {
+            if (d.getMetadata().get(PagePdfDocumentReader.METADATA_START_PAGE_NUMBER) instanceof Number n
+                    && n.intValue() >= 1 && n.intValue() <= pages.size()) {
+                pages.set(n.intValue() - 1, d);
+            }
+        }
+        return pages;
     }
 
     /** More than half the pages near-empty (&lt;50 chars) → heuristic for a scanned PDF. */
@@ -169,11 +188,19 @@ public class DocumentLoaderService {
         }
 
         String sourceType = isScanned ? "ocr" : "file";
-        return docs.stream().map(d -> {
-            Map<String, Object> meta = new HashMap<>(d.getMetadata());
-            meta.put(MetaKey.SOURCE_TYPE, sourceType);
-            return new Document(d.getText(), meta);
-        }).toList();
+        List<Document> result = new ArrayList<>();
+        for (int i = 0; i < docs.size(); i++) {
+            if (!docs.get(i).getText().isBlank()) result.add(page(docs.get(i).getText(), docs.get(i), i + 1, sourceType));
+        }
+        return result;
+    }
+
+    /** 쪽 하나 — 번호를 직접 싣는다. 안 실으면 뒤에서 청크 순번이 쪽 번호를 대신하고, 글자 없는 쪽이 하나만 있어도 어긋난다. */
+    private static Document page(String text, Document source, int number, String sourceType) {
+        Map<String, Object> meta = new HashMap<>(source.getMetadata());
+        meta.put(MetaKey.SOURCE_TYPE, sourceType);
+        meta.put(MetaKey.PAGE_OR_SLIDE, number);
+        return new Document(text, meta);
     }
 
     private List<Document> ocrWithPdfRenderer(Path filePath, List<Document> originalDocs,
@@ -195,14 +222,11 @@ public class DocumentLoaderService {
                 }
                 BufferedImage img = renderer.renderImageWithDPI(i, dpi, ImageType.RGB);
                 String text = ocrService.extractText(img);
+                if (text == null || text.isBlank()) text = originalDocs.get(i).getText();   // 원래 글자가 있던 쪽이면 그것이라도 남긴다
                 if (text == null || text.isBlank()) {
                     log.debug("[LOADER:OCR] 페이지 {} 텍스트 없음, 스킵", i + 1);
                 } else {
-                    Map<String, Object> meta = i < originalDocs.size()
-                            ? new HashMap<>(originalDocs.get(i).getMetadata())
-                            : new HashMap<>();
-                    meta.put(MetaKey.SOURCE_TYPE, "ocr");
-                    result.add(new Document(text.trim(), meta));
+                    result.add(page(text.trim(), originalDocs.get(i), i + 1, "ocr"));
                 }
                 if (onProgress != null) onProgress.accept(i + 1, pageCount);
             }
