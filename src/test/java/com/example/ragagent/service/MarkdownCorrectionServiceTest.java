@@ -482,6 +482,15 @@ class MarkdownCorrectionServiceTest {
     }
 
     @Test
+    @DisplayName("correctSection — 한두 문장짜리 절도 절반 넘게 사라진 답이면 원문을 남긴다")
+    void correctSection_shortSectionReplacedByAnotherText_keepsOriginal() {
+        String section = "## 연락처\n\n관리자 내선은 1234 이고 야간에는 5678 입니다.\n";
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("## 연락처\n\n교정 완료");
+
+        assertThat(service.correctSection(section)).isEqualTo(section);
+    }
+
+    @Test
     @DisplayName("correctSection — 출력 상한에서 잘린 답(finish_reason=length)이면 거의 다 왔어도 원문을 남긴다")
     void correctSection_truncatedAnswer_keepsOriginal() {
         String cut = PORTS.substring(0, PORTS.length() - 12);

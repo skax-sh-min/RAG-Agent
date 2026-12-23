@@ -17,8 +17,10 @@ final class RewriteGuard {
 
     /** 원문의 글자·숫자 가운데 이만큼은 남아야 한다(%). 오타를 고치고 끊긴 문장을 잇는 정도로는 이 아래로 내려가지 않는다. */
     static final int MIN_KEPT_PERCENT = 80;
-    /** 짧은 조각은 몇 글자만 달라도 비율이 크게 흔들린다 — 이만큼까지는 빠져도 비율을 보지 않는다. */
+    /** 짧은 조각은 몇 글자만 달라도 비율이 크게 흔들린다 — 이만큼까지는 빠져도 위 비율을 보지 않는다. */
     static final int SLACK_CHARS = 40;
+    /** 그래도 절반 넘게 사라졌으면 교정이 아니다 — 위의 여유만 두면 한두 문장짜리 문서는 무엇으로든 바뀔 수 있다. 이보다 짧은 조각은 보지 않는다. */
+    static final int MIN_JUDGED_CHARS = 10;
 
     private boolean truncated;
 
@@ -38,7 +40,9 @@ final class RewriteGuard {
         if (before > 0 && (rewritten == null || rewritten.isBlank())) return "빈 답";
         if (truncated) return "출력 상한에서 잘린 답";
         int after = letters(rewritten);
-        return before - after > SLACK_CHARS && after * 100L < before * (long) MIN_KEPT_PERCENT
+        boolean shrunk = before - after > SLACK_CHARS && after * 100L < before * (long) MIN_KEPT_PERCENT;
+        boolean halved = before >= MIN_JUDGED_CHARS && after * 2L < before;
+        return shrunk || halved
                 ? "글자가 " + before + "자에서 " + after + "자로 줄어든 답" : null;
     }
 
