@@ -86,7 +86,8 @@
 
 <script th:src="@{/webjars/bootstrap/js/bootstrap.bundle.min.js}"></script>
 <script>
-    document.querySelector('form').addEventListener('submit', function(e) {
+    // 설정 토큰이 없으면 폼 대신 안내만 그려진다
+    document.querySelector('form')?.addEventListener('submit', function(e) {
         var p = document.getElementById('password').value;
         var c = document.getElementById('passwordConfirm').value;
         if (p !== c) {

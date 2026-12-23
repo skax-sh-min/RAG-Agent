@@ -35,7 +35,12 @@ case "$CHROMA_STATUS" in
       chromadb/chroma:1.0.21
     echo "chroma-server가 시작되었습니다."
     ;;
-  exited|created|paused)
+  paused)
+    echo "chroma-server 컨테이너를 다시 시작합니다..."
+    docker unpause chroma-server
+    echo "chroma-server가 시작되었습니다."
+    ;;
+  exited|created)
     echo "chroma-server 컨테이너를 시작합니다..."
     docker start chroma-server
     echo "chroma-server가 시작되었습니다."
