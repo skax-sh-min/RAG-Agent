@@ -78,11 +78,14 @@ public class ConversationSummarizerService {
 
     // Bounded to the most recently used threads — access-order LinkedHashMap evicts the
     // least-recently-used entry once size exceeds maxCachedThreads.
-    private final Map<String, String> summaryCache;
+    // 키에 사용자가 든다 — 대화 id 만으로는 유일하지 않다: thread_id 를 보내지 않은 REST 요청은 전부 "default" 라, 사용자를 빼면
+    // 한 사람의 요약이 다른 사람의 프롬프트에 실린다.
+    private record Key(String userId, String threadId) {}
+    private final Map<Key, String> summaryCache;
     // 같은 스레드의 precompute 를 TTL 동안 한 번으로 줄이는 표시. 항목은 TTL 이 지나면 쓸모가 없으므로 그때 사라진다 —
     // 예전의 ConcurrentHashMap 은 대화마다 마지막 항목이 영원히 남았고, 그 키는 게스트에게 열린
     // /ui/chat/summary/precompute 가 받는 아무 threadId 라 호출하는 쪽이 크기를 정했다.
-    private final Cache<String, Long> lastPrecomputeAt;
+    private final Cache<Key, Long> lastPrecomputeAt;
 
     public ConversationSummarizerService(MemoryService memoryService, LlmRouter llmRouter,
                                          MessageSource messageSource, AppProperties props) {
@@ -103,7 +106,7 @@ public class ConversationSummarizerService {
         this.summaryCache = Collections.synchronizedMap(
                 new LinkedHashMap<>(maxCachedThreads + 1, 0.75f, true) {
                     @Override
-                    protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    protected boolean removeEldestEntry(Map.Entry<Key, String> eldest) {
                         return size() > maxCachedThreads;
                     }
                 });
@@ -140,14 +143,14 @@ public class ConversationSummarizerService {
      * see the dislike check there.
      */
     public void precomputeAfterTurn(String userId, String threadId, Long turnId, Locale locale) {
-        invalidate(threadId);
+        invalidate(userId, threadId);
         Thread.ofVirtual().start(MdcPropagation.wrap(() -> precompute(userId, threadId, turnId, locale)));
     }
 
     /** Package-private for unit testing (bypasses the {@link #precomputeAfterTurn} background thread). */
     void precompute(String userId, String threadId, Long turnId, Locale locale) {
         // 확인과 기록을 한 번에 — 두 요청이 동시에 와도 하나만 지나간다(TTL 이 지난 항목은 캐시가 없는 것으로 본다).
-        if (lastPrecomputeAt.asMap().putIfAbsent(threadId, System.currentTimeMillis()) != null) return;
+        if (lastPrecomputeAt.asMap().putIfAbsent(new Key(userId, threadId), System.currentTimeMillis()) != null) return;
 
         List<MemoryRepository.Turn> turns = dedupeTurns(memoryService.getRecentTurns(userId, threadId));
         if (turns.isEmpty()) return;
@@ -186,7 +189,7 @@ public class ConversationSummarizerService {
                 return;
             }
 
-            summaryCache.put(threadId, truncate(summary));
+            summaryCache.put(new Key(userId, threadId), truncate(summary));
             log.debug("[SUMMARY] precomputed thread={} summaryChars={}", threadId, summary.length());
         } catch (Exception e) {
             // LOCAL provider missing/unavailable/timed out — leave no cache entry, caller falls back.
@@ -336,7 +339,7 @@ public class ConversationSummarizerService {
      * 같은 두 값을 같은 규칙으로 쓴다.
      */
     public String buildContext(String userId, String threadId, int budgetChars, boolean askingDirect) {
-        String summary = summaryCache.get(threadId);
+        String summary = summaryCache.get(new Key(userId, threadId));
         if (summary == null) return null;
 
         // dedupeTurns() 필수 — getRecentTurns()의 SQL 에는 feedback 조건이 없다. 이걸 빠뜨리면
@@ -403,9 +406,9 @@ public class ConversationSummarizerService {
     }
 
     /** Call after a new turn is persisted so the next precompute regenerates a fresh summary. */
-    public void invalidate(String threadId) {
-        summaryCache.remove(threadId);
-        lastPrecomputeAt.invalidate(threadId);
+    public void invalidate(String userId, String threadId) {
+        summaryCache.remove(new Key(userId, threadId));
+        lastPrecomputeAt.invalidate(new Key(userId, threadId));
     }
 
     // Normalizes + keeps only the latest occurrence of each distinct question (drops repeated/
