@@ -5,7 +5,7 @@
 
 | 에러 코드 | HTTP | 예외 클래스 | 설명 |
 |---|---|---|---|
-| RAG-VAL-001 | 400 | `InvalidQuestionException` | 잘못된 질문 (빈 값, 길이 초과 등) |
+| RAG-VAL-001 | 400 | `InvalidQuestionException` | **지금은 나오지 않는 코드** — 클래스만 있고 던지는 곳이 없다. 잘못된 질문(빈 값, 길이 초과 등)과 그 밖의 입력 오류는 `IllegalArgumentException` 으로 처리되어 **`errorCode`·`traceId` 없는 400 ProblemDetail**(`title` = `Bad Request`, `detail` = 사유)로 나간다. 채팅 화면(SSE)에서는 `error` 이벤트로 사유가 보인다 |
 | RAG-UP-001  | 422 | `UnsupportedFileTypeException` | 미지원 파일 타입 또는 매직바이트 불일치 |
 | RAG-UP-002  | 413 | `StorageQuotaExceededException` | 배포 저장 상한(`app.upload.max-total-size`) 초과 — 이 파일 하나가 큰 게 아니라 **더 넣을 자리가 없다**는 뜻이라 RAG-UP-003 과 상태 코드는 같고 코드가 다르다. 기다린다고 자리가 나지 않으므로 `Retry-After` 를 주지 않는다(문서를 지워야 한다) |
 | RAG-UP-003  | 413 | (MaxUploadSizeExceededException) | 파일 크기 초과 |

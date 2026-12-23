@@ -159,7 +159,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `reused_from_turn_id` | INTEGER | | 재사용 턴이면 원본 턴 id. 재사용 턴은 원본의 모드·`direct_mode`·`selected_tags`·`exclude_history`를 복사해 저장합니다 |
 | `direct_mode` | INTEGER | NOT NULL, 0 | 1 = Direct 턴 (검색 없음) |
 | `exclude_history` | INTEGER | NOT NULL, 0 | (V11) 1 = 이 턴의 답변(RAG·Direct)이 이전 대화를 보지 않았다 — 사용자가 "이력 제외"를 켰다(PLAN §6.31). 요청값이 아니라 그래프 결과(`result.excludeHistory()`)라 Direct 턴·`meta` 로 판정된 턴은 늘 0 입니다. 켠 턴에만 저장 직후 UPDATE 로 적습니다(`markHistoryExcluded`). 질문 버블의 `이력 제외` 표시가 읽고, 재사용 후보는 원본 행의 값을 씁니다. 이 턴도 다음 턴들의 이력에는 평소처럼 실립니다 |
-| `history_question` | TEXT | | (V15) 긴 질문(공백 제외 **1,000자 초과**)의 **LLM 검색문**(`QuestionCondenser.distill`, 300자 이하) — `question` 은 사용자가 쓴 그대로 두고, **프롬프트로 가는 조회**(`getHistory`·`getRecentTurns` — 이력·요약·독립화 재료)만 `[긴 질문 요약] ` 머리표와 함께 원문 대신 싣는다. 화면·재사용·재생(`getTurns`/`getTurn`)·이 턴의 `[현재 질문]` 은 늘 원문. NULL = 대체할 것이 없다(긴 질문이 아님 · LLM 단계가 꺼졌거나 실패 — 결정적 앞뒤 발췌는 요약이 아니라 잘린 원문이라 저장하지 않는다 · 이 기능 이전의 턴). 재사용 턴에는 복사하지 않는다 |
+| `history_question` | TEXT | | (V15) 긴 질문(공백 제외 **1,000자 초과**)의 **LLM 검색문**(`QuestionCondenser.distill`, 300자 이하) — `question` 은 사용자가 쓴 그대로 두고, **프롬프트로 가는 조회**(`getHistory`·`getRecentTurns` — 이력·요약·독립화 재료)만 `[긴 질문 요약] ` 머리표와 함께 원문 대신 싣는다. 화면·재사용·재생(`getTurns`/`getTurn`)·이 턴의 답변 프롬프트는 늘 원문. NULL = 대체할 것이 없다(긴 질문이 아님 · LLM 단계가 꺼졌거나 실패 — 결정적 앞뒤 발췌는 요약이 아니라 잘린 원문이라 저장하지 않는다 · 이 기능 이전의 턴). 재사용 턴에는 복사하지 않는다 |
 | `retrieval_metrics` | TEXT | | 출처별 검색 진단 JSON 배열 — `label`, `preview`, `chunk_id`, `doc_id`, `page_or_slide`, `similarity`, `retrieval_share`, `axis_ranks`, `answer_share`, `stale`, `prompt_excluded`. `/admin` 검색 진단 패널이 읽습니다 |
 | `verification` | TEXT | | 답변 검증 스냅샷 JSON — `grounded`, `generative`, `evalReason`, `envNote`, `inventedSymbols`, `budgetNote`, `condensedQuestion`, `empty`. 다시 연 대화의 검증 배지 재료입니다. NULL = 검증 기록 없음(컬럼 이전 턴, meta·Direct·`S` 턴) |
 | `clarified_question` | TEXT | | (V6) 답변 뒤에 다듬은 질문 — 이 대화를 모르는 사람도 읽을 수 있고 그 답변이 다룬 범위를 말하는 한 문장(`PostAnswerService`). 질문 추천·재사용이 이 문장으로 맞추고 보여 주며, 대화 화면은 원문과 다를 때 원문 아래 `(…)` 줄로 보여 줍니다. `question`(원문)은 덮어쓰지 않습니다. 값: 다듬은 질문 / **빈 문자열**(시도했고 원문으로 충분했거나 결과를 버렸다 — V15 이전에는 원문 사본을 저장했으나 아무도 읽지 않아 비웠다, 긴 질문이면 최대 10,000자였다) / NULL(아직 안 함·대상 아님·호출 실패·빈 응답·읽을 수 없는 응답 — 다시 시도할 수 있다). 대상은 재사용 후보 턴(N·RAG·출처 있음)이고, 답변 아래 추가 질문(`llm.follow-up-questions-enabled`)이 켜져 있으면 같은 호출로 S·C·Direct 턴에도 적힌다 — 그 값은 화면 표시용일 뿐 재사용 후보 판정(모드·출처 술어)을 바꾸지 않는다. 재사용 턴은 고른 문장이 질문이므로 이 칸은 "시도함"(빈 문자열)만 적습니다. 이 기능 이전의 턴(NULL)은 채우지 않는다(원문으로만 맞는다). 추가 질문은 이 테이블이 아니라 `thread_follow_up`(§4.6)에 대화마다 마지막 답변의 것만 둔다 |
@@ -401,6 +401,8 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `token_after` | 저장 직후 문서 전체(MD + 모든 청크)의 해시 — 지금과 같을 때만 취소할 수 있다 |
 | `backup_name` | 이 저장보다 앞선 DB 백업(하루에 하나를 나눠 쓴다) |
 | `summary_json` · `before_json` · `md_before_json` | 종류별 청크 수 · 바뀌거나 지워진 청크의 이전 본문과 메타데이터 · 바뀐 MD 줄의 이전 글 |
+
+인덱스: `idx_document_edit_doc(doc_id, id)`
 
 ### 5.6 `change_proposal` — 유지보수 수정안 한 건 (V13)
 

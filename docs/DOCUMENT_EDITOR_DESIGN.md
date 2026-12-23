@@ -1,6 +1,6 @@
 # 문서 편집 화면 설계 — 이어진 문서를 보면서 바로 고치기
 
-> 2026-12-22 설계 · **같은 날 0~2단계를, 다음 날 3단계와 4단계의 어긋난 구간 맞추기를 구현했다. 4단계의 나머지는 아직이다**(§9 — 무엇이 남았는지와 구현하며 달라진 점은 §12). 화면 시안은 [mockups/document-editor.html](mockups/document-editor.html) — 외부 파일 없이 브라우저로 열어 직접 눌러 볼 수 있다.
+> 2026-12-22 설계 · **같은 날 0~2단계를, 다음 날 3~4단계를 구현했다**(§9 — 구현하며 달라진 점과 확인하지 못한 것은 §12). 화면 시안은 [mockups/document-editor.html](mockups/document-editor.html) — 외부 파일 없이 브라우저로 열어 직접 눌러 볼 수 있다.
 > 수치는 이 저장소의 로컬 데이터(문서 23개 · 청크 2,388개)를 읽기 전용으로 잰 일회성 측정이다(부록 A).
 
 ## 1. 한눈에
@@ -287,6 +287,8 @@ document_edit
 | `repository/DocumentEditRepository` | 빈 | `document_edit` |
 | `controller/DocumentEditController` | 빈 | §6.2 |
 | `VectorStoreProvider.replaceChunks(…)` | 추가 | 넣기 · 지우기 · 정보만 갱신을 한 번에. `updateTags` 가 임베딩을 건드리지 않고 정보만 바꾸는 선례다 |
+
+「구현:」 서비스는 `service/` 가 아니라 `editor/` 에 두고 둘로 나눴다 — 열기·계획은 `editor/DocumentEditService`, 저장·취소는 `editor/DocumentSaveService`. `replaceChunks` 는 만들지 않았다: 임베딩을 먼저 끝내고 한 트랜잭션에 써야 해서 `VectorStoreProvider` 의 `embed` · `write` · `updateMetadata` 셋으로 나눴다. 지금의 클래스 목록은 CLAUDE.md Key Files 의 `editor/*` 행이다.
 
 `ChunkSplitter` 와 `KeywordExtractor` 는 고치지 않고 부른다. 기존 코드에서 고치는 것은 밑줄을 위한 셋(`DocxRenderer` · `PlainTextRenderer` · `MarkdownNoiseNormalizer`의 표 줄)과 `cleanCaption` 의 글자 바꾸기를 함께 쓰도록 떼어 내는 것이다. 화면은 `base.html` 위에 얹고 스크립트는 `static/js/document-editor.js` 한 파일로 둔다. 미리보기 렌더는 기존 규칙대로 `marked` 와 `DOMPurify` 가 둘 다 있을 때만 하고, 없으면 평문으로 보인다.
 

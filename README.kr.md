@@ -8,7 +8,7 @@
 - **로컬 우선** — OpenAI 호환 서버(LM Studio, llama.cpp)나 클라우드 프로바이더를 라우팅·장애 전환·동시성 제한과 함께 씁니다. 완전한 오프라인 구성은 Docker 없이 SQLite + sqlite-vec로 돌아갑니다.
 - **함께 키우는 지식** — 사용자가 잘못된 내용을 신고하고 새 지식을 제안하면 관리자가 검토해 검색 코퍼스에 반영합니다.
 
-Spring Boot 4.1 + Spring AI 2.0, Java 21 기반이며 Thymeleaf + HTMX 웹 UI(한국어/영어)와 REST API를 제공합니다.
+Spring Boot 4.2 + Spring AI 2.1, Java 21 기반이며 Thymeleaf + HTMX 웹 UI(한국어/영어)와 REST API를 제공합니다.
 
 ## 지원 환경
 
@@ -17,9 +17,9 @@ Spring Boot 4.1 + Spring AI 2.0, Java 21 기반이며 Thymeleaf + HTMX 웹 UI(�
 | OS / 아키텍처 | 앱(jar) | sqlite-vec — jar 에 번들 | `scripts/` 의 스크립트 |
 |---|---|---|---|
 | Windows 10 이상, x64 | 지원 | 번들 | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` |
-| macOS arm64(Apple Silicon) | 지원 | 번들 | `run_by_jar.sh`, `run_by_mvn.sh`, `macos_*` (Apple Container) |
+| macOS arm64(Apple Silicon) | 지원 | 번들 | `run_by_jar.sh`, `run_by_mvn.sh`, `*_by_apple_container.sh` (Apple Container) |
 | macOS x64(Intel) | 지원 | 번들 | `run_by_jar.sh`, `run_by_mvn.sh` |
-| Linux x64 · arm64, glibc(Ubuntu · Debian · RHEL 계열 등) | 지원 | 번들 | `run_by_jar.sh`, `run_by_mvn.sh`, `ubuntu_*` (Docker) |
+| Linux x64 · arm64, glibc(Ubuntu · Debian · RHEL 계열 등) | 지원 | 번들 | `run_by_jar.sh`, `run_by_mvn.sh`, `*_by_docker.sh` (Docker) |
 | Docker 이미지(Alpine / musl) | 지원 | **번들 사용 불가** — 직접 준 `vec0` 마운트 | `docker-compose.yml` |
 | 그 밖(Windows ARM · 32비트 OS/JVM · BSD 등) | JVM 이 있으면 실행은 되나 미검증 | 번들 없음 — chroma 백엔드 또는 직접 준 `vec0` | — |
 
@@ -33,6 +33,8 @@ OS 별 자동 검증(CI)은 없습니다(GitHub Actions 미사용): 테스트(`m
 cp .env.example .env   # 환경변수 설정
 docker-compose up --build
 ```
+
+> **처음 실행 — 관리자 계정.** 처음 띄우기 전에 `.env` 의 `AUTH_SETUP_TOKEN` 에 **32자 이상**의 무작위 값(예: `openssl rand -hex 24` 의 출력)을 넣고, 띄운 뒤 `/setup` 에서 그 토큰과 새 계정의 이메일·비밀번호를 입력합니다. 토큰이 없으면 `/setup` 에 안내만 보이고 관리자를 만들 수 없습니다 — `AUTH_ENABLED=false` 면 관리자가 생길 때까지 모든 화면이 `/setup` 으로 갑니다. 관리자를 만든 뒤에는 필요 없습니다. 아래의 모든 실행 방법에 똑같이 해당합니다.
 
 ### 로컬 빌드
 
@@ -74,7 +76,7 @@ java -Djarmode=tools -jar target/rag-agent-*.jar extract --destination target/ex
 
 > **벡터 스토어 백엔드** — 기본은 ChromaDB. `VECTORSTORE_TYPE=sqlite-vec`로 설정하면 벡터를 SQLite 파일에 저장하고 아래 **"Chroma 서버" 단계를 생략**할 수 있습니다 (`vec0` 네이티브 확장은 jar 에 들어 있습니다 — Windows x64 · macOS arm64/x64 · Linux x64/arm64(glibc). 그 밖의 플랫폼·Docker/Alpine 은 직접 준비 — [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md) 참조). 인터넷·Docker 없이 sqlite-vec + 로컬 llama-server로만 돌리는 폐쇄망 구성은 [OPERATOR_MANUAL.md §4.5](docs/OPERATOR_MANUAL.md#45-폐쇄망air-gapped--노-도커-실행) 참조.
 
-> **Chroma 버전 — v2 API 필수.** Spring AI 2.0.2의 `ChromaApi`는 `/api/v2/tenants/{tenant}/databases/{database}/…` 경로만 호출하는데 tenant/database 개념은 Chroma v1 API에 존재하지 않으므로, **v1 시절 서버(0.5.x 이하)와는 호환되지 않습니다**. 아래 명령과 `docker-compose.yml`은 `:latest` 대신 `chromadb/chroma:1.0.21`로 태그를 고정합니다 — Chroma는 메이저 업그레이드에서 HTTP API를 바꾼 전례가 있어 `:latest`는 어느 날 조용히 앱을 깨뜨릴 수 있습니다. 버전을 올릴 땐 의도적으로 이 태그를 바꾸세요.
+> **Chroma 버전 — v2 API 필수.** Spring AI 2.1의 `ChromaApi`는 `/api/v2/tenants/{tenant}/databases/{database}/…` 경로만 호출하는데 tenant/database 개념은 Chroma v1 API에 존재하지 않으므로, **v1 시절 서버(0.5.x 이하)와는 호환되지 않습니다**. 아래 명령과 `docker-compose.yml`은 `:latest` 대신 `chromadb/chroma:1.0.21`로 태그를 고정합니다 — Chroma는 메이저 업그레이드에서 HTTP API를 바꾼 전례가 있어 `:latest`는 어느 날 조용히 앱을 깨뜨릴 수 있습니다. 버전을 올릴 땐 의도적으로 이 태그를 바꾸세요.
 
 #### 개발 모드 (소스 직접 실행)
 
@@ -128,7 +130,7 @@ container stop <CONTAINER_ID>
 container system stop
 ```
 
-> 편의 스크립트 `scripts/macos_run_by_apple_container.sh`를 사용하면 위 단계를 자동으로 수행합니다.
+> 편의 스크립트 `scripts/run_by_apple_container.sh`를 사용하면 위 단계를 자동으로 수행합니다.
 
 접속: http://localhost:8080
 
@@ -158,6 +160,7 @@ container system stop
 |------|------|--------|------|
 | `SERVER_PORT` | — | `8080` | 애플리케이션이 리스닝할 포트. 다른 로컬 서비스와 충돌할 때만 변경 |
 | `AUTH_ENABLED` | — | `true` | Spring Security 폼 로그인 on/off(`app.auth.enabled`). `false`면 no-login 배포 — CSRF 끄고 stateless 세션, `NoAuthAutoLoginFilter`가 게스트/관리자 신원을 주입하며 관리자가 생기기 전까지 `/setup`으로 보냅니다 — [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) 참고 |
+| `AUTH_SETUP_TOKEN` | 첫 실행 때 ✅ | 없음 | `/setup` 에서 첫 관리자를 만들 때 한 번 쓰는 토큰(`app.auth.setup-token`, **32자 이상**). 없거나 짧으면 `/setup` 에 폼 대신 안내만 보이고 어느 인증 모드에서도 관리자를 만들 수 없습니다. 관리자가 생긴 뒤에는 지워도 됩니다 |
 | `AUTH_MANAGEMENT_ONLY` | — | `false` | `AUTH_ENABLED=false`일 때만 의미 있음(`app.auth.management-only`). 채팅·조회는 게스트에 열어두고 `/admin/**`과 문서 쓰기 라우트만 실제 로그인을 요구합니다(게이트는 `hasRole("ADMIN")`이지 단순 인증이 아닙니다) |
 | `AUTH_GUEST_IDENTITY` | — | `shared` | no-auth 방문자에게 `userId`를 주는 방식(`app.auth.guest-identity`): `shared`(전원 한 게스트, 기존 동작) / `ip` / `cookie` / `hybrid`(권장 — 장수 `rag_visitor` 쿠키, 없으면 IP). 알 수 없는 값·공백은 `shared`로 정규화됩니다 |
 | `LOCAL_LLM_URL` | 이 provider 사용 시 ✅ | 없음 | `providers[1]`(`local`) 엔드포인트 (임베딩 폴백으로도 사용, 아래 G3 검증 대상 아님). **미설정·공백이면 이 provider가 통째로 비활성화됨** — 더 이상 `http://localhost:1234/v1`로 조용히 폴백하지 않음. 값을 설정하면 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증하며, 실패하면 **애플리케이션이 시작되지 않는다**(G3, [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성) 참고) |
@@ -289,7 +292,7 @@ EMBED_MODEL=text-embedding-nomic-embed-text-v1.5
 
 ```
 rag_java/
-├── pom.xml                            # Spring Boot 4.1.2 + Spring AI 2.0.2
+├── pom.xml                            # Spring Boot 4.2.0 + Spring AI 2.1.0
 ├── Dockerfile / docker-compose.yml
 ├── .env.example
 ├── scripts/
@@ -523,7 +526,7 @@ rag_java/
 | `POST` | `/ui/chunk-reports` | 출처 원문 보기에서 청크를 "틀렸다/오래됐다"고 신고 (§10.14, 게스트 개방. 관리자에게는 대신 `/admin`으로 가는 "청크 수정" 바로가기가 보인다) |
 | `GET/POST` | `/login` | 로그인 페이지 (인증 모드, 또는 no-auth 의 관리 전용 서브모드) |
 | `GET/POST` | `/signup` | 회원가입 페이지 (인증 모드 전용) |
-| `GET/POST` | `/setup` | 최초 관리자 생성 — **모든** 인증 모드에서 열려 있다. `ROLE_ADMIN` 계정을 만드는 유일한 경로이고(`/signup` 은 `ROLE_USER` 만 만든다) 관리자 게이트가 걸린 화면은 그 계정 없이는 아무도 통과할 수 없기 때문이다. 관리자가 하나라도 생기면 스스로 리다이렉트로 닫힌다 |
+| `GET/POST` | `/setup` | 최초 관리자 생성 — **모든** 인증 모드에서 열려 있다. `ROLE_ADMIN` 계정을 만드는 유일한 경로이고(`/signup` 은 `ROLE_USER` 만 만든다) 관리자 게이트가 걸린 화면은 그 계정 없이는 아무도 통과할 수 없기 때문이다. `AUTH_SETUP_TOKEN`(32자 이상)이 있어야 만들 수 있다. 관리자가 하나라도 생기면 스스로 리다이렉트로 닫힌다 |
 
 ### REST API
 
