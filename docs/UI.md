@@ -172,9 +172,10 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET | `/admin` | `admin.html` | Vector Store 상태 카드 + 컬렉션/버전 목록(왼쪽)·문서 레지스트리(오른쪽) 한 줄 + 청크 패널(전체 폭) |
 | GET | `/admin/chunks` | `fragments/admin-chunks :: table` | 컬렉션(또는 버전)·docId별 청크 페이지네이션 |
 | GET | `/admin/chunks/{chunkId}/detail` | JSON | 청크 텍스트·메타데이터 (편집 패널) |
-| POST | `/admin/chunks/{chunkId}` | `200` | 청크 텍스트·메타데이터 수정 (벡터 보존) — 메타데이터는 `excerpt_keywords`·`chunk_context` 두 키만 저장본 위에 병합(`AdminService.mergeEditableMeta()`), 큐레이션 청크는 그 둘도 거부 |
+| GET | `/admin/chunks/{chunkId}/link?collection=` | JSON `{"link":"MD\|DIVERGED\|DOCUMENT_DIVERGED\|NO_MD\|NONE"}` | 이 청크가 변환 MD 와 이어져 있는가 — 편집 패널이 저장하기 전에 알린다 |
+| POST | `/admin/chunks/{chunkId}` (JSON `{text, metadata, base, chunkOnly, confirmed}`) | `202` `{done:"MD", taskId, …}` / `200` `{done:"CHUNK\|META\|NOTHING\|CONFIRM", …}` / `409`·`422`·`423` 평문 사유 | 청크 저장(`ChunkEditController` → `ChunkScreenService`). 변환 MD 와 이어진 청크의 본문은 MD 까지 함께 바꾼다(진행은 `/ui/documents/progress/{taskId}`). `CONFIRM` = 다른 청크도 바뀌므로 확인받은 뒤 `confirmed` 로 다시 보낸다. `422` = MD 로 옮길 수 없는 수정 — 사유를 보이고 `chunkOnly` 로 다시 보낼지 묻는다. `base` 는 `/detail` 의 `textHash`. 메타데이터는 `excerpt_keywords`·`chunk_context` 두 키만 저장본 위에 병합(`AdminService.mergeEditableMeta()`), 큐레이션 청크는 그 둘도 거부 |
 | POST | `/admin/chunks/{chunkId}/reindex` | `200` / `404` | **이 청크만 재인덱싱** — body `{"regenerateKeywords": true\|false}`. id 보존 upsert + FTS 재색인; 큐레이션 청크는 서버가 `doc_type`으로 갈라 `CuratedQaService.reembedRow()`(행 단위)로 보낸다(ADMIN_MANUAL §4.5) |
-| DELETE | `/admin/chunks/{chunkId}` | `200` | 청크 삭제 (sqlite-vec는 두 테이블 동기 삭제) |
+| DELETE | `/admin/chunks/{chunkId}?collection=&chunkOnly=&confirmed=` | 위와 같음 | 청크 삭제 — 변환 MD 와 이어진 청크면 MD 에서도 지운다. **`confirmed` 가 없으면 지우지 않고** 무엇이 바뀌는지만 돌려준다(`CONFIRM`) |
 | POST | `/admin/chunk-images` (multipart `file`) · `/admin/chunk-images/markers` · `/admin/chunk-images/edit` | JSON `{"path","url"}` · `[{"index","path","url","exists","unconvertible","described","description"}]` · `{"text","markers","warning"}` | 청크 편집 패널의 **「이미지」 패널**(그림 추가·교체·삭제·설명 생성, `AdminChunkImageController` → `ChunkImageService`/`ChunkImageEditor`). 업로드는 `images/chunks/{해시}.ext` 에 저장하고 경로만 돌려준다; `markers`·`edit`(`action` = `insert`/`replace`/`remove`/`describe`)은 **본문 텍스트를 받아 바뀐 본문을 돌려줄 뿐 저장하지 않는다** — 저장은 청크의 「저장」 하나(규칙을 JS 가 아니라 서버에 둔 이유: JS 테스트 하네스가 없다). 전부 `/admin/**` 라 `ROLE_ADMIN` 전용 |
 | GET | `/admin/embedding-rebuild` | JSON `Status` | **임베딩 재생성 카드**(sqlite-vec 전용 — `EmbeddingRebuildController`, 백엔드가 chroma 면 빈이 없다) 상태 — `tableDimension`·`configuredDimension`·`dimensionMismatch`·`totalChunks`·`vectorCount`·`missingVectors`(청크 수 − 벡터 수, 불일치면 청크 전부)·`running`·`job`(`state` RUNNING/DONE/CANCELLED/FAILED, `mode`, `phase`, `total`·`done`·`skipped`·`failed`, `failures`(최대 20개 예시)). 페이지를 열 때 한 번, 작업이 도는 동안만 2초마다 호출된다 |
 | POST | `/admin/embedding-rebuild/start?mode=rebuild\|resume` | JSON `Status` / 400 / 409 | `rebuild` = 벡터 테이블을 지우고 설정 차원으로 다시 만든 뒤 전체 재임베딩, `resume` = 벡터 없는 청크만(테이블 차원이 설정과 다르면 400). 알 수 없는 mode 는 400, 이미 도는 작업이 있으면 409. 감사 로그 `admin.embedding-rebuild.start` |
@@ -205,7 +206,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | POST | `/admin/submissions/{id}/reject` | `200` / `409` | 거부 — body의 `reason` 필수(작성자에게 전문 노출) |
 | GET | `/admin/chunk-reports` | `fragments/admin-chunk-reports :: panel` | §10.14 — 청크 오류 신고 대기열 지연 로딩(`offset`/`limit`). **행 단위는 신고가 아니라 청크**(배지 숫자 = 그 청크에 모인 신고 수) |
 | GET | `/admin/chunk-reports/open-count` | JSON `{"count":N}` | 헤더 배지·카드 pill 60초 폴링 — **열린 신고를 가진 청크 수** |
-| GET | `/admin/chunk-reports/chunks/{chunkId}` | `fragments/admin-chunk-reports :: detail` | 그 청크의 신고 전부 + 신고 시점 원문 스냅샷 ↔ 현재 내용(줄·낱말 단위 차이, `ChunkDiff`) + 수정/삭제 여부. 편집기는 없고 **청크 편집 열기**가 기존 오프캔버스를 연다 |
+| GET | `/admin/chunk-reports/chunks/{chunkId}` | `fragments/admin-chunk-reports :: detail` | 그 청크의 신고 전부 + 신고 시점 원문 스냅샷 ↔ 현재 내용(줄·낱말 단위 차이, `ChunkDiff`) + 수정/삭제 여부. 편집기는 없고 **청크 편집 열기**가 기존 오프캔버스를, **문서에서 고치기**가 문서 편집 화면을 신고된 자리에서 연다 |
 | POST | `/admin/chunk-reports/chunks/{chunkId}/resolve` | `200 {"closed":N}` / `409`(열린 신고 없음) | 「처리 완료」 — 그 청크의 열린 신고를 전부 닫는다(청크 자체는 건드리지 않음). 감사 `chunk.report.resolve` |
 | POST | `/admin/chunk-reports/chunks/{chunkId}/reject` | `200 {"closed":N}` / `409` | 「반려」 — body `{"reason"}` 필수. 감사 `chunk.report.reject` |
 
@@ -245,7 +246,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 >
 > **청크 필터/페이지네이션 JS는 `admin.html`(페이지 레벨)에 있다, `fragments/admin-chunks.html`이 아니라**: 예전엔 프래그먼트 자체의 `<script>`에 `applyDocFilter`/`applyLimitFilter`/`loadChunks`를 정의했는데, `loadChunks()`가 다음 페이지 응답을 `#chunk-panel.innerHTML = html`로 삽입한다 — 브라우저는 `innerHTML` 대입으로 들어온 `<script>`를 실행하지 않으므로, 문서 레지스트리의 **청크 보기**(`loadChunksByDoc()`, 이것도 plain `innerHTML`)로 패널에 먼저 진입하면 이 함수들이 아예 정의되지 않아 다음 버튼·페이지당 건수 변경이 조용히 무반응이었다(컬렉션(버전) 목록 버튼의 `hx-swap`은 스크립트를 실행하므로 그 경로로 먼저 들어오면 우연히 동작했다 — 진입 경로에 따라 동작 여부가 갈리는 버그). 지금은 세 함수 모두 상시 로드되는 `admin.html` 스크립트에 있어 진입 경로와 무관하게 항상 정의돼 있고, 현재 컬렉션 값은 Thymeleaf 인라인 JS 대신 청크 카드 루트의 `data-collection` 속성에서 읽는다(`currentChunkCollection()`) — DOM 속성은 삽입 방식과 무관하게 항상 반영되기 때문. 큐레이션 Q&A 패널의 `loadCurated()`/`applyCuratedLimitFilter()`도 같은 이유로 처음부터 `admin.html`에 둔다.
 >
-> **재인덱싱 사전 점검**(`AdminController.reindexFromMd()`, `force=false`일 때): 작업을 시작하기 전에 읽기 전용으로 (a) 저장된 MD의 코드 펜스 결함(`RagService.checkReindexFenceHealth()` → `MarkdownCorrectionService.findFenceProblems()`, 줄 번호·종류·설명)과 (b) `/admin`에서 손으로 편집한 청크 수(`MetaKey.EDITED_AT`, `AdminService.countEditedChunks()`)를 확인하고, 하나라도 있으면 409 로 돌려준다 — `admin.html`의 `reindexFromMd()`는 1차 요청을 `force` 없이 보내고, 409면 `formatReindexWarnings()`(펜스 문제는 최대 10건 나열)로 `confirm()` 한 번을 띄운 뒤 [확인]이면 `force=true`로 재요청한다(`postReindex(docId, force)`). 두 경고를 한 대화상자에 합치는 이유는 연달아 두 번 물으면 확인을 습관적으로 누르게 되기 때문. 서버 동작은 [ADMIN_MANUAL.md §4.4](ADMIN_MANUAL.md#44-md-재인덱싱-흐름) 참고.
+> **재인덱싱 사전 점검**(`AdminController.reindexFromMd()`, `force=false`일 때): 작업을 시작하기 전에 읽기 전용으로 (a) 저장된 MD의 코드 펜스 결함(`RagService.checkReindexFenceHealth()` → `MarkdownCorrectionService.findFenceProblems()`, 줄 번호·종류·설명)과 (b) 변환 MD 에 없는 편집을 가진 청크 수(손으로 쓴 요약·키워드, 청크에만 저장한 본문 — `MetaKey.EDITED_AT`, `AdminService.countEditedChunks()`)를 확인하고, 하나라도 있으면 409 로 돌려준다 — `admin.html`의 `reindexFromMd()`는 1차 요청을 `force` 없이 보내고, 409면 `formatReindexWarnings()`(펜스 문제는 최대 10건 나열)로 `confirm()` 한 번을 띄운 뒤 [확인]이면 `force=true`로 재요청한다(`postReindex(docId, force)`). 두 경고를 한 대화상자에 합치는 이유는 연달아 두 번 물으면 확인을 습관적으로 누르게 되기 때문. 서버 동작은 [ADMIN_MANUAL.md §4.4](ADMIN_MANUAL.md#44-md-재인덱싱-흐름) 참고.
 >
 > **재인덱싱 시 수행 작업**(`DocumentIndexer.reindexFromMd()`) — 챕터 번호 재계산뿐 아니라 전체 파이프라인을 다시 돈다: 존재하지 않는 이미지 참조(`[이미지: ...]`) 제거 → 소제목 번호 재계산(PPTX 제외) → 마크다운 후처리(`MarkdownCorrectionService.postProcess()` — 빈 줄 정리·`[DOCUMENT]` 마커/내용 없는 `-` 제거·펜스·표 앞뒤 빈 줄 보장, LLM 미사용) → 전체 재청킹 → 태그 보존 → LLM 키워드+컨텍스트 재추출(§10.1) → 재임베딩 및 벡터 스토어 저장 → FTS 재인덱싱 → 기존 청크 삭제(신규 저장 이후, 실패 시 기존 데이터 보존). 즉 원본 MD가 수정된 이후 상태를 기준으로 사실상 전체를 다시 인덱싱한다.
 >
@@ -269,6 +270,26 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 > **'이 청크만 재인덱싱'은 큐레이션 청크에서 다른 경로로 간다.** 이 표에는 승인된 지식 제안도 함께 나오는데(`docId` 없이 컬렉션 전체를 훑는다), 그 축의 검색 텍스트는 `제목 + 본문`이고 제목은 벡터 메타데이터에 없다 — 문서 청크용 경로로 보내면 그 청크만 조용히 제목을 잃는다. 서버가 `doc_type` 을 보고 `CuratedQaService.reembedRow()` 로 갈라 보내며, 단위는 청크가 아니라 **행 하나**다(ADMIN_MANUAL §4.5).
 >
 > **읽기 전용은 화면 규칙이 아니라 서버 규칙이다.** 화면은 저장 시 열 때 받은 맵을 그대로 되돌려 보내지만, `AdminService.updateChunk()` 는 그 맵에서 `excerpt_keywords`·`chunk_context`(= 위 전용 필드 둘)만 골라 **저장된 메타데이터 위에** 얹는다. 그래서 요청 본문에 임의의 키를 넣어도 저장되지 않고, 반대로 화면이 보내지 않는 키도 편집으로 사라지지 않는다.
+
+### 3.4-bis 문서 편집 (DocumentEditController)
+
+문서 하나를 이어서 보면서 고치는 화면(`document-editor.html` · `js/document-editor.js`). 전부 `/admin/**` 라 관리자만. 설계는 [DOCUMENT_EDITOR_DESIGN.md](DOCUMENT_EDITOR_DESIGN.md).
+
+| 메서드 · 경로 | 하는 일 |
+|---|---|
+| `GET /admin/documents/{docId}/edit?chunk=` | 화면(그 청크 자리에서 열기) |
+| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장 · 번호가 어긋난 제목 수(`misnumbered`) · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
+| `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
+| `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
+| `GET …/edit/region?token=&index=` | 청크와 MD 가 다른 구간의 차이(두 칸, 숨은 줄은 뺀다) |
+| `POST …/edit/plan` | 저장하면 바뀌는 청크. 아무것도 쓰지 않는다. `choices` 에 청크의 처리 방법과 어긋난 구간의 방향(`r번호` → `md`·`chunks`)을 함께 보낸다 |
+| `POST …/edit/markdown` | 화면에서 고치던 블록 하나의 MD 글자(`{"raw"}`) — [MD 글자로 고치기]가 고친 내용을 이어받는다. 아무것도 쓰지 않는다 |
+| `POST …/edit/save` · `POST …/edit/undo?token=` | 저장 · 마지막 저장 취소(202 + `taskId`, 진행은 `/ui/documents/progress/{taskId}`) |
+| `POST …/edit/rebase?token=` | 문서가 바뀐 뒤 초안을 다시 얹기 |
+
+그림 올리기는 청크 화면의 `POST /admin/chunk-images` 를 함께 쓴다.
+
+거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용(사유 평문).
 
 ### 3.5 설정 관리 (SettingsController)
 

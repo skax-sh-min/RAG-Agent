@@ -67,7 +67,9 @@ public final class MarkdownNoiseNormalizer {
             } else if (forPrompt && PAGE_MARKER_LINE.matcher(trimmed).matches()) {
                 processed = null;                 // prompt only: page marker line
             } else if (isTableLine(trimmed)) {
-                processed = forPrompt ? stripImagePath(line) : line;   // table row/separator
+                // 표 줄은 그대로 두되 밑줄 태그만 뺀다 — 문서 편집 화면이 칸 안에도 쓸 수 있고, 검색에는 뜻이 없다
+                String row = line.indexOf('<') < 0 ? line : UNDERLINE.matcher(line).replaceAll("$1");
+                processed = forPrompt ? stripImagePath(row) : row;
             } else if (isDecorativeLine(trimmed)) {
                 processed = null;                 // drop the whole line
             } else {

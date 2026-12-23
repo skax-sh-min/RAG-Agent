@@ -3,7 +3,8 @@
 <body>
 
 <th:block th:fragment="table">
-<div class="card" th:data-collection="${collection}">
+<!-- data-*: 저장·삭제 뒤 보던 자리를 그대로 다시 불러올 때 읽는다(admin.html reloadChunkList) -->
+<div class="card" th:data-collection="${collection}" th:data-doc-id="${docId}" th:data-offset="${offset}" th:data-limit="${limit}">
     <div class="card-header py-2">
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
             <!-- Title -->

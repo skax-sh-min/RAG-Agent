@@ -11,7 +11,9 @@
         <td th:text="${doc.chunks}">청크</td>
         <td class="text-nowrap"><time th:replace="~{fragments/time :: utc(${doc.indexedAt}, 'minute')}">시각</time></td>
         <td class="text-nowrap">
-            <button th:if="${isAdmin}" class="btn btn-sm btn-outline-danger"
+            <a th:if="${isAdmin}" class="btn btn-sm btn-outline-primary"
+               th:href="@{/admin/documents/{id}/edit(id=${doc.docId})}" th:text="#{doc.btn.edit}">Edit</a>
+            <button th:if="${isAdmin}" class="btn btn-sm btn-outline-danger ms-1"
                     th:attr="hx-delete=@{/ui/documents/{id}(id=${doc.docId},version=${doc.version})},hx-confirm=#{confirm.delete.doc}"
                     hx-target="closest tr"
                     hx-swap="outerHTML swap:0.3s"

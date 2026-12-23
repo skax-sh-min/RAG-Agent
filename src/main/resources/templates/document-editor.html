@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}"
+      th:lang="${#locale.language}">
+<head>
+    <title th:text="${docTitle}">Edit document</title>
+</head>
+<body>
+<!--/* 문서 편집 화면(DOCUMENT_EDITOR_DESIGN) — 제목 목록 : 이어진 문서 : 도구와 저장.
+     본문은 JSON 으로 받아 js/document-editor.js 가 textContent 로만 그린다(문서 본문은 신뢰 경계 밖이다). 규칙은 전부 서버의 editor 패키지에 있다. */-->
+<section layout:fragment="content" class="doc-editor" id="doc-editor"
+         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-chunk=${startChunk}, data-filename=${filename}, data-max-caption=${maxCaption}">
+    <header class="ed-bar">
+        <button type="button" class="btn btn-sm btn-outline-secondary ed-only-narrow" id="ed-open-toc" th:text="#{editor.toc}">Contents</button>
+        <h1 th:text="${docTitle}" th:title="${filename}">Document</h1>
+        <span class="ed-status" id="ed-status" role="status" th:text="#{editor.status.loading}">Loading</span>
+        <div class="ed-bar-right">
+            <form class="ed-find" id="ed-find" role="search">
+                <input type="search" class="form-control form-control-sm" id="ed-find-q" th:placeholder="#{editor.find}" th:attr="aria-label=#{editor.find}"
+                       autocomplete="off"/>
+                <div class="ed-find-list" id="ed-find-list" hidden></div>
+            </form>
+            <div class="form-check form-check-inline mb-0 me-0 small">
+                <input class="form-check-input" type="checkbox" id="ed-show-chunks" checked/>
+                <label class="form-check-label" for="ed-show-chunks" th:text="#{editor.show-chunks}">Show chunk borders</label>
+            </div>
+            <a class="btn btn-sm btn-outline-secondary" id="ed-close" th:href="@{/admin}" th:text="#{editor.close}">Close</a>
+        </div>
+    </header>
+    <div class="ed-grid">
+        <nav class="ed-left" id="ed-left" th:attr="aria-label=#{editor.toc}">
+            <div class="ed-left-head">
+                <h2 th:text="#{editor.toc}">Contents</h2>
+                <input type="search" class="form-control form-control-sm" id="ed-toc-q" th:placeholder="#{editor.toc.find}"
+                       th:attr="aria-label=#{editor.toc.find}" autocomplete="off"/>
+                <div class="ed-levels" role="group" th:attr="aria-label=#{editor.toc.level.aria}">
+                    <span th:text="#{editor.toc.level}">Level</span>
+                    <button type="button" th:each="n : ${#numbers.sequence(1, 6)}" th:attr="data-level=${n}" aria-pressed="false"
+                            th:text="${n}" th:title="#{editor.toc.level.to(${n})}">1</button>
+                </div>
+            </div>
+            <div class="ed-toc" id="ed-toc"></div>
+        </nav>
+        <div class="ed-mid" id="ed-mid" tabindex="-1">
+            <article class="ed-sheet show-chunks" id="ed-doc" th:attr="aria-label=#{editor.body.aria}"></article>
+        </div>
+        <aside class="ed-right" id="ed-right" th:attr="aria-label=#{editor.tools.aria}">
+            <div class="ed-save">
+                <button type="button" class="btn btn-primary" id="ed-save" title="Ctrl+S" disabled th:text="#{editor.save}">Save</button>
+                <button type="button" class="btn btn-outline-secondary" id="ed-undo" title="Ctrl+Z" disabled th:text="#{editor.undo}">Undo</button>
+                <button type="button" class="btn btn-outline-secondary" id="ed-redo" title="Ctrl+Y" disabled th:text="#{editor.redo}">Redo</button>
+            </div>
+            <div class="ed-sec ed-notice" id="ed-notice" role="alert" hidden></div>
+            <div class="ed-sec" id="ed-progress" hidden>
+                <h2 th:text="#{editor.saving}">Saving</h2>
+                <ol class="ed-stages" id="ed-stages"></ol>
+            </div>
+            <div class="ed-sec" id="ed-reports" hidden>
+                <h2 id="ed-reports-title" th:text="#{editor.report.title}">Open reports</h2>
+                <p class="ed-note mt-0" th:text="#{editor.report.note}">Saving does not close a report.</p>
+                <div class="ed-report-list" id="ed-reports-list"></div>
+            </div>
+            <div class="ed-sec">
+                <h2 th:text="#{editor.tools}">Editing tools</h2>
+                <div id="ed-for-table" hidden>
+                    <p class="ed-note mt-0" id="ed-cell" role="status"></p>
+                    <div class="ed-tl" th:text="#{editor.table.row}">Row</div>
+                    <div class="ed-tools t3" role="group" th:attr="aria-label=#{editor.table.row}">
+                        <button type="button" data-table="row-above" disabled th:text="#{editor.table.row-above}">Row above</button>
+                        <button type="button" data-table="row-below" disabled th:text="#{editor.table.row-below}">Row below</button>
+                        <button type="button" data-table="row-del" disabled th:text="#{editor.table.row-del}">Delete row</button>
+                    </div>
+                    <div class="ed-tl" th:text="#{editor.table.col}">Column</div>
+                    <div class="ed-tools t3" role="group" th:attr="aria-label=#{editor.table.col}">
+                        <button type="button" data-table="col-left" disabled th:text="#{editor.table.col-left}">Column left</button>
+                        <button type="button" data-table="col-right" disabled th:text="#{editor.table.col-right}">Column right</button>
+                        <button type="button" data-table="col-del" disabled th:text="#{editor.table.col-del}">Delete column</button>
+                    </div>
+                </div>
+                <div id="ed-for-image" hidden>
+                    <div class="ed-tl ed-cap-head"><span th:text="#{editor.caption}">Image caption</span><span id="ed-cap-len"></span></div>
+                    <div class="ed-tools mb-1" id="ed-pics" hidden></div>
+                    <p class="ed-cap-view" id="ed-cap-view"></p>
+                    <div id="ed-cap-edit" hidden>
+                        <textarea class="form-control form-control-sm" id="ed-cap-text" rows="5" th:attr="aria-label=#{editor.caption}" aria-describedby="ed-cap-note"></textarea>
+                        <p class="ed-note mb-2" id="ed-cap-note" role="status"></p>
+                        <div class="ed-tools t2">
+                            <button type="button" data-image="apply" th:text="#{editor.caption.apply}">Apply</button>
+                            <button type="button" data-image="cancel" title="Esc" th:text="#{editor.caption.cancel}">Cancel</button>
+                        </div>
+                    </div>
+                    <div class="ed-tools t3" id="ed-cap-tools">
+                        <button type="button" data-image="edit" disabled th:text="#{editor.caption.edit}">Edit caption</button>
+                        <button type="button" data-image="replace" disabled th:text="#{editor.image.replace}">Replace image</button>
+                        <button type="button" data-image="remove" disabled th:text="#{editor.image.remove}">Remove image</button>
+                    </div>
+                </div>
+                <input type="file" id="ed-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden/>
+                <div id="ed-for-text">
+                <div class="ed-tl" th:text="#{editor.tools.type}">Change this block to</div>
+                <div class="ed-tools">
+                    <button type="button" data-type="p" title="Ctrl+Alt+0" disabled th:text="#{editor.type.p}">Text</button>
+                    <button type="button" th:each="n : ${#numbers.sequence(1, 6)}" th:attr="data-type='h' + ${n}, title='Ctrl+Alt+' + ${n}" disabled
+                            th:text="#{editor.type.h(${n})}">Heading</button>
+                </div>
+                </div>
+                <div class="ed-tl" th:text="#{editor.tools.format}">Letters</div>
+                <div class="ed-tools">
+                    <button type="button" data-fmt="bold" title="Ctrl+B" disabled><b th:text="#{editor.fmt.bold}">Bold</b></button>
+                    <button type="button" data-fmt="italic" title="Ctrl+I" disabled><i th:text="#{editor.fmt.italic}">Italic</i></button>
+                    <button type="button" data-fmt="underline" title="Ctrl+U" disabled><u th:text="#{editor.fmt.underline}">Underline</u></button>
+                    <button type="button" data-fmt="code" disabled th:text="#{editor.fmt.code}">Code</button>
+                </div>
+                <div class="ed-tl" th:text="#{editor.tools.insert}">Insert below</div>
+                <div class="ed-tools t3">
+                    <button type="button" data-insert="p" disabled th:text="#{editor.insert.p}">Paragraph</button>
+                    <button type="button" data-insert="h" disabled th:text="#{editor.insert.h}">Heading</button>
+                    <button type="button" data-insert="ul" disabled th:text="#{editor.insert.ul}">List</button>
+                    <button type="button" data-insert="table" disabled th:text="#{editor.insert.table}">Table</button>
+                    <button type="button" data-insert="code" disabled th:text="#{editor.insert.code}">Code</button>
+                    <button type="button" data-insert="img" disabled th:text="#{editor.insert.img}">Image</button>
+                </div>
+                <div class="ed-tl" th:text="#{editor.tools.block}">This block</div>
+                <div class="ed-tools t3">
+                    <button type="button" data-op="up" disabled th:text="#{editor.op.up}">Up</button>
+                    <button type="button" data-op="down" disabled th:text="#{editor.op.down}">Down</button>
+                    <button type="button" data-op="del" disabled th:text="#{editor.op.del}">Delete</button>
+                </div>
+                <div class="ed-tools t1 mt-1"><button type="button" id="ed-md" aria-pressed="false" disabled th:text="#{editor.md}">Edit as Markdown</button></div>
+                <p class="ed-note" id="ed-hint"></p>
+            </div>
+            <div class="ed-sec" id="ed-numbers" hidden>
+                <h2 th:text="#{editor.numbers}">Heading numbers</h2>
+                <p class="ed-note mt-0 mb-2" id="ed-numbers-text" role="status"></p>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="ed-renumber" th:text="#{editor.numbers.fix}">Renumber headings</button>
+            </div>
+            <div class="ed-sec">
+                <h2 id="ed-plan-title" th:text="#{editor.plan}">Chunks changed by saving</h2>
+                <div id="ed-plan"></div>
+            </div>
+            <div class="ed-sec" id="ed-regions" hidden>
+                <h2 th:text="#{editor.region.title}">Chunks and Markdown differ</h2>
+                <p class="ed-note mt-0 mb-2" id="ed-regions-text"></p>
+                <div class="ed-tools t2">
+                    <button type="button" data-next th:text="#{editor.region.next}">Next place</button>
+                    <button type="button" data-all="" th:text="#{editor.region.all-keep}">Leave all as is</button>
+                    <button type="button" data-all="md" th:text="#{editor.region.all-md}">All to Markdown</button>
+                    <button type="button" data-all="chunks" th:text="#{editor.region.all-chunks}">All to chunks</button>
+                </div>
+            </div>
+            <div class="ed-sec">
+                <div class="form-check mb-0">
+                    <input class="form-check-input" type="checkbox" id="ed-keywords" checked/>
+                    <label class="form-check-label" for="ed-keywords" th:text="#{editor.keywords}">Rebuild context and keywords of changed chunks</label>
+                </div>
+                <p class="ed-note" id="ed-proposals" hidden></p>
+            </div>
+            <div class="ed-sec" id="ed-last" hidden>
+                <p class="ed-note mt-0 mb-2" id="ed-last-text"></p>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="ed-undo-save" th:text="#{editor.undo-save}">Undo last save</button>
+            </div>
+            <div class="ed-sec">
+                <p class="ed-note mb-0" th:text="#{editor.original-note(${filename})}">The uploaded file is not changed.</p>
+            </div>
+        </aside>
+    </div>
+</section>
+
+<th:block layout:fragment="scripts">
+<script th:inline="javascript">
+    window.EDITOR_TEXT = {
+        loading:      /*[[#{editor.status.loading}]]*/ 'Loading',
+        saved:        /*[[#{editor.status.saved}]]*/ 'Saved',
+        readonly:     /*[[#{editor.status.readonly}]]*/ 'Read only',
+        failed:       /*[[#{editor.load-failed}]]*/ 'Could not load',
+        retry:        /*[[#{editor.retry}]]*/ 'Retry',
+        reload:       /*[[#{editor.reload}]]*/ 'Reload',
+        chunk:        /*[[#{editor.chunk}]]*/ 'Chunk {0} · {1} chars',
+        chunkInside:  /*[[#{editor.chunk.inside}]]*/ 'Chunk {0} continues inside this block',
+        page:         /*[[#{editor.page}]]*/ 'Page {0}',
+        noCaption:    /*[[#{editor.image.no-caption}]]*/ 'No caption',
+        noPreview:    /*[[#{editor.image.no-preview}]]*/ 'No preview',
+        imageMissing: /*[[#{editor.image.missing}]]*/ 'Image file not found: {0}',
+        image:        /*[[#{editor.image}]]*/ 'Image',
+        emptyHeading: /*[[#{editor.toc.empty}]]*/ '(empty heading)',
+        noHeadings:   /*[[#{editor.toc.none}]]*/ 'No headings',
+        expand:       /*[[#{editor.toc.expand}]]*/ 'Show sub-headings',
+        findNone:     /*[[#{editor.find.none}]]*/ 'Nothing found',
+        findMany:     /*[[#{editor.find.many}]]*/ 'Showing the first {0}',
+        region: {
+            count:     /*[[#{editor.region.count}]]*/ '{0} place(s), {1} to be matched',
+            show:      /*[[#{editor.region.show}]]*/ 'Show difference',
+            hide:      /*[[#{editor.region.hide}]]*/ 'Hide difference',
+            keep:      /*[[#{editor.region.keep}]]*/ 'Leave as is',
+            mdSide:    /*[[#{editor.region.md-side}]]*/ 'Converted Markdown',
+            chunkSide: /*[[#{editor.region.chunk-side}]]*/ 'Chunk (what search uses)',
+            both: {
+                text:       /*[[#{editor.region.both}]]*/ 'The chunks and the converted Markdown differ here.',
+                md:         /*[[#{editor.region.both.md}]]*/ 'Use Markdown',
+                chunks:     /*[[#{editor.region.both.chunks}]]*/ 'Use chunks',
+                mdHelp:     /*[[#{editor.region.both.md-help}]]*/ 'Saving rebuilds {0} chunk(s) from the Markdown.',
+                chunksHelp: /*[[#{editor.region.both.chunks-help}]]*/ 'Saving writes the chunk text into the Markdown.'
+            },
+            noMd: {
+                text:       /*[[#{editor.region.no-md}]]*/ '{0} chunk(s) here have no matching text in the converted Markdown.',
+                md:         /*[[#{editor.region.no-md.md}]]*/ 'Delete the chunks',
+                chunks:     /*[[#{editor.region.no-md.chunks}]]*/ 'Add to Markdown',
+                mdHelp:     /*[[#{editor.region.no-md.md-help}]]*/ 'Saving deletes {0} chunk(s).',
+                chunksHelp: /*[[#{editor.region.no-md.chunks-help}]]*/ 'Saving adds this text to the Markdown.'
+            },
+            noChunk: {
+                text:       /*[[#{editor.region.no-chunk}]]*/ 'This text exists only in the converted Markdown and is not searched.',
+                md:         /*[[#{editor.region.no-chunk.md}]]*/ 'Add to chunks',
+                chunks:     /*[[#{editor.region.no-chunk.chunks}]]*/ 'Remove from Markdown',
+                mdHelp:     /*[[#{editor.region.no-chunk.md-help}]]*/ 'Saving makes this text searchable.',
+                chunksHelp: /*[[#{editor.region.no-chunk.chunks-help}]]*/ 'Saving removes this text from the Markdown.'
+            }
+        },
+        report: {
+            title:      /*[[#{editor.report.title}]]*/ 'Open report',
+            count:      /*[[#{editor.report.count}]]*/ 'Open reports: {0}',
+            chunk:      /*[[#{editor.report.chunk}]]*/ 'Chunk {0}',
+            more:       /*[[#{editor.report.more}]]*/ 'and {0} more',
+            changed:    /*[[#{editor.report.changed}]]*/ 'Changed since the report',
+            question:   /*[[#{editor.report.question}]]*/ 'Question asked: {0}',
+            moved:      /*[[#{editor.report.moved}]]*/ 'The document was re-indexed after this report. It is shown at the most similar text.',
+            lost:       /*[[#{editor.report.lost}]]*/ 'The reported text was not found in the current document.',
+            resolve:    /*[[#{editor.report.resolve}]]*/ 'Resolve',
+            reject:     /*[[#{editor.report.reject}]]*/ 'Reject',
+            reason:     /*[[#{editor.report.reason}]]*/ 'Reason for rejecting',
+            cancel:     /*[[#{editor.report.cancel}]]*/ 'Cancel',
+            needReason: /*[[#{editor.report.need-reason}]]*/ 'Enter a reason for rejecting.',
+            unsaved:    /*[[#{editor.report.unsaved}]]*/ 'There are unsaved changes. Close the report without saving them?',
+            resolved:   /*[[#{editor.report.resolved}]]*/ 'The report was resolved.',
+            rejected:   /*[[#{editor.report.rejected}]]*/ 'The report was rejected.',
+            already:    /*[[#{editor.report.already}]]*/ 'The report was already closed.',
+            failed:     /*[[#{editor.report.failed}]]*/ 'The report could not be closed.'
+        },
+        divergedDot:  /*[[#{editor.diverged.dot}]]*/ 'Chunks and Markdown differ',
+        dirty: /*[[#{editor.status.dirty}]]*/ 'Unsaved changes',
+        dirtyCount: /*[[#{editor.status.dirty-count}]]*/ 'Unsaved changes · {0} chunk(s)',
+        cannotSave: /*[[#{editor.status.cannot-save}]]*/ 'Cannot save',
+        saving: /*[[#{editor.saving}]]*/ 'Saving',
+        undoing: /*[[#{editor.undoing}]]*/ 'Undoing the save',
+        savedToast: /*[[#{editor.saved-toast}]]*/ 'Saved.',
+        undone: /*[[#{editor.undone}]]*/ 'The last save was undone.',
+        undoSaveConfirm: /*[[#{editor.undo-save.confirm}]]*/ 'Undo the last save and restore the previous text?',
+        undoSaveDirty: /*[[#{editor.undo-save.dirty}]]*/ 'There are unsaved changes. Save or undo them first.',
+        planFirst: /*[[#{editor.plan-first}]]*/ 'The plan was refreshed for your last edit. Check it and save again.',
+        plan: /*[[#{editor.plan}]]*/ 'Chunks changed by saving',
+        planCount: /*[[#{editor.plan.count}]]*/ 'Chunks changed by saving: {0}',
+        planNone: /*[[#{editor.plan.none}]]*/ 'Nothing changed yet. Click the document to edit it.',
+        planMdOnly: /*[[#{editor.plan.md-only}]]*/ 'Only blank lines or rules changed; no chunk changes.',
+        planMdFix: /*[[#{editor.plan.md-fix}]]*/ 'The chunks stay as they are; only the converted Markdown changes.',
+        lenMd: /*[[#{editor.len.md}]]*/ '+{0} −{1} lines',
+        planSum: /*[[#{editor.plan.sum}]]*/ 'Edited {0} · new {1} · removed {2} · followed {3}. The text of the other {4} stays as it is.',
+        followMany: /*[[#{editor.plan.follow-many}]]*/ 'Followed chunks: {0}',
+        numbers: {
+            wrong: /*[[#{editor.numbers.wrong}]]*/ '{0} heading(s) have no number or are out of order.',
+            on:    /*[[#{editor.numbers.on}]]*/ '{0} heading(s) will be renumbered.',
+            left:  /*[[#{editor.numbers.left}]]*/ '{0} heading(s) stay as they are because chunks and Markdown differ there.',
+            fix:   /*[[#{editor.numbers.fix}]]*/ 'Renumber headings',
+            keep:  /*[[#{editor.numbers.keep}]]*/ 'Keep the numbers as they are'
+        },
+        lenNew: /*[[#{editor.len.new}]]*/ '{0} chars',
+        lenGone: /*[[#{editor.len.gone}]]*/ '{0} → none',
+        lenEdit: /*[[#{editor.len.edit}]]*/ '{0} → {1} chars',
+        mdEdit: /*[[#{editor.md}]]*/ 'Edit as Markdown',
+        hintNone: /*[[#{editor.hint.none}]]*/ 'Click the document to choose a block.',
+        hintLocked: /*[[#{editor.hint.locked}]]*/ 'Chunks and Markdown differ here, so it cannot be edited.',
+        hintPage: /*[[#{editor.hint.page}]]*/ 'Page breaks cannot be edited.',
+        hintMd: /*[[#{editor.hint.md}]]*/ 'Editing Markdown text. Press the button again to go back.',
+        hintCell: /*[[#{editor.hint.cell}]]*/ 'The text of this cell cannot be edited in place. Edit the table as Markdown.',
+        captionNone: /*[[#{editor.caption.none}]]*/ 'No caption. Write one so that search can find this image.',
+        captionEdit: /*[[#{editor.caption.edit}]]*/ 'Edit caption',
+        captionWrite: /*[[#{editor.caption.write}]]*/ 'Write caption',
+        captionChar: /*[[#{editor.caption.chars}]]*/ '{0} chars',
+        captionLen: /*[[#{editor.caption.length}]]*/ '{0} / {1} chars',
+        captionHelp: /*[[#{editor.caption.help}]]*/ 'Saved as one line and used in search and answers. Press Enter to apply.',
+        captionChars: /*[[#{editor.caption.replaced}]]*/ '[ ] and | would break image marks and tables, so they become ( ) and /.',
+        captionLong: /*[[#{editor.caption.long}]]*/ 'Captions longer than {0} characters cannot be applied.',
+        captionKept: /*[[#{editor.caption.kept}]]*/ 'The caption is {0} characters long, so it was not applied. Edit that image again to shorten it.',
+        imageReplaced: /*[[#{editor.image.replaced}]]*/ 'The image was replaced and its old caption removed. Write a new one.',
+        imageReplacedNone: /*[[#{editor.image.replaced-none}]]*/ 'The image was replaced.',
+        uploading: /*[[#{editor.image.uploading}]]*/ 'Uploading the image',
+        uploadFailed: /*[[#{editor.image.upload-failed}]]*/ 'The image could not be uploaded.',
+        cellNone: /*[[#{editor.table.none}]]*/ 'Table — click a cell',
+        cellAt: /*[[#{editor.table.at}]]*/ 'Row {1}, column {0}',
+        cellHead: /*[[#{editor.table.at-head}]]*/ 'Header, column {0}',
+        tableSize: /*[[#{editor.table.size}]]*/ '{0} rows × {1} columns',
+        tableNoAbove: /*[[#{editor.table.no-above}]]*/ 'Nothing can go above the header.',
+        tableNoHead: /*[[#{editor.table.no-head}]]*/ 'The header row cannot be deleted.',
+        tableLastRow: /*[[#{editor.table.last-row}]]*/ 'The last row cannot be deleted.',
+        tableLastCol: /*[[#{editor.table.last-col}]]*/ 'The last column cannot be deleted.',
+        hintRaw: /*[[#{editor.hint.raw}]]*/ 'Editing this block in place could lose its formatting. Edit it as Markdown.',
+        selectFirst: /*[[#{editor.select-first}]]*/ 'Select some text first.',
+        moveEdge: /*[[#{editor.move.edge}]]*/ 'Cannot move further here.',
+        moveBlocked: /*[[#{editor.move.blocked}]]*/ 'Cannot move across a page break or a locked part.',
+        conflict: /*[[#{editor.conflict}]]*/ 'Document changed',
+        conflictHelp: /*[[#{editor.conflict.help}]]*/ 'Your edits are kept in this browser.',
+        conflictReload: /*[[#{editor.conflict.reload}]]*/ 'Reload and re-apply',
+        draft: /*[[#{editor.draft}]]*/ 'Unsaved edits from this browser were found.',
+        draftUse: /*[[#{editor.draft.use}]]*/ 'Continue',
+        draftDrop: /*[[#{editor.draft.drop}]]*/ 'Discard',
+        lost: /*[[#{editor.lost}]]*/ '{0} edit(s) could not be re-applied. Copy what you need.',
+        lostClose: /*[[#{editor.lost.close}]]*/ 'Close',
+        proposals: /*[[#{editor.proposals}]]*/ '{0} pending proposal(s) target this document. Editing those chunks here makes them stale.',
+        lastSaveMd: /*[[#{editor.last-save.md}]]*/ 'Last save {0} · only the converted Markdown changed',
+        lastSave: /*[[#{editor.last-save}]]*/ 'Last save {0} · edited {1} · new {2} · removed {3} · followed {4}',
+        choice: /*[[#{editor.choice}]]*/ 'Handling',
+        choiceNote: /*[[#{editor.choice.note}]]*/ 'Your choices last until the document is re-indexed; the edited text stays.',
+        choiceReset: /*[[#{editor.choice.reset}]]*/ 'Set all to automatic',
+        choiceLost: /*[[#{editor.choice.lost}]]*/ 'The document changed, so chunk handling is back to automatic. Choose again if needed.',
+        how: {
+            auto: /*[[#{editor.choice.auto}]]*/ 'Automatic',
+            one: /*[[#{editor.choice.one}]]*/ 'Keep as one chunk',
+            prev: /*[[#{editor.choice.prev}]]*/ 'Join the previous chunk',
+            next: /*[[#{editor.choice.next}]]*/ 'Join the next chunk',
+            own: /*[[#{editor.choice.own}]]*/ 'Make a separate chunk',
+            keep: /*[[#{editor.choice.keep}]]*/ 'Leave it short, do not join'
+        },
+        kind: {
+            EDIT: /*[[#{editor.kind.edit}]]*/ 'Edited',
+            NEW: /*[[#{editor.kind.new}]]*/ 'New',
+            GONE: /*[[#{editor.kind.gone}]]*/ 'Removed',
+            MD: /*[[#{editor.kind.md}]]*/ 'Markdown',
+            FOLLOW: /*[[#{editor.kind.follow}]]*/ 'Followed'
+        },
+        stage: {
+            backup: /*[[#{editor.stage.backup}]]*/ 'Backup',
+            enriching: /*[[#{editor.stage.enriching}]]*/ 'Context and keywords',
+            embedding: /*[[#{editor.stage.embedding}]]*/ 'Embedding',
+            storing: /*[[#{editor.stage.storing}]]*/ 'Saving'
+        },
+        state: {
+            DIVERGED:  /*[[#{editor.state.diverged}]]*/ 'More than half of the chunks differ from the converted Markdown.',
+            NO_MD:     /*[[#{editor.state.no-md}]]*/ 'There is no converted Markdown for this document.',
+            NO_CHUNKS: /*[[#{editor.state.no-chunks}]]*/ 'No chunks could be read.'
+        }
+    };
+</script>
+<script th:src="@{/js/document-editor.js}"></script>
+</th:block>
+</body>
+</html>

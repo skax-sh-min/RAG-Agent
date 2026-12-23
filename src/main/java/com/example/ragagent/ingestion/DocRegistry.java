@@ -223,8 +223,10 @@ public class DocRegistry {
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
+    /** 문서를 지운다. 편집 이력({@code document_edit} — 이전 본문을 품고 있다)도 함께 지운다: 문서가 없으면 되돌릴 곳도 없다. */
     public void remove(String docId, String userId) {
         jdbc.update("DELETE FROM doc_registry WHERE doc_id = ? AND user_id = ?", docId, userId);
+        jdbc.update("DELETE FROM document_edit WHERE doc_id = ?", docId);
     }
 
     public Set<String> docIds(String userId) {

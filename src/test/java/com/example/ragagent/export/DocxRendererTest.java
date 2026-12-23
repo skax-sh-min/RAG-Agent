@@ -296,4 +296,20 @@ class DocxRendererTest {
         }
         assertThat(Files.exists(tmp)).isTrue();
     }
+
+    @Test
+    @DisplayName("밑줄 — <u> 는 글자로 남지 않고 밑줄이 되며, 안쪽의 굵게·기울임도 그려진다(TXT 는 태그만 뺀다)")
+    void rendersUnderline() throws Exception {
+        String md = "값은 <u>밑줄 ***셋*** 끝</u>은 **굵게**";
+        try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(DocxRenderer.render(md, "문서")))) {
+            XWPFParagraph p = doc.getParagraphs().stream().filter(x -> x.getText().contains("값은")).findFirst().orElseThrow();
+            assertThat(p.getText()).isEqualTo("값은 밑줄 셋 끝은 굵게");
+            XWPFRun three = p.getRuns().stream().filter(r -> "셋".equals(r.text())).findFirst().orElseThrow();
+            assertThat(three.isBold() && three.isItalic()).isTrue();
+            assertThat(three.getUnderline()).isEqualTo(org.apache.poi.xwpf.usermodel.UnderlinePatterns.SINGLE);
+            XWPFRun bold = p.getRuns().stream().filter(r -> "굵게".equals(r.text())).findFirst().orElseThrow();
+            assertThat(bold.getUnderline()).isEqualTo(org.apache.poi.xwpf.usermodel.UnderlinePatterns.NONE);
+        }
+        assertThat(PlainTextRenderer.render(md)).contains("값은 밑줄 셋 끝은 굵게");
+    }
 }

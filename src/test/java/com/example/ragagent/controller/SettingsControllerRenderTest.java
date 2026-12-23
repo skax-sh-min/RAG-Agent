@@ -301,13 +301,14 @@ class SettingsControllerRenderTest {
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
             assertThat(html).contains("id=\"app-manage-card\"", "id=\"am-check\"", "id=\"am-restart\"",
-                    "fetch('/admin/update'", "post('/admin/update/restart')", "post('/admin/update/check')", "/api/v1/health");
+                    "fetch('/admin/update'", "post('/admin/update/restart')", "post('/admin/update/check')", "/api/v1/health",
+                    "id=\"am-connect\"", "fetch('/admin/update/connection'", "post('/admin/update/connect')");
             // 메시지 키가 빠지면 Thymeleaf 가 ??키_로케일?? 을 그린다 — 카드와 스크립트의 문구가 전부 풀려야 한다
             assertThat(html).doesNotContain("??settings.app-manage");
         }
         String ko = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
                 .andReturn().getResponse().getContentAsString();
-        assertThat(ko).contains("업데이트 확인", "재시작", "app-api.allow-restart");
+        assertThat(ko).contains("업데이트 확인", "재시작", "app-api.allow-restart", "런처 접속");
     }
 
     @Test

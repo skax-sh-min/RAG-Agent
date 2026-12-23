@@ -1148,8 +1148,14 @@ class AdminControllerWebMvcTest {
                         List.of())));
         when(adminService.collectionFor("latest")).thenReturn("manual_latest");
 
+        // 문서가 지워졌으면 문서 편집 화면으로 가는 링크가 없다
+        mvc.perform(get("/admin/chunk-reports/chunks/chunk-1").with(user(ADMIN))).andExpect(content().string(org.hamcrest.Matchers.not(containsString("문서에서 고치기"))));
+        when(ragService.findDocument(any(), eq("doc-1"))).thenReturn(Optional.of(
+                new com.example.ragagent.model.DocumentInfo("doc-1", "manual.pdf", "latest", 1, null, null, List.of(), List.of())));
+
         mvc.perform(get("/admin/chunk-reports/chunks/chunk-1").with(user(ADMIN)))
                 .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/admin/documents/doc-1/edit?chunk=chunk-1")))
                 .andExpect(content().string(containsString("8080이 아니라 9090입니다")))
                 .andExpect(content().string(containsString("작년 기준입니다")))
                 .andExpect(content().string(containsString("신고 이후 변경 없음")))

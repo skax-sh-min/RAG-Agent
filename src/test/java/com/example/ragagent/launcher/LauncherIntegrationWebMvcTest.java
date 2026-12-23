@@ -64,6 +64,14 @@ class LauncherIntegrationWebMvcTest {
     }
 
     @Test
+    @DisplayName("상태 확인(자동 등록한 앱의 health.url) — 로그인도 토큰도 없이 200, 프록시를 거친 요청은 403")
+    void healthNeedsNoToken() throws Exception {
+        mvc.perform(get("/internal/launcher/health"))
+                .andExpect(status().isOk()).andExpect(content().json("{\"status\":\"UP\"}"));
+        mvc.perform(get("/internal/launcher/health").header("X-Forwarded-For", "203.0.113.9")).andExpect(status().isForbidden());
+    }
+
+    @Test
     @DisplayName("정상 종료 — 202, 종료를 예약하고 감사 로그를 남긴다. 토큰이 틀리면 403 이고 아무것도 하지 않는다")
     void shutdownIsAuditedAndGuarded() throws Exception {
         mvc.perform(post("/internal/launcher/shutdown").header("X-Launcher-Token", "b".repeat(64))).andExpect(status().isForbidden());

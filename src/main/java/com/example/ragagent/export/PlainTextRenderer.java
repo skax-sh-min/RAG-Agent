@@ -27,6 +27,7 @@ public final class PlainTextRenderer {
             t = t.replaceAll("^(#{1,6})\\s+", "");               // heading markers
             t = t.replaceAll("\\*\\*(.+?)\\*\\*", "$1");
             t = t.replaceAll("\\*(.+?)\\*", "$1");
+            t = t.replaceAll("(?i)</?u>", "");
             t = t.replaceAll("`(.+?)`", "$1");
             t = t.replaceAll("!?\\[([^\\]]*)]\\([^)]*\\)", "$1"); // links/images → their label
             out.add(t);

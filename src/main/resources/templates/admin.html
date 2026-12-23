@@ -259,6 +259,9 @@
                                         onclick="loadChunksByDoc(this)">
                                     청크 보기
                                 </button>
+                                <a class="btn btn-sm btn-outline-primary py-0 px-2 ms-1" style="font-size:0.75rem;"
+                                   th:href="@{/admin/documents/{id}/edit(id=${doc.docId()})}"
+                                   title="문서를 이어서 보면서 고치기">편집</a>
                                 <button type="button"
                                         class="btn btn-sm btn-outline-warning py-0 px-2 ms-1 reindex-btn"
                                         style="font-size:0.75rem;"
@@ -461,10 +464,10 @@
             <div id="upd-result" class="mt-2 d-none"></div>
             <div class="text-muted mt-2">
                 새 버전 확인 · jar 받기 · SHA-256 체크섬 확인 · 업데이트 전 DB 백업 · 교체 · 롤백은 <strong>app-launcher</strong> 가 합니다(확인 주기와
-                소스는 런처의 <code>apps/rag-agent.properties</code>). 이 앱이 런처로 실행되면 런처가 넘긴 주소·토큰으로 이 카드가 런처에 묻고,
+                소스는 런처의 <code>apps/rag-agent.properties</code>). 이 앱이 런처로 실행되거나 런처에 스스로 등록하면 그 주소·토큰으로 이 카드가 런처에 묻고,
                 [새 버전으로 업데이트] 는 런처 설정이 <code>app-api.allow-apply=true</code> 일 때만 켜집니다. 문서 인덱싱·임베딩 재생성 중이면
                 런처가 끝날 때까지 기다렸다가(기본 최대 30분) 진행하고, 앱이 멈춘 뒤 데이터를 백업합니다. 새 버전이 정상 기동(헬스)하지 못하면
-                런처가 이전 버전과 그 백업으로 <strong>자동으로 되돌립니다</strong>. 런처 없이 실행 중이면 밖으로 아무 요청도 하지 않습니다
+                런처가 이전 버전과 그 백업으로 <strong>자동으로 되돌립니다</strong>. 런처가 없으면 등록만 몇 번 시도하고 그만둡니다
                 — 직접 교체하세요(운영자 매뉴얼 §6.2.3).
             </div>
         </div>
@@ -572,6 +575,7 @@
             <span class="text-nowrap"><i class="bi bi-pencil-square me-2"></i>청크 편집</span>
             <!-- 편집 영역 공간 절약을 위해 별도 필드 대신 헤더에 표시 — openChunkEdit()이 채운다. -->
             <code id="edit-chunk-id-label" class="text-muted fw-normal text-truncate" style="font-size:0.7rem;"></code>
+            <a id="edit-chunk-in-doc" class="small fw-normal text-nowrap d-none" href="#" title="이 청크 자리를 문서로 이어서 보면서 고치기">문서에서 보기</a>
         </h6>
         <!-- 이전/다음 청크 이동. offcanvas-header 가 space-between 이라 제목과 닫기 버튼 사이
              남는 공간의 가운데에 놓인다. 이동 범위는 목록에 "현재 렌더된" 청크들(=현재 페이지)이며,
@@ -725,7 +729,7 @@
         </div>
         <div class="form-text small">
           파일 이름과 링크는 그대로이고 <b>누르는 즉시 저장됩니다</b> — 이 청크 편집을 저장하지 않고 닫아도 되돌아가지 않습니다.
-          처음 바꿀 때 문서에서 뽑은 원본을 서버에 한 장 보관합니다. 설명을 고쳤다면 「저장」→「이 청크만 재인덱싱」을 눌러야 검색에 반영됩니다.
+          처음 바꿀 때 문서에서 뽑은 원본을 서버에 한 장 보관합니다. 설명을 고쳤다면 청크 편집에서 「저장」을 눌러야 남습니다.
           다른 사용자 화면에는 최대 5분 동안 옛 그림이 보일 수 있습니다.
         </div>
       </div>
@@ -794,13 +798,20 @@ function loadChunks(collection, docId, offset, limit) {
             + '&offset=' + offset + '&limit=' + limit;
     if (docId) url += '&docId=' + encodeURIComponent(docId);
     document.getElementById('chunk-spinner').style.display = 'block';
-    fetch(url, { headers: { 'HX-Request': 'true' } })
+    return fetch(url, { headers: { 'HX-Request': 'true' } })
         .then(r => r.text())
         .then(html => {
             document.getElementById('chunk-panel').innerHTML = html;
             document.getElementById('chunk-spinner').style.display = 'none';
         })
         .catch(() => { document.getElementById('chunk-spinner').style.display = 'none'; });
+}
+
+// 저장·삭제로 다른 청크까지 바뀔 수 있으므로 한 줄만 고치지 않고 보던 쪽을 통째로 다시 불러온다.
+function reloadChunkList() {
+    const list = document.querySelector('#chunk-panel [data-collection]');
+    if (!list) return;      // 신고·채팅에서 바로 열어 목록이 없다
+    loadChunks(list.dataset.collection, list.dataset.docId || '', +list.dataset.offset, +list.dataset.limit).then(updateChunkNavState);
 }
 
 // 청크 패널은 버전 목록·문서 레지스트리 아래(전체 폭)에 있어, 레지스트리가 길면 결과가 화면 밖에 그려진다 —
@@ -875,8 +886,7 @@ function renderChunkPreview(container, rawText) {
 
 // excerpt_keywords/chunk_context (MetaKey.EXCERPT_KEYWORDS/CHUNK_CONTEXT) get their own dedicated
 // fields below so an operator can edit them without hand-editing JSON — excluded here so there's
-// only one editable copy of each (otherwise the JSON box and the dedicated field could disagree,
-// and saveChunkEdit() always sends the dedicated field's value last).
+// only one copy of each on screen (otherwise the JSON box and the dedicated field could disagree).
 const CHUNK_META_INLINE_KEYS = ['excerpt_keywords', 'chunk_context'];
 
 function metaJsonExcludingInlineFields(metadata) {
@@ -954,7 +964,7 @@ function navigateChunk(delta) {
 
 // Open edit offcanvas: fetch full chunk detail
 function openChunkEdit(chunkId, collection) {
-    fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '/detail?collection=' + encodeURIComponent(collection))
+    return fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '/detail?collection=' + encodeURIComponent(collection))
         .then(r => r.json())
         .then(data => {
             const offcanvasEl = document.getElementById('editOffcanvas');
@@ -964,6 +974,11 @@ function openChunkEdit(chunkId, collection) {
             const idLabel = document.getElementById('edit-chunk-id-label');
             idLabel.textContent = chunkId;
             idLabel.title = chunkId;
+            // 큐레이션 청크에는 문서가 없다
+            const inDoc = document.getElementById('edit-chunk-in-doc');
+            const ownerDoc = data.enrichmentEditable === false ? '' : (data.metadata && data.metadata.doc_id) || '';
+            inDoc.classList.toggle('d-none', !ownerDoc);
+            inDoc.href = ownerDoc ? '/admin/documents/' + encodeURIComponent(ownerDoc) + '/edit?chunk=' + encodeURIComponent(chunkId) : '#';
 
             const metaJson = metaJsonExcludingInlineFields(data.metadata);
             const hasBreadcrumb = data.enrichmentEditable !== false;
@@ -1004,7 +1019,7 @@ function openChunkEdit(chunkId, collection) {
                     <label class="form-label small fw-semibold">요약 (맥락)
                         <i class="bi bi-info-circle text-secondary ms-1 small" style="cursor:help;"
                            data-bs-toggle="tooltip" data-bs-custom-class="tooltip-wide"
-                           title="아래 위치 정보 뒤에 이어붙어 임베딩·키워드 검색(FTS) 입력이 됩니다(청크 원문 자체는 바뀌지 않습니다). 저장 후 아래 &quot;이 청크만 재인덱싱&quot;을 눌러야 검색에 실제로 반영됩니다."></i>
+                           title="아래 위치 정보 뒤에 이어붙어 임베딩·키워드 검색(FTS) 입력이 됩니다(청크 원문 자체는 바뀌지 않습니다). 요약이나 키워드만 고쳤다면 저장 후 아래 &quot;이 청크만 재인덱싱&quot;을 눌러야 검색에 실제로 반영됩니다."></i>
                         ${enrichmentLocked ? '<span class="badge bg-light text-dark border ms-1" style="font-size:0.65rem;">읽기 전용</span>' : ''}
                     </label>
                     <div id="edit-context-breadcrumb-display" class="text-muted small font-monospace mb-1"
@@ -1034,7 +1049,7 @@ function openChunkEdit(chunkId, collection) {
                     <textarea id="edit-text" class="form-control form-control-sm flex-grow-1"
                               style="min-height:230px; font-size:0.82rem; resize:vertical;">${escHtml(data.text || '')}</textarea>
                     ${isWide ? '' : previewTogglePane('chunk-text', 230)}
-                    <div class="form-text text-warning small">※ 저장해도 벡터 임베딩은 갱신되지 않음 (원본 벡터 유지)</div>
+                    <div class="form-text small" id="edit-save-note">&nbsp;</div>
                 </div>
                 <!-- 그림 추가·교체·삭제. 그림의 자리는 본문 속 [이미지: …] 마커라서 이 패널은 텍스트를 서버로 보내 바뀐 텍스트를
                      받아 위 텍스트 칸에 넣을 뿐이다(규칙은 서버 ChunkImageEditor). 저장은 아래 「저장」 하나. -->
@@ -1054,9 +1069,9 @@ function openChunkEdit(chunkId, collection) {
                             <span class="text-muted">(Vision 호출, 수 초)</span></label>
                     </div>
                     <div id="edit-images-list" class="d-flex flex-column gap-1"></div>
-                    <div class="form-text small">그림을 바꾼 뒤 「저장」 → 「이 청크만 재인덱싱」을 눌러야 검색에 반영됩니다. 설명은 본문의 일부로 함께 임베딩됩니다.</div>
+                    <div class="form-text small">그림을 바꾼 뒤 「저장」을 눌러야 남습니다. 설명은 본문의 일부로 함께 임베딩됩니다.</div>
                 </div>
-                <button class="btn btn-primary btn-sm" onclick="saveChunkEdit('${escAttr(chunkId)}', '${escAttr(collection)}')">
+                <button class="btn btn-primary btn-sm" id="save-chunk-btn" onclick="saveChunkEdit('${escAttr(chunkId)}', '${escAttr(collection)}')">
                     <i class="bi bi-save me-1"></i>저장
                 </button>
                 <hr class="my-1">
@@ -1095,11 +1110,11 @@ function openChunkEdit(chunkId, collection) {
             initTooltipsIn(body);
             wireChunkImagePanel();
             // 스냅샷은 필드가 그려진 뒤에 떠야 한다(이동 시 변경 감지의 기준값).
-            // metadata 는 저장 시 그대로 되돌려 보낼 원본이다(saveChunkEdit 참고) — 키워드·요약은
-            // 전용 필드가 진짜 값이라 여기서 빼 두고, 저장할 때 그 필드 값으로 다시 채운다.
-            currentChunkEdit = { chunkId, collection, metadata: JSON.parse(metaJson),
+            // textHash 는 저장할 때 되돌려 보낸다 — 그사이 다른 화면이 고친 본문을 덮어쓰지 않게.
+            currentChunkEdit = { chunkId, collection, textHash: data.textHash,
                                  snapshot: chunkEditSnapshot() };
             updateChunkNavState();
+            showSaveNote(chunkId, collection, ownerDoc);
             // getOrCreateInstance — 이전/다음 이동은 "이미 열려 있는" 오프캔버스를 다시 여는
             // 경로라, new 로 매번 인스턴스를 만들면 _isShown 이 false 인 새 인스턴스가 backdrop 을
             // 한 겹 더 깔고 그 겹이 닫아도 남는다.
@@ -1398,39 +1413,143 @@ function editChunkImages(req, busyLabel) {
         .finally(() => setChunkImageBusy(false));
 }
 
-function saveChunkEdit(chunkId, collection) {
-    const text = document.getElementById('edit-text').value;
-    // 파생 메타데이터는 열 때 읽은 값을 그대로 되돌려 보낸다 — 서버 updateChunk() 가 map 을
-    // 통째로 교체하므로 빠뜨리면 지워진다. 화면에서는 읽기 전용이라 여기 담긴 값은 언제나
-    // 방금 서버가 준 것 그대로다.
-    const metadata = Object.assign({}, currentChunkEdit && currentChunkEdit.metadata);
-    // 키워드/요약 전용 필드가 진짜 값이다 — 위 사본에서 이 두 키를 빼 두었으므로 여기서
-    // 병합해야 저장 시 사라지지 않는다.
-    metadata['excerpt_keywords'] = document.getElementById('edit-keywords').value;
-    metadata['chunk_context']    = joinChunkContext(
-        document.getElementById('edit-context-breadcrumb').value,
-        document.getElementById('edit-context').value);
+// ── 저장과 삭제 — 변환 MD 와 이어진 청크면 MD 도 함께 바뀐다 ───────────────────────
+// 어디까지 바꾸는지는 서버(ChunkScreenService)가 정한다. 화면은 미리 알리고, 물어야 할 것을 묻고, 저장된 그대로를 다시 불러온다.
 
-    fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '?collection=' + encodeURIComponent(collection), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...getCsrfHeaders() },
-        body: JSON.stringify({ text, metadata })
-    })
-    .then(r => {
-        if (r.ok) {
-            showToast('청크가 저장되었습니다.', 'success');
-            // 저장해도 오프캔버스는 열어 둔다 — 저장 다음에 오는 동작이 "이 청크만 재인덱싱"
-            // (같은 패널 안, 저장된 텍스트 기준으로 도는 별도 버튼)이거나 이전/다음 청크로의
-            // 이동이라, 닫아 버리면 둘 다 다시 열기부터 해야 한다.
-            // 스냅샷을 지금 값으로 갱신해야 방금 저장한 내용이 이동 시 "저장 안 함"으로 잡히지 않는다.
-            if (currentChunkEdit) currentChunkEdit.snapshot = chunkEditSnapshot();
-        } else { showToast('저장 실패', 'danger'); }
-    })
-    .catch(() => showToast('저장 중 오류 발생', 'danger'));
+const REINDEX_HINT = '검색에 반영하려면 「이 청크만 재인덱싱」을 누르세요.';
+
+function showSaveNote(chunkId, collection, docId) {
+    const fix = '<a href="/admin/documents/' + encodeURIComponent(docId) + '/edit?chunk=' + encodeURIComponent(chunkId) + '">문서에서 맞추기</a>';
+    const notes = {
+        MD: '본문을 고쳐 저장하면 변환 MD 에도 함께 저장되고 바로 검색에 반영됩니다. 문서 편집 화면의 [마지막 저장 취소]로 되돌릴 수 있습니다.',
+        NO_MD: '이 문서에는 변환 MD 가 없어 이 청크만 바뀝니다. 저장한 뒤 ' + REINDEX_HINT,
+        DIVERGED: '이 청크는 변환 MD 와 이미 달라서 여기서 고치면 청크만 바뀝니다. 문서를 재인덱싱하면 MD 내용으로 돌아갑니다. ' + fix,
+        DOCUMENT_DIVERGED: '이 문서는 청크와 변환 MD 가 절반 넘게 달라서 여기서 고치면 청크만 바뀝니다. 문서를 재인덱싱하면 MD 내용으로 돌아갑니다.',
+        NONE: '저장해도 임베딩은 그대로입니다.'
+    };
+    const show = link => {
+        const note = document.getElementById('edit-save-note');
+        if (!note || !currentChunkEdit || currentChunkEdit.chunkId !== chunkId) return;     // 그사이 다른 청크로 옮겨 갔다
+        note.innerHTML = notes[link] || notes.NONE;
+        note.classList.toggle('text-warning-emphasis', link !== 'MD');
+    };
+    if (!docId) return show('NONE');
+    fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '/link?collection=' + encodeURIComponent(collection))
+        .then(r => r.ok ? r.json() : { link: 'NONE' })
+        .then(r => show(r.link))
+        .catch(() => {});       // 알림일 뿐이다 — 저장은 서버가 다시 판단한다
 }
 
-// 이 청크만 재임베딩 + FTS 재색인 — "저장"(텍스트/메타만 갱신, 벡터·FTS는 그대로)과 달리 실제
-// 임베딩 API를 호출해 검색에 반영한다. 키워드 재생성 체크 시 LLM 1회 추가 호출.
+/** 함께 바뀌는 다른 청크를 알리는 말. 없으면 빈 문자열. */
+function otherChunksText(s) {
+    if (!s) return '';
+    return (s.followed ? '\n· 이 청크의 제목이나 표 머리글을 함께 갖고 있는 다른 청크 ' + s.followed + '개도 바뀝니다.' : '')
+         + (s.added ? '\n· 본문이 임베딩 길이 상한을 넘어 새 청크 ' + s.added + '개로 나뉩니다.' : '');
+}
+
+async function chunkErrorText(r) {
+    const text = await r.text();
+    try { return JSON.parse(text).detail || '요청을 처리하지 못했습니다'; } catch (e) { return text || '요청을 처리하지 못했습니다'; }
+}
+
+/** 문서 편집과 같은 저장 작업이 끝날 때까지 기다린다. 끝나면 알릴 말(없으면 빈 문자열), 실패하면 예외. */
+function followChunkTask(taskId, onStage) {
+    return new Promise((ok, fail) => {
+        const es = new EventSource('/ui/documents/progress/' + taskId);
+        es.addEventListener('progress', m => {
+            const e = JSON.parse(m.data);
+            if (e.stage === 'done') { es.close(); ok(e.message || ''); }
+            else if (['error', 'cancelled', 'unknown'].includes(e.stage)) { es.close(); fail(new Error(e.message || '저장하지 못했습니다')); }
+            else if (e.message) onStage(e.message);
+        });
+    });
+}
+
+/**
+ * 저장·삭제의 공통 흐름 — MD 로 옮길 수 없는 수정(422)이면 사유를 보이고 청크만 바꿀지 묻고, 서버가 확인을 청하면(CONFIRM) 무엇이 바뀌는지 보인다.
+ * 사람이 그만두면 null.
+ */
+async function runChunkAction(send, ask) {
+    let opts = {};
+    while (true) {
+        const r = await send(opts);
+        if (r.status === 422 && !opts.chunkOnly) {
+            if (!confirm(await r.text() + '\n\n' + ask.chunkOnly)) return null;
+            opts = { chunkOnly: true, confirmed: true };
+            continue;
+        }
+        if (!r.ok) throw new Error(await chunkErrorText(r));
+        const result = await r.json();
+        if (result.done === 'CONFIRM') {
+            if (!confirm(ask.confirm(result))) return null;
+            opts = Object.assign({}, opts, { confirmed: true });
+            continue;
+        }
+        if (result.taskId) result.message = await followChunkTask(result.taskId, ask.onStage);
+        const cell = result.chunks == null ? null : document.getElementById('doc-chunks-' + result.docId);
+        if (cell) cell.textContent = result.chunks;     // 레지스트리 표의 청크 수는 저장된 값이라 그 칸만 갈아 끼운다
+        return result;
+    }
+}
+
+function setChunkEditBusy(label) {
+    const btn = document.getElementById('save-chunk-btn');
+    if (btn) btn.innerHTML = label ? '<span class="spinner-border spinner-border-sm me-1"></span>' + escHtml(label) + '…' : '<i class="bi bi-save me-1"></i>저장';
+    ['save-chunk-btn', 'reindex-chunk-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !!label; });
+    CHUNK_EDIT_FIELD_IDS.forEach(id => { const f = document.getElementById(id); if (f) f.disabled = !!label; });
+    if (label) ['chunk-prev-btn', 'chunk-next-btn'].forEach(id => { document.getElementById(id).disabled = true; });
+    else updateChunkNavState();
+}
+
+async function saveChunkEdit(chunkId, collection) {
+    const body = {
+        text: document.getElementById('edit-text').value,
+        base: currentChunkEdit && currentChunkEdit.textHash,
+        // 화면에서 고칠 수 있는 메타데이터는 이 둘뿐이다(서버도 이 둘만 받는다)
+        metadata: {
+            excerpt_keywords: document.getElementById('edit-keywords').value,
+            chunk_context: joinChunkContext(document.getElementById('edit-context-breadcrumb').value, document.getElementById('edit-context').value)
+        }
+    };
+    setChunkEditBusy('저장 중');
+    try {
+        const result = await runChunkAction(
+            opts => fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '?collection=' + encodeURIComponent(collection), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...getCsrfHeaders() },
+                body: JSON.stringify(Object.assign({}, body, opts))
+            }),
+            {
+                chunkOnly: '변환 MD 는 그대로 두고 청크에만 저장할까요?\n그러면 이 문서를 재인덱싱할 때 이 수정이 사라집니다.',
+                confirm: r => '이 청크 말고도 바뀌는 것이 있습니다.\n' + otherChunksText(r.summary) + '\n\n저장할까요?',
+                onStage: setChunkEditBusy
+            });
+        if (!result) return;
+        const said = {
+            MD: result.message || '저장했습니다. 변환 MD 와 검색에 반영했습니다.',
+            CHUNK: '이 청크만 저장했습니다. ' + REINDEX_HINT,
+            META: '요약·키워드를 저장했습니다. ' + REINDEX_HINT,
+            NOTHING: '바뀐 내용이 없습니다.'
+        };
+        showToast(said[result.done], result.message ? 'warning' : result.done === 'NOTHING' ? 'info' : 'success');
+        if (result.done === 'NOTHING') return;
+        reloadChunkList();
+        // 숨은 줄(이어지는 제목 등)은 서버가 규칙대로 다시 붙인다 — 저장된 그대로를 보인다. 패널은 열어 둔다: 다음 동작이 재인덱싱이거나 이웃 청크로의 이동이다.
+        const open = document.getElementById('editOffcanvas').classList.contains('show');
+        if (open && currentChunkEdit && currentChunkEdit.chunkId === chunkId) {
+            const scroll = document.getElementById('edit-text').scrollTop;
+            await openChunkEdit(chunkId, collection);
+            document.getElementById('edit-text').scrollTop = scroll;
+        }
+    } catch (e) {
+        showToast(e.message, 'danger');
+    } finally {
+        setChunkEditBusy(null);
+    }
+}
+
+// 이 청크만 재임베딩 + FTS 재색인 — 청크만 저장했을 때(변환 MD 가 없거나 이미 다른 청크, 요약·키워드만
+// 고친 저장)는 임베딩이 옛것이라 이것으로 검색에 반영한다. 키워드 재생성 체크 시 LLM 1회 추가 호출.
 function reindexChunkInline(chunkId, collection) {
     const regenerate = document.getElementById('edit-regen-keywords').checked;
     const btn = document.getElementById('reindex-chunk-btn');
@@ -1453,10 +1572,7 @@ function reindexChunkInline(chunkId, collection) {
     })
     .then(data => {
         if (!data) return;
-        // 읽기 전용 조회 패널과, 저장 시 되돌려 보낼 원본을 함께 갱신한다.
-        const freshMetaJson = metaJsonExcludingInlineFields(data.metadata);
-        document.getElementById('edit-meta-view').textContent = freshMetaJson;
-        if (currentChunkEdit) currentChunkEdit.metadata = JSON.parse(freshMetaJson);
+        document.getElementById('edit-meta-view').textContent = metaJsonExcludingInlineFields(data.metadata);
         document.getElementById('edit-keywords').value = data.metadata.excerpt_keywords || '';
         // 서버가 나눠 준 값을 그대로 쓴다 — 위와 같은 응답 형식이라 두 자리가 갈릴 수 없다.
         const freshHasBreadcrumb = data.enrichmentEditable !== false;
@@ -1477,29 +1593,34 @@ function reindexChunkInline(chunkId, collection) {
     .finally(() => { btn.disabled = false; btn.innerHTML = originalHtml; });
 }
 
-function deleteChunkInline(chunkId, collection, row) {
-    if (!confirm('이 청크를 삭제하시겠습니까?')) return;
-    fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '?collection=' + encodeURIComponent(collection), {
-        method: 'DELETE',
-        headers: getCsrfHeaders()
-    })
-    .then(r => {
-        if (!r.ok) { showToast('삭제 실패', 'danger'); return null; }
-        row.closest('tr').remove();
-        showToast('청크 삭제됨', 'success');
-        // 삭제한 행이 사라지면 이전/다음 이동 대상 목록도 바뀐다.
-        updateChunkNavState();
-        return r.json().catch(() => null);
-    })
-    .then(body => {
-        // 문서 레지스트리 표의 청크 수는 저장된 값(doc_registry.chunks)이라 삭제 후에도 그대로
-        // 남는다 — 서버가 돌려준 새 값으로 그 칸만 갈아 끼운다. remainingChunks 가 null 이면
-        // (레지스트리에 청크 id가 기록되지 않은 예전 문서) 건드리지 않는다.
-        if (!body || body.remainingChunks === null || body.remainingChunks === undefined) return;
-        const cell = document.getElementById('doc-chunks-' + body.docId);
-        if (cell) cell.textContent = body.remainingChunks;
-    })
-    .catch(() => showToast('삭제 중 오류', 'danger'));
+async function deleteChunkInline(chunkId, collection, btn) {
+    const kept = {
+        DIVERGED: '\n\n이 청크는 변환 MD 와 달라서 MD 는 그대로 둡니다. MD 에 같은 내용이 있으면 재인덱싱할 때 다시 생깁니다.',
+        DOCUMENT_DIVERGED: '\n\n이 문서는 청크와 변환 MD 가 절반 넘게 달라서 MD 는 그대로 둡니다. MD 에 같은 내용이 있으면 재인덱싱할 때 다시 생깁니다.'
+    };
+    btn.disabled = true;
+    try {
+        const result = await runChunkAction(
+            opts => fetch('/admin/chunks/' + encodeURIComponent(chunkId) + '?' + new URLSearchParams(Object.assign({ collection }, opts)), {
+                method: 'DELETE',
+                headers: getCsrfHeaders()
+            }),
+            {
+                chunkOnly: '변환 MD 는 그대로 두고 청크만 지울까요?\n그러면 이 문서를 재인덱싱할 때 다시 생깁니다.',
+                confirm: r => r.link !== 'MD' ? '이 청크를 삭제할까요?' + (kept[r.link] || '')
+                    : '이 청크를 삭제할까요?\n\n· 변환 MD 에서도 같은 내용을 지웁니다.'
+                      + (r.summary.edited ? '\n· 뒤에 남는 내용이 쓰는 제목이나 표 머리글은 다음 청크로 옮깁니다.' : '')
+                      + otherChunksText(r.summary) + '\n\n문서 편집 화면의 [마지막 저장 취소]로 되돌릴 수 있습니다.',
+                onStage: () => {}
+            });
+        if (!result) return;
+        showToast(result.message || (result.done === 'MD' ? '청크를 삭제했습니다. 변환 MD 에서도 지웠습니다.' : '청크를 삭제했습니다.'), result.message ? 'warning' : 'success');
+        reloadChunkList();
+    } catch (e) {
+        showToast(e.message, 'danger');
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 // ── §10.10 큐레이션 Q&A 편집/삭제 ──────────────────────────────────────────
@@ -2386,12 +2507,11 @@ function formatFenceProblems(problems) {
         + '\n  재인덱싱은 MD 파일을 교정하지 않으므로 이 상태 그대로 청크에 반영됩니다.';
 }
 
-// 손으로 고친 청크가 사라진다는 경고. 편집은 청크에만 남고 MD 파일에는 들어가지 않으므로,
-// MD에서 청크를 다시 만드는 재인덱싱은 그 편집을 되살릴 수 없다. 키워드/요약만 고친 경우도
-// 같은 이유로 사라지므로 함께 세서 경고한다.
+// 손으로 고친 것이 사라진다는 경고. 세는 것은 MD 파일에 들어가지 않은 편집뿐이다 — 손으로 쓴
+// 요약·키워드와, 청크에만 저장한 본문. MD 와 함께 저장한 본문은 재인덱싱해도 남는다.
 function formatEditedChunks(count) {
-    return '[편집] 이 문서에 직접 편집한 청크가 ' + count + '개 있습니다.\n'
-        + '  재인덱싱은 MD 파일로 청크를 다시 만들기 때문에 편집 내용(텍스트·키워드·요약)은 사라집니다.';
+    return '[편집] 변환 MD 에 없는 편집을 가진 청크가 ' + count + '개 있습니다.\n'
+        + '  재인덱싱은 MD 파일로 청크를 다시 만들기 때문에 손으로 쓴 요약·키워드와 청크에만 저장한 본문은 사라집니다.';
 }
 
 // 두 검사 결과를 한 번에 보여준다 — 서버가 한 응답에 둘 다 실어 보내므로, 연달아 두 번
@@ -2648,7 +2768,8 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
                      switched: '교체됨', trial: '새 버전 시험 중', 'rolling-back': '되돌리는 중' };
     // 라이브러리의 사유는 영문이라 상태마다 한국어 머리말을 붙인다
     const MODES = { OFF: '런처 연동이 꺼져 있습니다(LAUNCHER_ENABLED=false).',
-                    UNMANAGED: 'app-launcher 로 실행되지 않았습니다 — 업데이트는 직접 교체하세요(운영자 매뉴얼 §6.2.3).',
+                    UNMANAGED: 'app-launcher 의 업데이트 기능에 연결되지 않았습니다 — 접속 상태와 [런처 접속]은 설정의 「앱 관리」 카드에 있습니다. '
+                             + '런처 없이 쓰면 직접 교체하세요(운영자 매뉴얼 §6.2.3).',
                     CONFIG_ERROR: '런처 연동 설정이 맞지 않습니다',
                     UNREACHABLE: '런처에 연결할 수 없습니다' };
     let lastStatus = null;

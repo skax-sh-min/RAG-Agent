@@ -52,6 +52,7 @@ public class ChromaVectorStoreProvider implements VectorStoreProvider {
 
     private static final String TENANT = ChromaApiConstants.DEFAULT_TENANT_NAME;
     private static final String DATABASE = ChromaApiConstants.DEFAULT_DATABASE_NAME;
+    private static final String SHARED_OWNER = DocRegistry.SHARED;
     // §10.7.4 — post-filtering by similarityThreshold can shrink the pool below topK when the
     // KNN query only ever asks for exactly topK candidates; over-fetch when a threshold is
     // actually active (it is by default: app.search-similarity-threshold ships at 0.3). Only a
@@ -279,6 +280,55 @@ public class ChromaVectorStoreProvider implements VectorStoreProvider {
     public void deleteByDocIds(String userId, String version, List<String> springDocIds) {
         if (springDocIds == null || springDocIds.isEmpty()) return;
         registry.getStore(userId, version).delete(springDocIds);
+    }
+
+    @Override
+    public List<float[]> embed(List<Document> docs) {
+        Map<String, float[]> byId = new HashMap<>();
+        for (List<Document> batch : batchingStrategy.batch(docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList())) {
+            embedInto(batch, byId);
+        }
+        return docs.stream().map(d -> byId.get(d.getId())).toList();
+    }
+
+    @Override
+    public void write(String version, List<Document> docs, List<float[]> embeddings) {
+        registry.getStore(SHARED_OWNER, version);     // 컬렉션이 없으면 만든다
+        List<Map<String, Object>> metadatas = new ArrayList<>(docs.size());
+        for (Document d : docs) {
+            Map<String, Object> meta = new HashMap<>(d.getMetadata());
+            meta.remove(MetaKey.SEARCH_TEXT);
+            metadatas.add(meta);
+        }
+        chromaApi.upsertEmbeddings(TENANT, DATABASE, registry.collectionName(SHARED_OWNER, version), new ChromaApi.AddEmbeddingsRequest(
+                docs.stream().map(Document::getId).toList(), embeddings, metadatas, docs.stream().map(d -> d.getText() == null ? "" : d.getText()).toList()));
+    }
+
+    /** 벡터를 읽어 그대로 다시 넣으면서 메타데이터만 바꾼다({@link #updateTags} 와 같은 방법). */
+    @Override
+    public void updateMetadata(String version, Map<String, Map<String, Object>> changes) {
+        String collectionId = resolveCollectionId(SHARED_OWNER, version);
+        if (collectionId == null) throw new IllegalStateException("Chroma 컬렉션을 찾을 수 없습니다: " + version);
+        ChromaApi.GetEmbeddingResponse rows = chromaApi.getEmbeddings(TENANT, DATABASE, collectionId, new ChromaApi.GetEmbeddingsRequest(
+                List.copyOf(changes.keySet()), null, null, null, List.of(ChromaApi.QueryRequest.Include.EMBEDDINGS,
+                        ChromaApi.QueryRequest.Include.DOCUMENTS, ChromaApi.QueryRequest.Include.METADATAS)));
+        if (rows == null || rows.ids() == null || rows.ids().size() != changes.size()) throw new IllegalStateException("Chroma 에서 청크를 다 읽지 못했습니다");
+        List<Map<String, Object>> metadatas = new ArrayList<>();
+        for (int i = 0; i < rows.ids().size(); i++) {
+            Map<String, Object> meta = new HashMap<>(rows.metadata() == null || rows.metadata().get(i) == null ? Map.of() : rows.metadata().get(i));
+            changes.get(rows.ids().get(i)).forEach((k, v) -> {
+                if (v == null) meta.remove(k);
+                else meta.put(k, v);
+            });
+            metadatas.add(meta);
+        }
+        chromaApi.upsertEmbeddings(TENANT, DATABASE, registry.collectionName(SHARED_OWNER, version),
+                new ChromaApi.AddEmbeddingsRequest(rows.ids(), rows.embeddings(), metadatas, rows.documents()));
+    }
+
+    @Override
+    public boolean transactional() {
+        return false;
     }
 
     /**

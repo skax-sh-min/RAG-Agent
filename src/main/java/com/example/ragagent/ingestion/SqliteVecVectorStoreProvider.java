@@ -334,6 +334,44 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     }
 
     @Override
+    public List<float[]> embed(List<Document> docs) {
+        Map<String, float[]> byId = new HashMap<>();
+        List<Document> inputs = docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList();
+        for (List<Document> batch : batchingStrategy.batch(inputs)) {
+            List<float[]> v = embedBatchWithFallback(indexingEmbeddingModel, batch.stream().map(Document::getText).toList());
+            for (int i = 0; i < batch.size(); i++) byId.put(batch.get(i).getId(), v.get(i));
+        }
+        return docs.stream().map(d -> byId.get(d.getId())).toList();
+    }
+
+    /** 이미 도는 트랜잭션이 있으면 거기에 든다 — 같은 DataSource 라 한 커넥션을 나눠 쓴다. */
+    @Override
+    public void write(String version, List<Document> docs, List<float[]> embeddings) {
+        insertSubBatch(docs, docs.stream().collect(Collectors.toMap(Document::getId, d -> d)), embeddings, version, Instant.now().toString(), transactionTemplate());
+    }
+
+    @Override
+    public void updateMetadata(String version, Map<String, Map<String, Object>> changes) {
+        List<Object[]> updates = new ArrayList<>(changes.size());
+        changes.forEach((id, change) -> {
+            List<String> stored = jdbc.queryForList("SELECT metadata FROM vec_document_chunks WHERE spring_doc_id = ?", String.class, id);
+            if (stored.isEmpty()) throw new VectorStoreException("청크를 찾을 수 없습니다: " + id, null);
+            Map<String, Object> meta = parseMetadata(stored.get(0));
+            change.forEach((k, v) -> {
+                if (v == null) meta.remove(k);
+                else meta.put(k, v);
+            });
+            updates.add(new Object[] {toJson(meta), id});
+        });
+        jdbc.batchUpdate("UPDATE vec_document_chunks SET metadata = ? WHERE spring_doc_id = ?", updates);
+    }
+
+    @Override
+    public boolean transactional() {
+        return true;
+    }
+
+    @Override
     public void updateTags(String userId, String version, List<String> springDocIds, String tagsCsv) {
         if (springDocIds == null || springDocIds.isEmpty()) return;
         String placeholders = springDocIds.stream().map(id -> "?").collect(Collectors.joining(","));

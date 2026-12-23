@@ -3,6 +3,7 @@ package com.example.ragagent.export;
 import org.apache.poi.util.Units;
 import org.apache.poi.xwpf.usermodel.Document;
 import org.apache.poi.xwpf.usermodel.ParagraphAlignment;
+import org.apache.poi.xwpf.usermodel.UnderlinePatterns;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
@@ -58,7 +59,9 @@ public final class DocxRenderer {
     private static final Pattern LIST_ITEM = Pattern.compile("^\\s*(?:[-*+]|\\d+\\.)\\s+(.*)$");
     private static final Pattern SEPARATOR = Pattern.compile("^\\|[\\s:|-]+\\|?\\s*$");
     /** Bold/italic runs — the only inline emphasis the pipeline produces in quantity. */
-    private static final Pattern EMPHASIS  = Pattern.compile("\\*\\*(.+?)\\*\\*|\\*(.+?)\\*|`(.+?)`");
+    private static final Pattern EMPHASIS  = Pattern.compile("\\*\\*\\*(.+?)\\*\\*\\*|\\*\\*(.+?)\\*\\*|\\*(.+?)\\*|`(.+?)`");
+    /** 문서 편집 화면이 밑줄을 쓰는 모양 — 마크다운에는 밑줄이 없다. 강조는 언제나 이 안쪽에 있다. */
+    private static final Pattern UNDERLINE = Pattern.compile("(?i)<u>(.*?)</u>");
     /** Table cells carry their line breaks as {@code <br>} (MarkdownCorrectionService joins that way). */
     private static final Pattern LINE_BREAK = Pattern.compile("(?i)<br\\s*/?>");
 
@@ -233,15 +236,30 @@ public final class DocxRenderer {
         writeEmphasis(p, text.substring(last), italicAll);
     }
 
-    /** Applies {@code **bold**}, {@code *italic*} and {@code `code`} as separate runs. */
+    /** Applies {@code <u>underline</u>}, then the emphasis inside and outside it ({@link #writeMarks}). */
     private static void writeEmphasis(XWPFParagraph p, String text, boolean italicAll) {
+        Matcher m = UNDERLINE.matcher(text);
+        int last = 0;
+        while (m.find()) {
+            writeMarks(p, text.substring(last, m.start()), italicAll);
+            int from = p.getRuns().size();
+            writeMarks(p, m.group(1), italicAll);
+            for (XWPFRun r : p.getRuns().subList(from, p.getRuns().size())) r.setUnderline(UnderlinePatterns.SINGLE);
+            last = m.end();
+        }
+        writeMarks(p, text.substring(last), italicAll);
+    }
+
+    /** Applies {@code ***both***}, {@code **bold**}, {@code *italic*} and {@code `code`} as separate runs. */
+    private static void writeMarks(XWPFParagraph p, String text, boolean italicAll) {
         Matcher m = EMPHASIS.matcher(text);
         int last = 0;
         while (m.find()) {
             addRun(p, text.substring(last, m.start()), false, false, italicAll);
-            if (m.group(1) != null)      addRun(p, m.group(1), true, false, italicAll);
-            else if (m.group(2) != null) addRun(p, m.group(2), false, true, italicAll);
-            else                         addRun(p, m.group(3), false, false, italicAll, true);
+            if (m.group(1) != null)      addRun(p, m.group(1), true, true, italicAll);
+            else if (m.group(2) != null) addRun(p, m.group(2), true, false, italicAll);
+            else if (m.group(3) != null) addRun(p, m.group(3), false, true, italicAll);
+            else                         addRun(p, m.group(4), false, false, italicAll, true);
             last = m.end();
         }
         addRun(p, text.substring(last), false, false, italicAll);
@@ -471,7 +489,7 @@ public final class DocxRenderer {
     private static double displayWidth(String cell) {
         if (cell == null || cell.isBlank()) return 0;
         String text = IMAGE_TOKEN.matcher(cell).replaceAll("x".repeat(IMAGE_WIDTH_UNITS));
-        text = text.replaceAll("\\*\\*|\\*|`", "");
+        text = text.replaceAll("\\*\\*|\\*|`|(?i)</?u>", "");
         double widest = 0;
         for (String line : LINE_BREAK.split(text, -1)) {
             double w = 0;

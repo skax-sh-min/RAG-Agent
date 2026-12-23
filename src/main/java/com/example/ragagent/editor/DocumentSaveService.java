@@ -1,0 +1,686 @@
+package com.example.ragagent.editor;
+
+import com.example.ragagent.audit.AuditLogger;
+import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.ingestion.DocRegistry;
+import com.example.ragagent.ingestion.DocumentWriteLocks;
+import com.example.ragagent.ingestion.KeywordExtractor;
+import com.example.ragagent.ingestion.KeywordSearchRepository;
+import com.example.ragagent.ingestion.SearchTextBuilder;
+import com.example.ragagent.ingestion.VectorStoreFacade;
+import com.example.ragagent.model.IndexingProgressEvent;
+import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.TextHash;
+import com.example.ragagent.model.UtcTime;
+import com.example.ragagent.repository.DocumentEditRepository;
+import com.example.ragagent.service.AdminService;
+import com.example.ragagent.service.DatabaseBackupService;
+import com.example.ragagent.service.IndexingProgressService;
+import com.example.ragagent.service.QuestionReuseService;
+import com.example.ragagent.web.MdcPropagation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.document.Document;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.function.Predicate;
+
+/**
+ * 문서 편집의 저장과 저장 취소(DOCUMENT_EDITOR_DESIGN §6) — 청크·벡터·검색 색인·레지스트리·변환 MD 를 함께 바꾼다.
+ *
+ * <p><b>순서가 안전의 전부다.</b> ① 문서 잠금({@link DocumentWriteLocks} — 재인덱싱·유지보수 적용과 겹치지 않는다) → ② 문서를 새로 읽어 화면이 본 것과 같은지
+ * 확인하고 계획을 다시 세운다 → ③ DB 백업(하루 한 번) → ④ 맥락·키워드(LLM)와 <b>임베딩을 전부</b> 끝낸다. 여기까지는 아무것도 바뀌지 않았다. → ⑤ 새 MD 를
+ * 임시 파일로 쓴다 → ⑥ 한 트랜잭션으로 청크·FTS·순번·레지스트리·이력 상태를 바꾼다 → ⑦ 임시 파일을 제자리로 옮긴다.
+ *
+ * <p>⑥과 ⑦ 사이에 앱이 죽으면 청크만 새 내용이다. 이력이 {@code stored} 로 남으므로 다음 기동 때 {@link #finishInterrupted} 가 ⑦을 마저 한다. ⑥ 앞에서 죽으면
+ * {@code saving} 이고 바뀐 것이 없다. Chroma 는 트랜잭션이 없어 ⑥의 도중 실패를 이력에 남긴 이전 본문으로 되돌린다.
+ */
+@Service
+public class DocumentSaveService {
+
+    private static final Logger log = LoggerFactory.getLogger(DocumentSaveService.class);
+
+    /** 같은 문서에 다른 쓰기 작업이 도는 중이다. */
+    public static final class BusyException extends RuntimeException {
+        public BusyException() {
+            super("이 문서에 다른 쓰기 작업(재인덱싱·수정안 적용·저장)이 진행 중입니다. 끝난 뒤 다시 저장해 주세요");
+        }
+    }
+
+    /** 다시 세운 계획이 화면이 보여 준 것과 다르다(청크 크기 설정이 바뀐 때 등) — 화면은 새 계획을 보이고 다시 확인받는다. */
+    public static final class PlanChangedException extends RuntimeException {
+        public PlanChangedException() {
+            super("저장 계획이 화면에 보인 것과 달라졌습니다. 새 계획을 확인하고 다시 저장해 주세요");
+        }
+    }
+
+    private static final String HALF_DONE = "저장하는 중에 오류가 나 청크 일부만 바뀌었을 수 있습니다. 변환 MD 는 그대로이니 이 문서를 재인덱싱해 주세요";
+
+    /** 저장 하나의 요약 — 이력과 화면이 함께 쓴다. */
+    public record Summary(int edited, int added, int removed, int followed) {}
+
+    record SavedChunk(String id, String text, Map<String, String> meta) {}
+
+    /** 저장 전의 모습 — 취소가 이대로 되돌린다. {@code meta} 는 본문이 안 바뀐 청크에서 바꾼 키의 옛 값. */
+    record Before(List<String> order, List<SavedChunk> chunks, Map<String, Map<String, String>> meta, List<String> added) {}
+
+    /** 새 MD 의 {@code at} 줄부터 {@code length} 줄이 원래는 {@code lines} 였다. */
+    record Patch(int at, int length, List<String> lines) {}
+
+    /** 한 번에 쓸 변경 전부. */
+    private record Change(List<Document> docs, List<float[]> vectors, List<String> removed, Map<String, Map<String, Object>> meta,
+                          List<KeywordSearchRepository.Position> positions, List<String> order) {}
+
+    private final DocumentEditService edits;
+    private final DocumentEditRepository history;
+    private final VectorStoreFacade vectorStore;
+    private final KeywordSearchRepository keywordRepo;
+    private final KeywordExtractor keywordExtractor;
+    private final DocRegistry docRegistry;
+    private final QuestionReuseService reuse;
+    private final DocumentWriteLocks locks;
+    private final DatabaseBackupService backups;
+    private final IndexingProgressService progress;
+    private final AppProperties props;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+    private final ZoneId zone;
+    private AuditLogger audit;
+
+    public DocumentSaveService(DocumentEditService edits, DocumentEditRepository history, VectorStoreFacade vectorStore, KeywordSearchRepository keywordRepo,
+                               KeywordExtractor keywordExtractor, DocRegistry docRegistry, QuestionReuseService reuse, DocumentWriteLocks locks,
+                               DatabaseBackupService backups, IndexingProgressService progress, AppProperties props, ObjectMapper json,
+                               @Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc, @Value("${app.time-zone:Asia/Seoul}") String timeZone) {
+        this.edits = edits;
+        this.history = history;
+        this.vectorStore = vectorStore;
+        this.keywordRepo = keywordRepo;
+        this.keywordExtractor = keywordExtractor;
+        this.docRegistry = docRegistry;
+        this.reuse = reuse;
+        this.locks = locks;
+        this.backups = backups;
+        this.progress = progress;
+        this.props = props;
+        this.json = json;
+        this.tx = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(jdbc.getDataSource())));
+        this.zone = ZoneId.of(timeZone);
+    }
+
+    @Autowired(required = false)
+    public void setAudit(AuditLogger audit) {
+        this.audit = audit;
+    }
+
+    // ── 저장 ────────────────────────────────────────────────────────────────
+
+    /**
+     * 저장을 시작한다. 확인(잠금·문서가 그대로인지·계획)은 이 자리에서 끝내고 나머지는 가상 스레드가 한다.
+     *
+     * @param digest   화면이 보여 준 계획의 지문
+     * @param keywords 바뀐 청크의 맥락·키워드를 LLM 으로 다시 만들까
+     * @return 진행 상황을 볼 작업 번호
+     */
+    public String save(String docId, DocumentEditService.Draft draft, String digest, boolean keywords, String editor) {
+        return locked(docId, () -> {
+            EditorDocument d = edits.open(docId);
+            if (!d.token().equals(draft.token())) throw new DocumentEditService.ChangedException();
+            DocumentEditService.Planned planned = edits.plan(d, draft);
+            if (planned.plan().problem() != null) throw new IllegalArgumentException("이 수정은 저장할 수 없습니다");
+            if (digest != null && !digest.equals(planned.digest())) throw new PlanChangedException();
+            if (!planned.changed()) throw new IllegalArgumentException("바뀐 내용이 없습니다");
+            return taskId -> run(taskId, d, planned, null, keywords, editor);
+        });
+    }
+
+    /**
+     * 청크 화면에서 부탁한 저장·삭제.
+     *
+     * @param taskId  시작했으면 작업 번호, 아니면 {@code null}
+     * @param confirm 시작하지 않은 까닭 — 참이면 먼저 확인받아야 하고, 거짓이면 MD 로 옮길 본문 변화가 없다(빈 줄·끝 공백만 다르다)
+     * @param chunks  저장한 뒤 이 문서의 청크 수
+     */
+    public record Started(String taskId, boolean confirm, int chunks, Summary summary) {}
+
+    /** 청크 화면에서 함께 고친 맥락·키워드 — 이 청크에만 쓰고, MD 에는 담을 자리가 없으므로 손으로 고친 표식을 남긴다. */
+    private record Hand(int chunk, Map<String, String> meta) {}
+
+    /**
+     * 청크 화면에서 고친 본문을 변환 MD 와 함께 저장한다 — 문서 편집과 같은 순서·백업·이력을 탄다(그래서 편집 화면의 [마지막 저장 취소]로 되돌릴 수 있다).
+     *
+     * @param base 화면이 열었을 때의 본문 해시({@code null} 이면 견주지 않는다)
+     * @param hand 함께 고친 맥락·키워드(바뀐 것만)
+     * @param confirmed 다른 청크까지 바뀌는 것을 확인받았는가 — 제목 한 줄이 수십 개를 바꿀 수 있는데 청크 화면에는 그 청크만 보인다
+     * @throws IllegalArgumentException MD 로 옮길 수 없는 수정
+     */
+    public Started saveChunk(String docId, String chunkId, String base, String text, Map<String, String> hand, boolean confirmed, String editor) {
+        return chunkWork(docId, chunkId, base, hand, editor, (d, at) -> edits.planChunk(d, at, text), s -> confirmed || s.added() == 0 && s.followed() == 0);
+    }
+
+    /** 청크 화면에서 지운 청크를 변환 MD 에서도 지운다 — 확인받기 전에는 무엇이 바뀌는지만 돌려준다. */
+    public Started deleteChunk(String docId, String chunkId, boolean confirmed, String editor) {
+        return chunkWork(docId, chunkId, null, Map.of(), editor, edits::planRemoval, s -> confirmed);
+    }
+
+    private interface ChunkPlan {
+        DocumentEditService.Planned of(EditorDocument d, int chunk);
+    }
+
+    private Started chunkWork(String docId, String chunkId, String base, Map<String, String> hand, String editor, ChunkPlan plan, Predicate<Summary> go) {
+        DocumentEditService.Planned[] made = new DocumentEditService.Planned[1];
+        boolean[] confirm = new boolean[1];
+        String task = locked(docId, () -> {
+            EditorDocument d = edits.open(docId);
+            int at = d.chunks().stream().map(AdminService.ChunkRow::id).toList().indexOf(chunkId);
+            if (at < 0 || d.state() != EditorDocument.State.OK || !d.map().entries().get(at).aligned()) throw new DocumentEditService.ChangedException();
+            if (base != null && !base.equals(TextHash.sha256(d.chunks().get(at).fullText()))) throw new DocumentEditService.ChangedException();
+            made[0] = plan.of(d, at);
+            if (made[0].plan().items().stream().anyMatch(i -> i.from() == at && i.kind() == EditPlanner.Kind.SAME)) return null;
+            confirm[0] = !go.test(summary(made[0].plan()));
+            if (confirm[0]) return null;
+            return taskId -> run(taskId, d, made[0], new Hand(at, hand), false, editor);
+        });
+        return new Started(task, confirm[0], (int) (made[0].plan().items().size() - made[0].plan().count(EditPlanner.Kind.GONE)), summary(made[0].plan()));
+    }
+
+    private static Summary summary(EditPlanner.Plan plan) {
+        return new Summary((int) plan.count(EditPlanner.Kind.EDIT), (int) plan.count(EditPlanner.Kind.NEW), (int) plan.count(EditPlanner.Kind.GONE),
+                (int) plan.count(EditPlanner.Kind.FOLLOW));
+    }
+
+    private interface Work {
+        void run(String taskId) throws Exception;
+    }
+
+    private interface Check {
+        Work get();
+    }
+
+    /** 잠그고, 요청 스레드에서 확인하고, 통과하면 잠금을 쥔 채 백그라운드로 넘긴다. 할 일이 없으면({@code null}) 시작하지 않고 {@code null}. */
+    private String locked(String docId, Check check) {
+        DocumentWriteLocks.Lease lease = locks.tryAcquire(docId);
+        if (lease == null) throw new BusyException();
+        boolean handed = false;
+        try {
+            Work work = check.get();
+            if (work == null) return null;
+            String taskId = progress.newTaskId();
+            Thread worker = Thread.ofVirtual().name("doc-edit-" + taskId).unstarted(MdcPropagation.wrap(() -> {
+                try {
+                    work.run(taskId);
+                } catch (Exception e) {
+                    log.warn("[EDITOR] 실패 doc={}: {}", docId, e.toString());
+                    progress.publish(taskId, IndexingProgressEvent.error(docId, message(e)));
+                } finally {
+                    lease.close();
+                }
+            }));
+            progress.registerWorker(taskId, worker);
+            worker.start();
+            handed = true;
+            return taskId;
+        } finally {
+            if (!handed) lease.close();
+        }
+    }
+
+    private static String message(Exception e) {
+        return e.getMessage() == null || e.getMessage().isBlank() ? "저장하지 못했습니다" : e.getMessage();
+    }
+
+    private void stage(String taskId, String stage, int done, int total, String message) {
+        progress.publish(taskId, IndexingProgressEvent.of(stage, done, total, null, message));
+    }
+
+    private static List<Patch> hunksOf(DocumentEditService.Planned p) {
+        List<Patch> out = new ArrayList<>();
+        int shift = 0;
+        for (EditPlanner.Hunk h : p.plan().hunks()) {
+            out.add(new Patch(h.start() + shift, h.lines().size(), List.copyOf(p.doc().lines().subList(h.start(), h.end()))));
+            shift += h.lines().size() - (h.end() - h.start());
+        }
+        return out;
+    }
+
+    private void run(String taskId, EditorDocument d, DocumentEditService.Planned planned, Hand hand, boolean keywords, String editor) throws Exception {
+        EditPlanner.Plan plan = planned.plan();
+        stage(taskId, "backup", 0, 0, "백업");
+        String backup = ensureBackup(d.docId());
+
+        SectionIndex was = edits.sections(d, d.lines());
+        SectionIndex now = edits.sections(d, plan.lines());
+        String time = Instant.now().toString();
+        List<Document> docs = new ArrayList<>();
+        List<EditPlanner.Kind> kinds = new ArrayList<>();
+        List<String> removed = new ArrayList<>();
+        List<String> added = new ArrayList<>();
+        List<String> order = new ArrayList<>();
+        List<SavedChunk> saved = new ArrayList<>();
+        Map<String, Map<String, Object>> meta = new LinkedHashMap<>();
+        Map<String, Map<String, String>> metaBefore = new LinkedHashMap<>();
+        List<KeywordSearchRepository.Position> positions = new ArrayList<>();
+        AdminService.ChunkRow base = d.chunks().get(0);
+        DocumentLineMap.Entry baseEntry = d.map().entries().get(0);
+
+        for (EditPlanner.Item i : plan.items()) {
+            AdminService.ChunkRow row = i.from() < 0 ? null : d.chunks().get(i.from());
+            DocumentLineMap.Entry entry = i.from() < 0 ? null : d.map().entries().get(i.from());
+            if (row != null) {
+                base = row;
+                baseEntry = entry;
+            }
+            if (i.kind() == EditPlanner.Kind.GONE) {
+                removed.add(row.id());
+                saved.add(new SavedChunk(row.id(), row.fullText(), row.metadata()));
+                continue;
+            }
+            int index = order.size();
+            Map<String, Object> here = i.start() < 0 ? null : now.meta(i.start(), i.end());
+            Map<String, Object> section = here == null ? null : baseEntry.aligned() ? sectionChanges(base, baseEntry, was, here) : sectionAnew(base, here);
+            // 새 청크의 제목과 장 번호는 물려받을 것이 아니라 자기 자리의 것이다
+            if (row == null && here != null) for (String k : List.of(MetaKey.HEADING, MetaKey.CHAPTER_NO)) section.put(k, here.get(k));
+            if (i.kind() == EditPlanner.Kind.SAME) {
+                order.add(row.id());
+                Map<String, Object> change = new LinkedHashMap<>(section == null ? Map.of() : section);
+                if (!String.valueOf(index).equals(row.metadata().get(MetaKey.CHUNK_INDEX))) change.put(MetaKey.CHUNK_INDEX, index);
+                if (change.isEmpty()) continue;
+                meta.put(row.id(), change);
+                Map<String, String> old = new LinkedHashMap<>();
+                change.keySet().forEach(k -> old.put(k, row.metadata().get(k)));
+                metaBefore.put(row.id(), old);
+                positions.add(position(row.id(), merged(row.metadata(), change)));
+                continue;
+            }
+            String id = row == null ? UUID.randomUUID().toString() : row.id();
+            order.add(id);
+            if (row == null) added.add(id);
+            else saved.add(new SavedChunk(id, row.fullText(), row.metadata()));
+            boolean byHand = hand != null && i.from() == hand.chunk() && !hand.meta().isEmpty();
+            AdminService.ChunkRow own = byHand ? with(row, hand.meta()) : row;
+            Map<String, Object> m = chunkMeta(byHand ? own : base, own, i.text(), section, index, time);
+            if (byHand) m.put(MetaKey.EDITED_AT, time);
+            // 어긋난 청크를 MD 내용으로 다시 만들었다 — 재인덱싱하면 사라질 손편집이 이제 없다
+            if (entry != null && !entry.aligned()) m.remove(MetaKey.EDITED_AT);
+            docs.add(new Document(id, i.text(), m));
+            kinds.add(i.kind());
+        }
+
+        int failedKeywords = keywords ? enrich(taskId, d, docs, kinds) : 0;
+        List<Document> ready = docs.stream().map(SearchTextBuilder::precompute).toList();
+        stage(taskId, "embedding", 0, ready.size(), "임베딩");
+        List<float[]> vectors;
+        try {
+            vectors = vectorStore.embed(ready);
+        } catch (RuntimeException e) {
+            log.warn("[EDITOR] 임베딩 실패 doc={}: {}", d.docId(), e.toString());
+            throw new IllegalStateException("임베딩 서버에서 답을 받지 못해 저장하지 못했습니다. 문서는 바뀌지 않았습니다");
+        }
+
+        Summary summary = summary(plan);
+        Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added);
+        String text = String.join(d.crlf() ? "\r\n" : "\n", plan.lines());
+        long id = history.insert(d.docId(), editor, d.mdPath().getFileName().toString(), TextHash.sha256(read(d.mdPath())), TextHash.sha256(text), backup,
+                json.writeValueAsString(summary), json.writeValueAsString(before), json.writeValueAsString(hunksOf(planned)));
+        write(taskId, d, id, text, new Change(ready, vectors, removed, meta, positions, order), before);
+        audit("document.edit", d.docId(), editor, id, summary);
+        log.info("[EDITOR] 저장 doc={} edit={} 고침={} 새 청크={} 지움={} 따라 바뀜={} 순번·절만={}", d.docId(), id, summary.edited(), summary.added(), summary.removed(),
+                summary.followed(), meta.size());
+        progress.publish(taskId, IndexingProgressEvent.of("done", 1, 1, null,
+                failedKeywords > 0 ? "저장했습니다. 청크 " + failedKeywords + "개는 맥락·키워드를 새로 만들지 못해 이전 값(새 청크는 간단한 값)을 썼습니다" : ""));
+    }
+
+    /**
+     * 임시 MD → 한 트랜잭션 → 제자리로. 트랜잭션이 실패하면 임시 파일을 지우고 아무것도 바뀌지 않은 채 예외다.
+     *
+     * @param before Chroma 처럼 스스로 되돌아가지 않는 저장소에서 도중에 실패했을 때의 되돌릴 모습
+     */
+    private void write(String taskId, EditorDocument d, long editId, String text, Change change, Before before) throws IOException {
+        Path tmp = temp(d.mdPath(), editId);
+        Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        // 이제부터는 취소로 끊지 않는다
+        progress.beginUploadCommit(taskId);
+        stage(taskId, "storing", 0, 0, "저장");
+        try {
+            tx.executeWithoutResult(s -> {
+                store(d, change);
+                history.setStatus(editId, DocumentEditRepository.STORED);
+            });
+        } catch (RuntimeException e) {
+            Files.deleteIfExists(tmp);
+            history.setStatus(editId, DocumentEditRepository.FAILED);
+            log.error("[EDITOR] 쓰기 실패 doc={} edit={}", d.docId(), editId, e);
+            throw new IllegalStateException(vectorStore.transactional() || putBack(d, before, change)
+                    ? "저장하는 중에 오류가 나 되돌렸습니다. 문서는 바뀌지 않았습니다" : HALF_DONE);
+        }
+        try {
+            move(tmp, d.mdPath());
+        } catch (IOException e) {
+            log.error("[EDITOR] MD 를 옮기지 못했다 doc={} edit={}", d.docId(), editId, e);
+            throw new IllegalStateException("청크는 저장했지만 변환 MD 파일을 바꾸지 못했습니다. 앱을 다시 시작하면 이어서 마칩니다: " + e.getMessage());
+        }
+        history.applied(editId, edits.open(d.docId()).token());
+    }
+
+    private void store(EditorDocument d, Change c) {
+        Map<String, String> hashes = new HashMap<>();
+        for (Document x : c.docs()) hashes.put(x.getId(), reuse.currentChunkHash(x.getId()));
+        vectorStore.write(d.version(), c.docs(), c.vectors());
+        if (!c.removed().isEmpty()) vectorStore.deleteByDocIds(DocRegistry.SHARED, d.version(), c.removed());
+        vectorStore.updateMetadata(d.version(), c.meta());
+        List<String> stale = new ArrayList<>(c.removed());
+        c.docs().forEach(x -> stale.add(x.getId()));
+        keywordRepo.deleteBySpringDocIds(stale);
+        keywordRepo.indexChunks(c.docs());
+        keywordRepo.updatePositions(c.positions());
+        DocRegistry.DocRegistryEntry e = docRegistry.findByDocId(d.docId(), DocRegistry.SHARED)
+                .orElseThrow(() -> new IllegalStateException("문서가 지워졌습니다"));
+        docRegistry.put(d.docId(), DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(e.sha256(), e.version(), e.indexedAt(), c.order().size(), c.order(),
+                e.errors(), e.chunkOverlap(), e.displayName()));
+        // 고친 청크를 근거로 한 옛 답변이 그대로 재사용되지 않게 알린다
+        for (Document x : c.docs()) reuse.invalidateChunkIfHashChanged(x.getId(), hashes.get(x.getId()));
+        reuse.markChunksDeleted(c.removed());
+    }
+
+    /** 트랜잭션이 없는 저장소(Chroma)의 되돌리기 — 못 하면 재인덱싱으로 맞출 수 있다고 로그에 남긴다(MD 는 바뀌지 않았다). */
+    private boolean putBack(EditorDocument d, Before before, Change failed) {
+        try {
+            List<Document> docs = before.chunks().stream().map(c -> SearchTextBuilder.precompute(new Document(c.id(), c.text(), new HashMap<>(c.meta())))).toList();
+            vectorStore.write(d.version(), docs, vectorStore.embed(docs));
+            if (!before.added().isEmpty()) vectorStore.deleteByDocIds(DocRegistry.SHARED, d.version(), before.added());
+            Map<String, Map<String, Object>> meta = new LinkedHashMap<>();
+            before.meta().forEach((id, m) -> meta.put(id, new LinkedHashMap<>(m)));
+            vectorStore.updateMetadata(d.version(), meta);
+            return true;
+        } catch (RuntimeException e) {
+            log.error("[EDITOR] 되돌리지 못했다 doc={} — 변환 MD 는 그대로이므로 재인덱싱하면 맞춰진다 (청크 {}개)", d.docId(), failed.docs().size(), e);
+            return false;
+        }
+    }
+
+    // ── 청크 메타데이터 ───────────────────────────────────────────────────────
+
+    /**
+     * 절 정보 중 바뀐 것만 — 저장된 값이 지금 규칙으로 계산한 옛 값과 같을 때만 새 값으로 바꾼다. 예전 버전이 다른 규칙으로 적은 값을 편집 한 번에
+     * 줄줄이 고쳐 쓰지 않기 위해서다.
+     */
+    private static Map<String, Object> sectionChanges(AdminService.ChunkRow base, DocumentLineMap.Entry entry, SectionIndex was, Map<String, Object> now) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!entry.aligned()) return out;
+        Map<String, Object> then = was.meta(entry.start(), entry.end());
+        for (String k : SectionIndex.KEYS) {
+            String stored = base.metadata().get(k);
+            if (Objects.equals(stored, text(then.get(k))) && !Objects.equals(stored, text(now.get(k)))) out.put(k, now.get(k));
+        }
+        return out;
+    }
+
+    /** 어긋나 있던 청크가 자리를 찾았다 — 견줄 옛 자리가 없으므로 지금 자리의 절 정보로 맞춘다. */
+    private static Map<String, Object> sectionAnew(AdminService.ChunkRow base, Map<String, Object> now) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String k : SectionIndex.KEYS) if (!Objects.equals(base.metadata().get(k), text(now.get(k)))) out.put(k, now.get(k));
+        return out;
+    }
+
+    private static String text(Object o) {
+        return o == null ? null : o.toString();
+    }
+
+    private static Map<String, Object> chunkMeta(AdminService.ChunkRow base, AdminService.ChunkRow own, String text, Map<String, Object> section, int index, String time) {
+        Map<String, Object> m = new HashMap<>(base.metadata());
+        String breadcrumb = KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)));
+        if (own == null) {
+            for (String k : List.of(MetaKey.IMAGE_PATHS, MetaKey.EDITED_AT, MetaKey.EXCERPT_KEYWORDS, MetaKey.CHUNK_CONTEXT, "section")) m.remove(k);
+        }
+        if (section != null) {
+            section.forEach((k, v) -> {
+                if (v == null) m.remove(k);
+                else m.put(k, v);
+            });
+        }
+        m.put(MetaKey.CHUNK_INDEX, index);
+        // 마지막으로 색인된 시각. "손으로 고친 청크"의 표식(edited_at)은 찍지 않는다 — 그 표식은 재인덱싱하면 사라질 편집을 세는 것이고, 여기서 고친 내용은
+        // 변환 MD 에 있어 사라지지 않는다.
+        m.put(MetaKey.COLLECTED_AT, time);
+        String images = AdminService.syncImagePaths(own == null ? null : own.metadata().get(MetaKey.IMAGE_PATHS), own == null ? null : own.fullText(), text);
+        if (images == null) m.remove(MetaKey.IMAGE_PATHS);
+        else m.put(MetaKey.IMAGE_PATHS, images);
+        String now = KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)));
+        String context = own == null ? now : own.metadata().getOrDefault(MetaKey.CHUNK_CONTEXT, "");
+        if (own != null && !breadcrumb.isBlank() && (context.equals(breadcrumb) || context.startsWith(breadcrumb + "\n"))) context = now + context.substring(breadcrumb.length());
+        m.put(MetaKey.CHUNK_CONTEXT, context);
+        return m;
+    }
+
+    private static AdminService.ChunkRow with(AdminService.ChunkRow row, Map<String, String> meta) {
+        Map<String, String> m = new HashMap<>(row.metadata());
+        m.putAll(meta);
+        return new AdminService.ChunkRow(row.id(), row.textPreview(), row.fullText(), m);
+    }
+
+    private static Map<String, Object> merged(Map<String, String> stored, Map<String, Object> change) {
+        Map<String, Object> m = new HashMap<>(stored);
+        m.putAll(change);
+        return m;
+    }
+
+    private static KeywordSearchRepository.Position position(String id, Map<String, Object> m) {
+        return new KeywordSearchRepository.Position(id, Objects.toString(m.get(MetaKey.PAGE_OR_SLIDE), ""), Objects.toString(m.get(MetaKey.CHAPTER_NO), ""),
+                Objects.toString(m.get(MetaKey.CHUNK_INDEX), ""));
+    }
+
+    /**
+     * 고친 청크와 새 청크의 맥락·키워드를 다시 만든다(따라 바뀐 청크는 내용이 그대로라 만들지 않는다). 모델이 답하지 않으면 고친 청크는 옛 값을 둔다.
+     *
+     * @return 새로 만들지 못한 청크 수
+     */
+    private int enrich(String taskId, EditorDocument d, List<Document> docs, List<EditPlanner.Kind> kinds) {
+        List<Integer> at = new ArrayList<>();
+        for (int i = 0; i < docs.size(); i++) if (kinds.get(i) != EditPlanner.Kind.FOLLOW) at.add(i);
+        if (at.isEmpty()) return 0;
+        stage(taskId, "enriching", 0, at.size(), "맥락·키워드");
+        List<Document> made = keywordExtractor.enrichParallel(at.stream().map(docs::get).toList(), new Semaphore(props.indexingSafe().maxConcurrentLlmCalls()),
+                d.filename(), e -> progress.publish(taskId, e));
+        int failed = 0;
+        for (int i = 0; i < at.size(); i++) {
+            Document doc = docs.get(at.get(i));
+            Map<String, Object> m = new HashMap<>(doc.getMetadata());
+            String context = Objects.toString(made.get(i).getMetadata().get(MetaKey.CHUNK_CONTEXT), "");
+            // 모델이 답하지 않으면 추출기는 위치만 있는 맥락과 단어 빈도 키워드로 물러난다
+            boolean answered = !context.isBlank() && !context.equals(KeywordExtractor.buildStructuralContext(doc));
+            if (!answered) failed++;
+            if (answered || kinds.get(at.get(i)) == EditPlanner.Kind.NEW) {
+                m.put(MetaKey.CHUNK_CONTEXT, context);
+                m.put(MetaKey.EXCERPT_KEYWORDS, Objects.toString(made.get(i).getMetadata().get(MetaKey.EXCERPT_KEYWORDS), ""));
+            }
+            docs.set(at.get(i), new Document(doc.getId(), doc.getText(), m));
+        }
+        return failed;
+    }
+
+    // ── 저장 취소 ─────────────────────────────────────────────────────────────
+
+    /** 지금 취소할 수 있는 저장 — 그 뒤로 문서가 바뀌지 않았을 때만. */
+    public Optional<DocumentEditRepository.Edit> undoable(EditorDocument d) {
+        return d.state() == EditorDocument.State.OK ? history.undoable(d.docId(), d.token()) : Optional.empty();
+    }
+
+    /** 화면이 [마지막 저장 취소] 옆에 보일 것 — 취소할 수 없으면 {@code null}. */
+    public EditorView.LastSave lastSave(EditorDocument d) {
+        return undoable(d).map(e -> new EditorView.LastSave(UtcTime.iso(e.createdAt()), e.editor(), summaryOf(e))).orElse(null);
+    }
+
+    private Summary summaryOf(DocumentEditRepository.Edit e) {
+        return json.readValue(e.summaryJson(), Summary.class);
+    }
+
+    public int pendingProposals(String docId) {
+        return history.pendingProposals(docId);
+    }
+
+    /** 마지막 저장을 취소한다 — 이전 본문·맥락을 그대로 되살리므로 LLM 은 부르지 않고 임베딩만 다시 한다. */
+    public String undo(String docId, String token, String editor) {
+        return locked(docId, () -> {
+            EditorDocument d = edits.open(docId);
+            if (!d.token().equals(token)) throw new DocumentEditService.ChangedException();
+            DocumentEditRepository.Edit e = undoable(d).orElseThrow(() -> new IllegalArgumentException("취소할 수 있는 저장이 없습니다"));
+            return taskId -> undo(taskId, d, e, editor);
+        });
+    }
+
+    private void undo(String taskId, EditorDocument d, DocumentEditRepository.Edit e, String editor) throws Exception {
+        Before before = json.readValue(e.beforeJson(), Before.class);
+        List<String> lines = new ArrayList<>(d.lines());
+        Patch[] patches = json.readValue(e.mdBeforeJson(), Patch[].class);
+        for (int i = patches.length - 1; i >= 0; i--) {
+            lines.subList(patches[i].at(), patches[i].at() + patches[i].length()).clear();
+            lines.addAll(patches[i].at(), patches[i].lines());
+        }
+        String text = String.join(d.crlf() ? "\r\n" : "\n", lines);
+        if (!TextHash.sha256(text).equals(e.mdHashBefore())) throw new IllegalStateException("이전 MD 를 그대로 되살리지 못해 취소하지 않았습니다. 문서는 바뀌지 않았습니다");
+
+        List<Document> docs = before.chunks().stream().map(c -> SearchTextBuilder.precompute(new Document(c.id(), c.text(), new HashMap<>(c.meta())))).toList();
+        stage(taskId, "embedding", 0, docs.size(), "임베딩");
+        List<float[]> vectors;
+        try {
+            vectors = vectorStore.embed(docs);
+        } catch (RuntimeException x) {
+            throw new IllegalStateException("임베딩 서버에서 답을 받지 못해 취소하지 못했습니다. 문서는 바뀌지 않았습니다");
+        }
+        Map<String, AdminService.ChunkRow> rows = new HashMap<>();
+        d.chunks().forEach(r -> rows.put(r.id(), r));
+        Map<String, Map<String, Object>> meta = new LinkedHashMap<>();
+        List<KeywordSearchRepository.Position> positions = new ArrayList<>();
+        before.meta().forEach((id, m) -> {
+            Map<String, Object> change = new LinkedHashMap<>(m);
+            meta.put(id, change);
+            positions.add(position(id, merged(rows.get(id).metadata(), change)));
+        });
+        Path tmp = temp(d.mdPath(), e.id());
+        Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        progress.beginUploadCommit(taskId);
+        stage(taskId, "storing", 0, 0, "저장");
+        try {
+            tx.executeWithoutResult(s -> {
+                store(d, new Change(docs, vectors, before.added(), meta, positions, before.order()));
+                history.setStatus(e.id(), DocumentEditRepository.UNDOING);
+            });
+        } catch (RuntimeException x) {
+            Files.deleteIfExists(tmp);
+            log.error("[EDITOR] 저장 취소 실패 doc={} edit={}", d.docId(), e.id(), x);
+            throw new IllegalStateException(vectorStore.transactional() ? "취소하는 중에 오류가 나 되돌렸습니다. 문서는 바뀌지 않았습니다" : HALF_DONE);
+        }
+        move(tmp, d.mdPath());
+        history.setStatus(e.id(), DocumentEditRepository.UNDONE);
+        audit("document.edit.undo", d.docId(), editor, e.id(), summaryOf(e));
+        log.info("[EDITOR] 저장 취소 doc={} edit={}", d.docId(), e.id());
+        progress.publish(taskId, IndexingProgressEvent.of("done", 1, 1, null, ""));
+    }
+
+    // ── 백업·기동 때 이어 하기 ─────────────────────────────────────────────────
+
+    /**
+     * 그날 첫 저장 직전에 한 번만 DB 를 백업한다 — 보존이 개수라 저장마다 뜨면 매일 뜨는 백업을 밀어낸다. 가까운 되돌리기는 저장 취소가 맡는다. 고칠 문서의
+     * 변환 MD 도 그 백업 옆에 함께 둔다(DB 만 되돌리면 다음 재인덱싱이 고친 내용을 되살린다).
+     */
+    private String ensureBackup(String docId) throws IOException {
+        String name = history.lastBackupName();
+        String today = LocalDate.now(zone).format(DateTimeFormatter.BASIC_ISO_DATE);
+        if (name == null || !name.contains(today) || !Files.isRegularFile(backups.backupFile(name))) {
+            DatabaseBackupService.RunResult r = backups.run("pre-edit");
+            if (!r.ok()) throw new IllegalStateException("DB 백업에 실패해 저장하지 않았습니다: " + r.error());
+            name = r.file();
+        }
+        List<Path> files = new ArrayList<>();
+        for (String f : List.of(docId + ".md", docId + "_corrected.md")) {
+            Path p = Path.of(props.dataDir()).resolve("converted").resolve(f);
+            if (Files.isRegularFile(p)) files.add(p);
+        }
+        backups.copyConvertedFiles(name, files);
+        return name;
+    }
+
+    /** 저장 도중 앱이 멈췄으면 — 청크까지 바뀐 저장은 MD 를 마저 옮기고, 그 앞에서 멈춘 저장은 임시 파일만 치운다. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void finishInterrupted() {
+        try {
+            for (DocumentEditRepository.Edit e : history.unfinished()) {
+                Path md = Path.of(props.dataDir()).resolve("converted").resolve(e.mdFile());
+                Path tmp = temp(md, e.id());
+                if (DocumentEditRepository.SAVING.equals(e.status())) {
+                    Files.deleteIfExists(tmp);
+                    history.setStatus(e.id(), DocumentEditRepository.FAILED);
+                    log.warn("[EDITOR] 저장이 끝나기 전에 앱이 멈췄다 — 바뀐 것은 없다 doc={} edit={}", e.docId(), e.id());
+                    continue;
+                }
+                boolean undoing = DocumentEditRepository.UNDOING.equals(e.status());
+                String want = undoing ? e.mdHashBefore() : e.mdHashAfter();
+                if (Files.isRegularFile(tmp) && TextHash.sha256(read(tmp)).equals(want) || Files.isRegularFile(md) && TextHash.sha256(read(md)).equals(want)) {
+                    if (Files.isRegularFile(tmp)) move(tmp, md);
+                    if (undoing) history.setStatus(e.id(), DocumentEditRepository.UNDONE);
+                    else history.applied(e.id(), edits.open(e.docId()).token());
+                    log.warn("[EDITOR] 저장 도중 멈춘 앱의 변환 MD 를 마저 옮겼다 doc={} edit={}", e.docId(), e.id());
+                } else {
+                    history.setStatus(e.id(), DocumentEditRepository.FAILED);
+                    log.error("[EDITOR] 저장한 청크와 변환 MD 가 어긋났고 임시 파일도 없다 doc={} edit={} — 편집 화면이 어긋난 구간을 표시한다", e.docId(), e.id());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[EDITOR] 끝나지 않은 저장을 확인하지 못했다: {}", e.toString());
+        }
+    }
+
+    private static Path temp(Path md, long editId) {
+        return md.resolveSibling(md.getFileName() + ".edit-" + editId + ".tmp");
+    }
+
+    private static String read(Path p) throws IOException {
+        return Files.readString(p, StandardCharsets.UTF_8);
+    }
+
+    private static void move(Path from, Path to) throws IOException {
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** 감사 기록 — 본문은 남기지 않는다. 기록 실패는 저장 결과를 바꾸지 않는다. */
+    private void audit(String action, String docId, String editor, long editId, Summary s) {
+        if (audit == null) return;
+        try {
+            audit.log(action, docId, Map.of("editor", String.valueOf(editor), "edit", editId, "edited", s.edited(), "added", s.added(), "removed", s.removed(),
+                    "followed", s.followed()));
+        } catch (RuntimeException e) {
+            log.debug("[EDITOR] 감사 기록 실패: {}", e.getMessage());
+        }
+    }
+}

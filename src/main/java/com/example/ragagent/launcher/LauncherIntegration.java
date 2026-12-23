@@ -23,6 +23,8 @@ import java.util.Optional;
  *       문서 인덱싱 · 임베딩 재생성. 그 작업 중에는 런처가 10초마다 다시 묻고 끝나면 업데이트를 진행한다(앱은 아무것도 막지 않는다).</li>
  *   <li>종료 요청({@code POST /internal/launcher/shutdown})의 감사 기록.</li>
  * </ul>
+ * 런처 밖에서 뜬 앱의 자동 등록, 스스로 끝날 때의 종료 예고, 5분마다의 생존 알림도 라이브러리가 한다 — 앱 쪽 코드는 없고 설정만
+ * {@code application.properties} 의 {@code app-launcher.register.*} 에 있다(화면의 [런처 접속]은 {@code UpdateController}).
  */
 @Configuration(proxyBeanMethods = false)
 public class LauncherIntegration {

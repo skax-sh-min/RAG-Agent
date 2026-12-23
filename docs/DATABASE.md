@@ -35,6 +35,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `agent_tool_call` | 채팅 Tool 선택(계획)·실행의 관측 한 줄(§6.33 5단계) — 분포·성공률·지연만, 질문 본문·인자는 저장하지 않는다 (묶는 키: 없음 — 배포 전체 집계) | 관측 | Flyway V14 / `AgentToolCallRepository` |
 | `change_job` | 영향도 분석 작업(§6.33 4a) — 상태(`running`·`done`·`failed`·`interrupted`)와 리포트 JSON. 코퍼스에는 쓰지 않는다 (묶는 키: 요청자(`requested_by`)) | 변경 작업 | Flyway V12 / `ChangeJobRepository` |
 | `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4 / `DocRegistry` |
+| `document_edit` | 문서 편집 화면의 저장 한 번 — 이전 청크·MD 줄(마지막 저장 취소의 재료)과 진행 상태. 문서마다 최근 10건, 문서를 지우면 함께 지운다 | 문서 | Flyway V20 / `DocumentEditRepository` |
 | `document_image` | DB 에 둔 문서 그림 하나(`app.image-storage=db`) — 키는 디스크 배치와 같은 (`image_dir`, `file_name`) | 문서 | Flyway V19 / `DocumentImageRepository` |
 | `curated_qa` | 큐레이션 Q&A 한 건 (벡터는 N개) | 큐레이션 | Flyway V4 / `CuratedQaRepository` |
 | `curated_submission` | 지식 제안 한 건 | 큐레이션 | Flyway V4 / `CuratedSubmissionRepository` |
@@ -59,7 +60,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 2.1 운영 테이블의 스키마는 Flyway 에만 있다 — 검색 색인은 예외
 
-- 운영 테이블(§1 표에서 검색 색인·벡터를 뺀 전부)의 스키마는 Flyway 마이그레이션에만 있습니다: `V1__baseline.sql`(대화·이미지 캐시·사용량·대화 메타의 **처음 모양**) · `V2__users.sql`(계정) · `V3__thread_tags.sql`(`thread_meta.tags`) · **`V4__Consolidate_runtime_schema`**(나머지 테이블 전부와 그 뒤에 생긴 컬럼·인덱스) · `V5__embedding_usage_single_name.sql`(스키마 변경 없음 — `llm_usage` 의 `embed:<모델>` 행을 날짜별로 합쳐 `embed` 로, §6.1) · `V6__clarified_question.sql`(`conversation_turns.clarified_question`, §4.1) · `V7__purge_orphan_turn_refs.sql`(스키마 변경 없음 — 턴이 지워졌는데 남은 `turn_source_ref`·`turn_image_ref` 행을 한 번 지운다) · `V8__thread_follow_up.sql`(`thread_follow_up`, §4.6) · **`V9__Local_timestamps_to_utc`**(Java, 스키마 변경 없음 — 서버 로컬 시각이던 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각을 UTC로, §2.4. JVM 의 시간대가 필요해 SQL 이 아니다) · `V10__llm_provider_override.sql`(§6.3.1) · `V11__turn_exclude_history.sql`(`conversation_turns.exclude_history`, PLAN §6.31) · `V12__change_job.sql`(`change_job`, PLAN §6.33 4a) · `V13__change_proposal.sql`(`change_proposal`, PLAN §6.33 4b) · `V14__agent_tool_call.sql`(`agent_tool_call`, PLAN §6.33 5단계) · `V15__history_question.sql`(`conversation_turns.history_question` + 옛 `clarified_question` 의 원문 사본을 빈 문자열로) · `V16__knowledge_edit.sql`(`change_job.intent_json` + `change_proposal` 의 편집·검토 칸 일곱, AGENT_MCP_DESIGN §10.11) · `V17__change_job_report_chunk.sql`(`change_job.report_chunk_id`, 6d) · `V18__change_job_backup_name.sql`(`change_job.backup_name`, 6e) · `V19__document_image.sql`(`document_image`, §5.1b). 저장소 클래스는 DDL 을 실행하지 않습니다.
+- 운영 테이블(§1 표에서 검색 색인·벡터를 뺀 전부)의 스키마는 Flyway 마이그레이션에만 있습니다: `V1__baseline.sql`(대화·이미지 캐시·사용량·대화 메타의 **처음 모양**) · `V2__users.sql`(계정) · `V3__thread_tags.sql`(`thread_meta.tags`) · **`V4__Consolidate_runtime_schema`**(나머지 테이블 전부와 그 뒤에 생긴 컬럼·인덱스) · `V5__embedding_usage_single_name.sql`(스키마 변경 없음 — `llm_usage` 의 `embed:<모델>` 행을 날짜별로 합쳐 `embed` 로, §6.1) · `V6__clarified_question.sql`(`conversation_turns.clarified_question`, §4.1) · `V7__purge_orphan_turn_refs.sql`(스키마 변경 없음 — 턴이 지워졌는데 남은 `turn_source_ref`·`turn_image_ref` 행을 한 번 지운다) · `V8__thread_follow_up.sql`(`thread_follow_up`, §4.6) · **`V9__Local_timestamps_to_utc`**(Java, 스키마 변경 없음 — 서버 로컬 시각이던 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각을 UTC로, §2.4. JVM 의 시간대가 필요해 SQL 이 아니다) · `V10__llm_provider_override.sql`(§6.3.1) · `V11__turn_exclude_history.sql`(`conversation_turns.exclude_history`, PLAN §6.31) · `V12__change_job.sql`(`change_job`, PLAN §6.33 4a) · `V13__change_proposal.sql`(`change_proposal`, PLAN §6.33 4b) · `V14__agent_tool_call.sql`(`agent_tool_call`, PLAN §6.33 5단계) · `V15__history_question.sql`(`conversation_turns.history_question` + 옛 `clarified_question` 의 원문 사본을 빈 문자열로) · `V16__knowledge_edit.sql`(`change_job.intent_json` + `change_proposal` 의 편집·검토 칸 일곱, AGENT_MCP_DESIGN §10.11) · `V17__change_job_report_chunk.sql`(`change_job.report_chunk_id`, 6d) · `V18__change_job_backup_name.sql`(`change_job.backup_name`, 6e) · `V19__document_image.sql`(`document_image`, §5.1b) · `V20__document_edit.sql`(`document_edit`, §5.1c). 저장소 클래스는 DDL 을 실행하지 않습니다.
 - V4 는 SQL 파일이 아니라 **Java 마이그레이션**(`src/main/java/db/migration/`)입니다. V4 이전에는 저장소들이 기동할 때마다 `CREATE TABLE IF NOT EXISTS` + 방어적 `ALTER TABLE … ADD COLUMN` 으로 스키마를 만들어서, 옛 DB 가 여러 모양일 수 있습니다(옛 버전 앱이 만들어 최근 컬럼이 빠진 파일 등). SQLite 에는 `ADD COLUMN IF NOT EXISTS` 가 없어 V4 가 테이블·컬럼 존재를 확인하며 빠진 것만 만들고, 어느 상태에서 출발해도 같은 결과가 됩니다(`FlywaySchemaConvergenceTest`). 옛 DDL 은 `src/test/resources/db/pre-v4-runtime-ddl.sql` 에 기록으로 남아 있습니다.
 - 벡터 테이블은 `SqliteVecSchemaInitializer`가 `ApplicationReadyEvent` 때 만듭니다(벡터 차원이 설정값이라 정적 SQL로 쓸 수 없음). FTS 테이블은 `KeywordSearchRepository`가 만듭니다. 둘 다 다시 만들 수 있는 색인이라 Flyway 밖에 둡니다. `vec_embeddings` 는 `CREATE … IF NOT EXISTS` 라 **이미 있는 테이블의 차원은 바꾸지 못하므로**, 기동 때 `sqlite_master` 의 `FLOAT[N]` 을 설정(`app.embedding.dimensions`)과 대조해 다르면 ERROR 로 크게 알립니다(앱은 뜹니다 — 고치는 도구가 `/admin` 의 「임베딩 재생성」 카드에 있어서 기동을 막으면 닿을 수 없습니다). 그 카드(`EmbeddingRebuildService`)가 `vec_embeddings` 만 지우고 새 차원으로 다시 만든 뒤 청크를 다시 임베딩합니다. 절차는 [OPERATOR_MANUAL §7.3](OPERATOR_MANUAL.md#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 입니다.
 - 테이블을 **다시 짓는** 경우가 둘 있습니다: `curated_qa`(좋아요 시절 옛 스키마면 V4 가 `source_turn_id`를 nullable로 바꾸려고 `curated_qa_new`로 복사 후 이름 변경), `chunk_fts`(옛 스키마면 trigram 토크나이저·`doc_tags`·`chapter`를 갖춘 테이블로 재생성, rowid 보존).
@@ -390,6 +391,17 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 인덱스: `idx_change_job_user(requested_by, created_at)` · `idx_change_job_report_chunk(report_chunk_id) WHERE report_chunk_id IS NOT NULL`(V17)
 
+### 5.1c `document_edit` — 문서 편집의 저장 한 번 (V20)
+
+| 컬럼 | 뜻 |
+|---|---|
+| `doc_id` · `editor` · `created_at` | 문서 · 저장한 관리자 · 시각(UTC) |
+| `status` | `saving`(아무것도 안 바뀜) → `stored`(청크는 바뀌고 MD 를 옮기기 전) → `applied` → `undoing` → `undone`, 또는 `failed`. sqlite-vec 에서는 `stored` 가 청크와 한 트랜잭션이라, 기동 때 남은 상태만 보고 마저 할지 버릴지 정한다 |
+| `md_file` · `md_hash_before` · `md_hash_after` | `converted/` 의 파일 이름과 저장 전후의 해시 |
+| `token_after` | 저장 직후 문서 전체(MD + 모든 청크)의 해시 — 지금과 같을 때만 취소할 수 있다 |
+| `backup_name` | 이 저장보다 앞선 DB 백업(하루에 하나를 나눠 쓴다) |
+| `summary_json` · `before_json` · `md_before_json` | 종류별 청크 수 · 바뀌거나 지워진 청크의 이전 본문과 메타데이터 · 바뀐 MD 줄의 이전 글 |
+
 ### 5.6 `change_proposal` — 유지보수 수정안 한 건 (V13)
 
 **검토 대기열일 뿐입니다** — 행을 만드는 것은 청크·벡터·FTS·변환 MD 어느 것도 바꾸지 않습니다. 바꾸는 곳은 관리자가 문서 단위로 승인한 뒤의 `ChangeApplyService` 하나입니다.
@@ -681,7 +693,7 @@ ORDER BY knn.distance
 | `tags` | 문자열 (CSV) | 문서 태그 | 제안 태그 | 태그 필터(`filterByTags`). 태그가 없으면 키 자체가 없습니다 |
 | `excerpt_keywords` | 문자열 | LLM이 추출한 키워드 | `curated_qa.keywords` | FTS `keywords` 컬럼. `/admin`에서 편집 가능 |
 | `chunk_context` | 문자열 | 맥락 헤더 — `{파일명} > {heading}` + LLM이 쓴 1~2문장 | `curated_qa.summary` | 임베딩·FTS 입력 앞에 붙습니다. **영속 저장**되며 `/admin`에서 편집 가능 |
-| `edited_at` | 문자열 | 관리자가 `/admin`에서 손으로 고친 시각 (ISO-8601 UTC) | — | 문서를 재인덱싱하면 MD에서 청크를 다시 만들므로 편집과 함께 사라집니다 — 재인덱싱 사전 확인의 "편집된 청크 N개" 경고 근거 |
+| `edited_at` | 문자열 | 관리자가 `/admin`에서 **변환 MD 에 담기지 않는 것**을 손으로 고친 시각 (ISO-8601 UTC) — 요약·키워드, 청크에만 저장한 본문. MD 와 함께 저장한 본문에는 찍지 않는다 | — | 문서를 재인덱싱하면 MD에서 청크를 다시 만들므로 편집과 함께 사라집니다 — 재인덱싱 사전 확인의 "편집된 청크 N개" 경고 근거 |
 | `curated_origin` | 문자열 | — | `like` / `manual` | 감사·통계용 (검색 분기에는 쓰지 않음) |
 | `owner_id` | 문자열 | 인덱싱 요청의 소유자 | — | 미래 확장용 — 읽는 코드 없음 |
 | `visibility` | 문자열 | 기본 `private` | — | 미래 확장용 — 읽는 코드 없음 |
@@ -695,7 +707,7 @@ ORDER BY knn.distance
 2. **검색**(`RetrievalService`) — 벡터 축(원문 질의 + MultiQuery 변형, 버전 파티션·컬렉션), 키워드 축(`chunk_fts`, 같은 버전), 큐레이션 축(버전 `curated`의 벡터 + BM25)을 RRF로 합친 뒤 → 태그 필터 → (리랭크) → topK.
 3. **턴 저장**(`TurnPersistence`) — 출처마다 `turn_source_ref` 한 행(청크 id, `chunk_fts_key.content_hash`, 응답 참여도, 위치 스냅샷)을 남기고, 턴에 `retrieval_metrics`·`verification`을 기록합니다.
 4. **대화를 다시 열 때** — `turn_source_ref` → `chunk_fts_key` → `chunk_fts`(rowid) + `vec_document_chunks`로 지금의 위치·원문을 읽습니다. 청크가 없으면 위치 스냅샷을, 그것도 없으면 `doc_id`의 파일명 부분으로 라벨을 만듭니다.
-5. **청크 편집**(`/admin`) — 저장은 본문과 `excerpt_keywords`·`chunk_context`만 저장본 위에 병합하고(본문이 바뀌면 `image_paths` 도 마커의 변화에 맞춘다) `edited_at`을 찍습니다. 벡터는 그대로이고, 청크 재인덱싱(↺)을 눌러야 **같은 청크 id로** 다시 임베딩되고 FTS도 다시 색인됩니다. 청크를 수정·삭제하는 경로는 모두 `QuestionReuseService`에 알려, 그 청크를 출처로 가진 `turn_source_ref`가 `modified`·`deleted`가 됩니다.
+5. **청크 편집**(`/admin`) — 변환 MD 와 이어진 청크의 본문은 **문서 편집과 같은 저장**(`DocumentSaveService`)으로 청크·벡터·FTS·레지스트리·변환 MD 를 함께 바꾸고 `document_edit` 에 이력을 남깁니다. MD 가 없거나 이미 어긋난 청크, 요약·키워드만 고친 저장은 청크만 바꿉니다 — 본문과 `excerpt_keywords`·`chunk_context`만 저장본 위에 병합하고(본문이 바뀌면 `image_paths` 도 마커의 변화에 맞춘다) `edited_at`을 찍습니다. 벡터는 그대로이고, 청크 재인덱싱(↺)을 눌러야 **같은 청크 id로** 다시 임베딩되고 FTS도 다시 색인됩니다. 청크를 수정·삭제하는 경로는 모두 `QuestionReuseService`에 알려, 그 청크를 출처로 가진 `turn_source_ref`가 `modified`·`deleted`가 됩니다.
 6. **태그 변경**(`RagService.updateDocumentTags`) — `doc_registry.tags` · 벡터 메타데이터 `tags` · `chunk_fts.doc_tags` 세 곳을 함께 고칩니다(재임베딩 없음).
 7. **문서 재인덱싱·삭제** — `doc_registry.spring_doc_ids`로 옛 벡터·FTS 행을 지웁니다. 재인덱싱은 **새 청크 id**로 다시 만들므로, 옛 청크를 출처로 가진 턴은 `deleted`가 됩니다.
 

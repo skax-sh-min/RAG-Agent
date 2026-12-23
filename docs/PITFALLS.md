@@ -808,7 +808,7 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 - **재인덱싱이 그 어긋남을 현실로 만든다**: `reindexChunk()` 는 **metadata 의 version** 으로 `add` 하므로 오타 → 저장 → 재인덱싱이면 청크가 다른 version 파티션으로 이사하고 `doc_registry` 는 옛 version 을 가리켜 문서 단위 삭제·재인덱싱이 영영 못 찾는 고아가 된다. `doc_id` 가 어긋나면 그 문서의 태그 편집이 통째로 실패한다(`updateDocTags` 0행).
 - **곧 덮어써지는 키**: `tags` 의 주인은 문서다(`updateDocumentTags()` 가 모든 청크를 벌크 덮어쓴다).
 
-조회 값은 남는다 — `tags`(태그 스코프 디버깅)·`image_paths`·`chunk_index`·`edited_at`·`version` 은 접힌 `<details>` 안 `<pre>` 로만 보인다. 화면은 열 때 읽은 값을 그대로 되돌려 보내지만 **서버는 그 맵을 저장하지 않는다** — `AdminService.updateChunk()` 가 `EDITABLE_CHUNK_META_KEYS`(`excerpt_keywords`·`chunk_context` — 입력칸이 있는 둘)만 골라 **저장된 메타데이터 위에** 얹는다. 클라이언트 맵이 저장본을 대체하던 때는 요청에 아무 키나 넣으면 메타데이터가 됐고 반대로 화면이 안 보내는 키(`section` 처럼 `MetaKey` 에 없는 것)는 편집 한 번에 사라졌으며, Chroma 경로는 메타 없이 온 호출이 `Map.of()` 로 upsert 해 `doc_id`·`filename`·태그를 날렸다(그래서 `Include.METADATAS` 를 함께 읽는다). 허용 목록을 늘릴 때 물을 것은 "화면에서 편집 가능한가" 하나다. `edited_at` 은 편집이 일어나면 항상 찍힌다(본문만 고친 편집도 재인덱싱 경고에 잡힌다).
+조회 값은 남는다 — `tags`(태그 스코프 디버깅)·`image_paths`·`chunk_index`·`edited_at`·`version` 은 접힌 `<details>` 안 `<pre>` 로만 보인다. 화면은 열 때 읽은 값을 그대로 되돌려 보내지만 **서버는 그 맵을 저장하지 않는다** — `AdminService.updateChunk()` 가 `EDITABLE_CHUNK_META_KEYS`(`excerpt_keywords`·`chunk_context` — 입력칸이 있는 둘)만 골라 **저장된 메타데이터 위에** 얹는다. 클라이언트 맵이 저장본을 대체하던 때는 요청에 아무 키나 넣으면 메타데이터가 됐고 반대로 화면이 안 보내는 키(`section` 처럼 `MetaKey` 에 없는 것)는 편집 한 번에 사라졌으며, Chroma 경로는 메타 없이 온 호출이 `Map.of()` 로 upsert 해 `doc_id`·`filename`·태그를 날렸다(그래서 `Include.METADATAS` 를 함께 읽는다). 허용 목록을 늘릴 때 물을 것은 "화면에서 편집 가능한가" 하나다. `updateChunk()` 는 `edited_at` 을 항상 찍는다(본문만 고친 편집도 재인덱싱 경고에 잡힌다). 변환 MD 와 이어진 청크의 본문은 이 메서드로 오지 않는다 — MD 까지 함께 바꾸므로 찍지 않는다([문서 편집 화면](#문서-편집-화면-editor-패키지)).
 
 ### `KeywordExtractor.enrichSingle()` 은 청크를 받는다 — 본문을 넘기면 상한이 없다
 
@@ -910,7 +910,7 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 
 `/admin` 청크 편집의 그림 추가·교체·삭제·설명 생성(§6.32). 그림의 자리는 본문 속 마커라 모든 동작이 **텍스트 변환**이다.
 
-- **규칙은 서버에 있다 — 화면은 텍스트를 보내 바뀐 텍스트를 받을 뿐이다.** 마커·설명의 범위, 설명이 줄바꿈 뒤에 붙는지 표 셀의 `<br>` 뒤에 붙는지, 지울 때 빈 줄·매달린 `<br>` 을 남기지 않는 규칙이 틀리기 쉬운데 JS 테스트 하네스가 없다. **서버는 저장하지 않는다** — 저장은 청크 「저장」 하나라 패널을 닫으면 되돌려진다.
+- **규칙은 서버에 있다 — 화면은 텍스트를 보내 바뀐 텍스트를 받을 뿐이다.** 마커·설명의 범위, 설명이 줄바꿈 뒤에 붙는지 표 셀의 `<br>` 뒤에 붙는지, 지울 때 빈 줄·매달린 `<br>` 을 남기지 않는 규칙이 틀리기 쉬운데 JS 테스트 하네스가 없다. **서버는 저장하지 않는다** — 저장은 청크 「저장」 하나라 패널을 닫으면 되돌려진다. 그 저장이 변환 MD 까지 바꾸므로, 새 그림 경로는 저장할 때 `DocumentEditService` 가 한 번 더 확인한다.
 - **설명은 마커 바로 뒤에 붙은 것만 그 마커의 것이다**(줄바꿈 또는 `<br>` + `[이미지 설명: …]`; 문서 파이프라인이 만드는 모양이 그것뿐). **교체는 옛 설명을 함께 지운다**(남기면 새 그림 옆에 옛 설명이 임베딩된다; `(변환불가)` 도 뗀다). 삭제의 `endsCell()` 은 공백을 건너뛰고 셀 끝을 본다(다음 글자가 공백이던 표 셀에서 `<br>` 이 매달리던 결함).
 - **`image_paths` 는 본문 전체에서 다시 만들지 않는다** — `updateChunk()` 가 `옛 값 − 사라진 마커 + 새 마커` 로 맞춘다(본문에 마커 없이 `image_paths` 만 가진 스캔 PDF 청크가 본문 한 글자에 그림을 잃지 않게). 검색이 이 값으로 지연 Vision 대상과 답변 썸네일을 정하므로 안 맞추면 지운 그림이 답변에 붙는다.
 - **올린 파일은 `images/chunks/` 에 둔다**(`storeChunkImage`) — `images/submissions/` 에 두면 `sweepOrphans` 가 청크 본문의 마커를 참조로 못 봐 24시간 뒤 지운다. 경로는 `isResolvable()`(허용된 모양 + 실제 파일)을 통과해야 마커가 된다(사용자 경로를 그대로 넣으면 임의 경로가 청크에 박힌다). 마커를 지워도 파일은 남는다(다른 청크가 쓸 수 있고 저장 전에는 되돌릴 수 있다) — 고아 정리는 없다.
@@ -1099,13 +1099,19 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **연동 코드는 앱마다 쓰지 않는다** — 엔드포인트·토큰 확인·루프백·프록시 거절·클라이언트의 캐시와 루프백 확인은 앱마다 같고 보안 규칙이라, 한 앱에서만 고쳐지는 일이 없게 라이브러리 한 곳에 있다. 이 앱의 몫은 `StopGuard`·감사 기록·화면 카드뿐이다. 라이브러리를 고쳤으면 app-launcher 에서 새 릴리즈 버전으로 빌드한 jar·pom 을 `libs/maven/` 으로 복사하고 이 앱을 다시 빌드해야 반영된다.
 - **라이브러리는 이 저장소에 파일 기반 Maven 저장소로 동봉한다**(`libs/maven/`, pom `<repositories>` 의 `app-launcher-libs`, `.gitignore` 의 `!libs/maven/**/*.jar`, Dockerfile 의 `COPY libs`). 공개 저장소에 없어서 그대로 두면 다른 PC·Docker 빌더(`mvn dependency:go-offline` 을 빈 저장소에서 돈다)·폐쇄망 빌드가 `Could not find artifact com.applauncher:app-launcher-integration` 로 멈춘다. **처음 시도한 "validate 단계에서 `install-file` 로 로컬 저장소에 넣기" 는 동작하지 않았다** — Maven 3.10 이 의존성을 그 단계보다 먼저 해석해, `~/.m2` 에서 지우고 빌드하면 같은 오류였다(실측). 같은 SNAPSHOT 버전 안에서 파일만 바꾸면 각 PC 의 `~/.m2` 에 남은 옛 사본이 쓰일 수 있으므로 **릴리즈 버전만 동봉한다**(동봉 저장소는 snapshots 를 꺼 두었다).
 - **jar 하나 · 부모 없는 pom 하나다**(2026-12, 처음엔 client · starter · parent pom 다섯 파일). Maven 은 의존성의 pom 을 읽을 때 그 **부모 pom 과 `<scope>import</scope>` BOM 까지** 받으려 하므로, 라이브러리 pom 에 부모나 Spring Boot BOM 가져오기가 있으면 그 파일까지 동봉하거나 받아야 한다(Spring Boot BOM 은 이 앱의 Spring Boot 버전과 달라 폐쇄망 미러에 없을 수 있다). 그래서 라이브러리 pom 이 Spring 버전을 직접 적고 전부 `provided` 다. **폐쇄망의 사내 미러가 `<mirrorOf>*</mirrorOf>` 면 이 파일 저장소까지 가로챈다** — `*,!app-launcher-libs` 로 뺀다(OPERATOR_MANUAL §6.2.3).
-- **토큰은 앱 서버 밖으로 나가지 않는다** — 카드·배지는 늘 `/admin/update*`(관리자) → `LauncherClient` → 런처다. 런처 주소가 루프백이 아니면 라이브러리가 요청을 아예 보내지 않는다(`CONFIG_ERROR`).
+- **토큰은 앱 서버 밖으로 나가지 않는다** — 카드·배지는 늘 `/admin/update*`(관리자) → `LauncherClient` → 런처다. 런처 주소가 이 PC 나 같은 서브넷의 IP 가 아니면 라이브러리가 요청을 아예 보내지 않는다(`CONFIG_ERROR`; 0.1.0 까지는 루프백만). `GET /admin/update/connection` 의 응답에도 등록으로 받은 토큰은 없다.
 - **공통 예외 처리기는 `ResponseStatusException` 의 사유를 버린다** — 카드가 "요청 실패 (429)" 밖에 못 말해 간격 제한·런처 아님·버전 불일치를 가르지 못했다(슬라이스 테스트가 잡았다). `UpdateController` 가 자기 `@ExceptionHandler` 로 사유를 `detail` 에 싣는다(받는 사람이 관리자뿐). 라이브러리의 사유는 영문이라 카드가 상태(`mode`)마다 한국어 머리말을 붙인다.
 - **스타터의 보안 체인은 이 앱의 세 모드 체인보다 먼저 잡힌다**(`HIGHEST_PRECEDENCE + 100` — MCP 체인 `@Order(1)` 보다도 앞, 경로가 겹치지 않는다). `NoAuthAutoLoginFilter` 는 서블릿 필터로도 돌아 관리자가 없으면 `/setup` 으로 302 하므로 `isPassThrough` 에 `/internal/` 이 있어야 한다 — 스타터가 알 수 없는 이 앱의 필터다.
-- **연동을 끄면(`LAUNCHER_ENABLED=false`) 스타터가 `LauncherClient` 빈을 만들지 않는다** — `UpdateController` 가 생성자에서 그 빈을 그대로 받았다면 기동이 실패한다. `ObjectProvider` 로 받고 없으면 "꺼짐" 클라이언트를 쓴다.
+- **연동을 끄면(`LAUNCHER_ENABLED=false`) 스타터가 `LauncherClient` 빈을 만들지 않는다** — `UpdateController` 가 생성자에서 그 빈을 그대로 받았다면 기동이 실패한다. `ObjectProvider` 로 받고 없으면 "꺼짐" 클라이언트를 쓴다. 0.2.0 의 `LauncherConnection` 도 같다.
+- **0.2.0 부터 `java -jar` 로 뜬 앱은 런처에 스스로 등록한다**(`POST /register`, 5번 · 약 15분). "런처 없이 뜨면 아무 요청도 하지 않는다"는 이제 IDE·`mvn`·Docker 에만 맞는 말이다. 여기서 걸리는 것 넷:
+  - **앱 id**: 라이브러리는 `app-launcher.app-id` 를 `APP_LAUNCHER_APP_ID` 보다 먼저 읽는다. 이 앱은 그 속성을 늘 채우므로(`rag-agent`) 그대로 두면 문서에 적힌 환경변수가 조용히 무시된다 → `${LAUNCHER_APP_ID:${APP_LAUNCHER_APP_ID:rag-agent}}`(`LauncherRegistrationPropertiesTest`).
+  - **`register.env` 는 `SERVER_PORT,DATA_DIR` 이고 API 키를 넣지 않는다**: 값이 런처의 `apps/<id>.properties` 에 평문으로 남는다(JVM 옵션·실행 인자는 이 목록과 무관하게 **전부** 간다 — 명령줄에 비밀 값을 적지 말 것). 앱은 `.env` 를 스스로 읽지 않으므로 나머지는 런처 설정의 `env-file=${home}/.env` 로 준다 — **승인 전에** 더해야 한다(빠지면 런처가 다시 띄운 앱에 LLM 주소가 없다). `SERVER_PORT` 를 싣는 이유는 `run_by_jar` 가 `.env` 와 다른 포트로 띄우기 때문이다(런처 우선순위는 `env.*` 가 `env-file` 을 이긴다).
+  - **`register.github-repo` 의 기본값을 넣지 않았다**: 넣으면 런처가 실행 중인 jar 를 `versions/` 로 복사하고, 다음에 원래 jar(`data/rag-agent.jar`)로 띄우는 순간 `409 jar-mismatch` 로 거절된다. `run_by_jar` 를 계속 쓰는 사람이 이유 없이 감시에서 빠진다.
+  - **그래서 등록만 된 앱은 `LauncherClient` 가 계속 `UNMANAGED` 다**: 런처는 `update.source` 나 `app-api.allow-restart` 가 있는 앱에만 앱용 API 주소를 준다. `mode` 만 보면 "런처로 실행되지 않음"이라 말하게 되므로, `/settings` 카드는 `LauncherConnection` 의 상태를 함께 읽어 "감시하지만 앱용 API 는 열려 있지 않다"고 따로 말한다.
 - **런처가 강제 종료돼도 앱은 남는다 — 옛 `LauncherWatchdog` 는 일부러 없앴다**: app-launcher 의 기본이 `on-shutdown=leave-running` 이고 다음 런처가 pid(+ 시작 시각)로 다시 입양한다.
-- **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 런처 없이 뜨면 카드는 "런처로 실행되지 않음"만 보이고 아무 요청도 하지 않는다.
-- **돌려 보지 못한 것**: 실제 app-launcher + 실제 이 앱의 엔드투엔드(정지 확인 대기·업데이트·롤백·데이터 복원). 양쪽 단위·슬라이스 테스트와 app-launcher 의 시나리오 테스트(가짜 앱)만 돌렸다.
+- **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 이미지도 `java -jar` 로 뜨므로 그대로 두면 컨테이너 자신의 `127.0.0.1` 에 다섯 번 헛되이 등록을 시도한다 → `Dockerfile` 이 `APP_LAUNCHER_REGISTER=false` 를 넣는다.
+- **돌려 본 것**(2026-12-22, 격리된 폴더): 런처 0.2.0 + 이 앱의 jar 로 자동 등록(런처를 늦게 띄운 재시도 포함)·재실행 때 다시 붙기·[런처 접속]·런처의 정상 종료 요청.
+- **돌려 보지 못한 것**: 실제 app-launcher + 실제 이 앱의 정지 확인 대기·업데이트·롤백·데이터 복원. 양쪽 단위·슬라이스 테스트와 app-launcher 의 시나리오 테스트(가짜 앱)만 돌렸다.
 
 ### 릴리즈 스크립트(release.sh) — 이 PC 에서 만들고, 실패하면 아무것도 바꾸지 않는다
 
@@ -1209,7 +1215,7 @@ DB·API 의 값은 UTC(`DbTimestamp`), 사람이 읽는 서버의 시계는 `app
 - **차이는 서버가 낸다**(`ChunkDiff` — 줄 LCS + 바뀐 줄 안 **낱말 단위**, 숫자는 글자에서 뗀다: `8080`→`9090` 을 글자로 비교하면 색이 흩뿌려지고, `8080입니다` 는 한 낱말이다). 유사도 게이트는 안 닮은 줄에 낱말 LCS 를 돌리지 않게 한다. 한쪽이 없으면 `null`(빈 문자열로 바꾸면 "통째로 새로 쓰였다"가 된다), 상한을 넘으면 `tooLarge`.
 - **「수정됨」인데 차이가 「동일」일 수 있다** — 변경 판정은 파생 검색 텍스트(맥락+정규화 본문) 해시, 나란히 놓는 것은 원문이다(요약·키워드만 고친 경우). 화면이 그 조합을 짚는다(`modifiedButTextIdentical()`). "현재 내용"은 sqlite-vec 면 원문, 아니면 파생 텍스트라 라벨로 밝힌다.
 - **신고자는 고칠 수 없다**(사유 코드 넷 + 필수 코멘트 500자 — 수정본을 받으면 코퍼스 입구가 둘이 된다). **사용자당 건수 상한은 없다**(`shared` 배포 전체가 멈춘다) — 남용은 중복 키 + `default` 버킷. 경로에 `/chat`·`/documents` 가 들어가면 안 된다(`policyFor()` 가 부분 문자열로 버킷을 고른다).
-- **관리자 조치는 판정만 남긴다** — 신고 패널이 자체 편집기를 가지면 편집 경로가 둘이 되어 스탬프·경고·통지가 한쪽에만 붙는다. 고치는 길은 청크 편집기와 신고에서 만드는 수정안(6d).
+- **관리자 조치는 판정만 남긴다** — 신고 패널이 자체 편집기를 가지면 편집 경로가 둘이 되어 스탬프·경고·통지가 한쪽에만 붙는다. 고치는 길은 청크 편집기, 문서 편집 화면, 신고에서 만드는 수정안(6d)이다. 문서 편집 화면도 저장과 신고 닫기를 따로 둔다 — 저장이 신고를 저절로 닫으면 다른 까닭으로 고친 청크의 신고가 읽히지 않은 채 사라진다.
 
 ### 빈 칸 자동 생성 (`wireEnrichButton`)
 
@@ -1388,3 +1394,29 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 
 §6.33 4b-2 — 결정과 함정은 [4b-2](#유지보수-4b-2--changeapplyservice--applychunkedit--markdownwriteback)·[6a](#자연어-지식-수정-6a--관리자-고치기--줄-구간-md-되쓰기--청크-삭제-적용)·[6e](#수정안-검토-화면-6e--하나씩-확인--작업당-백업--강조-층). 요약: `approved` 수정안만 본다(`nothingHappensWithoutApproval`) · 문서 잠금(`DocumentWriteLocks`) → **DB 백업(실패하면 아무것도 쓰지 않는다)** → 청크마다 `applyChunkEdit`(해시 대조 → 임베딩 먼저 → 저장 → FTS → 재사용 표시, 큐레이션은 `CURATED` 로 거절) → 결과 `applied`/`stale`/`failed` → 변환 MD 되쓰기(`_corrected.md` 우선 — 재인덱싱이 읽는 순서, 발생 수 또는 줄 구간 대조, 아니면 `MD_CONFLICT`/`MD_MISSING`). 원본 파일은 고치지 않는다. 종단 확인 스크립트 `scripts/maintenance_e2e/`.
 
+## 문서 편집 화면 (`editor/` 패키지)
+
+- **청크를 이어 붙여 문서를 만들지 말 것.** 청크에는 MD 에 없는 숨은 줄(상위 제목 · `(2)` 제목 · 코드 이어짐 · 표 머리글)이 있고, 작은 청크를 합칠 때 **본문 중간**에도 남는다. 원천은 변환 MD 이고 `DocumentLineMap` 이 줄로 대응시킨다. `ChunkSplitter` 가 덧붙이는 줄의 종류를 바꾸면 이 클래스와 `EditPlanner` 의 `rule()` 도 함께 고쳐야 한다 — 안 고치면 그 청크들이 전부 "어긋남"으로 잠긴다.
+- **새 MD 의 줄 순서는 `EditPlanner` 가 만든다.** 경계에 넣은 글이 뒤 청크의 것이 되면 그 뒤의 빈 줄도 함께 넘겨야 한다(`keepOrder`). 처음에는 앞 청크에 남아 글과 다음 제목 사이의 빈 줄이 앞으로 올라갔고, 저장 취소의 해시 확인이 그것을 잡았다. `EditPlannerTest` 가 "계획의 MD = 수정을 그대로 적용한 MD"를 본다.
+- **임베딩을 트랜잭션 안에서 부르지 말 것.** 커넥션이 하나뿐이라 그 동안 앱 전체가 기다린다. 그래서 `VectorStoreProvider` 에 `embed()` 와 `write()` 가 따로 있다.
+- **`KeywordSearchRepository.updatePositions()` 는 실패를 던진다** — 다른 쓰기는 삼킨다. 순번(`chunk_index`)은 검색 결과의 중복 제거 키라 벡터 쪽과 어긋나면 안 된다.
+- **글자 모양은 `marked` 가 그리는 것과 같게 읽고 쓴다.** `**포트(기본)**은` 은 화면에서도 `**` 가 글자로 나온다. `InlineText.settle()` 이 끝의 문장부호를 밖으로 빼는 까닭이다. 밑줄 `<u>` 는 언제나 가장 바깥이다.
+- **화면은 글자를 치는 동안 블록을 다시 그리지 않는다** — 한글 조합이 깨진다. 계획을 받으면 블록 사이의 경계 표시만 갈아 끼운다. `document.execCommand()` 는 `beforeinput` 을 내지 않으므로 `input` 에서도 수정 시작을 잡는다.
+- **표의 칸은 글이 아니라 "원래 몇 행 몇 열"로 보낸다.** 손대지 않은 칸은 서버가 원문에서 옮긴다. 그래서 표를 새 자리로 옮긴 블록은 원래 블록(`BlockEdits.Content.from`)도 함께 보내야 한다 — 빠뜨리면 고치지 않은 칸이 전부 빈칸으로 저장된다. 문서가 바뀌어 초안을 다시 얹을 때는 `rebase()` 가 `from` 도 새 줄 번호로 바꾼다.
+- **어긋난 것과 분할기가 원래 빼는 줄을 구별할 것.** 제목이 같은 슬라이드를 합칠 때 분할기는 뒤 슬라이드의 제목을 뺀다(`Entry.omitted`). 고친 뒤에도 쪽마다 통째로 빼거나 통째로 되살려야 한다(`EditPlanner.stillRepeated`) — 일부만 빠지거나 쪽 표지와 제목 사이에 글이 끼면 무엇이 빠졌는지 되짚을 수 없어 저장이 막힌다. `EditorCorpusTest` 가 실제로 잡았다.
+- **청크 글을 MD 에 옮길 때는 `RegionMerge` 를 지날 것.** 청크 본문을 그대로 넣으면 상위 제목이 두 번 나온다. 슬라이드 문서는 상위 제목을 덧붙이지 않으므로 규칙이 다르다(`chapters`).
+- **저장할 것이 있는지는 `Planned.changed()` 로 본다.** MD 의 줄만 견주면, MD 는 그대로 두고 어긋난 청크만 다시 만드는 저장을 "바뀐 것 없음"으로 본다. MD 의 수정은 `Plan.hunks()` 다 — 화면이 보낸 수정(`edits().hunks()`)만 쓰면 저장 취소가 어긋난 구간을 되돌리지 못한다.
+- **고를 수 있는 처리 방법은 `EditPlanner` 가 정하고, 내놓은 것은 반드시 지켜야 한다.** 지킬 수 없는 선택을 내놓으면 고른 것이 말없이 자동으로 처리된다. 새 방법을 더하면 `Room.settle()` 과 `options()` 를 함께 고친다. `EditorCorpusTest` 17번이 내놓은 방법을 전부 골라 본다.
+- **앞 청크와 합치기는 그 청크가 통째로 하나일 때만 한다**(`absorbable()`). 나뉜 청크는 끝 조각이 원래 id 를 갖기도 해서, id 만 보고 합치면 앞 조각의 글이 두 번 들어간다.
+- **새로 쓰는 그림 경로는 서버가 확인한다**(`DocumentEditService.checkImages` → `CuratedImageStore.isResolvable`). `BlockEdits.Content` 에 그림을 싣는 자리를 더하면 `BlockEdits.newImages()` 에도 더해야 한다 — 빠뜨리면 화면이 보낸 임의 경로가 청크에 박힌다.
+- **그림 설명을 넣을 때 그림을 다시 그리지 않는다**(`setCaption()`). 다른 블록을 누르는 순간(`mousedown`)에 불리므로, 그 구간을 다시 그리면 누르던 요소가 사라져 커서가 옮겨 가지 않는다.
+- **화면이 받아 둔 `raw` 는 고치기 전 글이다.** 고친 블록을 MD 글자로 열 때는 서버에 물어야 한다(`/edit/markdown`). 그냥 열면 고친 내용이 사라진 채 저장된다.
+- **청크 화면의 저장도 이 길이다**(`ChunkScreenService` → `DocumentSaveService.saveChunk`/`deleteChunk`). `AdminService.updateChunk()`/`deleteChunk()` 를 화면에서 바로 부르면 MD 와 어긋나 다음 재인덱싱이 수정을 버린다. 그 둘은 MD 가 없거나 이미 어긋난 청크, 요약·키워드만 고친 저장, 사람이 "청크에만"을 고른 때만 쓴다.
+- **고친 청크 글을 MD 로 옮길 때 바뀐 줄만 옮긴다**(`ChunkTextEdit`). 고치기 전 글과 견주므로 숨은 줄이 어느 줄인지 정확히 안다 — 글만 보고 숨은 줄을 짐작하는 `RegionMerge` 와 다르다. 숨은 줄을 고친 수정은 옮길 자리가 없어 거절한다. 조용히 되살리면 사용자는 고쳐졌다고 믿는다.
+- **청크 하나를 지울 때 뒤 청크가 기대는 줄은 남긴다**(`ChunkTextEdit.remove`) — 이어지는 절의 제목, 나뉜 표의 머리글, 나뉜 코드의 여는 줄. 제목까지 지우면 뒤 청크의 글이 앞 절의 내용이 된다. 남긴 줄은 `EditPlanner.Focus` 가 다음 청크로 옮기고, 지운 청크의 id 는 잇지 않는다.
+- **제목 한 줄이 많은 청크를 바꿀 수 있다.** 로컬 문서에서 청크 하나에 `##` 를 써넣자 뒤의 청크 173개가 따라 바뀌었다. 청크 화면에는 그 청크만 보이므로 다른 청크가 바뀌면 서버가 `CONFIRM` 을 돌려주고 아무것도 하지 않는다.
+- **신고의 자리를 청크 id 로만 찾지 말 것**(`ReportPlaces`). 재인덱싱하면 청크 id 가 모두 바뀌어, 그 문서의 열린 신고가 한꺼번에 자리를 잃는다. id 가 없으면 신고할 때 떠 둔 원문과 줄이 절반 넘게 겹치는 청크에 보인다. 옮기는 것은 표시뿐이다 — 신고를 닫을 때는 신고에 적힌 옛 id 를 보낸다.
+- **신고 상자는 한 번 만들어 계속 쓴다**(`reportBox`). 청크 경계는 계획을 받을 때마다 다시 그리므로, 상자도 새로 만들면 치던 반려 사유가 사라진다. 문서 영역 안의 입력 칸이라 `input`·`paste` 를 밖으로 내보내지 않고, Ctrl+Z 도 문서 되돌리기로 보내지 않는다.
+- **제목 번호의 규칙을 편집기에 따로 만들지 말 것**(`HeadingNumbers`). 재인덱싱이 부르는 `MarkdownCorrectionService.reapplyHeadingNumbers()` 를 그대로 쓴다. 다르게 매기면 다음 재인덱싱이 번호를 또 바꾼다. 번호는 다른 수정이 모두 끝난 MD 에서 정해지므로, 계획을 한 번 세워 그 결과에서 틀린 제목을 찾고 수정에 얹어 다시 세운다.
+- **번호만 바뀐 청크를 "고침"으로 다루지 말 것.** 자릿수가 늘어 청크가 몇 글자 길어지면 멀쩡한 청크가 둘로 나뉘고, 수백 개의 맥락·키워드를 LLM 으로 다시 만들게 된다. `EditPlanner` 는 번호만 고치는 수정을 따로 받아(`numbering`) 그 줄만 갈아 끼우고 `FOLLOW` 로 센다. 번호 수정은 문서 하나에 3,000개를 넘기도 하므로 수정마다 목록을 처음부터 찾는 코드를 넣으면 화면이 멈춘다.
+- 실제 데이터로 다시 재려면 `./mvnw test -Dtest=EditorCorpusTest -Deditor.corpus=<DATA_DIR>`(읽기 전용).

@@ -4,6 +4,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
@@ -45,6 +46,26 @@ public class VectorStoreFacade {
 
     public void deleteByDocIds(String userId, String version, List<String> springDocIds) {
         provider.deleteByDocIds(userId, safe(version), springDocIds);
+    }
+
+    /** 문서 편집 저장 — 임베딩과 쓰기를 나눈다({@link VectorStoreProvider#embed}). */
+    public List<float[]> embed(List<Document> docs) {
+        return docs == null || docs.isEmpty() ? List.of() : provider.embed(docs);
+    }
+
+    public void write(String version, List<Document> docs, List<float[]> embeddings) {
+        if (docs == null || docs.isEmpty()) return;
+        if (embeddings == null || embeddings.size() != docs.size()) throw new IllegalArgumentException("청크와 임베딩의 수가 다릅니다");
+        provider.write(safe(version), docs, embeddings);
+    }
+
+    public void updateMetadata(String version, Map<String, Map<String, Object>> changes) {
+        if (changes == null || changes.isEmpty()) return;
+        provider.updateMetadata(safe(version), changes);
+    }
+
+    public boolean transactional() {
+        return provider.transactional();
     }
 
     public void updateTags(String userId, String version, List<String> springDocIds, String tagsCsv) {

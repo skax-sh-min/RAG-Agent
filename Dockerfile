@@ -57,6 +57,10 @@ USER app
 # 이미지의 ENV 를 이긴다). 고정 크기가 필요하면 예: JAVA_OPTS="-Xms512m -Xmx3g".
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=70"
 
+# app-launcher 자동 등록 끔 — 컨테이너 안의 127.0.0.1 에는 런처가 없고, 있어도 이 프로세스를 다시 띄울 수 없다.
+# 켜 두면 기동 뒤 15분 동안 다섯 번 헛되이 묻는다. 필요하면 -e APP_LAUNCHER_REGISTER=true 로 덮는다.
+ENV APP_LAUNCHER_REGISTER=false
+
 # exec form 은 환경변수를 확장하지 않아 JAVA_OPTS 가 그대로 문자열로 넘어간다. sh -c 로
 # 확장하되 exec 로 넘겨 java 가 PID 1 을 물려받게 한다 — 그래야 docker stop 의 SIGTERM 이
 # 셸이 아니라 JVM 에 닿아 graceful shutdown 이 돈다.

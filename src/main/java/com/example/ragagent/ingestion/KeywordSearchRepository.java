@@ -381,6 +381,23 @@ public class KeywordSearchRepository {
         }
     }
 
+    /** 청크의 자리(쪽·장 번호·순번)만 바뀐 행 — {@link #updatePositions}. */
+    public record Position(String springDocId, String page, String chapter, String chunkIndex) {}
+
+    /**
+     * 본문은 그대로 두고 자리만 바꾼다 — 문서 중간에 청크가 늘거나 줄면 뒤 청크의 순번이 밀린다(문서 편집, DOCUMENT_EDITOR_DESIGN §5.5). 순번은
+     * 검색 결과의 중복 제거 키라 벡터 쪽과 어긋나면 안 되므로, 다른 쓰기와 달리 <b>실패를 삼키지 않는다</b>.
+     */
+    public void updatePositions(List<Position> rows) {
+        if (!available || rows == null || rows.isEmpty()) return;
+        inTransaction(() -> {
+            jdbc.batchUpdate("UPDATE chunk_fts SET page = ?, chapter = ?, chunk_index = ? WHERE rowid = (SELECT fts_rowid FROM chunk_fts_key WHERE spring_doc_id = ?)",
+                    rows.stream().map(r -> new Object[] {r.page(), r.chapter(), r.chunkIndex(), r.springDocId()}).toList());
+            jdbc.batchUpdate("UPDATE chunk_fts_key SET page = ?, chapter = ? WHERE spring_doc_id = ?",
+                    rows.stream().map(r -> new Object[] {r.page(), r.chapter(), r.springDocId()}).toList());
+        });
+    }
+
     /** Removes all FTS rows (and their keys) for a document. No-op when FTS5 is unavailable. */
     public void deleteByDocId(String docId) {
         if (!available || docId == null) return;
