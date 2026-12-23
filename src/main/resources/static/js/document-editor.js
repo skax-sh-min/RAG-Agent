@@ -257,7 +257,8 @@
     function borders(s) {
         const from = document.activeElement && document.activeElement.closest('.ed-lock');
         const held = from && s.el.contains(from) ? [from.dataset.region, document.activeElement.dataset.fix] : null;       // 누른 단추 — 다시 그린 뒤 초점을 돌려준다
-        s.el.querySelectorAll(':scope > .ed-cb, :scope > .ed-lock').forEach(e => e.remove());
+        const inReport = document.activeElement && document.activeElement.closest('.ed-report') && s.el.contains(document.activeElement) ? document.activeElement : null;
+        s.el.querySelectorAll(':scope > .ed-cb, :scope > .ed-lock, :scope > .ed-report').forEach(e => e.remove());
         s.blocks.forEach(b => { if (b.el) { b.kind = null; b.el.firstChild.className = 'ed-g'; } });
         const mark = (b, no, len, kind, inside) => {
             if (!b || !b.el) return;
@@ -296,6 +297,13 @@
             const b = s.blocks.find(x => x.index === d.block);
             if (b && b.el) b.el.before(regionBox(d));
         });
+        reports.forEach(r => {
+            if (r.block < 0 || segmentOf(r.block) !== s) return;
+            const b = s.blocks.find(x => !x.isNew && x.index >= r.block && x.el);      // 그 블록을 지웠으면 다음 블록 위에
+            if (b) b.el.before(reportBox(r));
+            else s.el.appendChild(reportBox(r));
+        });
+        if (inReport && inReport.isConnected) inReport.focus({ preventScroll: true });
         const again = held && s.el.querySelector('.ed-lock[data-region="' + held[0] + '"] [data-fix="' + held[1] + '"]');
         if (again) again.focus({ preventScroll: true });
     }
@@ -402,15 +410,119 @@
         const at = currentBlock();
         regionAt = regionAt === null ? Math.max(0, outline.diverged.findIndex(d => d.block > at)) : (regionAt + 1) % outline.diverged.length;
         const d = outline.diverged[regionAt];
-        load(segmentOf(Math.min(d.block, outline.blocks - 1))).then(s => {
+        goBox(d.block, s => s.el.querySelector('.ed-lock[data-region="' + d.index + '"]'));
+    });
+
+    /** 블록 위에 끼운 상자로 옮겨 간다. */
+    function goBox(block, find) {
+        load(segmentOf(Math.min(block, outline.blocks - 1))).then(s => {
             const show = () => {
-                const box = s.el.querySelector('.ed-lock[data-region="' + d.index + '"]');
-                if (box) mid.scrollTop += box.getBoundingClientRect().top - mid.getBoundingClientRect().top - 40;
+                const box = find(s);
+                if (box && box.isConnected) mid.scrollTop += box.getBoundingClientRect().top - mid.getBoundingClientRect().top - 40;
             };
             show();
+            // 위쪽 구간이 뒤늦게 그려지면 자리가 밀린다 — 다 그려진 뒤 한 번 더 맞춘다
             Promise.all([segments[segments.indexOf(s) - 1], segments[segments.indexOf(s) + 1]].filter(Boolean).map(load)).then(show, () => {});
         }, () => {});
-    });
+    }
+
+    // ── 열린 신고 ─────────────────────────────────────────────────────────────
+    //
+    // 신고는 표시일 뿐이다 — 고쳐 저장해도 저절로 닫히지 않는다. 어느 청크에 보일지는 서버가 정한다(ReportPlaces).
+
+    let reports = [];
+
+    /** 신고 상자 — 한 번 만들어 계속 쓴다. 경계를 다시 그릴 때 치던 반려 사유가 사라지지 않게. */
+    function reportBox(r) {
+        if (r.box) return r.box;
+        const box = r.box = el('section', 'ed-report');
+        box.setAttribute('aria-label', T.report.title);
+        const button = (cls, text, run) => {
+            const b = el('button', 'btn btn-sm ' + cls, text);
+            b.type = 'button';
+            b.onclick = run;
+            return b;
+        };
+        box.appendChild(el('p', 'ed-report-head', T.report.title + (r.no ? ' · ' + fmt(T.report.chunk, r.no) : '') + (r.name ? ' · ' + r.name : '')));
+        r.reports.forEach(x => {
+            const item = el('div', 'ed-report-item');
+            const top = el('div', 'top');
+            top.appendChild(el('span', 'ed-tag k-gone', x.reason));
+            top.appendChild(el('span', 'len', formatLocalTime(x.at, 'minute')));
+            if (x.changed && r.no) top.appendChild(el('span', 'ed-tag k-edit', T.report.changed));
+            item.appendChild(top);
+            item.appendChild(el('p', 'say', x.comment));
+            if (x.question) item.appendChild(el('p', 'ed-note', fmt(T.report.question, x.question)));
+            box.appendChild(item);
+        });
+        if (r.moved || !r.no) box.appendChild(el('p', 'ed-note', r.moved ? T.report.moved : T.report.lost));
+        const row = el('div', 'ed-fix mt-2'), form = el('form', 'ed-report-form mt-2');
+        const reason = el('input', 'form-control form-control-sm');
+        reason.placeholder = T.report.reason;
+        reason.setAttribute('aria-label', T.report.reason);
+        const ask = on => { form.hidden = !on; row.hidden = on; if (on) reason.focus(); };
+        row.appendChild(button('btn-success', T.report.resolve, () => closeReport(r, null)));
+        row.appendChild(button('btn-outline-secondary', T.report.reject, () => ask(true)));
+        const send = button('btn-danger', T.report.reject, null);
+        send.type = 'submit';
+        form.append(reason, send, button('btn-outline-secondary', T.report.cancel, () => ask(false)));
+        form.hidden = true;
+        form.addEventListener('submit', e => {
+            e.preventDefault();
+            if (reason.value.trim()) closeReport(r, reason.value.trim());
+            else { showToast(T.report.needReason, 'warning'); reason.focus(); }
+        });
+        reason.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); ask(false); } });
+        // 여기서 치는 글은 문서의 수정이 아니다
+        ['beforeinput', 'input', 'paste', 'compositionstart', 'compositionend'].forEach(n => box.addEventListener(n, e => e.stopPropagation()));
+        box.append(row, form);
+        return box;
+    }
+
+    /** @param reason 반려 사유, 처리 완료면 null */
+    function closeReport(r, reason) {
+        if (busy || !reason && dirty && !confirm(T.report.unsaved)) return;
+        const buttons = r.box.querySelectorAll('button');
+        buttons.forEach(b => { b.disabled = true; });
+        fetch('/admin/chunk-reports/chunks/' + encodeURIComponent(r.chunkId) + '/' + (reason ? 'reject' : 'resolve'), {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, getCsrfHeaders()),
+            body: JSON.stringify(reason ? { reason: reason } : {})
+        }).then(x => {
+            if (!x.ok && x.status !== 409) throw new Error(T.report.failed);
+            reports = reports.filter(y => y !== r);
+            r.box.remove();
+            drawReports();
+            drawToc();
+            showToast(x.status === 409 ? T.report.already : reason ? T.report.rejected : T.report.resolved, x.status === 409 ? 'info' : 'success');
+        }).catch(() => {
+            buttons.forEach(b => { b.disabled = false; });
+            showToast(T.report.failed, 'danger');
+        });
+    }
+
+    const goReport = r => goBox(r.block, () => r.box);
+
+    /** 오른쪽 칸의 목록 — 누르면 그 자리로 간다. 문서에 자리가 없는 신고는 여기서 바로 처리한다. */
+    function drawReports() {
+        $('ed-reports').hidden = !reports.length;
+        $('ed-reports-title').textContent = fmt(T.report.count, reports.reduce((n, r) => n + r.reports.length, 0));
+        const list = $('ed-reports-list');
+        list.textContent = '';
+        reports.forEach(r => {
+            if (r.block < 0) { list.appendChild(reportBox(r)); return; }
+            const card = el('div', 'ed-card'), c = el('button', 'go'), top = el('span', 'top');
+            c.type = 'button';
+            top.appendChild(el('span', 'ed-tag k-gone', r.reports[0].reason));
+            top.appendChild(el('b', '', r.name));
+            top.appendChild(el('span', 'len', fmt(T.report.chunk, r.no)));
+            c.appendChild(top);
+            c.appendChild(el('span', 'why', r.reports[0].comment + (r.reports.length > 1 ? ' ' + fmt(T.report.more, r.reports.length - 1) : '')));
+            c.onclick = () => goReport(r);
+            card.appendChild(c);
+            list.appendChild(card);
+        });
+    }
 
     const segmentOf = i => segments[Math.floor(Math.floor(i) / SEGMENT)];
 
@@ -472,12 +584,15 @@
         const path = [];                    // 지금까지의 상위 제목들: {level, shown, key}
         const frag = document.createDocumentFragment();
         const heads = headings();
-        heads.forEach((h, k) => {
+        const seen = heads.map(h => {
             while (path.length && path[path.length - 1].level >= h.level) path.pop();
             const up = path[path.length - 1];
             const shown = q ? h.text.toLowerCase().includes(q) : h.level <= tocLevel || !!up && up.shown && tocOpen.has(up.key);
             path.push({ level: h.level, shown: shown, key: h.block });
-            if (!shown) return;
+            return shown;
+        });
+        heads.forEach((h, k) => {
+            if (!seen[k]) return;
             const a = el('a', h.level > 2 ? 'deep' : '');
             a.href = '#';
             a.dataset.block = h.block;
@@ -495,7 +610,9 @@
             }
             a.title = h.text;
             a.appendChild(el('span', 't', h.text || T.emptyHeading));
-            const end = next ? next.block : outline.blocks;
+            // 접힌 아래 제목에 있는 표시는 보이는 위 제목이 대신 단다. 찾는 중에는 보이는 제목이 이어지지 않으므로 자기 자리만 본다
+            const below = q ? k + 1 : seen.indexOf(true, k + 1);
+            const end = below > 0 && below < heads.length ? heads[below].block : outline.blocks;
             if (outline.diverged.some(d => d.block >= h.block && d.block < end)) {
                 const dot = el('span', 'ed-dot k-follow');
                 dot.title = T.divergedDot;
@@ -504,6 +621,11 @@
                 const dot = el('span', 'ed-dot ' + KIND(h.kind));
                 dot.title = T.kind[h.kind];
                 a.appendChild(dot);
+            }
+            if (reports.some(r => r.block >= h.block && r.block < end)) {
+                const flag = el('i', 'bi bi-flag-fill k-gone ed-flag');
+                flag.title = T.report.title;
+                a.appendChild(flag);
             }
             frag.appendChild(a);
         });
@@ -1729,6 +1851,7 @@
             return;
         }
         if (k === 's') { e.preventDefault(); save(); return; }
+        if (document.activeElement.closest('.ed-report')) return;       // 반려 사유를 치는 중 — 되돌리기는 그 칸의 것이다
         const inDoc = doc.contains(document.activeElement) || document.activeElement === document.body;
         if (!inDoc) return;
         if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
@@ -1947,6 +2070,7 @@
         planSeq++;
         return request('/outline').then(o => {
             outline = o;
+            reports = o.reports;
             status(o.state === 'OK' ? T.saved : T.readonly);
             notice(o.state === 'OK' ? '' : T.state[o.state] || '');
             $('ed-proposals').hidden = !o.proposals;
@@ -1959,6 +2083,7 @@
             }
             if (!tocEl.childNodes.length) setLevel(o.headings.length > MANY_HEADINGS ? 2 : 6);
             buildSegments();
+            drawReports();
             drawPlan();
             if (at) go(at, !keepPlace);
             if (!o.blocks) doc.appendChild(el('p', 'ed-note', T.state[o.state] || ''));
@@ -1968,6 +2093,9 @@
     }
 
     start(+root.dataset.start || 0).then(() => {
+        // 신고된 청크로 열었으면 신고가 보이는 자리에서 시작한다 — 재인덱싱으로 없어진 청크면 서버가 찾은 비슷한 자리다
+        const reported = root.dataset.chunk && reports.find(r => r.chunkId === root.dataset.chunk && r.block >= 0);
+        if (reported) goReport(reported);
         const d = readDraft();
         if (!outline || outline.state !== 'OK' || !hasDraft(d)) return;
         notice(T.draft, [{ text: T.draftUse, main: true, run: restore }, { text: T.draftDrop, run: () => { localStorage.removeItem(DRAFT); notice(''); } }]);

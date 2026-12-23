@@ -51,6 +51,7 @@ class DocumentEditControllerTest {
 
     @MockitoBean DocumentEditService service;
     @MockitoBean DocumentSaveService saves;
+    @MockitoBean com.example.ragagent.service.ChunkReportService reports;
     @MockitoBean CurrentUser currentUser;
     @MockitoBean AppProperties props;
     @MockitoBean ThreadContextResolver threadContextResolver;
@@ -81,6 +82,7 @@ class DocumentEditControllerTest {
         mvc.perform(get("/admin/documents/{id}/edit", DOC).param("chunk", "c0").with(user(ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-start=\"0\"")))
+                .andExpect(content().string(containsString("data-chunk=\"c0\"")))
                 .andExpect(content().string(containsString("data-max-caption=\"300\"")))
                 .andExpect(content().string(containsString("/js/document-editor")))
                 .andExpect(content().string(not(containsString("editor.status.loading??"))))
@@ -96,6 +98,18 @@ class DocumentEditControllerTest {
                 .andExpect(jsonPath("$.chunks[0].line").value(0)).andExpect(jsonPath("$.state").value("OK"));
         mvc.perform(get("/admin/documents/{id}/edit/blocks", DOC).param("token", "tok").param("from", "0").param("to", "50").with(user(ADMIN)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[1].spans[0].text").value("본문"));
+    }
+
+    @Test
+    @DisplayName("목차에 이 문서의 열린 신고가 자리와 함께 실린다")
+    void reports() throws Exception {
+        when(reports.openForDocument(DOC)).thenReturn(List.of(new com.example.ragagent.service.ChunkReportService.ReportView(
+                new com.example.ragagent.repository.ChunkReportRepository.Report(1L, "c0", DOC, "latest", "x", "u1", "t1", null, null, "OUTDATED", "작년 기준입니다", "h", "본문", "open",
+                        null, null, "2026-12-20 01:02:03", null), true)));
+        mvc.perform(get("/admin/documents/{id}/edit/outline", DOC).with(user(ADMIN)).locale(java.util.Locale.KOREAN)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reports[0].chunkId").value("c0")).andExpect(jsonPath("$.reports[0].no").value(1)).andExpect(jsonPath("$.reports[0].block").value(0))
+                .andExpect(jsonPath("$.reports[0].reports[0].reason").value("오래됨 · 업데이트 필요")).andExpect(jsonPath("$.reports[0].reports[0].comment").value("작년 기준입니다"))
+                .andExpect(jsonPath("$.reports[0].reports[0].changed").value(true));
     }
 
     @Test

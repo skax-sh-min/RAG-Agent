@@ -6,6 +6,7 @@ import com.example.ragagent.editor.DocumentSaveService;
 import com.example.ragagent.editor.EditorDocument;
 import com.example.ragagent.editor.EditorView;
 import com.example.ragagent.security.CurrentUser;
+import com.example.ragagent.service.ChunkReportService;
 import com.example.ragagent.service.VisionDescriptionService;
 import org.springframework.context.MessageSource;
 import org.springframework.http.ResponseEntity;
@@ -35,12 +36,14 @@ public class DocumentEditController extends EditorErrors {
 
     private final DocumentEditService service;
     private final DocumentSaveService saves;
+    private final ChunkReportService reports;
     private final CurrentUser currentUser;
     private final MessageSource messages;
 
-    public DocumentEditController(DocumentEditService service, DocumentSaveService saves, CurrentUser currentUser, MessageSource messages) {
+    public DocumentEditController(DocumentEditService service, DocumentSaveService saves, ChunkReportService reports, CurrentUser currentUser, MessageSource messages) {
         this.service = service;
         this.saves = saves;
+        this.reports = reports;
         this.currentUser = currentUser;
         this.messages = messages;
     }
@@ -59,15 +62,16 @@ public class DocumentEditController extends EditorErrors {
         model.addAttribute("docTitle", d.title());
         model.addAttribute("filename", d.filename());
         model.addAttribute("maxCaption", VisionDescriptionService.MAX_CAPTION_CHARS);
+        model.addAttribute("startChunk", chunk);
         model.addAttribute("startBlock", chunk == null ? 0 : EditorView.blockOfChunk(d, chunk));
         return "document-editor";
     }
 
     @GetMapping("/admin/documents/{docId}/edit/outline")
     @ResponseBody
-    public EditorView.Outline outline(@PathVariable String docId) {
+    public EditorView.Outline outline(@PathVariable String docId, Locale locale) {
         EditorDocument d = service.open(docId);
-        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d));
+        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d), EditorView.reports(d, reports.openForDocument(docId), messages, locale));
     }
 
     @GetMapping("/admin/documents/{docId}/edit/blocks")

@@ -604,6 +604,9 @@ public class AdminController {
         model.addAttribute("detail", detail);
         model.addAttribute("collection",
                 detail == null ? null : adminService.collectionFor(detail.version()));
+        // 문서 편집 화면으로 가는 링크 — 재인덱싱으로 없어진 청크여도 그 화면이 비슷한 자리를 찾는다. 문서가 지워졌으면 없다.
+        model.addAttribute("reportInDocument", detail != null && !detail.curated() && detail.docId() != null
+                && ragService.findDocument(currentUser.userId(), detail.docId()).isPresent());
         // 6d — 이 신고로 수정안 만들기. 큐레이션 청크·이미 사라진 청크는 대상이 될 수 없다(워크플로도 거절한다).
         model.addAttribute("reportEditEnabled", detail != null && knowledgeEdit != null && changeJobs != null
                 && !detail.curated() && detail.currentContent() != null);

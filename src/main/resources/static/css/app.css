@@ -873,6 +873,16 @@
 .ed-cb::after { content: ""; flex: 1; border-top: 1px dashed var(--border-default); }
 .show-chunks .ed-cb { display: flex; }
 .ed-lock { border: 1px dashed var(--ed-follow); background: var(--ed-follow-bg); border-radius: 6px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+.ed-report { border: 1px solid var(--ed-gone); border-left-width: 4px; background: var(--bg-page); border-radius: 6px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+.ed-report-head { margin: 0 0 6px; font-weight: 600; overflow-wrap: anywhere; }
+.ed-report-item + .ed-report-item { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-default); }
+.ed-report-item .top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ed-report-item .len { font-size: 13px; color: var(--fg-muted); }
+.ed-report-item .say { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ed-report-form:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; }
+.ed-report-form input { flex: 1 1 160px; }
+.ed-report-list { max-height: 320px; overflow-y: auto; }
+.ed-flag { flex: none; font-size: 11px; }
 .ed-fix { display: flex; flex-wrap: wrap; gap: 6px; }
 .ed-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; max-height: 420px; overflow-y: auto; font-size: 13px; line-height: 1.55; }
 .ed-diff-side { background: var(--bg-page); border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden; }
@@ -890,6 +900,7 @@
 .ed-tools button:disabled { opacity: .45; }
 .ed-tools button.on, .ed-tools button[aria-pressed="true"] { background: var(--ed-edit-bg); border-color: var(--ed-edit); }
 .k-edit { color: var(--ed-edit); } .k-new { color: var(--ed-new); } .k-gone { color: var(--ed-gone); } .k-follow { color: var(--ed-follow); }
+.ed-fix[hidden] { display: none; }
 .ed-g.k-edit, .ed-g.k-new, .ed-g.k-follow { background: currentColor; }
 .ed-cb.k-edit, .ed-cb.k-new, .ed-cb.k-follow { display: flex; font-weight: 600; }
 .ed-tag { flex: none; font-size: 13px; font-weight: 600; border-radius: 4px; padding: 0 6px; }

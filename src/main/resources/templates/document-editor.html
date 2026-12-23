@@ -10,7 +10,7 @@
 <!--/* 문서 편집 화면(DOCUMENT_EDITOR_DESIGN) — 제목 목록 : 이어진 문서 : 도구와 저장.
      본문은 JSON 으로 받아 js/document-editor.js 가 textContent 로만 그린다(문서 본문은 신뢰 경계 밖이다). 규칙은 전부 서버의 editor 패키지에 있다. */-->
 <section layout:fragment="content" class="doc-editor" id="doc-editor"
-         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-filename=${filename}, data-max-caption=${maxCaption}">
+         th:attr="data-doc-id=${docId}, data-start=${startBlock}, data-chunk=${startChunk}, data-filename=${filename}, data-max-caption=${maxCaption}">
     <header class="ed-bar">
         <button type="button" class="btn btn-sm btn-outline-secondary ed-only-narrow" id="ed-open-toc" th:text="#{editor.toc}">Contents</button>
         <h1 th:text="${docTitle}" th:title="${filename}">Document</h1>
@@ -55,6 +55,11 @@
             <div class="ed-sec" id="ed-progress" hidden>
                 <h2 th:text="#{editor.saving}">Saving</h2>
                 <ol class="ed-stages" id="ed-stages"></ol>
+            </div>
+            <div class="ed-sec" id="ed-reports" hidden>
+                <h2 id="ed-reports-title" th:text="#{editor.report.title}">Open reports</h2>
+                <p class="ed-note mt-0" th:text="#{editor.report.note}">Saving does not close a report.</p>
+                <div class="ed-report-list" id="ed-reports-list"></div>
             </div>
             <div class="ed-sec">
                 <h2 th:text="#{editor.tools}">Editing tools</h2>
@@ -206,6 +211,26 @@
                 mdHelp:     /*[[#{editor.region.no-chunk.md-help}]]*/ 'Saving makes this text searchable.',
                 chunksHelp: /*[[#{editor.region.no-chunk.chunks-help}]]*/ 'Saving removes this text from the Markdown.'
             }
+        },
+        report: {
+            title:      /*[[#{editor.report.title}]]*/ 'Open report',
+            count:      /*[[#{editor.report.count}]]*/ 'Open reports: {0}',
+            chunk:      /*[[#{editor.report.chunk}]]*/ 'Chunk {0}',
+            more:       /*[[#{editor.report.more}]]*/ 'and {0} more',
+            changed:    /*[[#{editor.report.changed}]]*/ 'Changed since the report',
+            question:   /*[[#{editor.report.question}]]*/ 'Question asked: {0}',
+            moved:      /*[[#{editor.report.moved}]]*/ 'The document was re-indexed after this report. It is shown at the most similar text.',
+            lost:       /*[[#{editor.report.lost}]]*/ 'The reported text was not found in the current document.',
+            resolve:    /*[[#{editor.report.resolve}]]*/ 'Resolve',
+            reject:     /*[[#{editor.report.reject}]]*/ 'Reject',
+            reason:     /*[[#{editor.report.reason}]]*/ 'Reason for rejecting',
+            cancel:     /*[[#{editor.report.cancel}]]*/ 'Cancel',
+            needReason: /*[[#{editor.report.need-reason}]]*/ 'Enter a reason for rejecting.',
+            unsaved:    /*[[#{editor.report.unsaved}]]*/ 'There are unsaved changes. Close the report without saving them?',
+            resolved:   /*[[#{editor.report.resolved}]]*/ 'The report was resolved.',
+            rejected:   /*[[#{editor.report.rejected}]]*/ 'The report was rejected.',
+            already:    /*[[#{editor.report.already}]]*/ 'The report was already closed.',
+            failed:     /*[[#{editor.report.failed}]]*/ 'The report could not be closed.'
         },
         divergedDot:  /*[[#{editor.diverged.dot}]]*/ 'Chunks and Markdown differ',
         dirty: /*[[#{editor.status.dirty}]]*/ 'Unsaved changes',

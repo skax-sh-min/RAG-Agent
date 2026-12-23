@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -236,6 +237,15 @@ public class ChunkReportService {
                 ChunkDiff.compare(newest.chunkSnapshot(), currentContent),
                 changeStatus,
                 repository.findClosedByChunk(chunkId, 5)));
+    }
+
+    /** 한 문서의 열린 신고 전부(오래된 순) — 문서 편집 화면이 그 자리에 보인다. */
+    public List<ReportView> openForDocument(String docId) {
+        Map<String, String> now = new HashMap<>();
+        return repository.findOpenByDocument(docId).stream()
+                .map(r -> new ReportView(r, snapshotStale(r.chunkHash(), now.computeIfAbsent(r.chunkId(),
+                        id -> questionReuseService == null ? "" : questionReuseService.currentChunkHash(id)))))
+                .toList();
     }
 
     /** 이 신고가 붙잡은 원문이 지금 것과 다른가. 둘 중 하나라도 모르면 "낡았다"고 말하지 않는다. */

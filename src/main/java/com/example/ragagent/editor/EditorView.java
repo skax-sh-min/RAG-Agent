@@ -1,7 +1,9 @@
 package com.example.ragagent.editor;
 
+import com.example.ragagent.model.UtcTime;
 import com.example.ragagent.service.ChunkDiff;
 import com.example.ragagent.service.ChunkImageService;
+import com.example.ragagent.service.ChunkReportService;
 import com.example.ragagent.workflow.ReviewDiff;
 import org.springframework.context.MessageSource;
 
@@ -24,12 +26,27 @@ public final class EditorView {
     /** 취소할 수 있는 마지막 저장 — {@code at} 은 UTC ISO. */
     public record LastSave(String at, String editor, DocumentSaveService.Summary summary) {}
 
+    /** 신고 1건 — {@code at} 은 UTC ISO, {@code changed} 는 신고한 뒤 청크가 바뀌었다는 뜻. */
+    public record ReportItem(String reason, String comment, String question, String at, boolean changed) {}
+
+    /**
+     * 열린 신고가 있는 청크 하나.
+     *
+     * @param chunkId 신고를 닫을 때 쓰는 id(지금은 없는 청크일 수 있다)
+     * @param no      보일 청크의 순번(1부터), 지금 문서에서 찾지 못했으면 0
+     * @param block   보일 블록 번호, 보일 블록이 없으면 -1
+     * @param moved   신고한 청크는 없어졌고 원문이 비슷한 다른 청크에 보인다
+     * @param name    그 글의 이름(첫 제목이나 첫머리)
+     */
+    public record Reported(String chunkId, int no, int block, boolean moved, String name, List<ReportItem> reports) {}
+
     /**
      * @param ids       블록마다의 이름(시작 줄 번호), 블록 번호 순서
      * @param proposals 이 문서를 고치려고 검토를 기다리는 유지보수 수정안 수
+     * @param reports   열린 신고 — 문서에 나오는 순서, 자리를 못 찾은 것은 맨 뒤
      */
     public record Outline(String token, String title, String filename, String state, int blocks, List<Integer> ids, List<Heading> headings, List<Chunk> chunks,
-                          List<Diverged> diverged, int proposals, LastSave lastSave) {}
+                          List<Diverged> diverged, int proposals, LastSave lastSave, List<Reported> reports) {}
 
     /**
      * 저장하면 바뀌는 청크 하나.
@@ -75,7 +92,21 @@ public final class EditorView {
 
     private EditorView() {}
 
-    public static Outline outline(EditorDocument d, int proposals, LastSave lastSave) {
+    /** 열린 신고를 화면의 말로 — 사유 이름은 채팅의 신고 폼과 같은 번들 키({@code chunk.report.reason.*})에서 푼다. */
+    public static List<Reported> reports(EditorDocument d, List<ChunkReportService.ReportView> open, MessageSource messages, Locale locale) {
+        return ReportPlaces.of(d, open).stream().map(p -> new Reported(p.chunkId(), p.index() + 1, p.block(), p.moved(), name(reported(d, p)),
+                p.reports().stream().map(v -> new ReportItem(messages.getMessage("chunk.report.reason." + v.report().reasonCode().toLowerCase(Locale.ROOT), null, v.report().reasonCode(), locale),
+                        v.report().comment(), v.report().question(), UtcTime.iso(v.report().createdAt()), v.snapshotStale())).toList())).toList();
+    }
+
+    /** 신고된 글 — 이어진 청크면 자기 줄만(첫머리에 붙은 상위 제목은 그 청크의 이름이 아니다), 문서에 없으면 신고할 때의 글. */
+    private static List<String> reported(EditorDocument d, ReportPlaces.Place p) {
+        if (p.index() < 0) return MdLines.split(p.reports().get(p.reports().size() - 1).report().chunkSnapshot());
+        DocumentLineMap.Entry e = d.map().entries().get(p.index());
+        return e.aligned() ? d.lines().subList(e.start(), e.end()) : MdLines.split(d.chunks().get(p.index()).fullText());
+    }
+
+    public static Outline outline(EditorDocument d, int proposals, LastSave lastSave, List<Reported> reports) {
         List<Heading> headings = new ArrayList<>();
         List<Diverged> diverged = new ArrayList<>();
         for (int i = 0; i < d.blocks().size(); i++) {
@@ -99,7 +130,7 @@ public final class EditorView {
             var row = d.chunks().get(e.index());
             chunks.add(new Chunk(e.index(), row.id(), e.start(), e.end(), row.chunkSize()));
         }
-        return new Outline(d.token(), d.title(), d.filename(), d.state().name(), d.blocks().size(), d.blocks().stream().map(MarkdownBlocks.Block::start).toList(), headings, chunks, diverged, proposals, lastSave);
+        return new Outline(d.token(), d.title(), d.filename(), d.state().name(), d.blocks().size(), d.blocks().stream().map(MarkdownBlocks.Block::start).toList(), headings, chunks, diverged, proposals, lastSave, reports);
     }
 
     /** 저장 계획을 화면의 말로. 이유는 요청 언어의 번들에서 푼다({@code editor.why.*}). */
@@ -245,6 +276,7 @@ public final class EditorView {
                         .mapToInt(DocumentLineMap.Region::start).findFirst().orElse(0);
             }
             for (int i = 0; i < d.blocks().size(); i++) if (d.blocks().get(i).end() > line) return i;
+            return Math.max(0, d.blocks().size() - 1);      // 문서 끝에 있어야 할 청크 — 뒤에 블록이 없다
         }
         return 0;
     }

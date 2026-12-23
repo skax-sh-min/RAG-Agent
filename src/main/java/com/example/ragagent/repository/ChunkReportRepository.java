@@ -219,6 +219,11 @@ public class ChunkReportRepository {
                 ROW_MAPPER, chunkId, STATUS_OPEN);
     }
 
+    /** 한 문서의 열린 신고 전부 — 오래된 순. 문서 id 는 신고할 때 적어 둔 것이라, 재인덱싱으로 없어진 청크의 신고도 나온다. */
+    public List<Report> findOpenByDocument(String docId) {
+        return jdbc.query("SELECT * FROM chunk_report WHERE doc_id = ? AND status = ? ORDER BY id ASC", ROW_MAPPER, docId, STATUS_OPEN);
+    }
+
     /** 처리 이력 — 같은 청크가 전에도 신고·처리된 적이 있는지(상세 화면의 꼬리말). */
     public List<Report> findClosedByChunk(String chunkId, int limit) {
         return jdbc.query(

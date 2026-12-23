@@ -120,6 +120,11 @@
                     onclick="openChunkEditFromReport(this.dataset.chunkId, this.dataset.collection)">
                 <i class="bi bi-pencil me-1"></i>청크 편집 열기
             </button>
+            <!-- 앞뒤 글을 보며 고치고 그 자리에서 신고를 닫는다 -->
+            <a class="btn btn-sm btn-outline-primary" th:if="${reportInDocument}"
+               th:href="@{/admin/documents/{doc}/edit(doc=${detail.docId()},chunk=${detail.chunkId()})}">
+                <i class="bi bi-file-text me-1"></i>문서에서 고치기
+            </a>
             <span th:if="${detail.curated()}" class="small text-muted align-self-center">
                 큐레이션 Q&amp;A 청크입니다 — 아래 「큐레이션 Q&amp;A」 카드에서 수정하세요.
             </span>
