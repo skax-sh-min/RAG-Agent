@@ -200,6 +200,18 @@
         lostClose: /*[[#{editor.lost.close}]]*/ 'Close',
         proposals: /*[[#{editor.proposals}]]*/ '{0} pending proposal(s) target this document. Editing those chunks here makes them stale.',
         lastSave: /*[[#{editor.last-save}]]*/ 'Last save {0} · edited {1} · new {2} · removed {3} · followed {4}',
+        choice: /*[[#{editor.choice}]]*/ 'Handling',
+        choiceNote: /*[[#{editor.choice.note}]]*/ 'Your choices last until the document is re-indexed; the edited text stays.',
+        choiceReset: /*[[#{editor.choice.reset}]]*/ 'Set all to automatic',
+        choiceLost: /*[[#{editor.choice.lost}]]*/ 'The document changed, so chunk handling is back to automatic. Choose again if needed.',
+        how: {
+            auto: /*[[#{editor.choice.auto}]]*/ 'Automatic',
+            one: /*[[#{editor.choice.one}]]*/ 'Keep as one chunk',
+            prev: /*[[#{editor.choice.prev}]]*/ 'Join the previous chunk',
+            next: /*[[#{editor.choice.next}]]*/ 'Join the next chunk',
+            own: /*[[#{editor.choice.own}]]*/ 'Make a separate chunk',
+            keep: /*[[#{editor.choice.keep}]]*/ 'Leave it short, do not join'
+        },
         kind: {
             EDIT: /*[[#{editor.kind.edit}]]*/ 'Edited',
             NEW: /*[[#{editor.kind.new}]]*/ 'New',

@@ -885,8 +885,11 @@
 .ed-cb.k-edit, .ed-cb.k-new, .ed-cb.k-follow { display: flex; font-weight: 600; }
 .ed-tag { flex: none; font-size: 13px; font-weight: 600; border-radius: 4px; padding: 0 6px; }
 .ed-tag.k-edit { background: var(--ed-edit-bg); } .ed-tag.k-new { background: var(--ed-new-bg); } .ed-tag.k-gone { background: var(--ed-gone-bg); } .ed-tag.k-follow { background: var(--ed-follow-bg); }
-.ed-card { display: block; width: 100%; text-align: left; margin-top: 8px; padding: 8px 10px; background: var(--bg-page); color: inherit; border: 1px solid var(--border-default); border-radius: 6px; }
-.ed-card:hover:not(:disabled) { border-color: var(--ed-edit); }
+.ed-card { margin-top: 8px; background: var(--bg-page); border: 1px solid var(--border-default); border-radius: 6px; }
+.ed-card:has(.go:hover:not(:disabled)) { border-color: var(--ed-edit); }
+.ed-card .go { display: block; width: 100%; text-align: left; padding: 8px 10px; background: none; color: inherit; border: 0; border-radius: 6px; }
+.ed-choice { display: flex; gap: 8px; align-items: center; padding: 0 10px 8px; font-size: 13px; }
+.ed-choice span { flex: none; color: var(--fg-muted); }
 .ed-card .top { display: flex; gap: 6px; align-items: center; }
 .ed-card b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .ed-card .len { flex: none; font-size: 13px; color: var(--fg-muted); }

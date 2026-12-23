@@ -470,6 +470,7 @@
 
     let plan = null;            // 마지막으로 받은 저장 계획
     let planned = null;         // 그 계획을 받을 때 보낸 수정
+    let choices = {};           // 청크마다 고른 처리 방법 {이름: 방법} — 자동은 담지 않는다. 지킬 수 있는지는 서버가 정한다
     let planSeq = 0;
     let planTimer = null;
     let cur = null;             // 고른 블록
@@ -746,6 +747,7 @@
         md.setAttribute('aria-pressed', !!cur && !!cur.md);
         $('ed-hint').textContent = !cur ? T.hintNone : cur.locked ? T.hintLocked : cur.type === 'PAGE' ? T.hintPage : cur.md ? T.hintMd
             : at && !letters ? T.hintCell : cur.rich && cur.type === 'IMAGE' ? T.hintObject : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
+        root.querySelectorAll('[data-choice]').forEach(x => { x.disabled = !canEdit(); });
         $('ed-undo').disabled = !canEdit() || !undoStack.length && !typing;
         $('ed-redo').disabled = !canEdit() || !redoStack.length;
         $('ed-save').disabled = !canEdit() || !plan || !!plan.problem || planned === null;
@@ -800,6 +802,7 @@
     function clean() {
         plan = null;
         planned = null;
+        choices = {};
         dirty = false;
         localStorage.removeItem(DRAFT);
         status(T.saved);
@@ -812,8 +815,8 @@
         const got = collect();
         const seq = ++planSeq;
         if (!got.moved.length) return clean();
-        try { localStorage.setItem(DRAFT, JSON.stringify({ token: outline.token, moved: got.moved })); } catch (ignored) { /* 저장 공간이 없으면 초안만 못 남긴다 */ }
-        const draft = { token: outline.token, touches: got.moved.map(m => m.touch), choices: {} };
+        try { localStorage.setItem(DRAFT, JSON.stringify({ token: outline.token, moved: got.moved, choices: choices })); } catch (ignored) { /* 저장 공간이 없으면 초안만 못 남긴다 */ }
+        const draft = { token: outline.token, touches: got.moved.map(m => m.touch), choices: Object.assign({}, choices) };
         post('/plan', draft).then(p => {
             if (seq !== planSeq) return;
             if (!p.changed) return clean();         // 고쳤다가 되돌려 결국 같아졌다
@@ -839,8 +842,36 @@
 
     const KIND = k => 'k-' + k.toLowerCase();
 
+    function choose(key, how) {
+        if (!canEdit()) return;
+        if (how === 'auto') delete choices[key];
+        else choices[key] = how;
+        clearTimeout(planTimer);
+        askPlan();
+    }
+
+    /** 나누기·합치기를 고르는 칸 — 무엇을 고를 수 있는지는 계획에 담겨 온다. */
+    function chooser(i) {
+        const row = el('label', 'ed-choice');
+        row.appendChild(el('span', '', T.choice));
+        const s = el('select', 'form-select form-select-sm');
+        s.dataset.choice = i.key;
+        s.setAttribute('aria-label', T.choice + ' — ' + i.name);
+        i.options.forEach(o => {
+            const x = el('option', '', T.how[o]);
+            x.value = o;
+            s.appendChild(x);
+        });
+        s.value = i.choice;
+        s.disabled = !canEdit();
+        s.onchange = () => choose(i.key, s.value);
+        row.appendChild(s);
+        return row;
+    }
+
     function drawPlan() {
         const box = $('ed-plan');
+        const held = document.activeElement && document.activeElement.dataset.choice;       // 고르던 칸 — 다시 그린 뒤 초점을 돌려준다
         box.textContent = '';
         const n = plan ? plan.items.length : 0;
         $('ed-plan-title').textContent = n ? fmt(T.planCount, n) : T.plan;
@@ -850,7 +881,8 @@
             box.appendChild(el('p', 'ed-note mt-0', n ? fmt(T.planSum, plan.edited, plan.added, plan.removed, plan.followed, plan.same) : T.planMdOnly));
             if (plan.misnumbered) box.appendChild(el('p', 'ed-note', fmt(T.misnumbered, plan.misnumbered)));
             plan.items.forEach(i => {
-                const c = el('button', 'ed-card');
+                const card = el('div', 'ed-card');
+                const c = el('button', 'go');
                 c.type = 'button';
                 const top = el('span', 'top');
                 top.appendChild(el('span', 'ed-tag ' + KIND(i.kind), T.kind[i.kind]));
@@ -862,9 +894,23 @@
                 if (b) c.onclick = () => go(b.index, true);
                 else if (i.anchor) c.onclick = () => go(outline.ids.indexOf(+i.anchor.slice(1)), true);
                 else c.disabled = true;
-                box.appendChild(c);
+                card.appendChild(c);
+                if (i.key) card.appendChild(chooser(i));
+                box.appendChild(card);
             });
         }
+        // 고른 것이 하나라도 있으면 모두 되돌리는 길을 남긴다 — 고른 칸이 다른 수정에 가려졌거나, 고른 탓에 저장할 수 없게 됐을 때도
+        if (plan && Object.keys(choices).length) {
+            const n = el('p', 'ed-note', T.choiceNote + ' ');
+            const b = el('button', 'btn btn-sm btn-outline-secondary', T.choiceReset);
+            b.type = 'button';
+            b.disabled = !canEdit();
+            b.onclick = () => { if (canEdit()) { choices = {}; clearTimeout(planTimer); askPlan(); } };
+            n.appendChild(b);
+            box.appendChild(n);
+        }
+        const again = held && [...box.querySelectorAll('[data-choice]')].find(x => x.dataset.choice === held);
+        if (again) again.focus({ preventScroll: true });
         segments.forEach(s => { if (s.blocks) borders(s); });
         drawToc();
         tools();
@@ -1364,7 +1410,7 @@
         clearTimeout(planTimer);
         if (!plan || plan.problem || !planned) { askPlan(); return; }
         // 마지막 입력이 계획에 들어갔는지 — 아니면 계획부터 다시 보여 준다
-        if (JSON.stringify(collect().moved.map(m => m.touch)) !== JSON.stringify(planned.touches)) {
+        if (JSON.stringify([collect().moved.map(m => m.touch), choices]) !== JSON.stringify([planned.touches, planned.choices])) {
             askPlan();
             showToast(T.planFirst, 'info');
             return;
@@ -1432,7 +1478,8 @@
         const d = readDraft();
         notice('');
         if (!d || !d.moved || !d.moved.length) return;
-        const at = d.token === outline.token ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
+        const same = d.token === outline.token;
+        const at = same ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
         at.then(r => {
             const where = r.placed.map(m => m.touch.block === -1 ? 0 : outline.ids.indexOf(m.touch.block));
             const sources = r.placed.flatMap(m => (m.touch.after || []).filter(c => c.from !== null && c.from !== undefined).map(c => outline.ids.indexOf(c.from)));
@@ -1441,6 +1488,9 @@
                 r.placed.forEach((m, k) => apply(m.touch, blockAt(where[k])));
                 new Set(where.map(i => segmentOf(i))).forEach(draw);
                 if (where.length) go(where[0], true);
+                // 처리 방법은 그때의 줄·청크 번호에 달려 있어, 문서가 바뀌었으면 다시 고르게 한다
+                if (same) choices = d.choices || {};
+                else if (Object.keys(d.choices || {}).length) showToast(T.choiceLost, 'info');
                 changed();
                 if (r.lost.length) lostList(r.lost);
             });
@@ -1496,6 +1546,7 @@
         status(T.loading);
         plan = null;
         planned = null;
+        choices = {};
         cur = null;
         cell = null;
         typing = null;
