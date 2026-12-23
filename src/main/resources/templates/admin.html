@@ -1020,7 +1020,7 @@ function openChunkEdit(chunkId, collection) {
                     </label>
                     <div id="edit-context-breadcrumb-display" class="text-muted small font-monospace mb-1"
                          style="word-break:break-all;">${escHtml(breadcrumbText)}</div>
-                    <input type="hidden" id="edit-context-breadcrumb" value="${escAttr(contextParts.breadcrumb)}"/>
+                    <input type="hidden" id="edit-context-breadcrumb" value="${escHtml(contextParts.breadcrumb)}"/>
                     <textarea id="edit-context" class="form-control form-control-sm" ${enrichmentLocked ? 'readonly' : ''}
                               style="min-height:56px; font-size:0.8rem; resize:vertical;">${escHtml(contextParts.summary)}</textarea>
                 </div>
@@ -1067,7 +1067,8 @@ function openChunkEdit(chunkId, collection) {
                     <div id="edit-images-list" class="d-flex flex-column gap-1"></div>
                     <div class="form-text small">그림을 바꾼 뒤 「저장」을 눌러야 남습니다. 설명은 본문의 일부로 함께 임베딩됩니다.</div>
                 </div>
-                <button class="btn btn-primary btn-sm" id="save-chunk-btn" onclick="saveChunkEdit('${escAttr(chunkId)}', '${escAttr(collection)}')">
+                <button class="btn btn-primary btn-sm" id="save-chunk-btn" data-id="${escHtml(chunkId)}" data-collection="${escHtml(collection)}"
+                        onclick="saveChunkEdit(this.dataset.id, this.dataset.collection)">
                     <i class="bi bi-save me-1"></i>저장
                 </button>
                 <hr class="my-1">
@@ -1082,7 +1083,8 @@ function openChunkEdit(chunkId, collection) {
                            title="저장된(위 &quot;저장&quot; 버튼으로 반영한) 텍스트 기준으로 재임베딩 + 키워드 검색(FTS) 인덱스를 다시 만듭니다. 체크 해제 시 위 키워드/요약을 (방금 저장한 값 그대로) 두고 재임베딩·FTS만 갱신합니다(LLM 미사용, 즉시)."></i>
                     </div>
                     <button class="btn btn-outline-warning btn-sm mt-2" id="reindex-chunk-btn"
-                            onclick="reindexChunkInline('${escAttr(chunkId)}', '${escAttr(collection)}')">
+                            data-id="${escHtml(chunkId)}" data-collection="${escHtml(collection)}"
+                            onclick="reindexChunkInline(this.dataset.id, this.dataset.collection)">
                         <i class="bi bi-arrow-repeat me-1"></i>이 청크만 재인덱싱
                     </button>
                 </div>`;
@@ -1644,7 +1646,7 @@ function openCuratedEdit(id) {
                         <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-auto"
                                 id="curated-suggest-btn" style="font-size:0.72rem;"
                                 title="본문을 근거로 더 구체적인 질문을 제안받습니다. 검토 후 적용됩니다."
-                                onclick="suggestCuratedQuestion('${escAttr(id)}')">
+                                data-id="${escHtml(id)}" onclick="suggestCuratedQuestion(this.dataset.id)">
                             <i class="bi bi-magic me-1"></i>본문으로 구체화
                         </button>
                     </div>
@@ -1699,7 +1701,7 @@ function openCuratedEdit(id) {
                     ${isWide ? '' : previewTogglePane('curated-answer', 280)}
                     <div class="form-text small">저장하면 검색 임베딩이 자동으로 다시 계산됩니다.</div>
                 </div>
-                <button class="btn btn-primary btn-sm" onclick="saveCuratedEdit('${escAttr(id)}')">
+                <button class="btn btn-primary btn-sm" data-id="${escHtml(id)}" onclick="saveCuratedEdit(this.dataset.id)">
                     <i class="bi bi-save me-1"></i>저장
                 </button>`;
             // 제안 상자를 다시 그릴 때 쓰는 현재 질문 — 적용 전후 비교를 위해 보관한다.
@@ -2289,11 +2291,11 @@ function openSubmissionReview(id) {
             const actions = !pending ? '' : `
                 <div class="d-flex gap-2">
                     <button class="btn btn-primary btn-sm flex-grow-1" id="submission-approve-btn"
-                            onclick="approveSubmission('${escAttr(id)}')">
+                            data-id="${escHtml(id)}" onclick="approveSubmission(this.dataset.id)">
                         <i class="bi bi-database-add me-1"></i>임베딩 실행
                     </button>
                     <button class="btn btn-outline-danger btn-sm"
-                            onclick="rejectSubmission('${escAttr(id)}')">
+                            data-id="${escHtml(id)}" onclick="rejectSubmission(this.dataset.id)">
                         <i class="bi bi-x-circle me-1"></i>거부
                     </button>
                 </div>`;
@@ -2669,7 +2671,6 @@ function escHtml(s) {
     return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
                            .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
-function escAttr(s) { return String(s || '').replace(/'/g, "\\'"); }
 
 /* ── 채팅의 「청크 수정」이 보낸 청크를 바로 연다 (/admin?chunk=…) ───────────────────
    어느 화면을 열지는 서버가 이미 정해서 내려보냈다(AdminController.openChunkOnLoad) —
