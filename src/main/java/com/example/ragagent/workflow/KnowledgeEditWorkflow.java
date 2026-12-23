@@ -64,6 +64,8 @@ public class KnowledgeEditWorkflow {
     static final String ROLE_DESCRIBES = "describes";
     static final String ROLE_MENTIONS = "mentions";
     static final String ROLE_UNRELATED = "unrelated";
+    /** 모델의 답을 받지 못했거나 읽지 못했다 — "무관"이 아니라 <b>모름</b>이다. 무관으로 세면 서버가 멈춘 동안의 요청이 "고칠 곳 없음"으로 끝난다. */
+    static final String ROLE_UNREAD = "unread";
 
     static final int MENTION_LIMIT = 200;
     /** 판정 상한 — 넘는 후보는 언급 목록으로만(영향도와 같다). */
@@ -336,6 +338,11 @@ public class KnowledgeEditWorkflow {
             awaitChatQuiet();
             judged.add(judge(intent, d, scores.get(d.getId()), locale));
         }
+        int unread = (int) judged.stream().filter(j -> ROLE_UNREAD.equals(j.role())).count();
+        judged.removeIf(j -> ROLE_UNREAD.equals(j.role()));
+        if (unread > 0 && judged.isEmpty()) {
+            throw new IllegalStateException("후보 " + unread + "곳을 모델이 하나도 판정하지 못했습니다 — LLM 서버 상태를 확인한 뒤 다시 요청하세요");
+        }
 
         // ⑤ 대상 선정
         List<Judged> describes = judged.stream().filter(j -> ROLE_DESCRIBES.equals(j.role())).toList();
@@ -364,7 +371,7 @@ public class KnowledgeEditWorkflow {
         List<Judged> mentionsOnly = judged.stream().filter(j -> ROLE_MENTIONS.equals(j.role())).toList();
         return new Report(MODE_NL, instruction, intent.type(), subject, intent.content(), intent.replacement(),
                 mentions.hits().size(), mentions.truncated(), mentions.tooShort(), candidates.size(), judged.size(),
-                candidates.size() - toJudge.size(), out.size(), manual, fallbacks,
+                candidates.size() - toJudge.size() + unread, out.size(), manual, fallbacks,
                 List.copyOf(mentionsOnly), List.copyOf(extra), List.copyOf(discarded));
     }
 
@@ -551,7 +558,7 @@ public class KnowledgeEditWorkflow {
             return parseJudgement(result.text(), text, chunk, score);
         } catch (Exception e) {
             log.warn("[KNOWLEDGE-EDIT] 판정 실패 chunk={}: {}", chunk.getId(), e.getMessage());
-            return judgedOf(chunk, ROLE_UNRELATED, "", score);
+            return judgedOf(chunk, ROLE_UNREAD, "", score);
         }
     }
 
@@ -559,7 +566,7 @@ public class KnowledgeEditWorkflow {
     static Judged parseJudgement(String response, String chunkText, Document chunk, Double score) {
         int a = response == null ? -1 : response.indexOf('{');
         int b = response == null ? -1 : response.lastIndexOf('}');
-        if (a < 0 || b <= a) return judgedOf(chunk, ROLE_UNRELATED, "", score);
+        if (a < 0 || b <= a) return judgedOf(chunk, ROLE_UNREAD, "", score);
         try {
             JsonNode j = MAPPER.readTree(response.substring(a, b + 1));
             String role = j.path("role").asString("").strip().toLowerCase(Locale.ROOT);
@@ -567,9 +574,9 @@ public class KnowledgeEditWorkflow {
             boolean verified = !quote.isEmpty() && EditIntent.norm(chunkText).contains(EditIntent.norm(quote));
             if (ROLE_DESCRIBES.equals(role)) return judgedOf(chunk, verified ? ROLE_DESCRIBES : ROLE_MENTIONS, verified ? quote : "", score);
             if (ROLE_MENTIONS.equals(role)) return judgedOf(chunk, ROLE_MENTIONS, verified ? quote : "", score);
-            return judgedOf(chunk, ROLE_UNRELATED, "", score);
+            return judgedOf(chunk, ROLE_UNRELATED.equals(role) ? ROLE_UNRELATED : ROLE_UNREAD, "", score);
         } catch (RuntimeException e) {
-            return judgedOf(chunk, ROLE_UNRELATED, "", score);
+            return judgedOf(chunk, ROLE_UNREAD, "", score);
         }
     }
 
