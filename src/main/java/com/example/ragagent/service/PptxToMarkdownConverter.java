@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Converts a PPTX to Markdown, one {@code [페이지: N]} block per slide. The {@code [페이지: N]}
@@ -1032,12 +1033,13 @@ public class PptxToMarkdownConverter {
     // 정규화(공백/구두점 제거 + 소문자화) 후 이 값들 중 하나를 포함하면 종료 표시로 본다.
     private static final Set<String> ENDING_MARKERS =
             Set.of("끝", "end", "theend", "감사합니다", "thankyou");
+    private static final Set<String> ENDING_GREETINGS = Set.of("감사합니다", "thankyou");
     // 종료 표시를 뺀 나머지 글자가 이 값 이하이면(인사말 뒤 짧은 서명 등) 여전히 종료 슬라이드로 본다.
     private static final int ENDING_SLIDE_MAX_EXTRA_CHARS = 10;
 
     /**
      * 덱의 마지막 슬라이드이고, 이미지 없이 내용 전체(제목+본문)를 정규화했을 때 '끝'/'END'/
-     * 'The End'/'감사합니다'/'Thank you' 중 하나를 포함하며, 그 표시를 뺀 나머지 글자 수가
+     * 'The End'(그 줄에 홀로)나 '감사합니다'/'Thank you' 중 하나를 포함하며, 그 표시를 뺀 나머지 글자 수가
      * {@link #ENDING_SLIDE_MAX_EXTRA_CHARS} 이하이면 {@code true} — 실질적 내용이 없는 마무리
      * 슬라이드라 검색 인덱스에 남길 가치가 없다(짧은 서명·이모지 등은 허용하되, 연락처처럼 긴
      * 추가 내용이 있으면 유지). 마지막 슬라이드인지는 호출자가 먼저 판단한다.
@@ -1048,11 +1050,12 @@ public class PptxToMarkdownConverter {
         String normalized = normalizeForEndingCompare(combined);
         if (normalized.isEmpty()) return false;
 
+        // 낱말 안의 글자를 종료 표시로 보면 안 된다 — "Backend"·"Calendar" 의 end, "End-to-End 테스트", "끝점". 인사말은 앞뒤에 말이 붙어도
+        // 인사지만("들어 주셔서 감사합니다"), '끝'·'End' 는 그 줄에 홀로 있을 때만 끝이라는 뜻이다.
+        List<String> lines = Stream.concat(extract.headingCandidates().stream(), extract.body().lines()).map(this::normalizeForEndingCompare).toList();
         for (String marker : ENDING_MARKERS) {
-            if (normalized.contains(marker)
-                    && normalized.length() - marker.length() <= ENDING_SLIDE_MAX_EXTRA_CHARS) {
-                return true;
-            }
+            boolean ends = ENDING_GREETINGS.contains(marker) ? normalized.contains(marker) : lines.contains(marker);
+            if (ends && normalized.length() - marker.length() <= ENDING_SLIDE_MAX_EXTRA_CHARS) return true;
         }
         return false;
     }
