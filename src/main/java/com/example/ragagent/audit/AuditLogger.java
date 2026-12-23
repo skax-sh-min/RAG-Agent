@@ -43,15 +43,29 @@ public class AuditLogger {
     }
 
     public void log(String action, String resource, Map<String, Object> details) {
+        log(new Actor(currentUser.userId(), extractIp()), action, resource, details);
+    }
+
+    /**
+     * 누가 어디서 했는가. 로그인과 요청은 요청 스레드에만 있으므로, 일을 워커 스레드에서 마치는 쪽은 시작할 때 {@link #actorOf} 로 떠 두었다가
+     * {@link #log(Actor, String, String, Map)} 에 넘긴다 — 그러지 않으면 사용자가 {@code anonymous} 로, IP 는 빠진 채 남는다.
+     */
+    public record Actor(String user, String ip) {}
+
+    /** 이 사용자가 지금 요청의 IP 에서 — 요청 스레드에서 부른다. */
+    public Actor actorOf(String userId) {
+        return new Actor(userId, extractIp());
+    }
+
+    public void log(Actor who, String action, String resource, Map<String, Object> details) {
         if (!props.auditSafe().enabled()) return;
 
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("ts", Instant.now().toString());
-        event.put("user", currentUser.userId());
+        event.put("user", who.user());
         event.put("action", action);
         if (resource != null) event.put("resource", resource);
-        String ip = extractIp();
-        if (ip != null) event.put("ip", ip);
+        if (who.ip() != null) event.put("ip", who.ip());
         if (details != null && !details.isEmpty()) event.put("details", details);
 
         try {

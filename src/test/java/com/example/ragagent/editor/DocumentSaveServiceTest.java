@@ -479,6 +479,28 @@ class DocumentSaveServiceTest {
     }
 
     @Test
+    @DisplayName("감사 기록 — 저장·취소는 부탁한 사람과 IP 로, 청크만 바꾼 저장과 삭제도 남는다")
+    void auditsWhoDidIt() throws Exception {
+        com.example.ragagent.audit.AuditLogger audit = mock(com.example.ragagent.audit.AuditLogger.class);
+        var root = new com.example.ragagent.audit.AuditLogger.Actor("root", "10.0.0.7");
+        when(audit.actorOf("root")).thenReturn(root);
+        saves.setAudit(audit);
+        screen.setAudit(audit);
+
+        save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false);
+        verify(audit).log(eq(root), eq("document.edit"), eq(DOC), any());
+        finish(saves.undo(DOC, edits.open(DOC).token(), "root"));
+        verify(audit).log(eq(root), eq("document.edit.undo"), eq(DOC), any());
+
+        screen.save("latest", "chunk-1", new ChunkScreenService.Request(null, Map.of(MetaKey.EXCERPT_KEYWORDS, "손으로"), null, false, false), "root");
+        verify(audit).log("chunk.edit", "chunk-1", Map.of("doc", DOC, "changed", "context"));
+        screen.delete("latest", "chunk-2", true, false, "root");
+        verify(audit, never()).log(eq("chunk.delete"), any(), any());        // 아직 묻는 중이다
+        screen.delete("latest", "chunk-2", true, true, "root");
+        verify(audit).log("chunk.delete", "chunk-2", Map.of("doc", DOC, "changed", "text"));
+    }
+
+    @Test
     @DisplayName("태그는 문서의 것이다 — 저장하는 사이에 바꿔도, 저장한 뒤에 바꾸고 저장을 취소해도 그대로 남는다")
     void tagsSurviveSaveAndUndo() throws Exception {
         when(embedding.embed(anyList())).thenAnswer(i -> {

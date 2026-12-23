@@ -1,8 +1,10 @@
 package com.example.ragagent.editor;
 
+import com.example.ragagent.audit.AuditLogger;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.TextHash;
 import com.example.ragagent.service.AdminService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -66,6 +68,18 @@ public class ChunkScreenService {
         this.saves = saves;
     }
 
+    private AuditLogger audit;
+
+    @Autowired(required = false)
+    public void setAudit(AuditLogger audit) {
+        this.audit = audit;
+    }
+
+    /** 청크만 바꾼 저장·삭제의 감사 기록 — 문서와 함께 바꾼 것은 {@link DocumentSaveService} 가 남긴다. 본문은 남기지 않는다. */
+    private void audit(String action, String chunkId, String docId, Done done) {
+        if (audit != null) audit.log(action, chunkId, Map.of("doc", docId, "changed", done == Done.META ? "context" : "text"));
+    }
+
     /** @throws DocumentEditService.NotFoundException 청크가 없다 */
     public Link link(String collection, String chunkId) {
         return link(chunk(collection, chunkId));
@@ -111,7 +125,9 @@ public class ChunkScreenService {
         }
         if (text == null && hand.isEmpty()) return new Result(Done.NOTHING, link, null, row.docId(), null, null);
         admin.updateChunk(collection, chunkId, text, hand);
-        return new Result(text == null ? Done.META : Done.CHUNK, link, null, row.docId(), null, null);
+        Done done = text == null ? Done.META : Done.CHUNK;
+        audit("chunk.edit", chunkId, row.docId(), done);
+        return new Result(done, link, null, row.docId(), null, null);
     }
 
     /**
@@ -124,6 +140,7 @@ public class ChunkScreenService {
         if (link == Link.MD && !chunkOnly) return Result.of(saves.deleteChunk(row.docId(), chunkId, confirmed, editor), row.docId());
         if (!confirmed) return new Result(Done.CONFIRM, link, null, row.docId(), null, null);
         AdminService.DeleteResult r = admin.deleteChunk(collection, chunkId);
+        audit("chunk.delete", chunkId, row.docId(), Done.CHUNK);
         return new Result(Done.CHUNK, link, null, r.docId(), r.remainingChunks(), null);
     }
 

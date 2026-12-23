@@ -157,6 +157,7 @@ public class DocumentSaveService {
      * @return 진행 상황을 볼 작업 번호
      */
     public String save(String docId, DocumentEditService.Draft draft, String digest, boolean keywords, String editor) {
+        AuditLogger.Actor who = who(editor);
         return locked(docId, () -> {
             EditorDocument d = edits.open(docId);
             if (!d.token().equals(draft.token())) throw new DocumentEditService.ChangedException();
@@ -164,7 +165,7 @@ public class DocumentSaveService {
             if (planned.plan().problem() != null) throw new IllegalArgumentException("이 수정은 저장할 수 없습니다");
             if (digest != null && !digest.equals(planned.digest())) throw new PlanChangedException();
             if (!planned.changed()) throw new IllegalArgumentException("바뀐 내용이 없습니다");
-            return taskId -> run(taskId, d, planned, null, keywords, editor);
+            return taskId -> run(taskId, d, planned, null, keywords, who);
         });
     }
 
@@ -202,6 +203,7 @@ public class DocumentSaveService {
     }
 
     private Started chunkWork(String docId, String chunkId, String base, Map<String, String> hand, String editor, ChunkPlan plan, Predicate<Summary> go) {
+        AuditLogger.Actor who = who(editor);
         DocumentEditService.Planned[] made = new DocumentEditService.Planned[1];
         boolean[] confirm = new boolean[1];
         String task = locked(docId, () -> {
@@ -213,7 +215,7 @@ public class DocumentSaveService {
             if (made[0].plan().items().stream().anyMatch(i -> i.from() == at && i.kind() == EditPlanner.Kind.SAME)) return null;
             confirm[0] = !go.test(summary(made[0].plan()));
             if (confirm[0]) return null;
-            return taskId -> run(taskId, d, made[0], new Hand(at, hand), false, editor);
+            return taskId -> run(taskId, d, made[0], new Hand(at, hand), false, who);
         });
         return new Started(task, confirm[0], (int) (made[0].plan().items().size() - made[0].plan().count(EditPlanner.Kind.GONE)), summary(made[0].plan()));
     }
@@ -277,7 +279,7 @@ public class DocumentSaveService {
         return out;
     }
 
-    private void run(String taskId, EditorDocument d, DocumentEditService.Planned planned, Hand hand, boolean keywords, String editor) throws Exception {
+    private void run(String taskId, EditorDocument d, DocumentEditService.Planned planned, Hand hand, boolean keywords, AuditLogger.Actor who) throws Exception {
         EditPlanner.Plan plan = planned.plan();
         stage(taskId, "backup", 0, 0, "백업");
         String backup = ensureBackup(d.docId());
@@ -356,10 +358,10 @@ public class DocumentSaveService {
         ready.forEach(x -> written.put(x.getId(), notes(x.getMetadata())));
         Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added, written);
         String text = String.join(d.crlf() ? "\r\n" : "\n", plan.lines());
-        long id = history.insert(d.docId(), editor, d.mdPath().getFileName().toString(), TextHash.sha256(read(d.mdPath())), TextHash.sha256(text), backup,
+        long id = history.insert(d.docId(), who.user(), d.mdPath().getFileName().toString(), TextHash.sha256(read(d.mdPath())), TextHash.sha256(text), backup,
                 json.writeValueAsString(summary), json.writeValueAsString(before), json.writeValueAsString(hunksOf(planned)));
         write(taskId, d, id, text, new Change(ready, vectors, removed, meta, positions, order), before);
-        audit("document.edit", d.docId(), editor, id, summary);
+        audit("document.edit", d.docId(), who, id, summary);
         log.info("[EDITOR] 저장 doc={} edit={} 고침={} 새 청크={} 지움={} 따라 바뀜={} 순번·절만={}", d.docId(), id, summary.edited(), summary.added(), summary.removed(),
                 summary.followed(), meta.size());
         progress.publish(taskId, IndexingProgressEvent.of("done", 1, 1, null,
@@ -609,15 +611,16 @@ public class DocumentSaveService {
 
     /** 마지막 저장을 취소한다 — 이전 본문·맥락을 그대로 되살리므로 LLM 은 부르지 않고 임베딩만 다시 한다. */
     public String undo(String docId, String token, String editor) {
+        AuditLogger.Actor who = who(editor);
         return locked(docId, () -> {
             EditorDocument d = edits.open(docId);
             if (!d.token().equals(token)) throw new DocumentEditService.ChangedException();
             DocumentEditRepository.Edit e = undoable(d).orElseThrow(() -> new IllegalArgumentException("취소할 수 있는 저장이 없습니다"));
-            return taskId -> undo(taskId, d, e, editor);
+            return taskId -> undo(taskId, d, e, who);
         });
     }
 
-    private void undo(String taskId, EditorDocument d, DocumentEditRepository.Edit e, String editor) throws Exception {
+    private void undo(String taskId, EditorDocument d, DocumentEditRepository.Edit e, AuditLogger.Actor who) throws Exception {
         Before before = json.readValue(e.beforeJson(), Before.class);
         List<String> lines = new ArrayList<>(d.lines());
         Patch[] patches = json.readValue(e.mdBeforeJson(), Patch[].class);
@@ -664,7 +667,7 @@ public class DocumentSaveService {
         }
         move(tmp, d.mdPath());
         history.setStatus(e.id(), DocumentEditRepository.UNDONE);
-        audit("document.edit.undo", d.docId(), editor, e.id(), summaryOf(e));
+        audit("document.edit.undo", d.docId(), who, e.id(), summaryOf(e));
         log.info("[EDITOR] 저장 취소 doc={} edit={}", d.docId(), e.id());
         progress.publish(taskId, IndexingProgressEvent.of("done", 1, 1, null, ""));
     }
@@ -738,11 +741,16 @@ public class DocumentSaveService {
         }
     }
 
+    /** 저장은 워커 스레드가 끝내므로, 누가 어디서 부탁했는지를 요청 스레드에서 떠 둔다. */
+    private AuditLogger.Actor who(String editor) {
+        return audit == null ? new AuditLogger.Actor(editor, null) : audit.actorOf(editor);
+    }
+
     /** 감사 기록 — 본문은 남기지 않는다. 기록 실패는 저장 결과를 바꾸지 않는다. */
-    private void audit(String action, String docId, String editor, long editId, Summary s) {
+    private void audit(String action, String docId, AuditLogger.Actor who, long editId, Summary s) {
         if (audit == null) return;
         try {
-            audit.log(action, docId, Map.of("editor", String.valueOf(editor), "edit", editId, "edited", s.edited(), "added", s.added(), "removed", s.removed(),
+            audit.log(who, action, docId, Map.of("edit", editId, "edited", s.edited(), "added", s.added(), "removed", s.removed(),
                     "followed", s.followed()));
         } catch (RuntimeException e) {
             log.debug("[EDITOR] 감사 기록 실패: {}", e.getMessage());

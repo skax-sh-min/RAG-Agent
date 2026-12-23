@@ -65,6 +65,25 @@ class AuditLoggerTest {
     }
 
     @Test
+    @DisplayName("요청 스레드에서 떠 둔 사용자와 IP 가 워커 스레드의 기록에 남는다 — anonymous 가 아니다")
+    void log_actor_survivesTheWorkerThread() throws Exception {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setRemoteAddr("10.0.0.7");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(request));
+        AuditLogger.Actor who;
+        try {
+            who = logger.actorOf("admin-1");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+        when(currentUser.userId()).thenReturn("anonymous");
+
+        Thread.ofVirtual().start(() -> logger.log(who, "document.edit", "doc-1", Map.of("edit", 3))).join();
+
+        assertThat(listAppender.list.getFirst().getMessage()).contains("\"user\":\"admin-1\"").contains("\"ip\":\"10.0.0.7\"").contains("\"edit\":3").doesNotContain("anonymous");
+    }
+
+    @Test
     @DisplayName("log(action, resource) → AUDIT 로거에 JSON 한 줄 기록")
     void log_action_resource_writesJsonEntry() {
         logger.log("document.upload", "doc-1");
