@@ -3,6 +3,8 @@ package com.example.ragagent.service;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.repository.ImageDescriptionRepository;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +55,12 @@ public class LazyVisionService {
     }
 
     private static final Logger log = LoggerFactory.getLogger(LazyVisionService.class);
+
+    /**
+     * 방금 실패한 그림. 실패는 {@code image_descriptions} 에 남기지 않는다 — 남기면 서버가 잠깐 멈춘 동안의 실패 글이 그 그림의 설명으로 굳는다. 대신 잠시만
+     * 기억해, Vision 을 지원하지 않는 모델에서 질문마다 같은 그림을 다시 부르지 않는다.
+     */
+    private final Cache<String, Boolean> failedRecently = Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(Duration.ofMinutes(10)).build();
 
     private final VisionDescriptionService visionService;
     private final ImageDescriptionRepository descRepo;
@@ -96,9 +105,10 @@ public class LazyVisionService {
                                                  BooleanSupplier skipRequested) {
         if (imagePaths.isEmpty()) return Map.of();
 
-        Map<String, String> cached = descRepo.findAll(imagePaths);
+        Map<String, String> cached = new HashMap<>(descRepo.findAll(imagePaths));
+        cached.values().removeIf(VisionDescriptionService::isPlaceholder);     // 예전 버전이 저장해 둔 실패 글 — 다시 만들어 덮는다
         List<String> misses = imagePaths.stream()
-                .filter(p -> !cached.containsKey(p))
+                .filter(p -> !cached.containsKey(p) && failedRecently.getIfPresent(p) == null)
                 .toList();
 
         if (misses.isEmpty()) return cached;
@@ -132,13 +142,17 @@ public class LazyVisionService {
                             log.debug("[VISION] 이미지 분석 요청: {} (mime={}, {} bytes)", imgPath, mime, bytes.length);
 
                             String desc = visionService.describe(bytes, mime);
-
+                            if (VisionDescriptionService.isPlaceholder(desc)) {
+                                failedRecently.put(imgPath, true);
+                                return;
+                            }
                             newDescs.put(imgPath, desc);
                             descRepo.save(imgPath, desc, null);
                         } finally {
                             semaphore.release();
                         }
                     } catch (Exception e) {
+                        failedRecently.put(imgPath, true);
                         log.warn("Vision description failed for {}: {}", imgPath, e.getMessage());
                     } finally {
                         // Reported on completion regardless of success/failure — a failed
