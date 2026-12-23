@@ -78,16 +78,24 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * eleven tokens, so the last file of a normal multi-file upload was refused with a 429 that the UI
      * could only render as "서버 오류". Writes are what that limit is for; reads belong in {@code default}.
      */
+    /**
+     * 경로의 <b>앞부분</b>으로만 가른다. 문서 이름이 경로에 들어가므로({@code /admin/documents/sync-job.md_…/edit/save}) "글자가 들어 있는가"로 보면, 이름이
+     * {@code sync} 로 시작하는 문서의 편집이 분당 3번 버킷에, {@code chat} 으로 시작하는 문서의 편집이 실제 채팅과 같은 버킷에 떨어진다.
+     */
     String policyFor(HttpServletRequest req) {
-        String path = req.getRequestURI();
+        String path = req.getRequestURI().substring(req.getContextPath().length());
         boolean write = isWrite(req.getMethod());
         // MCP 는 chat 도 default 도 아닌 전용 버킷이다 — 안 그러면 /api/v1/** 라서 default 로 떨어져 한도가 따로 없는 것과 같다.
-        if (path.equals("/api/v1/mcp") || path.startsWith("/api/v1/mcp/")) return "mcp";
-        if (path.contains("/chat")) return "chat";
-        if (write && path.contains("/documents/sync")) return "sync";
+        if (under(path, "/api/v1/mcp")) return "mcp";
+        if (under(path, "/ui/chat") || under(path, "/api/v1/chat") || under(path, "/chat")) return "chat";
+        if (write && (path.equals("/api/v1/documents/sync") || path.equals("/ui/documents/sync"))) return "sync";
         if (write && isFileUpload(path)) return "upload";
-        if (path.contains("/images/")) return "image";
+        if (under(path, "/api/v1/images")) return "image";
         return "default";
+    }
+
+    private static boolean under(String path, String base) {
+        return path.startsWith(base) && (path.length() == base.length() || path.charAt(base.length()) == '/');
     }
 
     /**
@@ -105,9 +113,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * 않는다 — 그쪽은 GET 이라 {@code write} 검사에서도 이미 갈린다.
      */
     private static boolean isFileUpload(String path) {
-        return path.endsWith("/ui/documents/upload")
-                || path.endsWith("/api/v1/documents")
-                || path.endsWith("/curated/submissions/images");
+        return path.equals("/ui/documents/upload")
+                || path.equals("/api/v1/documents")
+                || path.equals("/curated/submissions/images");
     }
 
     private static boolean isWrite(String method) {
