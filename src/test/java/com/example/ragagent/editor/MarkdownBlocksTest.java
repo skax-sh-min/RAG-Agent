@@ -66,19 +66,19 @@ class MarkdownBlocksTest {
     }
 
     private static Content text(String type, int level, String t) {
-        return new Content(type, level, List.of(Span.plain(t)), null, null, null, null, null, null, null);
+        return new Content(type, level, List.of(Span.plain(t)), null, null, null, null, null, null, null, null);
     }
 
     private static Content raw(String t) {
-        return new Content(null, 0, null, null, null, t, null, null, null, null);
+        return new Content(null, 0, null, null, null, t, null, null, null, null, null);
     }
 
     private static Content code(String t) {
-        return new Content("CODE", 0, null, null, t, null, null, null, null, null);
+        return new Content("CODE", 0, null, null, t, null, null, null, null, null, null);
     }
 
     private static Content image(String path, String description) {
-        return new Content("IMAGE", 0, null, null, null, null, null, null, path, description);
+        return new Content("IMAGE", 0, null, null, null, null, null, null, path, description, null);
     }
 
     @Test
@@ -101,8 +101,8 @@ class MarkdownBlocksTest {
         Block p = block(Type.PARAGRAPH);
         Block l = block(Type.LIST);
         assertThat(BlockEdits.toHunks(LINES, BLOCKS, List.of(
-                new Touch(p.start(), "set", new Content("PARAGRAPH", 0, p.spans(), null, null, null, null, null, null, null), null),
-                new Touch(l.start(), "set", new Content("LIST", 0, null, l.items(), null, null, null, null, null, null), null)))).isEmpty();
+                new Touch(p.start(), "set", new Content("PARAGRAPH", 0, p.spans(), null, null, null, null, null, null, null, null), null),
+                new Touch(l.start(), "set", new Content("LIST", 0, null, l.items(), null, null, null, null, null, null, null), null)))).isEmpty();
     }
 
     @Test
@@ -181,7 +181,7 @@ class MarkdownBlocksTest {
     }
 
     private static String table(List<Integer> cols, List<List<TableEdit.NewCell>> rows) {
-        return apply(new Touch(block(Type.TABLE).start(), "set", new Content("TABLE", 0, null, null, null, null, rows, cols, null, null), null));
+        return apply(new Touch(block(Type.TABLE).start(), "set", new Content("TABLE", 0, null, null, null, null, rows, cols, null, null, null), null));
     }
 
     @Test
@@ -199,6 +199,68 @@ class MarkdownBlocksTest {
         assertThat(table(List.of(0, -1, 1), List.of(List.of(o(0, 0), n("새 열"), o(0, 1)), List.of(o(1, 0), o(-1, 0), o(1, 1)), List.of(o(2, 0), o(-1, 0), o(2, 1)))))
                 .contains("| 항목 | 새 열 | 값 |\n| :--- | --- | ---: |\n| 가 |  | 1\\|2<br>둘째 줄 |");
         assertThatThrownBy(() -> table(List.of(0, 1), List.of(List.of(o(0, 0))))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("고쳤다가 되돌린 칸은 고치지 않은 것이다 — 줄의 띄어쓰기까지 그대로다")
+    void revertedCellIsNoEdit() {
+        List<String> md = List.of("|이름|값|", "|---|:-:|", "|가|  나  |");
+        List<Block> blocks = MarkdownBlocks.parse(md);
+        TableEdit.NewCell same = new TableEdit.NewCell(1, 1, List.of(Span.plain("나")), null);
+        TableEdit.NewCell other = new TableEdit.NewCell(1, 1, List.of(Span.plain("다")), null);
+        assertThat(BlockEdits.toHunks(md, blocks, List.of(new Touch(0, "set", tableOf(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), same)), null), null)))).isEmpty();
+        assertThat(BlockEdits.markdown(md, blocks, 0, tableOf(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), other)), null)))
+                .isEqualTo("|이름|값|\n|---|:-:|\n| 가 | 다 |");
+    }
+
+    @Test
+    @DisplayName("새 표 — 채운 칸이 있으면 표가 되고, 빈 채로 두면 넣지 않은 것이다")
+    void newTable() {
+        List<List<TableEdit.NewCell>> blank = List.of(List.of(n(""), n("")), List.of(n(""), n("")));
+        int at = block(Type.PARAGRAPH).start();
+        assertThat(apply(new Touch(at, "keep", null, List.of(tableOf(List.of(-1, -1), blank, null))))).isEqualTo(MD);
+        assertThat(apply(new Touch(at, "keep", null, List.of(tableOf(List.of(-1, -1), List.of(List.of(n("이름"), n("")), List.of(n(""), n("값"))), null)))))
+                .contains("이어지는 줄\n\n| 이름 |  |\n| --- | --- |\n|  | 값 |\n\n- 하나");
+    }
+
+    @Test
+    @DisplayName("고친 뒤 옮긴 표 — 손대지 않은 칸과 정렬 표시를 원래 자리에서 가져온다")
+    void movedTable() {
+        int from = block(Type.TABLE).start();
+        Content moved = tableOf(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), o(1, 1)), List.of(n("새"), n("행")), List.of(o(2, 0), o(2, 1))), from);
+        String out = apply(new Touch(from, "delete", null, null), new Touch(block(Type.CODE).start(), "keep", null, List.of(moved)));
+        assertThat(out).contains("```\n\n| 항목 | 값 |\n| :--- | ---: |\n| 가 | 1\\|2<br>둘째 줄 |\n| 새 | 행 |\n| 나 | [이미지: images/a/b.png]<br>[이미지 설명: 옛 설명] |\n\n[이미지: images/a/c.png]");
+        assertThat(out.split("\\| 항목 \\|", -1)).hasSize(2);
+        assertThatThrownBy(() -> apply(new Touch(0, "keep", null, List.of(tableOf(List.of(0), List.of(List.of(o(0, 0))), 0))))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("칸에 쓴 글은 다시 읽어도 같은 글과 모양이다")
+    void cellRoundTrip() {
+        for (List<Span> spans : List.of(List.of(Span.plain("a|b")), List.of(Span.plain("C:\\")), List.of(Span.plain("a\\|b")), List.of(Span.plain("첫 줄\n둘째 줄")),
+                List.of(Span.plain("*별* _밑_ `틱` <u>")), List.of(new Span("굵게", true, false, false, false, null, null), Span.plain("은 "),
+                        new Span("밑줄", false, false, true, false, null, null)), List.of(new Span("a|b", false, false, false, true, null, null)))) {
+            String row = "| " + TableEdit.encode(spans) + " | 끝 |";
+            List<List<MarkdownBlocks.Cell>> back = TableEdit.read(List.of("| 가 | 나 |", "| --- | --- |", row));
+            assertThat(back).as(row).isNotNull();
+            assertThat(back.get(1).get(0).spans()).as(row).isEqualTo(spans);
+            assertThat(back.get(1).get(0).rich()).as(row).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("그림이 든 칸은 그림과 나머지 글을 따로 보인다")
+    void textBesideImage() {
+        String cell = "누른 **결과** [이미지: images/a/b.png]<br>[이미지 설명: 화면]<br>끝";
+        MarkdownBlocks.Cell c = TableEdit.read(List.of("| 가 |", "| --- |", "| " + cell + " |")).get(1).get(0);
+        assertThat(c.rich()).isFalse();
+        assertThat(c.images()).singleElement().satisfies(i -> assertThat(i.description()).isEqualTo("화면"));
+        assertThat(InlineText.plain(c.spans())).contains("누른 결과").contains("끝").doesNotContain("이미지");
+        assertThat(TableEdit.read(List.of("| 가 |", "| --- |", "| [이미지: images/a/b.png]<br>[이미지 설명: 화면] |")).get(1).get(0).spans()).isEmpty();
+    }
+
+    private static Content tableOf(List<Integer> cols, List<List<TableEdit.NewCell>> rows, Integer from) {
+        return new Content("TABLE", 0, null, null, null, null, rows, cols, null, null, from);
     }
 
     @Test

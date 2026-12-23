@@ -1,5 +1,6 @@
 package com.example.ragagent.controller;
 
+import com.example.ragagent.editor.BlockEdits;
 import com.example.ragagent.editor.DocumentEditService;
 import com.example.ragagent.editor.DocumentSaveService;
 import com.example.ragagent.editor.EditorDocument;
@@ -51,6 +52,9 @@ public class DocumentEditController {
 
     /** 저장 요청 — 수정과 함께, 화면이 보여 준 계획의 지문을 보낸다. */
     public record SaveRequest(DocumentEditService.Draft draft, String digest, boolean keywords) {}
+
+    /** 화면에서 고치던 블록 — {@code block} 은 원래 블록의 시작 줄 번호, 새로 넣은 블록이면 {@code null}. */
+    public record MarkdownRequest(String token, Integer block, BlockEdits.Content content) {}
 
     /** 쓸 수 없는 내용(코드 안의 ``` 줄, 어긋난 구간 등) — 사유를 그대로 보인다. */
     @ExceptionHandler(IllegalArgumentException.class)
@@ -109,6 +113,13 @@ public class DocumentEditController {
     public EditorView.PlanView plan(@PathVariable String docId, @RequestBody DocumentEditService.Draft draft, Locale locale) {
         DocumentEditService.Planned p = service.plan(service.opened(docId, draft.token()), draft);
         return EditorView.plan(p, service.misnumbered(p), messages, locale);
+    }
+
+    /** 고치던 블록의 MD 글자 — 아무것도 쓰지 않는다. */
+    @PostMapping("/admin/documents/{docId}/edit/markdown")
+    @ResponseBody
+    public Map<String, String> markdown(@PathVariable String docId, @RequestBody MarkdownRequest req) {
+        return Map.of("raw", service.markdown(service.opened(docId, req.token()), req.block(), req.content()));
     }
 
     /** 저장 시작 — 진행은 {@code /ui/documents/progress/{taskId}} 로 본다. 409 = 문서가 바뀜, 423 = 다른 작업 중이거나 계획이 달라짐, 422 = 저장할 수 없는 내용. */

@@ -127,6 +127,23 @@ class DocumentEditControllerTest {
     }
 
     @Test
+    @DisplayName("고치던 블록의 MD 글자 — 표의 칸 목록이 그대로 전달된다")
+    void markdown() throws Exception {
+        String body = """
+                {"token":"tok","block":2,"content":{"type":"TABLE","level":0,"rows":[[{"row":0,"col":0,"spans":null,"descriptions":null},{"row":-1,"col":0,"spans":[{"text":"새"}]}]],"cols":[0,-1]}}""";
+        when(service.markdown(any(), eq(2), any())).thenReturn("| 가 | 새 |");
+        mvc.perform(post("/admin/documents/{id}/edit/markdown", DOC).contentType("application/json").content(body).with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/documents/{id}/edit/markdown", DOC).contentType("application/json").content(body).with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.raw").value("| 가 | 새 |"));
+        var content = org.mockito.ArgumentCaptor.forClass(com.example.ragagent.editor.BlockEdits.Content.class);
+        org.mockito.Mockito.verify(service).markdown(any(), any(), content.capture());
+        org.assertj.core.api.Assertions.assertThat(content.getValue().cols()).containsExactly(0, -1);
+        org.assertj.core.api.Assertions.assertThat(content.getValue().from()).isNull();
+        org.assertj.core.api.Assertions.assertThat(content.getValue().rows().get(0).get(0).spans()).isNull();
+        org.assertj.core.api.Assertions.assertThat(content.getValue().rows().get(0).get(1).spans().get(0).text()).isEqualTo("새");
+    }
+
+    @Test
     @DisplayName("저장 거절 — 바뀐 문서 409, 다른 작업 중 423, 쓸 수 없는 내용 422. 모두 사유가 그대로 나간다")
     void refusals() throws Exception {
         for (var x : List.of(java.util.Map.entry(new DocumentEditService.ChangedException(), 409), java.util.Map.entry(new DocumentSaveService.BusyException(), 423),

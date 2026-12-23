@@ -17,7 +17,7 @@ public final class TableEdit {
      *
      * @param row          원래 칸의 행(0 = 머리글, 구분선은 세지 않는다). 새 칸이면 -1
      * @param col          원래 칸의 열
-     * @param spans        고친 글 — {@code null} 이면 원래 글 그대로(새 칸이면 빈 칸)
+     * @param spans        고친 글 — {@code null} 이면 원래 글 그대로(새 칸이면 빈 칸). 고쳤다가 되돌려 원래 글과 같아진 칸은 그대로인 칸으로 본다
      * @param descriptions 칸 안 그림의 새 설명 — 그림 순서대로, 바꾸지 않는 자리는 {@code null}
      */
     public record NewCell(int row, int col, List<InlineText.Span> spans, List<String> descriptions) {}
@@ -67,9 +67,15 @@ public final class TableEdit {
     private static MarkdownBlocks.Cell cell(String raw) {
         List<MarkdownBlocks.Image> images = ChunkImageEditor.markers(raw).stream()
                 .map(m -> new MarkdownBlocks.Image(m.index(), m.path(), m.unconvertible(), m.description(), m.hasDescription())).toList();
+        if (!images.isEmpty()) {        // 그림과 함께 있는 글도 보인다 — 화면이 그림만 그리면 글이 있는 줄 모르고 지운다
+            String rest = raw;
+            for (int i = images.size() - 1; i >= 0; i--) rest = ChunkImageEditor.remove(rest, i);
+            InlineText.Parsed around = InlineText.parse(decode(rest));
+            return new MarkdownBlocks.Cell(around.spans(), false, images);
+        }
         String text = decode(raw);
         InlineText.Parsed p = InlineText.parse(text);
-        boolean rich = images.isEmpty() && p.exact() && !text.contains("[이미지") && encode(p.spans()).equals(raw.strip());
+        boolean rich = p.exact() && !text.contains("[이미지") && encode(p.spans()).equals(raw.strip());
         return new MarkdownBlocks.Cell(rich ? p.spans() : List.of(InlineText.Span.plain(text)), rich, images);
     }
 
@@ -104,7 +110,8 @@ public final class TableEdit {
             boolean untouched = sameCols;
             for (int c = 0; c < row.size() && untouched; c++) {
                 NewCell x = row.get(c);
-                untouched = x.row() >= 0 && x.row() == row.get(0).row() && x.col() == c && x.spans() == null && x.descriptions() == null;
+                untouched = x.row() >= 0 && x.row() == row.get(0).row() && x.col() == c && x.descriptions() == null
+                        && (x.spans() == null || x.row() < was.size() && encode(x.spans()).equals(was.get(x.row()).get(c).strip()));
             }
             if (untouched && row.get(0).row() < was.size()) {
                 int src = row.get(0).row();

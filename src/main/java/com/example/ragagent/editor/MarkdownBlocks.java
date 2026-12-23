@@ -18,7 +18,7 @@ public final class MarkdownBlocks {
     /** 목록의 한 항목 — {@code prefix} 는 들여쓰기·글머리·공백까지 원문 그대로({@code "  - "}). */
     public record Item(String prefix, List<InlineText.Span> spans) {}
 
-    /** 표의 한 칸. {@code image} 는 그림 마커가 든 칸(글자로 고치지 않는다). */
+    /** 표의 한 칸. {@code images} 가 있으면 그림이 든 칸(글자로 고치지 않는다)이고 {@code spans} 는 그림을 뺀 나머지 글이다. */
     public record Cell(List<InlineText.Span> spans, boolean rich, List<Image> images) {}
 
     public record Image(int index, String path, boolean unconvertible, String description, boolean described) {}

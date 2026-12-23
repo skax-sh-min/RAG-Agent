@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -141,9 +142,10 @@ public class DocumentEditService {
     public record Rebased(List<Moved> placed, List<Moved> lost) {}
 
     public Rebased rebase(EditorDocument d, List<Moved> moved) {
-        List<Moved> placed = new ArrayList<>();
+        List<Moved> found = new ArrayList<>();
         List<Moved> lost = new ArrayList<>();
         Set<Integer> used = new HashSet<>();
+        Map<Integer, Integer> now = new HashMap<>();       // 그때의 블록 → 지금의 블록
         for (Moved m : moved == null ? List.<Moved>of() : moved) {
             BlockEdits.Touch t = m.touch();
             int at = BlockEdits.TOP;
@@ -154,10 +156,28 @@ public class DocumentEditService {
             if (at == -2) lost.add(m);
             else {
                 used.add(at);
-                placed.add(new Moved(new BlockEdits.Touch(at, t.action(), t.content(), t.after()), m.was()));
+                now.put(t.block(), at);
+                found.add(m);
             }
         }
+        List<Moved> placed = new ArrayList<>();
+        for (Moved m : found) {
+            BlockEdits.Touch t = m.touch();
+            List<BlockEdits.Content> after = t.after() == null ? List.of() : t.after();
+            // 옮긴 표는 손대지 않은 칸의 글을 원래 자리에서 읽는다 — 그 자리를 못 찾으면 이 수정도 얹을 수 없다
+            if (after.stream().anyMatch(c -> c.from() != null && !now.containsKey(c.from()))) {
+                lost.add(m);
+                continue;
+            }
+            placed.add(new Moved(new BlockEdits.Touch(now.get(t.block()), t.action(), t.content(),
+                    after.stream().map(c -> c.from() == null ? c : c.movedTo(now.get(c.from()))).toList()), m.was()));
+        }
         return new Rebased(placed, lost);
+    }
+
+    /** 화면에서 고치던 블록을 MD 글자로 — [MD 글자로 고치기]가 고친 내용을 이어받게 한다. */
+    public String markdown(EditorDocument d, Integer block, BlockEdits.Content content) {
+        return BlockEdits.markdown(d.lines(), d.blocks(), block, content);
     }
 
     /** 문서를 새로 읽는다. */

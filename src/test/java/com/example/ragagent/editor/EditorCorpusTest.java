@@ -147,7 +147,7 @@ class EditorCorpusTest {
     }
 
     private static BlockEdits.Content raw(String s) {
-        return new BlockEdits.Content(null, 0, null, null, null, s, null, null, null, null);
+        return new BlockEdits.Content(null, 0, null, null, null, s, null, null, null, null, null);
     }
 
     private static BlockEdits.Touch after(MarkdownBlocks.Block b, String... raws) {
@@ -166,7 +166,7 @@ class EditorCorpusTest {
             out.add(map.stream().map(c -> new TableEdit.NewCell(c < 0 ? -1 : row, Math.max(c, 0), null, null)).toList());
         }
         if (!column) out.add(1 + r.nextInt(rows), map.stream().map(c -> new TableEdit.NewCell(-1, 0, List.of(InlineText.Span.plain("새 값")), null)).toList());
-        return new BlockEdits.Touch(t.start(), "set", new BlockEdits.Content("TABLE", 0, null, null, null, null, out, map, null, null), null);
+        return new BlockEdits.Touch(t.start(), "set", new BlockEdits.Content("TABLE", 0, null, null, null, null, out, map, null, null, null), null);
     }
 
     private static void run(String kind, Doc d, List<MarkdownBlocks.Block> blocks, BlockEdits.Touch t, Map<String, List<int[]>> stats, List<String> bad) {

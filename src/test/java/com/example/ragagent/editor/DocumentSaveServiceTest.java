@@ -169,7 +169,7 @@ class DocumentSaveServiceTest {
     }
 
     private static Content raw(String t) {
-        return new Content(null, 0, null, null, null, t, null, null, null, null);
+        return new Content(null, 0, null, null, null, t, null, null, null, null, null);
     }
 
     private DocumentEditService.Draft draft(Touch... touches) {

@@ -27,9 +27,15 @@ public final class BlockEdits {
      * @param rows        표의 새 모양, {@code cols} 는 열마다 원래 열 번호(새 열은 -1)
      * @param path        그림 경로 — 새 그림이거나 바꿀 때만
      * @param description 그림 설명 — {@code null} 이면 그대로
+     * @param from        새 자리로 옮긴 표가 원래 어느 블록이었나(시작 줄 번호) — 손대지 않은 칸의 글을 거기서 찾는다. 새로 만든 표는 {@code null}
      */
     public record Content(String type, int level, List<InlineText.Span> spans, List<MarkdownBlocks.Item> items, String code, String raw,
-                          List<List<TableEdit.NewCell>> rows, List<Integer> cols, String path, String description) {}
+                          List<List<TableEdit.NewCell>> rows, List<Integer> cols, String path, String description, Integer from) {
+
+        Content movedTo(Integer start) {
+            return new Content(type, level, spans, items, code, raw, rows, cols, path, description, start);
+        }
+    }
 
     /** 원래 블록 하나에 일어난 일 — 그대로 두거나 고치거나 지우고, 그 뒤에 새 블록들을 넣는다. */
     public record Touch(int block, String action, Content content, List<Content> after) {}
@@ -67,7 +73,7 @@ public final class BlockEdits {
             List<Part> added = new ArrayList<>();
             int k = 0;
             for (Content c : t.after() == null ? List.<Content>of() : t.after()) {
-                List<String> l = render(c, null, md);
+                List<String> l = render(c, null, md, byStart);
                 if (!l.isEmpty()) added.add(new Part(l, k));
                 k++;
             }
@@ -80,7 +86,7 @@ public final class BlockEdits {
             String action = t.action() == null ? KEEP : t.action();
             List<String> own = List.of();
             if (SET.equals(action)) {
-                own = render(t.content(), b, md);
+                own = render(t.content(), b, md, byStart);
                 if (own.equals(md.subList(b.start(), b.end()))) action = KEEP;
                 else if (own.isEmpty()) action = DELETE;
             }
@@ -123,8 +129,21 @@ public final class BlockEdits {
         out.add(new EditPlanner.Hunk(start, end, List.copyOf(lines)));
     }
 
+    /**
+     * 고친 블록 하나를 MD 글자로 — 화면이 고치던 블록을 MD 글자 편집으로 넘길 때 쓴다.
+     *
+     * @param block 고친 원래 블록, 새로 넣은 블록이면 {@code null}
+     * @throws IllegalArgumentException 없는 블록을 가리키거나 쓸 수 없는 내용
+     */
+    public static String markdown(List<String> md, List<MarkdownBlocks.Block> blocks, Integer block, Content content) {
+        Map<Integer, MarkdownBlocks.Block> byStart = new HashMap<>();
+        for (MarkdownBlocks.Block b : blocks) byStart.put(b.start(), b);
+        if (block != null && !byStart.containsKey(block)) throw new IllegalArgumentException("문서에 없는 자리입니다: " + block);
+        return String.join("\n", render(content, block == null ? null : byStart.get(block), md, byStart));
+    }
+
     /** 블록 하나의 새 줄들. 비었으면 빈 목록(부르는 쪽이 지우기로 본다). */
-    static List<String> render(Content c, MarkdownBlocks.Block old, List<String> md) {
+    private static List<String> render(Content c, MarkdownBlocks.Block old, List<String> md, Map<Integer, MarkdownBlocks.Block> byStart) {
         if (c == null) throw new IllegalArgumentException("내용이 없습니다");
         if (old != null && old.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 고칠 수 없습니다");
         List<String> was = old == null ? List.of() : md.subList(old.start(), old.end());
@@ -139,7 +158,16 @@ public final class BlockEdits {
         switch (type) {
             case PAGE -> throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
             case TABLE -> {
-                return TableEdit.write(same ? was : List.of(), c.rows(), c.cols());
+                if (same) return TableEdit.write(was, c.rows(), c.cols());
+                if (c.from() != null) {
+                    MarkdownBlocks.Block src = byStart.get(c.from());
+                    if (src == null || src.type() != type) throw new IllegalArgumentException("옮긴 표의 원래 자리를 찾을 수 없습니다: " + c.from());
+                    return TableEdit.write(md.subList(src.start(), src.end()), c.rows(), c.cols());
+                }
+                List<String> made = TableEdit.write(List.of(), c.rows(), c.cols());
+                // 넣기만 하고 아무 칸도 채우지 않은 표는 빈 문단처럼 저장하지 않는다
+                boolean blank = made.stream().filter(l -> l != made.get(1)).flatMap(l -> TableEdit.cells(l).stream()).allMatch(String::isBlank);
+                return blank ? List.of() : made;
             }
             case IMAGE -> {
                 String text = same ? String.join("\n", was) : "[이미지: " + requirePath(c.path()) + "]";
