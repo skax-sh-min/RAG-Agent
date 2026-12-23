@@ -374,6 +374,13 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     @Override
     public void updateTags(String userId, String version, List<String> springDocIds, String tagsCsv) {
         if (springDocIds == null || springDocIds.isEmpty()) return;
+        // 읽어서 고쳐 쓰는 사이에 끝난 저장이 바꾼 순번·맥락을 옛 값으로 덮지 않게 한 트랜잭션으로 한다
+        TransactionTemplate tx = transactionTemplate();
+        if (tx == null) retag(springDocIds, tagsCsv);
+        else tx.executeWithoutResult(s -> retag(springDocIds, tagsCsv));
+    }
+
+    private void retag(List<String> springDocIds, String tagsCsv) {
         String placeholders = springDocIds.stream().map(id -> "?").collect(Collectors.joining(","));
         List<Object[]> rows = jdbc.query(
                 "SELECT spring_doc_id, metadata FROM vec_document_chunks WHERE spring_doc_id IN (" + placeholders + ")",

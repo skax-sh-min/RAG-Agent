@@ -77,9 +77,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * small {@code upload-per-minute} (10). Loading the page and then uploading ten selected files is
      * eleven tokens, so the last file of a normal multi-file upload was refused with a 429 that the UI
      * could only render as "서버 오류". Writes are what that limit is for; reads belong in {@code default}.
-     */
-    /**
-     * 경로의 <b>앞부분</b>으로만 가른다. 문서 이름이 경로에 들어가므로({@code /admin/documents/sync-job.md_…/edit/save}) "글자가 들어 있는가"로 보면, 이름이
+     *
+     * <p>경로의 <b>앞부분</b>으로만 가른다. 문서 이름이 경로에 들어가므로({@code /admin/documents/sync-job.md_…/edit/save}) "글자가 들어 있는가"로 보면, 이름이
      * {@code sync} 로 시작하는 문서의 편집이 분당 3번 버킷에, {@code chat} 으로 시작하는 문서의 편집이 실제 채팅과 같은 버킷에 떨어진다.
      */
     String policyFor(HttpServletRequest req) {

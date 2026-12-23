@@ -124,6 +124,8 @@ public class ChunkScreenService {
             text = null;
         }
         if (text == null && hand.isEmpty()) return new Result(Done.NOTHING, link, null, row.docId(), null, null);
+        // 위에서 문서를 여는 동안(큰 문서는 수백 ms) 저장된 글을 덮지 않는다
+        if (!chunk(collection, chunkId).fullText().equals(row.fullText())) throw new DocumentEditService.ChangedException();
         admin.updateChunk(collection, chunkId, text, hand);
         Done done = text == null ? Done.META : Done.CHUNK;
         audit("chunk.edit", chunkId, row.docId(), done);

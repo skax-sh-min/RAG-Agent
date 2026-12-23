@@ -614,13 +614,16 @@ public class AdminService {
         if (isSqliteVec()) {
             // Metadata/text only — the stored vector (vec_embeddings) is intentionally preserved
             // (same caveat as the Chroma path: editing text does not re-embed).
-            String oldText = newText == null ? null : storedTextSqliteVec(chunkId);   // image_paths 를 마커 변화에 맞추려면 옛 본문이 필요하다
-            if (newText != null) {
-                jdbc.update("UPDATE vec_document_chunks SET content = ? WHERE spring_doc_id = ?",
-                        newText, chunkId);
-            }
-            jdbc.update("UPDATE vec_document_chunks SET metadata = ? WHERE spring_doc_id = ?",
-                    toJson(mergeEditableMeta(storedMetaSqliteVec(chunkId), clientMeta, oldText, newText)), chunkId);
+            // 한 트랜잭션 — 읽어서 합쳐 쓰는 사이에 끝난 저장이 바꾼 순번·태그를 옛 값으로 덮지 않는다
+            inTransaction(() -> {
+                String oldText = newText == null ? null : storedTextSqliteVec(chunkId);   // image_paths 를 마커 변화에 맞추려면 옛 본문이 필요하다
+                if (newText != null) {
+                    jdbc.update("UPDATE vec_document_chunks SET content = ? WHERE spring_doc_id = ?",
+                            newText, chunkId);
+                }
+                return jdbc.update("UPDATE vec_document_chunks SET metadata = ? WHERE spring_doc_id = ?",
+                        toJson(mergeEditableMeta(storedMetaSqliteVec(chunkId), clientMeta, oldText, newText)), chunkId);
+            });
             if (newText != null && questionReuseService != null) {
                 questionReuseService.invalidateChunk(chunkId);
             }

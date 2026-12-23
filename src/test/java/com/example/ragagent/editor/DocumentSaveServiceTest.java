@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
@@ -54,6 +55,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -606,6 +608,41 @@ class DocumentSaveServiceTest {
 
         assertThat(save(draft, false).stage()).isEqualTo("done");
         assertThat(meta("chunk-1", MetaKey.CHUNK_CONTEXT)).contains("그사이 손으로 쓴 요약");
+    }
+
+    @Test
+    @DisplayName("태그 바꾸기와 청크만 고치기는 읽어서 고쳐 쓰는 일을 한 트랜잭션에서 한다 — 그 사이에 끝난 저장의 순번·맥락을 옛 값으로 덮지 않는다")
+    void changesMetadataInOneTransaction() {
+        int[] borrowed = new int[1];
+        JdbcTemplate counted = new JdbcTemplate(new DelegatingDataSource(jdbc.getDataSource()) {
+            @Override
+            public Connection getConnection() throws java.sql.SQLException {
+                borrowed[0]++;
+                return super.getConnection();
+            }
+        });
+        new SqliteVecVectorStoreProvider(counted, embedding, new ObjectMapper(), props).updateTags("shared", "latest", List.of("chunk-0", "chunk-1", "chunk-2"), "배포");
+        assertThat(borrowed[0]).isEqualTo(1);
+        assertThat(meta("chunk-1", MetaKey.TAGS)).isEqualTo("배포");
+
+        new AdminService(Optional.empty(), counted, props, new ObjectMapper(), store, fts, keywords).updateChunk("latest", "chunk-1", "손으로 고친 글", Map.of(MetaKey.EXCERPT_KEYWORDS, "새 낱말"));
+        assertThat(borrowed[0]).isEqualTo(2);
+        assertThat(meta("chunk-1", MetaKey.EXCERPT_KEYWORDS)).isEqualTo("새 낱말");
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-1'", String.class)).isEqualTo("손으로 고친 글");
+    }
+
+    @Test
+    @DisplayName("청크만 저장할 때도, 문서를 여는 사이에 바뀐 본문은 덮지 않는다")
+    void chunkOnlySaveDoesNotOverwriteAChangeMadeMeanwhile() {
+        DocumentEditService slow = spy(edits);
+        doAnswer(i -> {
+            jdbc.update("UPDATE vec_document_chunks SET content = '그사이 저장한 글' WHERE spring_doc_id = 'chunk-1'");
+            return i.callRealMethod();
+        }).when(slow).open(DOC);
+        ChunkScreenService late = new ChunkScreenService(admin, slow, saves);
+        assertThatThrownBy(() -> late.save("latest", "chunk-1", new ChunkScreenService.Request("내가 고친 글", null, null, true, true), "root"))
+                .isInstanceOf(DocumentEditService.ChangedException.class);
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-1'", String.class)).isEqualTo("그사이 저장한 글");
     }
 
     @Test
