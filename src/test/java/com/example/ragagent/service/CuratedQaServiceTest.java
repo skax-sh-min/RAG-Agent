@@ -232,7 +232,8 @@ class CuratedQaServiceTest {
     @Test
     @DisplayName("forceRemove — 활성 엔트리를 소유자 상태와 무관하게 비활성화·de-index한다")
     void forceRemove_activeEntry_deactivatesAndDeletesVectorRegardlessOfLikeState() {
-        when(repository.findById(1L)).thenReturn(Optional.of(curatedQa(1L, "active", "질문", "답변")));
+        when(repository.findById(1L)).thenReturn(Optional.of(curatedQa(1L, "active", "질문", "답변")),
+                Optional.of(curatedQa(1L, "inactive", "질문", "답변")));
 
         boolean result = service.forceRemove(1L);
 
@@ -241,6 +242,34 @@ class CuratedQaServiceTest {
         verify(repository, times(1)).deactivateById(1L);
         verify(repository, never()).deactivate(anyLong());
         verify(vectorStore, timeout(2000)).deleteByDocIds("shared", CuratedQaService.CURATED_VERSION, List.of("curated-1"));
+    }
+
+    @Test
+    @DisplayName("임베딩하는 사이에 내린 항목 — 지우기는 그 임베딩이 끝난 뒤에 온다(지운 뒤에 벡터가 들어가 계속 검색되지 않게)")
+    void removalWaitsForARunningEmbedding() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> status = new java.util.concurrent.atomic.AtomicReference<>("active");
+        when(repository.findById(1L)).thenAnswer(inv -> Optional.of(curatedQa(1L, status.get(), "질문", "답변")));
+        org.mockito.Mockito.doAnswer(inv -> { status.set("inactive"); return null; }).when(repository).deactivateById(1L);
+        List<String> order = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.concurrent.CountDownLatch embedding = new java.util.concurrent.CountDownLatch(1), release = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(inv -> {
+            embedding.countDown();
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            order.add("add");
+            return null;
+        }).when(vectorStore).add(any(), any(), any());
+        org.mockito.Mockito.doAnswer(inv -> { order.add("delete"); return null; }).when(vectorStore).deleteByDocIds(any(), any(), any());
+
+        Thread embed = Thread.ofVirtual().start(() -> service.reembedRow(1L, "test"));
+        assertThat(embedding.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        service.forceRemove(1L);
+        Thread.sleep(100);
+        release.countDown();
+        embed.join();
+
+        verify(vectorStore, timeout(2000)).deleteByDocIds("shared", CuratedQaService.CURATED_VERSION, List.of("curated-1"));
+        assertThat(order).containsExactly("add", "delete");
+        assertThat(service.reembedRow(1L, "test")).as("내린 항목은 다시 임베딩하지 않는다").isFalse();
     }
 
     @Test

@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * §10.10 — the shared knowledge axis: a separately embedded corpus (reserved vector-store version
@@ -192,18 +193,17 @@ public class CuratedQaService {
         List<CuratedQa> rows = repository.findActiveByThread(userId, threadId);
         if (rows.isEmpty()) return 0;
 
-        List<String> vectorIds = new java.util.ArrayList<>();
-        for (CuratedQa row : rows) {
-            repository.deactivateById(row.id());
-            vectorIds.addAll(vectorIdsFor(row.id(), row.chunkCount()));
-        }
+        for (CuratedQa row : rows) repository.deactivateById(row.id());
         // 한 스레드의 벡터를 한 번에 지우는 것은 그대로 두되, 지우는 문은 deindex() 하나다 —
         // 여기서 vectorStore 를 직접 부르던 동안 FTS 행이 남아, 대화를 지워도 그 항목이 BM25
         // 축에서 계속 근거로 붙었다.
         Thread.ofVirtual().name("curated-deindex-thread-" + threadId)
-                .start(MdcPropagation.wrap(() -> deindex(vectorIds, "threadId=" + threadId)));
-        log.info("[CURATED] 대화 {} 삭제 — 큐레이션 {}건 회수(벡터 {}개)",
-                threadId, rows.size(), vectorIds.size());
+                .start(MdcPropagation.wrap(() -> {
+                    List<String> vectorIds = new java.util.ArrayList<>();
+                    for (CuratedQa row : rows) vectorIds.addAll(vectorsToRemove(row.id(), row.chunkCount()));
+                    deindex(vectorIds, "threadId=" + threadId);
+                }));
+        log.info("[CURATED] 대화 {} 삭제 — 큐레이션 {}건 회수", threadId, rows.size());
         return rows.size();
     }
 
@@ -390,6 +390,27 @@ public class CuratedQaService {
      * the originating turn's 좋아요 anyway, so there is no unlike left to race.
      */
     private boolean embedActiveRow(long curatedId, String reason) {
+        ReentrantLock lock = vectorLock(curatedId);
+        lock.lock();
+        try {
+            return embedLocked(curatedId, reason);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * 한 항목의 벡터를 쓰고 지우는 일은 한 번에 하나씩 — 둘 다 백그라운드 스레드에서 돌고 임베딩은 몇 초가 걸린다. 잠그지 않으면 임베딩하는 사이에 내린
+     * 항목의 벡터가 지운 <b>뒤에</b> 들어가 계속 검색되고, 연달아 두 번 고치면 먼저 시작한 옛 글이 나중에 덮는다. 잠근 뒤에 행을 다시 읽으므로 늘 마지막
+     * 상태가 이긴다. (항목마다 잠금을 만들지 않고 나눠 쓴다 — 겹쳐도 잠깐 기다릴 뿐이다.)
+     */
+    private ReentrantLock vectorLock(long curatedId) {
+        return vectorLocks[(int) Math.floorMod(curatedId, vectorLocks.length)];
+    }
+
+    private final ReentrantLock[] vectorLocks = java.util.stream.Stream.generate(ReentrantLock::new).limit(64).toArray(ReentrantLock[]::new);
+
+    private boolean embedLocked(long curatedId, String reason) {
         Optional<CuratedQa> rowOpt = repository.findById(curatedId);
         if (rowOpt.isEmpty() || !"active".equals(rowOpt.get().status())) return false;
         CuratedQa row = rowOpt.get();
@@ -748,7 +769,23 @@ public class CuratedQaService {
 
     /** Removes every vector this row owns — {@code chunkCount} ids, not just the first. */
     private void deleteVectors(long curatedId, int chunkCount) {
-        deindex(vectorIdsFor(curatedId, chunkCount), "curatedId=" + curatedId);
+        deindex(vectorsToRemove(curatedId, chunkCount), "curatedId=" + curatedId);
+    }
+
+    /**
+     * 내린 항목의 벡터 id 들 — 이미 돌고 있던 임베딩이 <b>끝나기를 기다린 뒤</b>의 것. 행은 벌써 비활성이라 그 뒤에 시작하는 임베딩은 아무것도 쓰지 않는다.
+     */
+    private List<String> vectorsToRemove(long curatedId, int chunkCount) {
+        ReentrantLock lock = vectorLock(curatedId);
+        lock.lock();
+        try {
+            Optional<CuratedQa> now = repository.findById(curatedId);
+            if (now.isPresent() && "active".equals(now.get().status())) return List.of();   // 그사이 다시 승인됐다 — 새 벡터를 지우지 않는다
+            // 내리기 직전에 끝난 임베딩이 조각 수를 늘렸을 수 있다 — 큰 쪽까지 지운다.
+            return vectorIdsFor(curatedId, Math.max(chunkCount, now.map(CuratedQa::chunkCount).orElse(0)));
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
