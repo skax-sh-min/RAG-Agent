@@ -27,6 +27,8 @@
 **조기 종료.** 같은 게이트로 **같은 청크 집합**을 보고 두 번 반려되면 `max-retry-count` 가 남아 있어도 멈춘다(`AgentState.repeatsLastRejection`).
 - `evalReason` 은 비교하지 않는다 — 평가 모델이 매번 다르게 쓰는 자유 문장이라 같은 이유여도 일치하지 않는다. 다음 시도에서 바뀔 수 있는 것은 재료(청크)뿐이므로 그것을 본다. 순서는 무시한다(순위만 바뀐 같은 집합은 같은 재료).
 - 게이트가 다르면 같은 청크여도 같은 반려가 아니다(불충분 뒤의 근거 이탈은 재시도한다).
+
+**재시도가 실패해도 앞 답변은 남는다.** 예전에는 재시도 도중의 예외(서버 차단·창 초과)가 턴 전체를 오류로 끝내, 화면에 이미 다 나온 답변이 사라지고 저장도 되지 않았다. 지금은 재시도 직전 상태(`answered`)로 되돌려 FINALIZE 로 간다. PROGRESSIVE 의 업그레이드도 같다(`AnswerService` — 실패하면 1차 답변과 그 판정). 업그레이드가 **성공하면** 1차의 판정은 버린다(`withoutVerdict`) — 남기면 새 답변에 옛 사유의 "미검증"이 붙고, CRITIC 이 그 판정으로 재시도를 걸어 상위 모델의 답변을 1차 모델의 것으로 되돌린다.
 - 비교 대상은 검색 결과(`retrievedDocs`)가 아니라 **모델이 실제로 본 문서**(`AgentState.lastSent`)다 — 축소 사다리가 문서를 줄인 턴에서는 재검색이 하위에 문서를 더 가져와도 사다리가 같은 문서를 싣는다.
 - PROGRESSIVE 는 멈추는 대신 **올린다.** 업그레이드는 "재시도를 다 썼다"일 때만 오는데 그래프가 상한 전에 멈추면 그 조건이 영영 참이 안 된다. 그래서 `AnswerService.checkSufficiencyAndMaybeUpgrade()` 도 같은 판정을 "소진"으로 읽는다 — 그래프와 서비스가 **같은 함수**를 읽어야 갈라지지 않는다.
 - 불충분에서 멈추면 소진처럼 CRITIC 을 거친다(근거 이탈은 다른 실패라 거기서 따로 재시도할 수 있다).
@@ -449,9 +451,17 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 
 `AgentGraph.runStreaming()` 에 주입되는 노드/토큰/생각/출처/업그레이드/재시도/검증 이벤트 훅. `onThinking()` 은 생각 델타마다 불리고 **본문이 없다**(생각은 답변이 아니고 검색 문서 텍스트가 섞여 있다). `SseGraphListener` 는 호출마다 유휴 워치독을 리셋하되 `thinking` 단계 이벤트는 첫 델타와 이후 초당 한 번(경과 초)만 보내고, `waitingFirstAnswerToken` 을 다시 세워 첫 답 토큰이 배지를 "답변 생성 중..."으로 되돌린다(Direct 에는 그걸 해 줄 `answer` 노드가 없다). `onImageAnalysisProgress(done, total)` = 질의 시점 이미지 설명 진행, `onRetry(reason, retryCount, detail)` = 어느 게이트(`answer`/`critic`)가 실패했는지와 `evalReason`.
 
+### `service/IndexingProgressService.java` — 구독과 시작의 순서
+
+- **구독**: 예전에는 기록을 먼저 보내고 그다음에 등록했다. 그 틈에 끝난 작업의 "완료"는 기록에도 이미 보낸 것에도 없어, 화면이 "진행 중"에 멈췄다. 지금은 화면마다 "기록의 어디까지 보냈는가"를 들고, 새 이벤트가 오든 막 구독했든 `drain()` 하나가 안 보낸 것부터 보낸다. 한 작업을 보는 화면은 여럿일 수 있다(재접속이 옛 연결보다 먼저 온다) — 하나만 두면 옛 연결이 닫히며 새 연결을 지운다.
+- **시작**: `startWorker()` 는 등록하고 나서 시작한다. 시작을 먼저 하면 곧바로 끝난 작업의 종결 이벤트가 등록보다 먼저 지나가 `activeWorkerCount()` 가 0 이 되지 않는다 — app-launcher 의 업데이트가 그 값이 0 이 되기를 기다린다.
+- 스트림이 닫힌 뒤에는 `onCompletion` 이 오지 않을 수 있다(핸들러가 붙기 전에 닫힌 경우) — 하트비트는 콜백이 아니라 `close()` 가 직접 멈춘다.
+
 ### `service/LazyVisionService.java`
 
 질의 시점 이미지 설명: `image_descriptions` 캐시를 보고 미스만 Vision 에 보낸다. `describeIfNeeded(paths, onProgress, skipRequested)` 는 진행 중 future 를 맹목적으로 join 하지 않고 `skipRequested` 를 150ms 마다 본다. 건너뛰기는 **기다리기만** 멈추고 이미 제출된 작업은 취소하지 않는다(try-with-resources 를 일부러 안 썼다 — `close()` 가 기다린다) — 결과는 다음 턴을 위해 캐시에 남는다.
+
+**실패는 캐시하지 않는다.** `VisionDescriptionService.describe()` 는 실패해도 예외 대신 안내 글(`[이미지 설명 생성 오류]`)을 돌려주므로, 그대로 저장하던 동안 Vision 서버가 잠깐 멈춘 사이에 검색된 그림은 그 글이 만료 없는 "설명"이 됐고 답변 프롬프트와 승인된 지식 본문에까지 실렸다. 저장된 옛 실패 글도 설명으로 치지 않는다. 대신 실패한 그림은 10분 동안 메모리에 적어 두고 다시 부르지 않는다 — 없으면 Vision 을 모르는 모델에서 질문마다 같은 그림을 다시 부른다.
 
 ### `service/CrossEncoderReranker.java`
 
@@ -791,6 +801,8 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 `@EventListener(ApplicationReadyEvent.class)`(`@PostConstruct` 가 아니다 — `SettingsService` 가 오버라이드 계층을 묶은 **뒤**에 돌아야 `/settings` 로 덮은 값이 기록된다)로, `chunk_overlap IS NULL` 인 `doc_registry` 행에 `props.chunkOverlapSafe()` 를 찍는다. 멱등 — NULL 행만 건드리고 실제 인덱싱이 남긴 값은 덮지 않는다.
 
 ### `service/CuratedQaService.java`
+
+**한 항목의 벡터 쓰기와 지우기는 잠금 하나를 지난다**(`vectorLock`). 둘 다 백그라운드 스레드이고 임베딩은 몇 초가 걸려서, 잠그지 않던 동안 임베딩하는 사이에 내린 항목의 벡터가 지운 뒤에 들어가 계속 검색됐다. 잠근 뒤에 행을 다시 읽으므로 마지막 상태가 이긴다.
 
 공유 큐레이션 Q&A 축(예약 네임스페이스 `"curated"` 에 임베딩, 문서 재인덱싱에 살아남음). 가중 RRF 의 **한 축**으로 `app.search-curated-qa-weight`(기본 1.0)를 받고, `app.search-curated-qa-enabled` 가 검색 전체를 켜고 끈다. `CURATED_ORIGIN`(`like`/`manual`)은 감사·통계용이지 검색 가중치가 아니다.
 
