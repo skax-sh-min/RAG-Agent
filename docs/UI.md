@@ -278,7 +278,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | 메서드 · 경로 | 하는 일 |
 |---|---|
 | `GET /admin/documents/{docId}/edit?chunk=` | 화면(그 청크 자리에서 열기) |
-| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장 · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
+| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장 · 번호가 어긋난 제목 수(`misnumbered`) · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
 | `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
 | `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
 | `GET …/edit/region?token=&index=` | 청크와 MD 가 다른 구간의 차이(두 칸, 숨은 줄은 뺀다) |
