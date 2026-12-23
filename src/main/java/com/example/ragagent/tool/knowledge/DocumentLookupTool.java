@@ -75,9 +75,11 @@ public class DocumentLookupTool {
         // 문서 순서로 정렬된 창을 읽고, 요청한 청크의 위치를 id 로 다시 찾는다 — 청크 삭제로 chunk_index 에 구멍이 있어도 이웃이 어긋나지 않는다.
         int limit = (index - offset) + a + 3;   // 요청한 청크까지 + 뒤 a개 + 구멍을 메우는 여유
         List<AdminService.ChunkRow> window = adminService.getChunks(collection, row.docId(), offset, limit);
-        int pos = -1;
-        for (int i = 0; i < window.size(); i++) {
-            if (id.equals(window.get(i).id())) { pos = i; break; }
+        int pos = positionOf(window, id);
+        if (offset > 0 && pos < b) {
+            // 앞쪽 청크가 지워졌으면 실제 자리는 chunk_index 보다 앞이다(순번은 다시 매기지 않는다) — 문서 처음부터 읽어 찾는다.
+            window = adminService.getChunks(collection, row.docId(), 0, index + a + 1);
+            pos = positionOf(window, id);
         }
         List<ContextChunk> out = new ArrayList<>();
         if (pos < 0) {
@@ -91,6 +93,13 @@ public class DocumentLookupTool {
         }
         return new ChunkContextOutput(row.docId(), row.filename(), row.metadata().get(MetaKey.HEADING),
                 row.metadata().get(MetaKey.CHUNK_CONTEXT), List.copyOf(out));
+    }
+
+    private static int positionOf(List<AdminService.ChunkRow> rows, String id) {
+        for (int i = 0; i < rows.size(); i++) {
+            if (id.equals(rows.get(i).id())) return i;
+        }
+        return -1;
     }
 
     /** 수정안의 {@code baseHash} 와 같은 해시 — 적용 때 대조하는 것과 같은 함수({@code TextHash.sha256}). */
