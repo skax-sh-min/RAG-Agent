@@ -313,7 +313,10 @@
     // 어느 쪽으로 맞출지는 처리 방법(choices)에 r번호 로 담아 편집과 함께 보낸다 — 계획·저장·취소가 같은 길을 탄다.
 
     const isRegion = k => k.charAt(0) === 'r';
-    const resolving = () => Object.keys(choices).some(isRegion);
+    const NUMBERS = 'num';              // 제목 번호를 다시 매기기로 했다 — 이것도 처리 방법에 담아 보낸다
+    /** 글을 고치지 않았어도 저장할 것이 있는 처리 방법인가. */
+    const acts = k => isRegion(k) || k === NUMBERS;
+    const resolving = () => Object.keys(choices).some(acts);
     let regionOpen = new Set();         // 차이를 펴 둔 구간
     let regionData = {};                // 받아 둔 차이
     let regionAt = null;                // [다음 곳 보기] 로 마지막에 간 구간
@@ -350,12 +353,36 @@
         if (!canEdit()) return;
         list.forEach(d => { if (how) choices['r' + d.index] = how; else delete choices['r' + d.index]; });
         segments.forEach(s => { if (s.blocks) borders(s); });
+        chosen();
+        drawRegions();
+    }
+
+    /** 처리 방법을 바꿨다 — 곧바로 계획을 다시 받는다. */
+    function chosen() {
         clearTimeout(planTimer);
         dirty = collect().moved.length > 0 || resolving();
         if (dirty) status(T.dirty, 'dirty');
         askPlan();
-        drawRegions();
     }
+
+    /** 오른쪽 칸의 제목 번호 — 어긋난 번호가 있을 때만 보인다. 누르면 계획에 넣어 바뀔 청크를 보이고, 저장해야 실제로 바뀐다. */
+    function drawNumbers() {
+        const on = NUMBERS in choices, known = plan && !plan.problem;
+        const wrong = known ? plan.misnumbered : outline ? outline.misnumbered : 0;
+        $('ed-numbers').hidden = !outline || outline.state !== 'OK' || !on && !wrong;
+        $('ed-numbers-text').textContent = !on ? fmt(T.numbers.wrong, wrong)
+            : [known && plan.renumbered ? fmt(T.numbers.on, plan.renumbered) : '', known && wrong ? fmt(T.numbers.left, wrong) : ''].filter(Boolean).join(' ');
+        const b = $('ed-renumber');
+        b.textContent = on ? T.numbers.keep : T.numbers.fix;
+        b.disabled = !canEdit();
+    }
+
+    $('ed-renumber').addEventListener('click', () => {
+        if (!canEdit()) return;
+        if (NUMBERS in choices) delete choices[NUMBERS];
+        else choices[NUMBERS] = 'fix';
+        chosen();
+    });
 
     const redrawRegion = d => segments.forEach(s => { if (s.blocks && s.el.querySelector('.ed-lock[data-region="' + d.index + '"]')) borders(s); });
 
@@ -721,6 +748,8 @@
     let plan = null;            // 마지막으로 받은 저장 계획
     let planned = null;         // 그 계획을 받을 때 보낸 수정
     let choices = {};           // 청크마다 고른 처리 방법 {이름: 방법} — 자동은 담지 않는다. 지킬 수 있는지는 서버가 정한다
+    const FEW_FOLLOWERS = 6;
+    let followOpen = false;     // 따라 바뀌는 청크 목록을 펴 두었나
     let planSeq = 0;
     let planTimer = null;
     let cur = null;             // 고른 블록
@@ -1335,7 +1364,13 @@
         else if (plan.problem) box.appendChild(el('p', 'ed-problem', plan.problem));
         else {
             box.appendChild(el('p', 'ed-note mt-0', n ? fmt(T.planSum, plan.edited, plan.added, plan.removed, plan.followed, plan.same) : plan.md.length ? T.planMdFix : T.planMdOnly));
-            if (plan.misnumbered) box.appendChild(el('p', 'ed-note', fmt(T.misnumbered, plan.misnumbered)));
+            // 따라 바뀌는 청크가 많으면 접어 둔다 — 제목 번호 하나가 수백 개를 바꿀 수 있어, 직접 고친 청크가 묻힌다
+            const follow = plan.items.filter(i => i.kind === 'FOLLOW').length > FEW_FOLLOWERS ? el('details', 'ed-follow') : null;
+            if (follow) {
+                follow.open = followOpen;
+                follow.ontoggle = () => { followOpen = follow.open; };
+                follow.appendChild(el('summary', '', fmt(T.followMany, plan.followed)));
+            }
             plan.items.concat(plan.md).forEach(i => {
                 const card = el('div', 'ed-card');
                 const c = el('button', 'go');
@@ -1352,17 +1387,18 @@
                 else c.disabled = true;
                 card.appendChild(c);
                 if (i.key) card.appendChild(chooser(i));
-                box.appendChild(card);
+                (follow && i.kind === 'FOLLOW' ? follow : box).appendChild(card);
             });
+            if (follow) box.appendChild(follow);
         }
         // 고른 것이 하나라도 있으면 모두 되돌리는 길을 남긴다 — 고른 칸이 다른 수정에 가려졌거나, 고른 탓에 저장할 수 없게 됐을 때도
-        const chosen = Object.keys(choices).filter(k => !isRegion(k));
-        if (plan && chosen.length) {
+        const picked = Object.keys(choices).filter(k => !acts(k));
+        if (plan && picked.length) {
             const n = el('p', 'ed-note', T.choiceNote + ' ');
             const b = el('button', 'btn btn-sm btn-outline-secondary', T.choiceReset);
             b.type = 'button';
             b.disabled = !canEdit();
-            b.onclick = () => { if (canEdit()) { chosen.forEach(k => { delete choices[k]; }); clearTimeout(planTimer); askPlan(); } };
+            b.onclick = () => { if (canEdit()) { picked.forEach(k => { delete choices[k]; }); clearTimeout(planTimer); askPlan(); } };
             n.appendChild(b);
             box.appendChild(n);
         }
@@ -1370,6 +1406,7 @@
         if (again) again.focus({ preventScroll: true });
         segments.forEach(s => { if (s.blocks) borders(s); });
         drawRegions();
+        drawNumbers();
         drawToc();
         tools();
     }
@@ -1934,7 +1971,7 @@
 
     // ── 초안·충돌 ─────────────────────────────────────────────────────────────
 
-    const hasDraft = d => !!d && ((d.moved || []).length > 0 || Object.keys(d.choices || {}).some(isRegion));
+    const hasDraft = d => !!d && ((d.moved || []).length > 0 || Object.keys(d.choices || {}).some(acts));
     const readDraft = () => {
         try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (ignored) { return null; }
     };
@@ -1980,7 +2017,10 @@
                 if (where.length) go(where[0], true);
                 // 처리 방법은 그때의 줄·청크 번호에 달려 있어, 문서가 바뀌었으면 다시 고르게 한다
                 if (same) choices = d.choices || {};
-                else if (Object.keys(d.choices || {}).length) showToast(T.choiceLost, 'info');
+                else {
+                    if (NUMBERS in (d.choices || {})) choices[NUMBERS] = 'fix';         // 번호 매기기는 자리에 매이지 않는다
+                    if (Object.keys(d.choices || {}).some(k => k !== NUMBERS)) showToast(T.choiceLost, 'info');
+                }
                 changed();
                 if (r.lost.length) lostList(r.lost);
             });

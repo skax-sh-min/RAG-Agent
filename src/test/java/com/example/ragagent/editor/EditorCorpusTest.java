@@ -218,6 +218,69 @@ class EditorCorpusTest {
         }
     }
 
+    private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("^(#{2,6}) [0-9]+(?:\\.[0-9]+)*\\.? ");
+
+    /** 번호를 뗀 줄들 — 번호만 바뀌었는지 볼 때. */
+    private static List<String> bare(String text) {
+        return MdLines.split(text).stream().map(l -> NUMBER.matcher(l).replaceFirst("$1 ")).toList();
+    }
+
+    @Test
+    @DisplayName("제목 번호 다시 매기기 — 제목을 넣고 지우고 옮겨도, 고친 계획에 번호만 바뀐 청크가 더해질 뿐이다")
+    void renumbers() throws Exception {
+        int per = Math.max(3, Integer.getInteger("editor.corpus.per", 20) / 4);
+        List<String> bad = Collections.synchronizedList(new ArrayList<>());
+        List<int[]> seen = Collections.synchronizedList(new ArrayList<>());
+        List<Long> slow = Collections.synchronizedList(new ArrayList<>());
+        Path none = java.nio.file.Files.createTempDirectory("editor-corpus");
+        DocumentEditService s = EditorFixture.service(none, null, List.of(), 1500, 500);
+        s.setNumbering(HeadingNumbersTest.rule());
+        load().parallelStream().filter(d -> !d.map.mostlyDiverged() && d.settings.chapters()).forEach(d -> {
+            Random r = new Random(d.id.hashCode());
+            List<MarkdownBlocks.Block> blocks = MarkdownBlocks.parse(d.md);
+            List<MarkdownBlocks.Block> heads = blocks.stream().filter(b -> b.type() == MarkdownBlocks.Type.HEADING && b.level() > 1).toList();
+            EditorDocument doc = new EditorDocument(d.id, DocRegistry.filenameFromDocId(d.id), null, "latest", null, false, d.md, blocks, EditorFixture.rows(d.chunks), d.map, "t", EditorDocument.State.OK);
+            if (s.misnumbered(doc, d.md) != 0) System.out.println("  처음부터 어긋난 제목 " + s.misnumbered(doc, d.md) + " " + d.id);
+            for (int k = 0; k < per; k++) {
+                MarkdownBlocks.Block b = any(blocks, r), h = any(heads, r);
+                for (List<BlockEdits.Touch> t : List.of(List.of(after(b, "## 새 장", P)), List.of(after(b, "### 새 절", P, P, P)), List.of(new BlockEdits.Touch(h.start(), "delete", null, null)),
+                        List.of(new BlockEdits.Touch(h.start(), "set", raw("#".repeat(h.level() < 6 ? h.level() + 1 : 5) + d.md.get(h.start()).substring(h.level())), null)))) {
+                    String at = "번호 " + d.id.substring(0, Math.min(14, d.id.length())) + "@" + t.get(0).block();
+                    try {
+                        DocumentEditService.Planned as, fixed;
+                        long t0 = System.nanoTime();
+                        try {
+                            as = s.plan(doc, new DocumentEditService.Draft("t", t, Map.of()));
+                            if (as.plan().problem() != null) continue;      // 어긋난 구간 안
+                            t0 = System.nanoTime();
+                            fixed = s.plan(doc, new DocumentEditService.Draft("t", t, Map.of(DocumentEditService.NUMBERS, "fix")));
+                        } catch (IllegalArgumentException e) {
+                            continue;
+                        }
+                        slow.add((System.nanoTime() - t0) / 1_000_000);
+                        if (fixed.plan().problem() != null) { bad.add(at + " " + fixed.plan().problem()); continue; }
+                        long locked = HeadingNumbers.wrong(fixed.plan().lines(), HeadingNumbersTest.rule()::reapplyHeadingNumbers).size();
+                        if (locked > 0 && d.map.regions().isEmpty()) bad.add(at + " 아직 어긋난 제목 " + locked);
+                        if (!bare(String.join("\n", as.plan().lines())).equals(bare(String.join("\n", fixed.plan().lines())))) bad.add(at + " 번호 말고도 MD 가 바뀐다");
+                        List<EditPlanner.Item> x = as.plan().items(), y = fixed.plan().items();
+                        if (x.size() != y.size()) { bad.add(at + " 청크 수가 다르다 " + x.size() + " " + y.size()); continue; }
+                        for (int i = 0; i < x.size(); i++) {
+                            EditPlanner.Item u = x.get(i), v = y.get(i);
+                            boolean same = u.from() == v.from() && (u.kind() == v.kind() || u.kind() == EditPlanner.Kind.SAME && v.kind() == EditPlanner.Kind.FOLLOW);
+                            if (!same || u.kind() == EditPlanner.Kind.SAME && !bare(u.text().strip()).equals(bare(v.text().strip()))) { bad.add(at + " 청크 " + u.from() + " " + u.kind() + "→" + v.kind()); break; }
+                        }
+                        seen.add(new int[] {fixed.renumbered(), (int) fixed.plan().count(EditPlanner.Kind.FOLLOW)});
+                    } catch (RuntimeException e) {
+                        bad.add(at + " 예외 " + e + " " + e.getStackTrace()[0]);
+                    }
+                }
+            }
+        });
+        System.out.println("번호 다시 매기기 n=" + seen.size() + " | 고친 제목 " + pct(seen, 0) + " | 따라 바뀐 청크 " + pct(seen, 1) + " | 가장 오래 걸린 계획 " + slow.stream().mapToLong(Long::longValue).max().orElse(0) + "ms");
+        bad.stream().limit(12).forEach(System.out::println);
+        assertThat(bad).as("틀린 결과 " + bad.size() + "건").isEmpty();
+    }
+
     private static final String P = "추가한 문단입니다. 설정을 바꾸면 다음 기동부터 적용됩니다. ".repeat(9).strip();
 
     @Test

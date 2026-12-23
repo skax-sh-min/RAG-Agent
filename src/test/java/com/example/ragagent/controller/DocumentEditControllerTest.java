@@ -64,6 +64,7 @@ class DocumentEditControllerTest {
         EditorDocument d = new EditorDocument(DOC, "운영 안내.v1.docx", null, "latest", null, false, md, MarkdownBlocks.parse(md),
                 List.of(new AdminService.ChunkRow("c0", chunk, chunk, Map.of())), DocumentLineMap.of(md, List.of(chunk)), "tok", EditorDocument.State.OK);
         when(service.open(DOC)).thenReturn(d);
+        when(service.misnumbered(d, md)).thenReturn(3);
         when(service.opened(eq(DOC), eq("tok"))).thenReturn(d);
         when(service.opened(eq(DOC), eq("old"))).thenThrow(new DocumentEditService.ChangedException());
     }
@@ -95,7 +96,8 @@ class DocumentEditControllerTest {
     void json() throws Exception {
         mvc.perform(get("/admin/documents/{id}/edit/outline", DOC).with(user(ADMIN))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").value("tok")).andExpect(jsonPath("$.headings[0].level").value(2))
-                .andExpect(jsonPath("$.chunks[0].line").value(0)).andExpect(jsonPath("$.state").value("OK"));
+                .andExpect(jsonPath("$.chunks[0].line").value(0)).andExpect(jsonPath("$.state").value("OK"))
+                .andExpect(jsonPath("$.misnumbered").value(3));
         mvc.perform(get("/admin/documents/{id}/edit/blocks", DOC).param("token", "tok").param("from", "0").param("to", "50").with(user(ADMIN)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[1].spans[0].text").value("본문"));
     }

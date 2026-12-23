@@ -97,7 +97,7 @@ class ReportPlacesTest {
             assertThat(x.no()).isZero();
             assertThat(x.name()).as("무엇에 대한 신고였는지는 신고할 때의 글로").isEqualTo("옛 제목");
         });
-        assertThat(EditorView.outline(d, 0, null, r).reports()).isEqualTo(r);
+        assertThat(EditorView.outline(d, 0, null, r, 0).reports()).isEqualTo(r);
         // 셋째 청크의 첫머리 "## 점검" 은 앞에서 옮겨 온 상위 제목이다
         assertThat(EditorView.reports(d, List.of(report(3, "chunk-2", "x", true)), messages, Locale.KOREAN).get(0).name()).isEqualTo("주간");
     }

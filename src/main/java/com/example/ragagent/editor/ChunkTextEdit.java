@@ -79,7 +79,7 @@ final class ChunkTextEdit {
     }
 
     /** 고치기 전 본문의 줄마다 MD 줄 번호, 숨은 줄이면 {@link #HIDDEN}, 빈 줄이면 {@link #BLANK}. */
-    private static int[] sources(List<String> md, Entry e, List<String> was) {
+    static int[] sources(List<String> md, Entry e, List<String> was) {
         Set<Integer> hidden = new HashSet<>();
         for (HiddenGroup g : e.hidden()) for (Hidden h : g.lines()) if (h.kind() != HiddenKind.BLANK) hidden.add(h.at());
         int[] out = new int[was.size()];

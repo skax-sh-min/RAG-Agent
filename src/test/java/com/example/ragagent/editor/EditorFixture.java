@@ -39,6 +39,10 @@ final class EditorFixture {
     }
 
     static DocumentEditService service(Path data, String md, List<String> chunks) throws Exception {
+        return service(data, md, chunks, 300, 20);
+    }
+
+    static DocumentEditService service(Path data, String md, List<String> chunks, int chunkSize, int minSize) throws Exception {
         if (md != null) {
             Files.createDirectories(data.resolve("converted"));
             Files.writeString(data.resolve("converted").resolve(DOC + "_corrected.md"), md);
@@ -51,8 +55,8 @@ final class EditorFixture {
                 List.of(), List.of(), 0, "운영 안내서")));
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(data.toString());
-        when(props.chunkSizeSafe()).thenReturn(300);
-        when(props.minChunkSizeSafe()).thenReturn(20);
+        when(props.chunkSizeSafe()).thenReturn(chunkSize);
+        when(props.minChunkSizeSafe()).thenReturn(minSize);
         when(props.embeddingSafe()).thenReturn(new AppProperties.EmbeddingConfig(null, null, null, 4, 10, 120, true, 0, List.of(), 1));
         return new DocumentEditService(admin, registry, props, new DocumentLoaderService(null, Optional.empty()), new ChunkSplitter());
     }

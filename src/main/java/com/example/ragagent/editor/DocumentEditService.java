@@ -76,8 +76,14 @@ public class DocumentEditService {
      */
     public record Draft(String token, List<BlockEdits.Touch> touches, Map<String, String> choices) {}
 
-    /** @param digest 계획의 지문 — 화면이 본 계획과 저장할 때 다시 세운 계획이 같은지 가린다 */
-    public record Planned(EditorDocument doc, BlockEdits.Resolved edits, EditPlanner.Plan plan, String digest) {
+    /** 처리 방법의 하나 — 번호가 어긋난 제목을 모두 다시 매긴다(값은 무엇이든). */
+    public static final String NUMBERS = "num";
+
+    /**
+     * @param digest     계획의 지문 — 화면이 본 계획과 저장할 때 다시 세운 계획이 같은지 가린다
+     * @param renumbered 번호를 다시 매긴 제목 수
+     */
+    public record Planned(EditorDocument doc, BlockEdits.Resolved edits, EditPlanner.Plan plan, String digest, int renumbered) {
         /** 저장하면 달라지는 것이 있는가 — MD 는 그대로인데 어긋난 청크만 다시 만드는 저장도 있다. */
         public boolean changed() {
             return !plan.lines().equals(doc.lines()) || plan.changed();
@@ -98,8 +104,14 @@ public class DocumentEditService {
         BlockEdits.Resolved edits = BlockEdits.resolve(d.lines(), d.blocks(), draft.touches());
         EditPlanner.Settings settings = settings(d);
         Map<String, String> choices = draft.choices() == null ? Map.of() : draft.choices();
-        return checked(d, edits, choices, EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), edits.hunks(), settings,
-                new SectionSplitter(loader, splitter, d.filename(), settings), choices));
+        SectionSplitter sections = new SectionSplitter(loader, splitter, d.filename(), settings);
+        EditPlanner.Plan plan = EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), edits.hunks(), settings, sections, choices);
+        if (!choices.containsKey(NUMBERS) || plan.problem() != null || !numbered(d)) return checked(d, edits, choices, plan, 0);
+        // 번호는 다른 수정이 끝난 모습에서 정해진다 — 그 MD 의 틀린 제목을 수정에 얹어 계획을 다시 세운다
+        HeadingNumbers.Fixed f = HeadingNumbers.fix(d, edits, plan, HeadingNumbers.wrong(plan.lines(), numbering::reapplyHeadingNumbers),
+                r -> EditPlanner.TO_MD.equals(resolution(choices, d.map().regions().indexOf(r))));
+        if (f.count() == 0) return checked(d, edits, choices, plan, 0);
+        return checked(d, f.edits(), choices, EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), f.edits().hunks(), settings, sections, choices, f.numbering()), f.count());
     }
 
     /**
@@ -126,7 +138,7 @@ public class DocumentEditService {
     private Planned focused(EditorDocument d, List<EditPlanner.Hunk> hunks, EditPlanner.Focus focus) {
         EditPlanner.Settings settings = settings(d);
         Planned p = checked(d, new BlockEdits.Resolved(hunks, List.of()), Map.of(), EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), hunks, settings,
-                new SectionSplitter(loader, splitter, d.filename(), settings), focus));
+                new SectionSplitter(loader, splitter, d.filename(), settings), focus), 0);
         if (p.plan().problem() != null) throw notLinked();
         return p;
     }
@@ -141,7 +153,7 @@ public class DocumentEditService {
     }
 
     /** 계획을 저장한 뒤 다시 열었을 때 이어지는지 확인하고 지문을 붙인다. */
-    private static Planned checked(EditorDocument d, BlockEdits.Resolved edits, Map<String, String> choices, EditPlanner.Plan plan) {
+    private static Planned checked(EditorDocument d, BlockEdits.Resolved edits, Map<String, String> choices, EditPlanner.Plan plan, int renumbered) {
         if (plan.problem() == null) {
             // 저장한 뒤 다시 열었을 때 모든 청크가 새 MD 와 이어져야 한다 — 이어지지 않는 계획은 쓰지 않는다
             DocumentLineMap back = DocumentLineMap.of(plan.lines(),
@@ -159,7 +171,7 @@ public class DocumentEditService {
         }
         StringBuilder sb = new StringBuilder();
         for (EditPlanner.Item i : plan.items()) if (i.kind() != EditPlanner.Kind.SAME) sb.append(i.kind()).append(i.from()).append(TextHash.sha256(i.text()));
-        return new Planned(d, edits, plan, TextHash.sha256(sb.append(String.join("\n", plan.lines())).toString()));
+        return new Planned(d, edits, plan, TextHash.sha256(sb.append(String.join("\n", plan.lines())).toString()), renumbered);
     }
 
     /** 어긋난 구간 {@code index} 를 맞추기로 한 방향({@link EditPlanner#TO_MD}·{@link EditPlanner#TO_CHUNKS}), 그대로 두면 {@code null}. */
@@ -194,20 +206,15 @@ public class DocumentEditService {
     }
 
     /**
-     * 이 수정으로 번호가 순서와 어긋나는 제목 수. 저장은 번호를 고치지 않는다(뒤쪽 청크가 줄줄이 바뀐다) — 다음 재인덱싱이 다시 매긴다. 번호를 쓰지 않는
-     * 문서와 슬라이드·쪽 단위 문서는 0 이다.
+     * 번호가 없거나 순서와 어긋나는 제목 수. 저장은 시키지 않으면 번호를 고치지 않는다(뒤쪽 청크가 줄줄이 바뀐다) — {@link #NUMBERS} 를 고르거나, 다음
+     * 재인덱싱이 다시 매긴다. 번호를 쓰지 않는 문서와 슬라이드·쪽 단위 문서는 0 이다.
      */
-    public int misnumbered(Planned p) {
-        if (numbering == null || p.plan().problem() != null || SectionSplitter.pageStructured(p.doc().filename())) return 0;
-        if (p.plan().lines().equals(p.doc().lines())) return 0;
-        return Math.max(0, wrongNumbers(p.plan().lines()) - wrongNumbers(p.doc().lines()));
+    public int misnumbered(EditorDocument d, List<String> lines) {
+        return numbered(d) ? HeadingNumbers.wrong(lines, numbering::reapplyHeadingNumbers).size() : 0;
     }
 
-    private int wrongNumbers(List<String> lines) {
-        List<String> right = MdLines.split(numbering.reapplyHeadingNumbers(String.join("\n", lines)));
-        int n = 0;
-        for (int i = 0; i < Math.min(lines.size(), right.size()); i++) if (!lines.get(i).equals(right.get(i))) n++;
-        return n;
+    private boolean numbered(EditorDocument d) {
+        return numbering != null && !SectionSplitter.pageStructured(d.filename());
     }
 
     /** 절마다의 제목·장 번호·쪽 — 저장이 청크 메타데이터를 맞출 때 쓴다. */

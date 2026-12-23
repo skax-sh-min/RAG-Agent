@@ -395,6 +395,32 @@ class DocumentSaveServiceTest {
         return new DocumentEditService.Draft(edits.open(DOC).token(), List.of(), Map.of("r0", how));
     }
 
+    @Test
+    @DisplayName("번호를 다시 매겨 저장하면 번호만 바뀐 청크는 임베딩만 다시 하고 맥락·키워드는 만들지 않는다. 취소하면 처음과 같다")
+    void savesRenumbered() throws Exception {
+        Files.writeString(md(), EditorFixture.MD.replace("## 점검", "## 3. 점검").replace("### 주간", "### 3.9 주간"));
+        for (String table : List.of("vec_document_chunks", "chunk_fts")) {
+            jdbc.update("UPDATE " + table + " SET content = replace(replace(content, '## 점검', '## 3. 점검'), '### 주간', '### 3.9 주간')");
+        }
+        List<String> before = snapshot();
+        edits.setNumbering(HeadingNumbersTest.rule());
+        EditorDocument d = edits.open(DOC);
+        assertThat(edits.misnumbered(d, d.lines())).isEqualTo(3);
+        assertThat(save(new DocumentEditService.Draft(d.token(), List.of(), Map.of(DocumentEditService.NUMBERS, "fix")), true).stage()).isEqualTo("done");
+
+        assertThat(Files.readString(md())).contains("## 1. 점검", "### 1.1 매일", "### 1.2 주간");
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-2'", String.class)).isEqualTo("## 1. 점검\n### 1.2 주간\n\n주간 정리를 합니다.");
+        assertThat(firstOf("chunk-2")).isEqualTo(9f);
+        assertThat(firstOf("chunk-0")).as("번호가 없는 청크는 그대로").isEqualTo(1f);
+        verify(keywords, never()).enrichParallel(anyList(), any(), any(), any());
+        EditorDocument now = edits.open(DOC);
+        assertThat(now.map().regions()).isEmpty();
+        assertThat(edits.misnumbered(now, now.lines())).isZero();
+
+        finish(saves.undo(DOC, now.token(), "root"));
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
     // ── 청크 화면 ─────────────────────────────────────────────────────────────
 
     private static ChunkScreenService.Request text(String text) {

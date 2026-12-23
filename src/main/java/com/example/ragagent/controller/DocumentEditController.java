@@ -71,7 +71,8 @@ public class DocumentEditController extends EditorErrors {
     @ResponseBody
     public EditorView.Outline outline(@PathVariable String docId, Locale locale) {
         EditorDocument d = service.open(docId);
-        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d), EditorView.reports(d, reports.openForDocument(docId), messages, locale));
+        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d), EditorView.reports(d, reports.openForDocument(docId), messages, locale),
+                service.misnumbered(d, d.lines()));
     }
 
     @GetMapping("/admin/documents/{docId}/edit/blocks")
@@ -98,7 +99,7 @@ public class DocumentEditController extends EditorErrors {
     @ResponseBody
     public EditorView.PlanView plan(@PathVariable String docId, @RequestBody DocumentEditService.Draft draft, Locale locale) {
         DocumentEditService.Planned p = service.plan(service.opened(docId, draft.token()), draft);
-        return EditorView.plan(p, service.misnumbered(p), messages, locale);
+        return EditorView.plan(p, p.plan().problem() != null ? 0 : service.misnumbered(p.doc(), p.plan().lines()), messages, locale);
     }
 
     /** 고치던 블록의 MD 글자 — 아무것도 쓰지 않는다. */

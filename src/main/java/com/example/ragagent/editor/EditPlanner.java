@@ -131,9 +131,11 @@ public final class EditPlanner {
     private final Splitter splitter;
     private final Map<String, String> choices;
     private final Focus focus;
+    private final Set<Hunk> numbering;
     private final Context was;
 
-    private EditPlanner(List<String> md, DocumentLineMap map, List<String> chunks, Settings settings, Splitter splitter, Map<String, String> choices, Focus focus) {
+    private EditPlanner(List<String> md, DocumentLineMap map, List<String> chunks, Settings settings, Splitter splitter, Map<String, String> choices, Focus focus,
+                        Set<Hunk> numbering) {
         this.old = md;
         this.map = map;
         this.chunks = chunks;
@@ -141,17 +143,31 @@ public final class EditPlanner {
         this.splitter = splitter;
         this.choices = choices == null ? Map.of() : choices;
         this.focus = focus;
+        this.numbering = numbering;
         this.was = new Context(md);
     }
 
     public static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter,
                             Map<String, String> choices) {
-        return new EditPlanner(md, map, chunks, settings, splitter, choices, null).run(hunks);
+        return plan(md, map, chunks, hunks, settings, splitter, choices, Set.of());
+    }
+
+    /**
+     * @param numbering {@code hunks} 가운데 제목 번호만 고치는 것(같은 객체인지로 가리는 집합) — 그것만 닿은 청크는 내용이 그대로이므로 나누거나 합치지 않고
+     *                  {@link Kind#FOLLOW} 로 센다
+     */
+    static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter,
+                     Map<String, String> choices, Set<Hunk> numbering) {
+        return new EditPlanner(md, map, chunks, settings, splitter, choices, null, numbering).run(hunks);
     }
 
     /** 청크 화면의 계획 — {@code hunks} 는 {@link ChunkTextEdit} 이 만든, 이 청크의 자리 안의 수정이다. */
     public static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter, Focus focus) {
-        return new EditPlanner(md, map, chunks, settings, splitter, null, focus).run(hunks);
+        return new EditPlanner(md, map, chunks, settings, splitter, null, focus, Set.of()).run(hunks);
+    }
+
+    private boolean numbers(Hunk h) {
+        return numbering.contains(h);
     }
 
     private boolean focused(Unit u) {
@@ -182,6 +198,7 @@ public final class EditPlanner {
         final Region region;        // 어긋난 구간
         final List<Line> lines = new ArrayList<>();
         boolean touched;
+        boolean renumbered;         // 제목 번호만 고친 줄이 있다
         String key;                 // 경계에 넣은 내용의 이름
         boolean resolved;           // MD 에만 있던 어긋난 구간 — 처리 방법을 묻지 않는다
         boolean canPrev;            // 그 내용을 앞·뒤 청크에 붙일 수 있는가
@@ -272,7 +289,7 @@ public final class EditPlanner {
         edits.sort(Comparator.comparingInt(Hunk::start).thenComparingInt(Hunk::end));
         List<Hunk> small = new ArrayList<>();
         for (Hunk h : edits) {
-            if (ofRegion.containsKey(h)) {
+            if (ofRegion.containsKey(h) || numbers(h)) {
                 small.add(h);
                 continue;
             }
@@ -623,7 +640,8 @@ public final class EditPlanner {
                 target = base.stream().filter(u -> u.region == r).findFirst().orElseThrow();
             } else if (h.end() > h.start()) {
                 int o = owner[h.start()];
-                for (int i = h.start(); i < h.end(); i++) {
+                if (numbers(h)) base.get(o).renumbered = true;
+                else for (int i = h.start(); i < h.end(); i++) {
                     base.get(owner[i]).touched |= !MdLines.empty(old.get(i));
                     if (!MdLines.empty(old.get(i)) && MdLines.empty(old.get(h.start()))) o = owner[i];
                 }
@@ -634,9 +652,9 @@ public final class EditPlanner {
             boolean pair = h.end() - h.start() >= 1 && !h.lines().isEmpty();
             for (int i = 0; i < h.lines().size(); i++) {
                 String t = h.lines().get(i);
-                target.lines.add(new Line(t, pair && i == 0 && !MdLines.empty(t) ? h.start() : -1, true, r == null && freshLines.remove(t)));
+                target.lines.add(new Line(t, pair && i == 0 && !MdLines.empty(t) ? h.start() : -1, true, r == null && !numbers(h) && freshLines.remove(t)));
             }
-            if (h.lines().stream().anyMatch(l -> !MdLines.empty(l))) target.touched = true;
+            if (!numbers(h) && h.lines().stream().anyMatch(l -> !MdLines.empty(l))) target.touched = true;
             at = Math.max(at, h.end());
             if (h.end() == h.start()) keepOrder(h.start(), target, base, owner);
         }
@@ -1057,7 +1075,7 @@ public final class EditPlanner {
         }
     }
 
-    /** 손대지 않은 청크 — 숨은 줄의 원래 줄이 바뀌었으면 그 줄만 갈아 끼운다(§5.4). */
+    /** 손대지 않은 청크 — 숨은 줄의 원래 줄이 바뀌었으면 그 줄만 갈아 끼운다(§5.4). 제목 번호만 고친 청크도 그 줄만 바꾼다. */
     private Item follow(Unit u, Context ctx, int[] moved) {
         String text = chunks.get(u.chunk);
         Entry e = entry(u);
@@ -1080,6 +1098,12 @@ public final class EditPlanner {
                                     : Why.of("follow.code");
                 }
             }
+        }
+        if (u.renumbered) {
+            if (lines == null) lines = new ArrayList<>(MdLines.split(text));
+            int[] src = ChunkTextEdit.sources(old, e, MdLines.split(text));
+            for (int k = 0; k < src.length; k++) if (src[k] >= 0 && !old.get(src[k]).equals(ctx.lines.get(moved[src[k]]))) lines.set(k, ctx.lines.get(moved[src[k]]));
+            why = Why.of("follow.number");
         }
         if (lines == null) return same(u.chunk, text, start, end);
         lines.removeIf(l -> l == null);

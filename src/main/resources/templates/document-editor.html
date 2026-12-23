@@ -130,6 +130,11 @@
                 <div class="ed-tools t1 mt-1"><button type="button" id="ed-md" aria-pressed="false" disabled th:text="#{editor.md}">Edit as Markdown</button></div>
                 <p class="ed-note" id="ed-hint"></p>
             </div>
+            <div class="ed-sec" id="ed-numbers" hidden>
+                <h2 th:text="#{editor.numbers}">Heading numbers</h2>
+                <p class="ed-note mt-0 mb-2" id="ed-numbers-text" role="status"></p>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="ed-renumber" th:text="#{editor.numbers.fix}">Renumber headings</button>
+            </div>
             <div class="ed-sec">
                 <h2 id="ed-plan-title" th:text="#{editor.plan}">Chunks changed by saving</h2>
                 <div id="ed-plan"></div>
@@ -250,7 +255,14 @@
         planMdFix: /*[[#{editor.plan.md-fix}]]*/ 'The chunks stay as they are; only the converted Markdown changes.',
         lenMd: /*[[#{editor.len.md}]]*/ '+{0} −{1} lines',
         planSum: /*[[#{editor.plan.sum}]]*/ 'Edited {0} · new {1} · removed {2} · followed {3}. The text of the other {4} stays as it is.',
-        misnumbered: /*[[#{editor.misnumbered}]]*/ '{0} heading number(s) will be out of order. Saving keeps them; the next re-index renumbers headings.',
+        followMany: /*[[#{editor.plan.follow-many}]]*/ 'Followed chunks: {0}',
+        numbers: {
+            wrong: /*[[#{editor.numbers.wrong}]]*/ '{0} heading(s) have no number or are out of order.',
+            on:    /*[[#{editor.numbers.on}]]*/ '{0} heading(s) will be renumbered.',
+            left:  /*[[#{editor.numbers.left}]]*/ '{0} heading(s) stay as they are because chunks and Markdown differ there.',
+            fix:   /*[[#{editor.numbers.fix}]]*/ 'Renumber headings',
+            keep:  /*[[#{editor.numbers.keep}]]*/ 'Keep the numbers as they are'
+        },
         lenNew: /*[[#{editor.len.new}]]*/ '{0} chars',
         lenGone: /*[[#{editor.len.gone}]]*/ '{0} → none',
         lenEdit: /*[[#{editor.len.edit}]]*/ '{0} → {1} chars',

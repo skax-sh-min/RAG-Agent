@@ -908,6 +908,8 @@
 .ed-card { margin-top: 8px; background: var(--bg-page); border: 1px solid var(--border-default); border-radius: 6px; }
 .ed-card:has(.go:hover:not(:disabled)) { border-color: var(--ed-edit); }
 .ed-card .go { display: block; width: 100%; text-align: left; padding: 8px 10px; background: none; color: inherit; border: 0; border-radius: 6px; }
+.ed-follow { margin-top: 10px; }
+.ed-follow > summary { cursor: pointer; font-size: 13px; color: var(--ed-follow); font-weight: 600; }
 .ed-choice { display: flex; gap: 8px; align-items: center; padding: 0 10px 8px; font-size: 13px; }
 .ed-choice span { flex: none; color: var(--fg-muted); }
 .ed-card .top { display: flex; gap: 6px; align-items: center; }
