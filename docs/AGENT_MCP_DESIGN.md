@@ -714,7 +714,7 @@ LLM이 `ToolCallingManager` 수동 루프로 재검색을 스스로 결정하는
 |---|---|---|
 | 폴백이 늘어도 드러나지 않음 | 중간 | 폴백 비율을 `/admin` 에 표시 |
 | 적용 중 실패로 데이터 어긋남 | 높음 | 임베딩 먼저, 항목별 상태, 사전 백업 |
-| Chroma 백엔드 동작 차이 | 중간 | 유지보수는 sqlite-vec 먼저. `AdminService.collectionFor()` 의 `manual_` 과 `VectorStoreRegistry` 의 컬렉션 이름이 달라 보이는 점은 미확인이므로 Chroma 지원 전 확인 |
+| Chroma 백엔드 동작 차이 | 중간 | 유지보수는 sqlite-vec 먼저. `AdminService.collectionFor()` 와 `VectorStoreRegistry` 의 컬렉션 이름이 달랐던 것은 고쳤다(둘 다 `VectorStoreRegistry.nameOf()`) |
 | 원본 재업로드로 수정 소실 | 중간 | 리포트 경고 |
 | 감사 로그의 민감 정보 | 중간 | 인자 마스킹, 본문 미기록 |
 

@@ -255,7 +255,7 @@
                                 <button type="button"
                                         class="btn btn-sm btn-outline-primary py-0 px-2"
                                         style="font-size:0.75rem;"
-                                        th:attr="data-doc-id=${doc.docId()}, data-version=${doc.version()}"
+                                        th:attr="data-doc-id=${doc.docId()}, data-collection=${collectionOf[doc.version()]}"
                                         onclick="loadChunksByDoc(this)">
                                     청크 보기
                                 </button>
@@ -746,10 +746,6 @@
 <th:block layout:fragment="scripts">
 <script th:src="@{/js/admin-task.js}"></script>
 <script th:inline="javascript">
-// Active vector store backend — sqlite-vec uses the version string as the "collection"
-// identifier (vec0 partition key); chroma uses the "manual_<version>" collection name.
-const IS_SQLITE_VEC = /*[[${vectorStore.isSqliteVec()}]]*/ false;
-
 // 채팅의 「청크 수정」 딥링크(/admin?chunk=…)가 무엇을 열지 — 서버가 이미 정해서 내려보냈다
 // (AdminController.openChunkOnLoad). **이 값들이 여기 있는 이유**: 아래 큰 <script> 는
 // th:inline="javascript" 가 없어서 `/*[[${x}]]*/ 기본값` 이 값을 주석 안에 써 넣고 기본값을
@@ -828,8 +824,7 @@ document.addEventListener('htmx:afterSwap', function (e) {
 // Load chunks filtered by docId from the registry table
 function loadChunksByDoc(btn) {
     const docId   = btn.getAttribute('data-doc-id');
-    const version = btn.getAttribute('data-version');
-    const colName = IS_SQLITE_VEC ? version : ('manual_' + version);
+    const colName = btn.getAttribute('data-collection');    // 이름의 규칙은 서버에만 있다(AdminService.collectionFor)
     const url = '/admin/chunks?collection=' + encodeURIComponent(colName)
               + '&docId=' + encodeURIComponent(docId);
 

@@ -77,6 +77,22 @@ class AdminServiceTest {
     }
 
     @Test
+    @DisplayName("chroma 컬렉션 목록 — 컬렉션 이름 옆에 문서의 버전 이름을 보인다")
+    void chromaCollectionsShowTheVersion() {
+        ChromaApi api = mock(ChromaApi.class);
+        DocRegistry registry = mock(DocRegistry.class);
+        when(registry.entries(DocRegistry.SHARED)).thenReturn(java.util.Set.of(Map.entry("b.md", new DocRegistry.DocRegistryEntry("s", "개발", "t", 1, List.of("1"), List.of()))));
+        AdminService svc = new AdminService(Optional.of(api), mock(JdbcTemplate.class), mock(AppProperties.class), OM, mock(VectorStoreFacade.class),
+                mock(KeywordSearchRepository.class), mock(KeywordExtractor.class), null, registry);
+        List<ChromaApi.Collection> cols = List.of(
+                new ChromaApi.Collection("1", svc.collectionFor("latest"), Map.of()), new ChromaApi.Collection("2", svc.collectionFor("개발"), Map.of()),
+                new ChromaApi.Collection("3", "someone-else", Map.of()));
+        when(api.listCollections(anyString(), anyString())).thenReturn(cols);
+
+        assertThat(svc.listCollections().items()).extracting(AdminService.CollectionSummary::version).containsExactly("latest", "개발", "someone-else");
+    }
+
+    @Test
     @DisplayName("ChromaApi 없음: deleteChunk가 ChromaApi 접근 시도조차 안 함")
     void noChromaApi_deleteDoesNotTouchApi() {
         AdminService svc = chromaless();
@@ -389,7 +405,7 @@ class AdminServiceTest {
     }
 
     @Test
-    @DisplayName("collectionFor: sqlite-vec은 버전 그대로, chroma는 manual_ 접두어 (빈 값은 latest)")
+    @DisplayName("collectionFor: sqlite-vec은 버전 그대로, chroma는 색인이 실제로 쓰는 컬렉션 이름 (빈 값은 latest)")
     void collectionFor_perBackend() {
         AppProperties vec = mock(AppProperties.class);
         when(vec.vectorStoreSafe()).thenReturn(new VectorStoreConfig("sqlite-vec"));
@@ -400,9 +416,9 @@ class AdminServiceTest {
         AdminService chromaSvc = new AdminService(Optional.empty(), mock(JdbcTemplate.class), chroma, OM, mock(VectorStoreFacade.class), mock(KeywordSearchRepository.class), mock(KeywordExtractor.class));
 
         assertThat(vecSvc.collectionFor("v2")).isEqualTo("v2");
-        assertThat(chromaSvc.collectionFor("v2")).isEqualTo("manual_v2");
+        assertThat(chromaSvc.collectionFor("v2")).isEqualTo(new VectorStoreRegistry(null, null).collectionName("shared", "v2")).isEqualTo("u_shared_v2");
         assertThat(vecSvc.collectionFor(" ")).isEqualTo("latest");
-        assertThat(chromaSvc.collectionFor(null)).isEqualTo("manual_latest");
+        assertThat(chromaSvc.collectionFor(null)).isEqualTo("u_shared_latest");
     }
 
     @Test
@@ -645,7 +661,7 @@ class AdminServiceTest {
                 mock(VectorStoreFacade.class), mock(KeywordSearchRepository.class), mock(KeywordExtractor.class),
                 null, registry);
 
-        AdminService.DeleteResult result = svc.deleteChunk("manual_latest", "c2");
+        AdminService.DeleteResult result = svc.deleteChunk("u_shared_latest", "c2");
 
         ArgumentCaptor<DocRegistry.DocRegistryEntry> saved =
                 ArgumentCaptor.forClass(DocRegistry.DocRegistryEntry.class);
@@ -672,7 +688,7 @@ class AdminServiceTest {
                 mock(VectorStoreFacade.class), mock(KeywordSearchRepository.class), mock(KeywordExtractor.class),
                 null, registry);
 
-        AdminService.DeleteResult result = svc.deleteChunk("manual_latest", "ghost");
+        AdminService.DeleteResult result = svc.deleteChunk("u_shared_latest", "ghost");
 
         verify(registry, never()).put(anyString(), anyString(), any());
         assertThat(result.remainingChunks()).isNull();

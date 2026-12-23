@@ -217,10 +217,10 @@ class AdminControllerWebMvcTest {
     void chunks_defaultLimitIsTwenty() throws Exception {
         when(adminService.getChunks(anyString(), any(), eq(0), eq(20))).thenReturn(List.of());
 
-        mvc.perform(get("/admin/chunks").with(user(ADMIN)).param("collection", "manual_latest"))
+        mvc.perform(get("/admin/chunks").with(user(ADMIN)).param("collection", "u_shared_latest"))
                 .andExpect(status().isOk());
 
-        verify(adminService).getChunks("manual_latest", null, 0, 20);
+        verify(adminService).getChunks("u_shared_latest", null, 0, 20);
     }
 
     @Test
@@ -231,7 +231,7 @@ class AdminControllerWebMvcTest {
                 new com.example.ragagent.model.DocumentInfo("a_1", "a.pdf", "설치 가이드", "latest", 3, null, null, List.of(), List.of()),
                 new com.example.ragagent.model.DocumentInfo("b_2", "b.pdf", "latest", 1, null, null, List.of(), List.of())));
 
-        mvc.perform(get("/admin/chunks").with(user(ADMIN)).param("collection", "manual_latest"))
+        mvc.perform(get("/admin/chunks").with(user(ADMIN)).param("collection", "u_shared_latest"))
                 .andExpect(status().isOk())
                 .andExpect(model().attribute("docLabels", java.util.Map.of("a_1", "설치 가이드", "b_2", "b.pdf")));
     }
@@ -531,7 +531,7 @@ class AdminControllerWebMvcTest {
                         MetaKey.DOC_ID, "doc1",
                         MetaKey.CHUNK_CONTEXT, "manual.md > 3.2 배포\n배포 절차를 설명한다.")));
 
-        mvc.perform(get("/admin/chunks/c1/detail").with(user(ADMIN)).param("collection", "manual_latest"))
+        mvc.perform(get("/admin/chunks/c1/detail").with(user(ADMIN)).param("collection", "u_shared_latest"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contextBreadcrumb").value("manual.md > 3.2 배포"))
                 .andExpect(jsonPath("$.contextSummary").value("배포 절차를 설명한다."))
@@ -575,7 +575,7 @@ class AdminControllerWebMvcTest {
                 .thenReturn(true);
 
         mvc.perform(post("/admin/chunks/c1/reindex").with(user(ADMIN)).with(csrf())
-                        .param("collection", "manual_latest"))
+                        .param("collection", "u_shared_latest"))
                 .andExpect(status().isOk());
     }
 
@@ -587,7 +587,7 @@ class AdminControllerWebMvcTest {
                 .thenReturn(true);
 
         mvc.perform(post("/admin/chunks/c1/reindex").with(user(ADMIN)).with(csrf())
-                        .param("collection", "manual_latest")
+                        .param("collection", "u_shared_latest")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"regenerateKeywords\":true}"))
                 .andExpect(status().isOk());
@@ -621,7 +621,7 @@ class AdminControllerWebMvcTest {
                 .thenReturn(false);
 
         mvc.perform(post("/admin/chunks/missing/reindex").with(user(ADMIN)).with(csrf())
-                        .param("collection", "manual_latest"))
+                        .param("collection", "u_shared_latest"))
                 .andExpect(status().isNotFound());
     }
 
@@ -680,8 +680,8 @@ class AdminControllerWebMvcTest {
         when(ragService.findDocument(anyString(), eq("doc1"))).thenReturn(Optional.of(
                 new com.example.ragagent.model.DocumentInfo(
                         "doc1", "a.md", "latest", 3, "2026-01-01T00:00:00Z", "sha", List.of(), List.of())));
-        when(adminService.collectionFor("latest")).thenReturn("manual_latest");
-        when(adminService.countEditedChunks("manual_latest", "doc1")).thenReturn(2L);
+        when(adminService.collectionFor("latest")).thenReturn("u_shared_latest");
+        when(adminService.countEditedChunks("u_shared_latest", "doc1")).thenReturn(2L);
 
         mvc.perform(post("/admin/documents/doc1/reindex").with(user(ADMIN)).with(csrf()))
                 .andExpect(status().isConflict())
@@ -1060,12 +1060,12 @@ class AdminControllerWebMvcTest {
     void deepLink_documentChunkOpensTheChunkEditor() throws Exception {
         stubVectorStoreView();
         when(chunkReportService.locate("chunk-7")).thenReturn(Optional.of(location("doc-1", "latest")));
-        when(adminService.collectionFor("latest")).thenReturn("manual_latest");
+        when(adminService.collectionFor("latest")).thenReturn("u_shared_latest");
 
         String html = mvc.perform(get("/admin").param("chunk", "chunk-7").with(user(ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(model().attribute("openChunkId", "chunk-7"))
-                .andExpect(model().attribute("openChunkCollection", "manual_latest"))
+                .andExpect(model().attribute("openChunkCollection", "u_shared_latest"))
                 .andExpect(model().attributeDoesNotExist("openCuratedId"))
                 .andReturn().getResponse().getContentAsString();
 
@@ -1074,7 +1074,7 @@ class AdminControllerWebMvcTest {
         // 그대로 남기며, 문법 오류가 아니라서 딥링크가 조용히 아무 일도 하지 않는다.
         org.assertj.core.api.Assertions.assertThat(html)
                 .containsPattern("OPEN_CHUNK_ID\s*=\s*\"chunk-7\";")
-                .containsPattern("OPEN_CHUNK_COLLECTION\s*=\s*\"manual_latest\";");
+                .containsPattern("OPEN_CHUNK_COLLECTION\s*=\s*\"u_shared_latest\";");
     }
 
     /**
@@ -1146,7 +1146,7 @@ class AdminControllerWebMvcTest {
                         com.example.ragagent.service.ChunkDiff.compare("신고 당시 원문", "지금 내용"),
                         com.example.ragagent.service.ChunkReportService.CHANGE_UNCHANGED,
                         List.of())));
-        when(adminService.collectionFor("latest")).thenReturn("manual_latest");
+        when(adminService.collectionFor("latest")).thenReturn("u_shared_latest");
 
         // 문서가 지워졌으면 문서 편집 화면으로 가는 링크가 없다
         mvc.perform(get("/admin/chunk-reports/chunks/chunk-1").with(user(ADMIN))).andExpect(content().string(org.hamcrest.Matchers.not(containsString("문서에서 고치기"))));
@@ -1160,7 +1160,7 @@ class AdminControllerWebMvcTest {
                 .andExpect(content().string(containsString("작년 기준입니다")))
                 .andExpect(content().string(containsString("신고 이후 변경 없음")))
                 // 수정은 기존 청크 편집 경로로 보낸다 — 신고 패널은 자체 편집기를 갖지 않는다.
-                .andExpect(content().string(containsString("manual_latest")));
+                .andExpect(content().string(containsString("u_shared_latest")));
     }
 
     /**
@@ -1184,7 +1184,7 @@ class AdminControllerWebMvcTest {
                                 "기본 포트는 8080입니다", "기본 포트는 9090입니다"),
                         com.example.ragagent.service.ChunkReportService.CHANGE_MODIFIED,
                         List.of())));
-        when(adminService.collectionFor("latest")).thenReturn("manual_latest");
+        when(adminService.collectionFor("latest")).thenReturn("u_shared_latest");
 
         mvc.perform(get("/admin/chunk-reports/chunks/chunk-9").with(user(ADMIN)))
                 .andExpect(status().isOk())
@@ -1210,7 +1210,7 @@ class AdminControllerWebMvcTest {
                         com.example.ragagent.service.ChunkReportService.CHANGE_UNCHANGED, List.of());
         when(chunkReportService.chunkDetail("chunk-5")).thenReturn(Optional.of(detail.apply("chunk-5", false)));
         when(chunkReportService.chunkDetail("q-1")).thenReturn(Optional.of(detail.apply("q-1", true)));
-        when(adminService.collectionFor(anyString())).thenReturn("manual_latest");
+        when(adminService.collectionFor(anyString())).thenReturn("u_shared_latest");
         when(changeJobs.recentForReportChunk("chunk-5", 5)).thenReturn(List.of(new com.example.ragagent.repository.ChangeJobRepository.Job(
                 31, "maintenance", "포트", "root", "done", null, null, "t", "t", null, "chunk-5")));
 

@@ -268,19 +268,29 @@ public class AdminService {
         try {
             List<Collection> cols = chromaApi.listCollections(TENANT, DATABASE);
             if (cols == null) return new CollectionsResult(List.of(), true);
+            Map<String, String> versions = versionsByCollection();
             List<CollectionSummary> items = cols.stream().map(col -> {
                 long count = 0;
                 try { Long c = chromaApi.countEmbeddings(TENANT, DATABASE, col.id()); count = c != null ? c : 0; }
                 catch (Exception e) { log.warn("Count failed for {}: {}", col.name(), e.getMessage()); }
-                String version = col.name().startsWith("manual_")
-                        ? col.name().substring("manual_".length()) : col.name();
-                return new CollectionSummary(col.id(), col.name(), version, count);
+                return new CollectionSummary(col.id(), col.name(), versions.getOrDefault(col.name(), col.name()), count);
             }).toList();
             return new CollectionsResult(items, true);
         } catch (Exception e) {
             log.error("listCollections failed: {}", e.getMessage());
             return new CollectionsResult(List.of(), false);
         }
+    }
+
+    /** 컬렉션 이름 → 화면에 보일 버전. 이름에서 거꾸로 풀 수 없어(바꿔 쓴 글자와 해시) 아는 버전들의 이름을 만들어 견준다. */
+    private Map<String, String> versionsByCollection() {
+        Map<String, String> out = new HashMap<>();
+        out.put(collectionFor("latest"), "latest");
+        out.put(collectionFor(CuratedQaService.CURATED_VERSION), CuratedQaService.CURATED_VERSION);
+        if (docRegistry != null) {
+            docRegistry.entries(DocRegistry.SHARED).forEach(e -> out.put(collectionFor(e.getValue().version()), e.getValue().version()));
+        }
+        return out;
     }
 
     /**
@@ -422,12 +432,13 @@ public class AdminService {
 
     /**
      * Vector-store identifier for a document version: the version itself on sqlite-vec (the vec0
-     * partition key), {@code manual_<version>} on Chroma (the collection name). The UI passes this
-     * value around as "collection" on both backends.
+     * partition key), the collection name the provider writes to on Chroma
+     * ({@link VectorStoreRegistry#nameOf}). The UI passes this value around as "collection" on both
+     * backends.
      */
     public String collectionFor(String version) {
         String v = (version == null || version.isBlank()) ? "latest" : version.strip();
-        return isSqliteVec() ? v : "manual_" + v;
+        return isSqliteVec() ? v : VectorStoreRegistry.nameOf(DocRegistry.SHARED, v);
     }
 
     public ChunkRow getChunk(String collectionName, String chunkId) {

@@ -43,6 +43,11 @@ public class VectorStoreRegistry {
     }
 
     public String collectionName(String userId, String version) {
+        return nameOf(userId, version);
+    }
+
+    /** 컬렉션 이름의 유일한 규칙 — 색인·검색({@code ChromaVectorStoreProvider})과 관리 화면({@code AdminService.collectionFor})이 함께 쓴다. */
+    public static String nameOf(String userId, String version) {
         // userId → take first 8 alphanumeric chars (hyphens stripped)
         String uid = userId == null || userId.isBlank() ? "anonymous" : userId;
         uid = uid.replace("-", "").replaceAll("[^a-zA-Z0-9]", "_");

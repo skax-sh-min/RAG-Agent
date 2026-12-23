@@ -3,6 +3,7 @@ package com.example.ragagent.controller;
 import com.example.ragagent.audit.AuditLogger;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.context.ThreadContext;
+import com.example.ragagent.model.DocumentInfo;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.TextHash;
@@ -98,7 +99,11 @@ public class AdminController {
         model.addAttribute("collections",     result.items());
         model.addAttribute("chromaAvailable", result.available());
         model.addAttribute("vectorStore",     adminService.vectorStoreView());
-        model.addAttribute("documents",       ragService.listDocuments(ctx.userId()));
+        List<DocumentInfo> documents = ragService.listDocuments(ctx.userId());
+        model.addAttribute("documents",       documents);
+        Map<String, String> collectionOf = new HashMap<>();
+        documents.forEach(d -> collectionOf.put(d.version(), adminService.collectionFor(d.version())));
+        model.addAttribute("collectionOf",    collectionOf);
         if (chunk != null && !chunk.isBlank()) openChunkOnLoad(chunk.strip(), model);
         return "admin";
     }
