@@ -1048,6 +1048,9 @@
                 onError(bubbleId, `서버 오류 (HTTP ${response.status})`);
                 return;
             }
+            // 이제 대화가 서버에 있다 — 뒤에 전략을 바꾸면 그 자리에서 저장된다(chat.html 의 전략 선택)
+            const routing = document.getElementById('routing-mode-select');
+            if (routing) routing.dataset.hasThread = 'true';
 
             const reader  = response.body.getReader();
             const decoder = new TextDecoder();

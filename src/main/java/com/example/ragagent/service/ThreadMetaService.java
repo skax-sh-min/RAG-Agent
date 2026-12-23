@@ -4,6 +4,7 @@ import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.llm.BackgroundUsage;
 import com.example.ragagent.llm.LlmRouter;
+import com.example.ragagent.llm.RoutingMode;
 import com.example.ragagent.llm.ThinkingSite;
 import com.example.ragagent.llm.ThinkingControl;
 import com.example.ragagent.model.TagUtils;
@@ -76,6 +77,7 @@ public class ThreadMetaService {
     /** Inserts a placeholder row if the thread doesn't exist yet. */
     public ThreadMeta getOrCreate(String userId, String threadId, String version) {
         return repository.findById(userId, threadId).orElseGet(() -> {
+            RoutingMode defaultMode = llmRouter == null ? null : llmRouter.getDefaultMode();
             String now = ThreadMetaRepository.now();
             ThreadMeta meta = new ThreadMeta(
                     threadId,
@@ -83,7 +85,7 @@ public class ThreadMetaService {
                     "[%s] 새 대화".formatted(version),
                     version,
                     now, now,
-                    "COST_FIRST",
+                    (defaultMode == null ? RoutingMode.COST_FIRST : defaultMode).name(),
                     "");
             repository.save(meta);
             return meta;
@@ -96,6 +98,11 @@ public class ThreadMetaService {
 
     public void updateRoutingMode(String userId, String threadId, String routingMode) {
         repository.updateRoutingMode(userId, threadId, routingMode);
+    }
+
+    /** 이번 전송이 고른 전략을 대화에 남긴다. 새 대화는 전략을 고를 때 아직 행이 없어, 여기서 남기지 않으면 다시 열 때 기본값으로 돌아간다. */
+    public void rememberRoutingMode(String userId, String threadId, RoutingMode mode) {
+        repository.updateRoutingMode(userId, threadId, mode.name());
     }
 
     /**

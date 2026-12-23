@@ -204,8 +204,7 @@ public class ChatController {
         }
         String userId = ctx.userId();
         final boolean admin = ctx.admin();   // 요청 스레드에서 구한 값 — 아래 워커에는 SecurityContext 가 없다
-        threadMetaService.getOrCreate(userId, normalizedForm.threadId(), normalizedForm.version());
-        threadMetaService.updateTags(userId, normalizedForm.threadId(), normalizedForm.selectedTags());
+        rememberThread(userId, normalizedForm);
         // MdcPropagation — 워커(와 그 안의 future·검색·Vision)가 이 요청의 traceId 로 로그를 남긴다.
         Thread worker = Thread.ofVirtual().start(
                 MdcPropagation.wrap(() -> streamingAgentService.run(userId, admin, normalizedForm, emitter)));
@@ -252,13 +251,8 @@ public class ChatController {
         }
         String userId = ctx.userId();
         try {
-            threadMetaService.getOrCreate(userId, form.threadId(), form.version());
-            threadMetaService.updateTags(userId, form.threadId(), form.selectedTags());
-
-            RoutingMode rm = null;
-            if (form.routingMode() != null && !form.routingMode().isBlank()) {
-                try { rm = RoutingMode.valueOf(form.routingMode()); } catch (IllegalArgumentException ignored) {}
-            }
+            rememberThread(userId, form);
+            RoutingMode rm = RoutingMode.valueOf(form.routingMode());   // normalizeResponseMode 가 이미 있는 값으로 맞췄다
             log.debug("[postChat] threadId={} directMode={} routingMode={} question={}",
                     form.threadId(), form.isDirectMode(), rm, form.question());
             ChatRequest req = new ChatRequest(form.question(), form.version(), form.threadId(), rm,
@@ -351,11 +345,29 @@ public class ChatController {
                 form.question(),
                 form.threadId(),
                 form.version(),
-                form.routingMode(),
+                routingModeOf(form.routingMode()).name(),
                 form.directMode(),
                 form.tags(),
                 selected.name(),
                 form.excludeHistory());
+    }
+
+    /** 이름이 맞으면 그 전략, 비었거나 모르는 이름이면 배포의 기본값({@code LLM_ROUTING_MODE}). */
+    private RoutingMode routingModeOf(String name) {
+        for (RoutingMode m : RoutingMode.values()) if (m.name().equals(name)) return m;
+        return defaultRoutingMode();
+    }
+
+    private RoutingMode defaultRoutingMode() {
+        RoutingMode m = llmRouter.getDefaultMode();
+        return m == null ? RoutingMode.COST_FIRST : m;
+    }
+
+    /** 대화 행을 만들고(있으면 그대로) 이번 전송의 태그와 전략을 남긴다 — 다시 열었을 때 마지막으로 쓴 그대로 보이게. */
+    private void rememberThread(String userId, ChatForm form) {
+        threadMetaService.getOrCreate(userId, form.threadId(), form.version());
+        threadMetaService.updateTags(userId, form.threadId(), form.selectedTags());
+        threadMetaService.rememberRoutingMode(userId, form.threadId(), RoutingMode.valueOf(form.routingMode()));
     }
 
     /**
@@ -368,7 +380,7 @@ public class ChatController {
                 request.question(),
                 request.version(),
                 request.threadId(),
-                request.routingMode(),
+                request.routingMode() == null ? defaultRoutingMode() : request.routingMode(),
                 request.directMode(),
                 request.selectedTags(),
                 settingsService.effectiveResponseMode(request.responseMode()),
@@ -500,7 +512,7 @@ public class ChatController {
         model.addAttribute("activeThreadId", threadId);
         model.addAttribute("hasLocalProvider", llmRouter.hasLocalProvider());
         model.addAttribute("localOnlyDeployment", llmRouter.getDefaultMode() == RoutingMode.LOCAL_ONLY);
-        model.addAttribute("routingMode", meta != null ? meta.routingMode() : "COST_FIRST");
+        model.addAttribute("routingMode", meta != null ? meta.routingMode() : defaultRoutingMode().name());
         model.addAttribute("creativeModeEnabled", settingsService.creativeModeEnabled());
         model.addAttribute("sourcePreviewEnabled", settingsService.sourcePreviewEnabled());
         model.addAttribute("retrievalMetricsEnabled", settingsService.retrievalMetricsEnabled());

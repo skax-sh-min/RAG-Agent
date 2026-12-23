@@ -959,4 +959,24 @@ class ChatControllerHtmxTest {
 
         verify(imageSkipRegistry).requestSkip("id-1", "turn-token");
     }
+
+    @Test
+    @DisplayName("POST /ui/chat — 고른 답변 전략을 대화에 남긴다. 비었거나 모르는 값이면 배포의 기본값")
+    void postChat_remembersTheRoutingMode() throws Exception {
+        when(agentService.chat(any(), any())).thenThrow(new IllegalStateException("여기까지만 본다"));
+        when(llmRouter.getDefaultMode()).thenReturn(com.example.ragagent.llm.RoutingMode.QUALITY_FIRST);
+        for (String[] c : new String[][] {{"LOCAL_ONLY", "LOCAL_ONLY"}, {"", "QUALITY_FIRST"}, {"nope", "QUALITY_FIRST"}}) {
+            org.mockito.Mockito.clearInvocations(threadMetaService);
+            mvc.perform(post("/ui/chat").param("question", "포트?").param("threadId", "t-new").param("version", "latest").param("routingMode", c[0]).with(csrf()));
+            verify(threadMetaService).rememberRoutingMode(any(), eq("t-new"), eq(com.example.ragagent.llm.RoutingMode.valueOf(c[1])));
+        }
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/chat — routing_mode 를 비우면 배포의 기본값(LLM_ROUTING_MODE)으로 묻는다")
+    void chatApi_usesTheDeploymentDefaultMode() throws Exception {
+        when(llmRouter.getDefaultMode()).thenReturn(com.example.ragagent.llm.RoutingMode.QUALITY_FIRST);
+        mvc.perform(post("/api/v1/chat").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"question\":\"포트?\"}").with(csrf()));
+        verify(agentService).chat(any(), org.mockito.ArgumentMatchers.argThat(r -> r.routingMode() == com.example.ragagent.llm.RoutingMode.QUALITY_FIRST));
+    }
 }
