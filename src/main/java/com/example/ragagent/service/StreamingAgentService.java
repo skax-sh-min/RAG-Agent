@@ -18,7 +18,6 @@ import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.tool.ToolPlanService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContextHolder;
 
 import java.util.Locale;
 import tools.jackson.core.JacksonException;
@@ -187,14 +186,16 @@ public class StreamingAgentService {
     }
 
     public void run(String userId, ChatForm form, SseEmitter emitter) {
-        run(userId, false, form, emitter);
+        run(userId, false, Locale.KOREAN, form, emitter);
     }
 
     /**
      * @param admin 요청 스레드({@code ChatController})에서 구한 관리자 여부 — 이 메서드는 SSE 워커에서 돌아 {@code SecurityContext} 가 없으므로 인자로 받는다.
      *              Tool 선택의 선택지(유지보수)와 실행 권한이 이 값을 읽는다
+     * @param locale 보는 사람의 언어 — 같은 까닭으로 요청 스레드의 것을 받는다. 워커에서 {@code LocaleContextHolder} 를 읽으면 화면의
+     *              언어가 아니라 서버 컴퓨터의 언어가 나온다
      */
-    public void run(String userId, boolean admin, ChatForm form, SseEmitter emitter) {
+    public void run(String userId, boolean admin, Locale locale, ChatForm form, SseEmitter emitter) {
         // 공개 채팅 진입점의 첫 호출(AgentService.chat() 과 같은 규칙). 이 경로에만 빠져 있던 동안 화면의 질문은
         // 길이 제한(2,000자) 없이 들어갔다 — 17,500자 질문이 답변·검증 프롬프트를 창에 맞추느라 문서를 덜어냈다.
         try {
@@ -245,7 +246,6 @@ public class StreamingAgentService {
         try {
             AgentState initial;
             RoutingMode rm = parseRoutingMode(form.routingMode());
-            Locale locale = LocaleContextHolder.getLocale();
 
             if (form.isDirectMode()) {
                 // directMode: classifier 생략, history만 로드
@@ -330,18 +330,18 @@ public class StreamingAgentService {
             log.warn("LLM context window exceeded: {}", e.getMessage());
             String msg = messageSource.getMessage("error.llm.context-overflow", null,
                     "질문에 필요한 문서가 LLM이 한 번에 처리할 수 있는 크기를 넘었습니다.",
-                    LocaleContextHolder.getLocale());
+                    locale);
             trySendError(emitter, msg);
             emitter.complete();
         } catch (LlmProviderExhaustedException e) {
             log.warn("LLM providers exhausted: {}", e.getMessage());
-            trySendError(emitter, LlmOutageMessages.resolve(messageSource, e, LocaleContextHolder.getLocale()));
+            trySendError(emitter, LlmOutageMessages.resolve(messageSource, e, locale));
             emitter.complete();
         } catch (LlmBackpressureException e) {
             // Provider is healthy but momentarily at capacity — not an error, just backpressure.
             log.warn("LLM backpressure: {}", e.getMessage());
             String msg = messageSource.getMessage("error.llm.backpressure", null,
-                    "현재 요청이 몰려 있습니다. 잠시 후 다시 시도해 주세요.", LocaleContextHolder.getLocale());
+                    "현재 요청이 몰려 있습니다. 잠시 후 다시 시도해 주세요.", locale);
             trySendError(emitter, msg);
             emitter.complete();
         } catch (Exception e) {

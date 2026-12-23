@@ -370,7 +370,7 @@ class ChatControllerHtmxTest {
 
         assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("event:error", "질문이 너무 깁니다");
         org.mockito.Mockito.verify(threadMetaService, org.mockito.Mockito.never()).getOrCreate(any(), any(), any());
-        org.mockito.Mockito.verify(streamingAgentService, org.mockito.Mockito.never()).run(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any());
+        org.mockito.Mockito.verify(streamingAgentService, org.mockito.Mockito.never()).run(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any());
     }
 
     @Test
@@ -454,7 +454,7 @@ class ChatControllerHtmxTest {
 
         verify(streamingAgentService,
                 org.mockito.Mockito.timeout((int) TimeUnit.SECONDS.toMillis(1)))
-                .run(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                .run(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(),
                         argThat(form -> form.responseModeOrDefault() == com.example.ragagent.model.ResponseMode.S), any());
     }
 
@@ -468,13 +468,13 @@ class ChatControllerHtmxTest {
                         .param("userId", "root").param("admin", "true").with(csrf()))
                 .andExpect(request().asyncStarted());
         verify(streamingAgentService, org.mockito.Mockito.timeout((int) TimeUnit.SECONDS.toMillis(1)))
-                .run(org.mockito.ArgumentMatchers.eq("root"), org.mockito.ArgumentMatchers.eq(true), any(), any());
+                .run(org.mockito.ArgumentMatchers.eq("root"), org.mockito.ArgumentMatchers.eq(true), any(), any(), any());
 
         mvc.perform(post("/ui/chat/stream").param("question", "테스트").param("threadId", "t1").param("version", "latest")
                         .param("userId", "guest").with(csrf()))
                 .andExpect(request().asyncStarted());
         verify(streamingAgentService, org.mockito.Mockito.timeout((int) TimeUnit.SECONDS.toMillis(1)))
-                .run(org.mockito.ArgumentMatchers.eq("guest"), org.mockito.ArgumentMatchers.eq(false), any(), any());
+                .run(org.mockito.ArgumentMatchers.eq("guest"), org.mockito.ArgumentMatchers.eq(false), any(), any(), any());
     }
 
     /**
@@ -978,5 +978,20 @@ class ChatControllerHtmxTest {
         when(llmRouter.getDefaultMode()).thenReturn(com.example.ragagent.llm.RoutingMode.QUALITY_FIRST);
         mvc.perform(post("/api/v1/chat").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"question\":\"포트?\"}").with(csrf()));
         verify(agentService).chat(any(), org.mockito.ArgumentMatchers.argThat(r -> r.routingMode() == com.example.ragagent.llm.RoutingMode.QUALITY_FIRST));
+    }
+
+    @Test
+    @DisplayName("POST /ui/chat/stream — 보는 사람의 언어를 요청 스레드에서 읽어 워커에 넘긴다 (워커에서 읽으면 서버 컴퓨터의 언어다)")
+    void streamChat_passesTheViewersLanguage() throws Exception {
+        mvc.perform(post("/ui/chat/stream").param("question", "port?").param("threadId", "t1").param("version", "latest").param("locale", "en").with(csrf()));
+        verify(streamingAgentService, org.mockito.Mockito.timeout(1000)).run(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                eq(java.util.Locale.ENGLISH), any(), any());
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        try {
+            assertThat(new com.example.ragagent.security.SessionCurrentUser().locale()).isEqualTo(java.util.Locale.ENGLISH);
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+        }
     }
 }
