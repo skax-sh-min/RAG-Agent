@@ -8,6 +8,7 @@ import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.ingestion.TextFiles;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.pdf.PagePdfDocumentReader;
 import org.springframework.ai.reader.pdf.config.PdfDocumentReaderConfig;
@@ -364,7 +365,7 @@ public class DocumentLoaderService {
             Pattern.CASE_INSENSITIVE);
 
     private List<Document> loadText(Path filePath) throws IOException {
-        String content = Files.readString(filePath);
+        String content = TextFiles.read(filePath);
         String lower = filePath.getFileName().toString().toLowerCase();
         if (lower.endsWith(".md")) {
             List<Document> sections = splitMarkdownBySections(preprocessMarkdown(content), false);

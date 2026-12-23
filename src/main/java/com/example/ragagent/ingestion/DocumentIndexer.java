@@ -4,6 +4,7 @@ import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
+import com.example.ragagent.exception.UnsupportedFileTypeException;
 import com.example.ragagent.image.ImageLocation;
 import com.example.ragagent.image.ImageRef;
 import com.example.ragagent.image.ImageStorage;
@@ -222,7 +223,7 @@ public class DocumentIndexer {
             // then run it through the same MD pipeline DOCX uses (format correction → section split).
             // Graceful: convert()/correct() keep the original text if the LLM is unavailable.
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "TXT → Markdown 구조화 중..."));
-            String plainText = Files.readString(req.path());
+            String plainText = TextFiles.read(req.path());
             String structuredMd = textToMarkdownService.convert(plainText, docId,
                     (done, total) -> req.onProgress().accept(
                             IndexingProgressEvent.of("structuring", done, total, req.filename(),
@@ -238,7 +239,7 @@ public class DocumentIndexer {
             rawDocs = loaderService.loadFromMarkdown(sourceMd);
         } else if (lower.endsWith(".md")) {
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "Markdown 로드 중..."));
-            String rawMd = Files.readString(req.path());
+            String rawMd = TextFiles.read(req.path());
             Files.createDirectories(rawMdPath.getParent());
             Files.writeString(rawMdPath, rawMd);
             if (req.skipLlmCorrection()) {
@@ -461,8 +462,8 @@ public class DocumentIndexer {
      */
     public List<MarkdownCorrectionService.FenceProblem> checkFenceHealth(Path mdFile) {
         try {
-            return MarkdownCorrectionService.findFenceProblems(Files.readString(mdFile));
-        } catch (IOException e) {
+            return MarkdownCorrectionService.findFenceProblems(TextFiles.read(mdFile));
+        } catch (IOException | UnsupportedFileTypeException e) {
             log.warn("[INDEX] 펜스 사전 점검용 MD 읽기 실패: {}, {}", mdFile.getFileName(), e.getMessage());
             return List.of();
         }
