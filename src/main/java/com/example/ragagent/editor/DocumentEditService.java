@@ -5,6 +5,7 @@ import com.example.ragagent.ingestion.ChunkSplitter;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.TextHash;
 import com.example.ragagent.service.AdminService;
+import com.example.ragagent.service.ChunkImageEditor;
 import com.example.ragagent.service.CuratedImageStore;
 import com.example.ragagent.service.DocumentLoaderService;
 import com.example.ragagent.service.MarkdownCorrectionService;
@@ -45,7 +46,7 @@ public class DocumentEditService {
 
     public static final class NotFoundException extends RuntimeException {
         public NotFoundException(String docId) {
-            super("문서를 찾을 수 없습니다: " + docId);
+            super("문서나 청크를 찾을 수 없습니다: " + docId);
         }
     }
 
@@ -95,11 +96,52 @@ public class DocumentEditService {
             if (t.after() != null) t.after().forEach(this::checkImages);
         }
         BlockEdits.Resolved edits = BlockEdits.resolve(d.lines(), d.blocks(), draft.touches());
-        boolean pages = SectionSplitter.pageStructured(d.filename());
-        EditPlanner.Settings settings = new EditPlanner.Settings(props.chunkSizeSafe(), props.minChunkSizeSafe(), props.embeddingSafe().maxChunkChars(),
-                props.chunkSplitGranularSafe(), !pages);
-        EditPlanner.Plan plan = EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), edits.hunks(), settings,
-                new SectionSplitter(loader, splitter, d.filename(), settings), draft.choices());
+        EditPlanner.Settings settings = settings(d);
+        Map<String, String> choices = draft.choices() == null ? Map.of() : draft.choices();
+        return checked(d, edits, choices, EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), edits.hunks(), settings,
+                new SectionSplitter(loader, splitter, d.filename(), settings), choices));
+    }
+
+    /**
+     * 청크 화면에서 고친 본문의 계획 — 이 청크의 자리만 바꾸고, 다른 청크는 이 청크의 제목·표 머리글을 숨은 줄로 갖고 있을 때만 따라 바뀐다.
+     *
+     * @throws IllegalArgumentException MD 로 옮길 수 없는 수정(사유는 화면에 그대로 보인다)
+     */
+    public Planned planChunk(EditorDocument d, int chunk, String text) {
+        for (String path : ChunkImageEditor.paths(text)) {
+            if (!d.chunks().get(chunk).fullText().contains(path)) checkImage(path);
+        }
+        return focused(d, ChunkTextEdit.edit(d.lines(), d.map().entries().get(chunk), d.chunks().get(chunk).fullText(), text), new EditPlanner.Focus(chunk, false));
+    }
+
+    /** 청크 화면에서 지우는 계획 — MD 에서도 이 청크의 글을 지운다. */
+    public Planned planRemoval(EditorDocument d, int chunk) {
+        if (d.chunks().size() == 1) throw new IllegalArgumentException("이 문서에 하나뿐인 청크입니다. 문서를 없애려면 문서 관리에서 문서를 삭제해 주세요");
+        EditPlanner.Hunk h = ChunkTextEdit.remove(d.lines(), d.map(), chunk, settings(d).chapters());
+        Planned p = focused(d, List.of(h), new EditPlanner.Focus(chunk, true));
+        if (p.plan().items().stream().noneMatch(i -> i.from() == chunk && i.kind() == EditPlanner.Kind.GONE)) throw notLinked();
+        return p;
+    }
+
+    private Planned focused(EditorDocument d, List<EditPlanner.Hunk> hunks, EditPlanner.Focus focus) {
+        EditPlanner.Settings settings = settings(d);
+        Planned p = checked(d, new BlockEdits.Resolved(hunks, List.of()), Map.of(), EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), hunks, settings,
+                new SectionSplitter(loader, splitter, d.filename(), settings), focus));
+        if (p.plan().problem() != null) throw notLinked();
+        return p;
+    }
+
+    private static IllegalArgumentException notLinked() {
+        return new IllegalArgumentException("이 수정은 변환 MD 의 그 자리와 이어지지 않습니다. 문서 편집 화면에서 고쳐 주세요");
+    }
+
+    private EditPlanner.Settings settings(EditorDocument d) {
+        return new EditPlanner.Settings(props.chunkSizeSafe(), props.minChunkSizeSafe(), props.embeddingSafe().maxChunkChars(), props.chunkSplitGranularSafe(),
+                !SectionSplitter.pageStructured(d.filename()));
+    }
+
+    /** 계획을 저장한 뒤 다시 열었을 때 이어지는지 확인하고 지문을 붙인다. */
+    private static Planned checked(EditorDocument d, BlockEdits.Resolved edits, Map<String, String> choices, EditPlanner.Plan plan) {
         if (plan.problem() == null) {
             // 저장한 뒤 다시 열었을 때 모든 청크가 새 MD 와 이어져야 한다 — 이어지지 않는 계획은 쓰지 않는다
             DocumentLineMap back = DocumentLineMap.of(plan.lines(),
@@ -107,7 +149,7 @@ public class DocumentEditService {
             int left = 0;           // 맞추지 않고 그대로 둔 구간은 어긋난 채 남는다
             int open = 0;
             for (int i = 0; i < d.map().regions().size(); i++) {
-                if (resolution(draft, i) != null) continue;
+                if (resolution(choices, i) != null) continue;
                 open++;
                 left += d.map().regions().get(i).chunkCount();
             }
@@ -121,8 +163,8 @@ public class DocumentEditService {
     }
 
     /** 어긋난 구간 {@code index} 를 맞추기로 한 방향({@link EditPlanner#TO_MD}·{@link EditPlanner#TO_CHUNKS}), 그대로 두면 {@code null}. */
-    static String resolution(Draft draft, int index) {
-        String how = draft.choices() == null ? null : draft.choices().get(EditPlanner.regionKey(index));
+    static String resolution(Map<String, String> choices, int index) {
+        String how = choices.get(EditPlanner.regionKey(index));
         return EditPlanner.TO_MD.equals(how) || EditPlanner.TO_CHUNKS.equals(how) ? how : null;
     }
 
@@ -136,9 +178,11 @@ public class DocumentEditService {
 
     /** 새로 쓰는 그림은 허용된 모양이고 실제로 있는 파일이어야 한다 — 화면이 보낸 경로를 그대로 믿으면 임의 경로가 청크에 박힌다. */
     private void checkImages(BlockEdits.Content c) {
-        for (String path : BlockEdits.newImages(c)) {
-            if (images == null || !images.isResolvable(path)) throw new IllegalArgumentException("사용할 수 없는 그림입니다: " + path);
-        }
+        BlockEdits.newImages(c).forEach(this::checkImage);
+    }
+
+    private void checkImage(String path) {
+        if (images == null || !images.isResolvable(path)) throw new IllegalArgumentException("사용할 수 없는 그림입니다: " + path);
     }
 
     /** 제목 번호 규칙 — 세터 주입(없으면 어긋난 번호를 세지 않는다). */

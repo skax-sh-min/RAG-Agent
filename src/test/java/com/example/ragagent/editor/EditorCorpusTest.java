@@ -135,6 +135,89 @@ class EditorCorpusTest {
         if (page != 0) bad.add(at + " 쪽 표지 " + page + "개를 잃었다");
     }
 
+    @Test
+    @DisplayName("청크 화면 — 이어진 청크를 고치거나 지워도 저장 뒤 모두 이어지고, 친 글이 그 청크와 MD 에 그대로 있다")
+    void chunkScreen() throws Exception {
+        int per = Integer.getInteger("editor.corpus.per", 20);
+        Map<String, List<int[]>> stats = new ConcurrentHashMap<>();
+        Map<String, Integer> refused = new ConcurrentHashMap<>();
+        List<String> bad = Collections.synchronizedList(new ArrayList<>());
+        load().parallelStream().filter(d -> !d.map.mostlyDiverged()).forEach(d -> {
+            Random r = new Random(d.id.hashCode());
+            List<DocumentLineMap.Entry> linked = new ArrayList<>(d.map.entries().stream().filter(DocumentLineMap.Entry::aligned).toList());
+            Collections.shuffle(linked, r);
+            for (DocumentLineMap.Entry e : linked.subList(0, Math.min(linked.size(), 2 * per))) {
+                String was = d.chunks.get(e.index());
+                List<String> lines = MdLines.split(was);
+                List<Integer> own = new ArrayList<>();
+                java.util.Set<Integer> hidden = new java.util.HashSet<>();
+                e.hidden().forEach(g -> g.lines().forEach(h -> hidden.add(h.at())));
+                for (int i = 0; i < lines.size(); i++) if (!lines.get(i).isBlank() && !hidden.contains(i) && !MdLines.fence(lines.get(i))) own.add(i);
+                if (own.isEmpty()) continue;
+                screen("1 그대로", d, e, was, stats, refused, bad);
+                screen("2 한 줄 고치기", d, e, with(lines, any(own, r), " 고침", true), stats, refused, bad);
+                screen("3 한 줄 지우기", d, e, with(lines, any(own, r), null, false), stats, refused, bad);
+                screen("4 끝에 문단", d, e, was + "\n\n" + P, stats, refused, bad);
+                screen("5 가운데에 새 제목과 글", d, e, with(lines, any(own, r), "\n\n## 새 제목\n\n" + P + "\n", true), stats, refused, bad);
+                screen("6 앞 절반만", d, e, String.join("\n", lines.subList(0, own.get(own.size() / 2) + 1)), stats, refused, bad);
+                screen("7 지우기", d, e, null, stats, refused, bad);
+            }
+        });
+        new TreeMap<>(stats).forEach((k, v) -> System.out.printf("청크 화면 %s n=%d | 고친 청크 %s | 따라 바뀜 %s%n", k, v.size(), pct(v, 0), pct(v, 1)));
+        new TreeMap<>(refused).forEach((k, v) -> System.out.println("  거절 " + v + " " + k));
+        bad.stream().limit(12).forEach(System.out::println);
+        assertThat(bad).as("어긋난 수정 " + bad.size() + "건").isEmpty();
+    }
+
+    private static String with(List<String> lines, int at, String add, boolean keep) {
+        List<String> out = new ArrayList<>(lines);
+        if (keep) out.set(at, lines.get(at) + add);
+        else out.remove(at);
+        return String.join("\n", out);
+    }
+
+    /** @param text 고친 본문, {@code null} 이면 지우기 */
+    private static void screen(String kind, Doc d, DocumentLineMap.Entry e, String text, Map<String, List<int[]>> stats, Map<String, Integer> refused, List<String> bad) {
+        String at = "청크 화면 " + kind + " " + d.id.substring(0, Math.min(14, d.id.length())) + "#" + e.index();
+        try {
+            List<EditPlanner.Hunk> hunks;
+            try {
+                hunks = text == null ? List.of(ChunkTextEdit.remove(d.md, d.map, e.index(), d.settings.chapters())) : ChunkTextEdit.edit(d.md, e, d.chunks.get(e.index()), text);
+            } catch (IllegalArgumentException x) {
+                refused.merge(kind + ": " + x.getMessage().replaceAll("^\"[^\n]*\" ", ""), 1, Integer::sum);
+                return;
+            }
+            EditPlanner.Plan p = EditPlanner.plan(d.md, d.map, d.chunks, hunks, d.settings, d.splitter, new EditPlanner.Focus(e.index(), text == null));
+            if (!p.lines().equals(EditPlannerTest.applied(d.md, hunks))) bad.add(at + " 계획의 MD 가 수정과 다르다");
+            List<EditPlanner.Item> live = p.items().stream().filter(i -> i.kind() != EditPlanner.Kind.GONE).toList();
+            DocumentLineMap back = DocumentLineMap.of(p.lines(), live.stream().map(EditPlanner.Item::text).toList());
+            if (back.regions().size() > d.map.regions().size() || back.divergedChunks() != d.map.divergedChunks()) {
+                bad.add(at + " 어긋남 " + back.regions().stream().filter(x -> !d.map.regions().contains(x)).findFirst().orElse(null));
+            }
+            if (d.md.stream().filter(MdLines::marker).count() != p.lines().stream().filter(MdLines::marker).count()) bad.add(at + " 쪽 표지 수가 달라졌다");
+            EditPlanner.Item mine = p.items().stream().filter(i -> i.from() == e.index()).findFirst().orElseThrow();
+            if (text == null) {
+                if (mine.kind() != EditPlanner.Kind.GONE) bad.add(at + " 지워지지 않았다 " + mine.kind());
+            } else if (text.equals(d.chunks.get(e.index()))) {
+                if (!hunks.isEmpty() || p.changed()) bad.add(at + " 고치지 않았는데 바뀐다");
+            } else {
+                if (p.items().stream().anyMatch(i -> i.kind() == EditPlanner.Kind.NEW || i.kind() == EditPlanner.Kind.GONE)) bad.add(at + " 청크 수가 달라졌다");
+                // 친 글은 모두 그 청크에 있다(숨은 줄은 규칙대로 다시 붙을 수 있다)
+                List<String> got = new ArrayList<>(MdLines.split(mine.text()).stream().map(MdLines::norm).toList());
+                for (String l : MdLines.split(text)) if (!l.isBlank() && MdLines.headingLevel(l) == 0 && !MdLines.marker(l) && !got.remove(MdLines.norm(l))) {
+                    bad.add(at + " 친 줄이 없다 <" + l + ">");
+                    break;
+                }
+            }
+            for (EditPlanner.Item i : p.items()) {
+                if (i.from() != e.index() && i.kind() == EditPlanner.Kind.EDIT && (text != null || i.from() != e.index() + 1)) bad.add(at + " 다른 청크 " + i.from() + " 를 고쳤다");
+            }
+            stats.computeIfAbsent(kind, k -> Collections.synchronizedList(new ArrayList<>())).add(new int[] {(int) p.count(EditPlanner.Kind.EDIT), (int) p.count(EditPlanner.Kind.FOLLOW)});
+        } catch (RuntimeException x) {
+            bad.add(at + " 예외 " + x + " " + x.getStackTrace()[0]);
+        }
+    }
+
     private static final String P = "추가한 문단입니다. 설정을 바꾸면 다음 기동부터 적용됩니다. ".repeat(9).strip();
 
     @Test

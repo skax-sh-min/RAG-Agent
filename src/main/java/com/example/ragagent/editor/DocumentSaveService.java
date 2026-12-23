@@ -51,6 +51,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.function.Predicate;
 
 /**
  * 문서 편집의 저장과 저장 취소(DOCUMENT_EDITOR_DESIGN §6) — 청크·벡터·검색 색인·레지스트리·변환 MD 를 함께 바꾼다.
@@ -156,8 +157,63 @@ public class DocumentSaveService {
             if (planned.plan().problem() != null) throw new IllegalArgumentException("이 수정은 저장할 수 없습니다");
             if (digest != null && !digest.equals(planned.digest())) throw new PlanChangedException();
             if (!planned.changed()) throw new IllegalArgumentException("바뀐 내용이 없습니다");
-            return taskId -> run(taskId, d, planned.plan(), hunksOf(planned), keywords, editor);
+            return taskId -> run(taskId, d, planned, null, keywords, editor);
         });
+    }
+
+    /**
+     * 청크 화면에서 부탁한 저장·삭제.
+     *
+     * @param taskId  시작했으면 작업 번호, 아니면 {@code null}
+     * @param confirm 시작하지 않은 까닭 — 참이면 먼저 확인받아야 하고, 거짓이면 MD 로 옮길 본문 변화가 없다(빈 줄·끝 공백만 다르다)
+     * @param chunks  저장한 뒤 이 문서의 청크 수
+     */
+    public record Started(String taskId, boolean confirm, int chunks, Summary summary) {}
+
+    /** 청크 화면에서 함께 고친 맥락·키워드 — 이 청크에만 쓰고, MD 에는 담을 자리가 없으므로 손으로 고친 표식을 남긴다. */
+    private record Hand(int chunk, Map<String, String> meta) {}
+
+    /**
+     * 청크 화면에서 고친 본문을 변환 MD 와 함께 저장한다 — 문서 편집과 같은 순서·백업·이력을 탄다(그래서 편집 화면의 [마지막 저장 취소]로 되돌릴 수 있다).
+     *
+     * @param base 화면이 열었을 때의 본문 해시({@code null} 이면 견주지 않는다)
+     * @param hand 함께 고친 맥락·키워드(바뀐 것만)
+     * @param confirmed 다른 청크까지 바뀌는 것을 확인받았는가 — 제목 한 줄이 수십 개를 바꿀 수 있는데 청크 화면에는 그 청크만 보인다
+     * @throws IllegalArgumentException MD 로 옮길 수 없는 수정
+     */
+    public Started saveChunk(String docId, String chunkId, String base, String text, Map<String, String> hand, boolean confirmed, String editor) {
+        return chunkWork(docId, chunkId, base, hand, editor, (d, at) -> edits.planChunk(d, at, text), s -> confirmed || s.added() == 0 && s.followed() == 0);
+    }
+
+    /** 청크 화면에서 지운 청크를 변환 MD 에서도 지운다 — 확인받기 전에는 무엇이 바뀌는지만 돌려준다. */
+    public Started deleteChunk(String docId, String chunkId, boolean confirmed, String editor) {
+        return chunkWork(docId, chunkId, null, Map.of(), editor, edits::planRemoval, s -> confirmed);
+    }
+
+    private interface ChunkPlan {
+        DocumentEditService.Planned of(EditorDocument d, int chunk);
+    }
+
+    private Started chunkWork(String docId, String chunkId, String base, Map<String, String> hand, String editor, ChunkPlan plan, Predicate<Summary> go) {
+        DocumentEditService.Planned[] made = new DocumentEditService.Planned[1];
+        boolean[] confirm = new boolean[1];
+        String task = locked(docId, () -> {
+            EditorDocument d = edits.open(docId);
+            int at = d.chunks().stream().map(AdminService.ChunkRow::id).toList().indexOf(chunkId);
+            if (at < 0 || d.state() != EditorDocument.State.OK || !d.map().entries().get(at).aligned()) throw new DocumentEditService.ChangedException();
+            if (base != null && !base.equals(TextHash.sha256(d.chunks().get(at).fullText()))) throw new DocumentEditService.ChangedException();
+            made[0] = plan.of(d, at);
+            if (made[0].plan().items().stream().anyMatch(i -> i.from() == at && i.kind() == EditPlanner.Kind.SAME)) return null;
+            confirm[0] = !go.test(summary(made[0].plan()));
+            if (confirm[0]) return null;
+            return taskId -> run(taskId, d, made[0], new Hand(at, hand), false, editor);
+        });
+        return new Started(task, confirm[0], (int) (made[0].plan().items().size() - made[0].plan().count(EditPlanner.Kind.GONE)), summary(made[0].plan()));
+    }
+
+    private static Summary summary(EditPlanner.Plan plan) {
+        return new Summary((int) plan.count(EditPlanner.Kind.EDIT), (int) plan.count(EditPlanner.Kind.NEW), (int) plan.count(EditPlanner.Kind.GONE),
+                (int) plan.count(EditPlanner.Kind.FOLLOW));
     }
 
     private interface Work {
@@ -168,13 +224,14 @@ public class DocumentSaveService {
         Work get();
     }
 
-    /** 잠그고, 요청 스레드에서 확인하고, 통과하면 잠금을 쥔 채 백그라운드로 넘긴다. */
+    /** 잠그고, 요청 스레드에서 확인하고, 통과하면 잠금을 쥔 채 백그라운드로 넘긴다. 할 일이 없으면({@code null}) 시작하지 않고 {@code null}. */
     private String locked(String docId, Check check) {
         DocumentWriteLocks.Lease lease = locks.tryAcquire(docId);
         if (lease == null) throw new BusyException();
         boolean handed = false;
         try {
             Work work = check.get();
+            if (work == null) return null;
             String taskId = progress.newTaskId();
             Thread worker = Thread.ofVirtual().name("doc-edit-" + taskId).unstarted(MdcPropagation.wrap(() -> {
                 try {
@@ -213,7 +270,8 @@ public class DocumentSaveService {
         return out;
     }
 
-    private void run(String taskId, EditorDocument d, EditPlanner.Plan plan, List<Patch> patches, boolean keywords, String editor) throws Exception {
+    private void run(String taskId, EditorDocument d, DocumentEditService.Planned planned, Hand hand, boolean keywords, String editor) throws Exception {
+        EditPlanner.Plan plan = planned.plan();
         stage(taskId, "backup", 0, 0, "백업");
         String backup = ensureBackup(d.docId());
 
@@ -265,7 +323,10 @@ public class DocumentSaveService {
             order.add(id);
             if (row == null) added.add(id);
             else saved.add(new SavedChunk(id, row.fullText(), row.metadata()));
-            Map<String, Object> m = chunkMeta(base, row, i.text(), section, index, time);
+            boolean byHand = hand != null && i.from() == hand.chunk() && !hand.meta().isEmpty();
+            AdminService.ChunkRow own = byHand ? with(row, hand.meta()) : row;
+            Map<String, Object> m = chunkMeta(byHand ? own : base, own, i.text(), section, index, time);
+            if (byHand) m.put(MetaKey.EDITED_AT, time);
             // 어긋난 청크를 MD 내용으로 다시 만들었다 — 재인덱싱하면 사라질 손편집이 이제 없다
             if (entry != null && !entry.aligned()) m.remove(MetaKey.EDITED_AT);
             docs.add(new Document(id, i.text(), m));
@@ -283,12 +344,11 @@ public class DocumentSaveService {
             throw new IllegalStateException("임베딩 서버에서 답을 받지 못해 저장하지 못했습니다. 문서는 바뀌지 않았습니다");
         }
 
-        Summary summary = new Summary((int) plan.count(EditPlanner.Kind.EDIT), (int) plan.count(EditPlanner.Kind.NEW), (int) plan.count(EditPlanner.Kind.GONE),
-                (int) plan.count(EditPlanner.Kind.FOLLOW));
+        Summary summary = summary(plan);
         Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added);
         String text = String.join(d.crlf() ? "\r\n" : "\n", plan.lines());
         long id = history.insert(d.docId(), editor, d.mdPath().getFileName().toString(), TextHash.sha256(read(d.mdPath())), TextHash.sha256(text), backup,
-                json.writeValueAsString(summary), json.writeValueAsString(before), json.writeValueAsString(patches));
+                json.writeValueAsString(summary), json.writeValueAsString(before), json.writeValueAsString(hunksOf(planned)));
         write(taskId, d, id, text, new Change(ready, vectors, removed, meta, positions, order), before);
         audit("document.edit", d.docId(), editor, id, summary);
         log.info("[EDITOR] 저장 doc={} edit={} 고침={} 새 청크={} 지움={} 따라 바뀜={} 순번·절만={}", d.docId(), id, summary.edited(), summary.added(), summary.removed(),
@@ -417,6 +477,12 @@ public class DocumentSaveService {
         if (own != null && !breadcrumb.isBlank() && (context.equals(breadcrumb) || context.startsWith(breadcrumb + "\n"))) context = now + context.substring(breadcrumb.length());
         m.put(MetaKey.CHUNK_CONTEXT, context);
         return m;
+    }
+
+    private static AdminService.ChunkRow with(AdminService.ChunkRow row, Map<String, String> meta) {
+        Map<String, String> m = new HashMap<>(row.metadata());
+        m.putAll(meta);
+        return new AdminService.ChunkRow(row.id(), row.textPreview(), row.fullText(), m);
     }
 
     private static Map<String, Object> merged(Map<String, String> stored, Map<String, Object> change) {

@@ -86,6 +86,7 @@ class DocumentSaveServiceTest {
     private DocumentEditRepository history;
     private DocumentEditService edits;
     private DocumentSaveService saves;
+    private ChunkScreenService screen;
 
     @BeforeEach
     void open() throws Exception {
@@ -141,6 +142,7 @@ class DocumentSaveServiceTest {
         history = new DocumentEditRepository(jdbc);
         edits = new DocumentEditService(admin, registry, props, new DocumentLoaderService(null, Optional.empty()), new ChunkSplitter());
         saves = new DocumentSaveService(edits, history, store, fts, keywords, registry, reuse, locks, backups, progress, props, json, jdbc, "Asia/Seoul");
+        screen = new ChunkScreenService(admin, edits, saves);
 
         Files.createDirectories(data.resolve("converted"));
         Files.writeString(md(), EditorFixture.MD);
@@ -391,6 +393,149 @@ class DocumentSaveServiceTest {
 
     private DocumentEditService.Draft resolving(String how) {
         return new DocumentEditService.Draft(edits.open(DOC).token(), List.of(), Map.of("r0", how));
+    }
+
+    // ── 청크 화면 ─────────────────────────────────────────────────────────────
+
+    private static ChunkScreenService.Request text(String text) {
+        return new ChunkScreenService.Request(text, null, null, false, false);
+    }
+
+    private static final String DAILY = "## 점검\n\n### 매일\n\n매일 두 번 확인합니다.";
+
+    @Test
+    @DisplayName("청크 화면에서 본문을 고치면 MD 도 함께 바뀌고 다시 임베딩한다 — 편집 화면에서 취소할 수 있다")
+    void chunkScreenSavesToMd() throws Exception {
+        List<String> before = snapshot();
+        assertThat(screen.link("latest", "chunk-1")).isEqualTo(ChunkScreenService.Link.MD);
+        ChunkScreenService.Result r = screen.save("latest", "chunk-1", text(DAILY), "root");
+        assertThat(r.done()).isEqualTo(ChunkScreenService.Done.MD);
+        assertThat(r.chunks()).isEqualTo(3);
+        assertThat(finish(r.taskId()).stage()).isEqualTo("done");
+
+        assertThat(Files.readString(md())).isEqualTo(EditorFixture.MD.replace("매일 **확인**합니다.", "매일 두 번 확인합니다."));
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-1'", String.class)).isEqualTo(DAILY);
+        assertThat(firstOf("chunk-1")).isEqualTo(9f);
+        assertThat(meta("chunk-1", MetaKey.EDITED_AT)).as("MD 에 있으므로 재인덱싱해도 사라지지 않는다").isNull();
+        verify(keywords, never()).enrichParallel(anyList(), any(), any(), any());
+        EditorDocument d = edits.open(DOC);
+        assertThat(d.map().regions()).isEmpty();
+
+        finish(saves.undo(DOC, d.token(), "root"));
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("함께 고친 요약·키워드는 그 청크에 쓰고, MD 에 담을 자리가 없으므로 손으로 고친 표식을 남긴다")
+    void chunkScreenSavesHandWrittenMeta() throws Exception {
+        Map<String, String> hand = Map.of(MetaKey.CHUNK_CONTEXT, "guide.md > 점검\n손으로 쓴 요약", MetaKey.EXCERPT_KEYWORDS, "낱말1", MetaKey.TAGS, "몰래");
+        finish(screen.save("latest", "chunk-1", new ChunkScreenService.Request(DAILY, hand, null, false, false), "root").taskId());
+        assertThat(meta("chunk-1", MetaKey.CHUNK_CONTEXT)).isEqualTo("guide.md > 점검\n손으로 쓴 요약");
+        assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNotNull();
+        assertThat(meta("chunk-1", MetaKey.TAGS)).as("화면에서 고칠 수 없는 값은 받지 않는다").isEqualTo("운영");
+        assertThat(fts.search("latest", "손으로 쓴", 5)).as("검색 글에도 들어간다").extracting(Document::getId).contains("chunk-1");
+    }
+
+    @Test
+    @DisplayName("다른 청크까지 바뀌는 저장은 먼저 확인받는다 — 확인 전에는 아무것도 하지 않는다")
+    void chunkScreenAsksBeforeTouchingOthers() throws Exception {
+        List<String> before = snapshot();
+        String text = "## 정기 점검\n\n### 매일\n\n매일 **확인**합니다.";
+        ChunkScreenService.Result ask = screen.save("latest", "chunk-1", text(text), "root");
+        assertThat(ask.done()).isEqualTo(ChunkScreenService.Done.CONFIRM);
+        assertThat(ask.taskId()).isNull();
+        assertThat(ask.summary().followed()).isEqualTo(1);
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(locks.isLocked(DOC)).isFalse();
+
+        finish(screen.save("latest", "chunk-1", new ChunkScreenService.Request(text, null, null, false, true), "root").taskId());
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-2'", String.class)).startsWith("## 정기 점검\n### 주간");
+        assertThat(edits.open(DOC).map().regions()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("청크 화면에서 지우면 MD 에서도 지우고, 뒤 청크가 쓰는 제목은 그 청크로 옮긴다")
+    void chunkScreenDeletes() throws Exception {
+        List<String> before = snapshot();
+        ChunkScreenService.Result ask = screen.delete("latest", "chunk-1", false, false, "root");
+        assertThat(ask.done()).isEqualTo(ChunkScreenService.Done.CONFIRM);
+        assertThat(ask.summary()).isEqualTo(new DocumentSaveService.Summary(1, 0, 1, 0));
+        assertThat(snapshot()).isEqualTo(before);
+
+        ChunkScreenService.Result r = screen.delete("latest", "chunk-1", false, true, "root");
+        assertThat(r.chunks()).isEqualTo(2);
+        assertThat(finish(r.taskId()).stage()).isEqualTo("done");
+        assertThat(Files.readString(md())).isEqualTo("# 안내서\n\n첫 문단입니다.\n\n## 점검\n\n### 주간\n\n주간 정리를 합니다.\n");
+        assertThat(registry.findByDocId(DOC).orElseThrow().springDocIds()).containsExactly("chunk-0", "chunk-2");
+        verify(reuse).markChunksDeleted(List.of("chunk-1"));
+
+        finish(saves.undo(DOC, edits.open(DOC).token(), "root"));
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("이미 어긋난 청크와 '청크에만'을 고른 저장은 MD 를 건드리지 않고 표식을 남긴다")
+    void chunkScreenChunkOnly() throws Exception {
+        String md = Files.readString(md());
+        ChunkScreenService.Request only = new ChunkScreenService.Request("## 점검\n\n### 매일\n\n청크에만 쓴 글", null, null, true, true);
+        assertThat(screen.save("latest", "chunk-1", only, "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
+        assertThat(firstOf("chunk-1")).as("임베딩은 그대로다").isEqualTo(1f);
+        assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNotNull();
+
+        assertThat(screen.link("latest", "chunk-1")).isEqualTo(ChunkScreenService.Link.DIVERGED);
+        assertThat(screen.save("latest", "chunk-1", text("또 고침"), "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
+        assertThat(screen.delete("latest", "chunk-1", false, false, "root").link()).isEqualTo(ChunkScreenService.Link.DIVERGED);
+        assertThat(screen.delete("latest", "chunk-1", false, true, "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vec_document_chunks", Integer.class)).isEqualTo(2);
+        assertThat(Files.readString(md())).isEqualTo(md);
+        assertThat(history.lastBackupName()).isNull();
+    }
+
+    @Test
+    @DisplayName("고친 것이 없으면 아무것도 쓰지 않고, 요약만 고치면 MD 없이 그 청크만 저장한다")
+    void chunkScreenMetaOnly() throws Exception {
+        List<String> before = snapshot();
+        String same = EditorFixture.CHUNKS.get(1).replace("\n", "\r\n");
+        assertThat(screen.save("latest", "chunk-1", text(same), "root").done()).as("줄 끝만 다르다").isEqualTo(ChunkScreenService.Done.NOTHING);
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNull();
+
+        Map<String, String> hand = Map.of(MetaKey.CHUNK_CONTEXT, "guide.md > 점검\n새 요약");
+        assertThat(screen.save("latest", "chunk-1", new ChunkScreenService.Request(same, hand, null, false, false), "root").done()).isEqualTo(ChunkScreenService.Done.META);
+        assertThat(meta("chunk-1", MetaKey.CHUNK_CONTEXT)).isEqualTo("guide.md > 점검\n새 요약");
+        verify(reuse, never()).invalidateChunk(any());
+        assertThat(Files.readString(md())).isEqualTo(EditorFixture.MD);
+    }
+
+    @Test
+    @DisplayName("그사이 바뀐 본문 · MD 로 옮길 수 없는 수정 · 없는 청크 · 하나뿐인 청크 지우기는 거절하고 잠금을 푼다")
+    void chunkScreenRefusals() throws Exception {
+        List<String> before = snapshot();
+        assertThatThrownBy(() -> screen.save("latest", "chunk-1", new ChunkScreenService.Request(DAILY, null, "옛 해시", false, false), "root")).isInstanceOf(DocumentEditService.ChangedException.class);
+        assertThatThrownBy(() -> screen.save("latest", "chunk-1", text("## 점검\n\n### 매일\n\n[이미지: images/none/x.png]"), "root")).hasMessageContaining("사용할 수 없는 그림");
+        assertThatThrownBy(() -> screen.save("latest", "chunk-2", text("### 주간\n\n주간 정리를 합니다."), "root")).hasMessageContaining("자동으로 붙는 사본");
+        assertThatThrownBy(() -> screen.save("latest", "none", text("x"), "root")).isInstanceOf(DocumentEditService.NotFoundException.class);
+        try (DocumentWriteLocks.Lease lease = locks.tryAcquire(DOC)) {
+            assertThat(lease).isNotNull();
+            assertThatThrownBy(() -> screen.save("latest", "chunk-1", text(DAILY), "root")).isInstanceOf(DocumentSaveService.BusyException.class);
+        }
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(locks.isLocked(DOC)).isFalse();
+
+        Files.writeString(md(), "# 안내서\n\n첫 문단입니다.\n");
+        screen.delete("latest", "chunk-1", true, true, "root");
+        screen.delete("latest", "chunk-2", true, true, "root");
+        assertThatThrownBy(() -> screen.delete("latest", "chunk-0", false, false, "root")).hasMessageContaining("하나뿐인 청크");
+    }
+
+    @Test
+    @DisplayName("변환 MD 가 없는 문서와 레지스트리에 없는 청크는 예전처럼 청크만 다룬다")
+    void chunkScreenWithoutMd() throws Exception {
+        Files.delete(md());
+        assertThat(screen.link("latest", "chunk-1")).isEqualTo(ChunkScreenService.Link.NO_MD);
+        assertThat(screen.save("latest", "chunk-1", text(DAILY), "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
+        registry.remove(DOC, "shared");
+        assertThat(screen.link("latest", "chunk-1")).isEqualTo(ChunkScreenService.Link.NONE);
     }
 
     @Test

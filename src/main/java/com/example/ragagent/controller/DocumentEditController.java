@@ -8,12 +8,9 @@ import com.example.ragagent.editor.EditorView;
 import com.example.ragagent.security.CurrentUser;
 import com.example.ragagent.service.VisionDescriptionService;
 import org.springframework.context.MessageSource;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,7 +18,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,10 +28,8 @@ import java.util.Map;
  * 선례).
  */
 @Controller
-public class DocumentEditController {
+public class DocumentEditController extends EditorErrors {
 
-    /** 사유 평문 — 문자셋을 밝히지 않으면 ISO-8859-1 로 나가 한국어가 깨진다. */
-    private static final MediaType TEXT_UTF8 = new MediaType("text", "plain", StandardCharsets.UTF_8);
     /** 한 번에 내주는 블록 수의 상한. */
     static final int MAX_BLOCKS = 400;
 
@@ -56,27 +50,6 @@ public class DocumentEditController {
 
     /** 화면에서 고치던 블록 — {@code block} 은 원래 블록의 시작 줄 번호, 새로 넣은 블록이면 {@code null}. */
     public record MarkdownRequest(String token, Integer block, BlockEdits.Content content) {}
-
-    /** 쓸 수 없는 내용(코드 안의 ``` 줄, 어긋난 구간 등) — 사유를 그대로 보인다. */
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<String> refused(IllegalArgumentException e) {
-        return ResponseEntity.unprocessableEntity().contentType(TEXT_UTF8).body(e.getMessage());
-    }
-
-    @ExceptionHandler({DocumentSaveService.BusyException.class, DocumentSaveService.PlanChangedException.class})
-    public ResponseEntity<String> notNow(RuntimeException e) {
-        return ResponseEntity.status(HttpStatus.LOCKED).contentType(TEXT_UTF8).body(e.getMessage());
-    }
-
-    @ExceptionHandler(DocumentEditService.ChangedException.class)
-    public ResponseEntity<String> changed(DocumentEditService.ChangedException e) {
-        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(TEXT_UTF8).body(e.getMessage());
-    }
-
-    @ExceptionHandler(DocumentEditService.NotFoundException.class)
-    public ResponseEntity<String> notFound(DocumentEditService.NotFoundException e) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).contentType(TEXT_UTF8).body(e.getMessage());
-    }
 
     /** @param chunk 이 청크가 있는 자리에서 연다(청크 화면의 [문서에서 보기]) */
     @GetMapping("/admin/documents/{docId}/edit")

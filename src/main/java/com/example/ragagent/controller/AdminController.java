@@ -5,6 +5,7 @@ import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.TextHash;
 import com.example.ragagent.security.CurrentUser;
 import com.example.ragagent.service.CuratedQuestionSuggester;
 import com.example.ragagent.service.AdminService;
@@ -162,20 +163,6 @@ public class AdminController {
 
     // ── REST actions ──────────────────────────────────────────────────────────
 
-    /** Delete a single chunk by its vector-store chunk id (both backends). */
-    @DeleteMapping("/admin/chunks/{chunkId}")
-    @ResponseBody
-    public ResponseEntity<Map<String, Object>> deleteChunk(@PathVariable String chunkId,
-                                             @RequestParam String collection) {
-        AdminService.DeleteResult result = adminService.deleteChunk(collection, chunkId);
-        // Reports the owning document's new chunk count so the registry table can update that one
-        // number in place; null (unknown document / legacy row) simply leaves it as it was.
-        Map<String, Object> body = new HashMap<>();
-        body.put("docId", result.docId());
-        body.put("remainingChunks", result.remainingChunks());
-        return ResponseEntity.ok(body);
-    }
-
     /**
      * Recomputes every document's stored chunk count from the vector store — a one-off repair for
      * rows that drifted while chunk deletion did not maintain them. Kept under {@code /admin/**}
@@ -199,6 +186,8 @@ public class AdminController {
         return ResponseEntity.ok(Map.of(
                 "id",       row.id(),
                 "text",     row.fullText(),
+                // 저장할 때 되돌려 보낸다 — 그사이 다른 화면이 고친 본문을 덮어쓰지 않게
+                "textHash", TextHash.sha256(row.fullText()),
                 "metadata", row.metadata(),
                 // chunk_context 를 화면이 다시 나누지 않도록 서버가 갈라서 준다 — 그 규칙은
                 // doc_type 에 따라 갈리고 소비하는 자리가 둘이라, 화면에 두면 한쪽만 고쳐진다
@@ -209,32 +198,9 @@ public class AdminController {
         ));
     }
 
-    /** Update chunk text and/or metadata (re-upserts with original embedding). */
-    @PostMapping("/admin/chunks/{chunkId}")
-    @ResponseBody
-    public ResponseEntity<Void> updateChunk(@PathVariable String chunkId,
-                                             @RequestParam String collection,
-                                             @RequestBody Map<String, Object> body) {
-        String newText = body.get("text") instanceof String s ? s : null;
-        Map<String, String> newMeta = null;
-        if (body.get("metadata") instanceof Map<?, ?> m) {
-            // Defensive: only string key/value pairs pass through — a nested object or
-            // non-string value in the request silently drops that entry instead of risking
-            // a ClassCastException wherever the map is later read as Map<String, String>.
-            newMeta = new HashMap<>();
-            for (Map.Entry<?, ?> e : m.entrySet()) {
-                if (e.getKey() instanceof String k && e.getValue() instanceof String v) {
-                    newMeta.put(k, v);
-                }
-            }
-        }
-        adminService.updateChunk(collection, chunkId, newText, newMeta);
-        return ResponseEntity.ok().build();
-    }
-
     /**
-     * Re-embed + re-index (FTS) a single chunk against its current stored text — unlike
-     * {@link #updateChunk}, this actually calls the embedding API (and optionally the keyword-
+     * Re-embed + re-index (FTS) a single chunk against its current stored text — unlike a
+     * chunk-only save ({@link ChunkEditController#save}), this actually calls the embedding API (and optionally the keyword-
      * extraction LLM) so search results reflect a prior text/keyword edit. Synchronous: single-chunk
      * cost is low enough that the admin button can just wait for the result (contrast with the
      * document-level {@code /admin/documents/{docId}/reindex}, which is async + SSE-tracked).
@@ -653,7 +619,7 @@ public class AdminController {
 
     /**
      * 「처리 완료」 — 이 청크의 열린 신고를 전부 닫는다. 청크 자체는 건드리지 않는다: 실제 수정은
-     * 청크 편집({@link #updateChunk}/{@link #reindexChunk})의 일이고, 그래야 편집 시각 스탬프와
+     * 청크 편집({@link ChunkEditController#save}/{@link #reindexChunk})의 일이고, 그래야 편집 시각 스탬프와
      * 재사용 무효화가 한 경로에만 붙는다.
      */
     @PostMapping("/admin/chunk-reports/chunks/{chunkId}/resolve")

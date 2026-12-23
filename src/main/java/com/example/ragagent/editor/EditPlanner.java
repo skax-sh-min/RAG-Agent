@@ -109,6 +109,13 @@ public final class EditPlanner {
     public static final String TO_MD = "md";
     public static final String TO_CHUNKS = "chunks";
 
+    /**
+     * 청크 하나만 다루는 계획(청크 화면의 저장·삭제) — 수정은 모두 이 청크의 것이고, 나누거나 이웃과 합치지 않는다(임베딩 길이 상한을 넘을 때만 나눈다).
+     *
+     * @param remove 이 청크를 없앤다. MD 에 남긴 줄(이어지는 절의 제목 등, {@link ChunkTextEdit#remove})은 다음 청크로 옮긴다
+     */
+    public record Focus(int chunk, boolean remove) {}
+
     /** 어긋난 구간의 이름 — {@link DocumentLineMap#regions()} 의 순번. */
     public static String regionKey(int index) {
         return "r" + index;
@@ -123,21 +130,32 @@ public final class EditPlanner {
     private final Settings settings;
     private final Splitter splitter;
     private final Map<String, String> choices;
+    private final Focus focus;
     private final Context was;
 
-    private EditPlanner(List<String> md, DocumentLineMap map, List<String> chunks, Settings settings, Splitter splitter, Map<String, String> choices) {
+    private EditPlanner(List<String> md, DocumentLineMap map, List<String> chunks, Settings settings, Splitter splitter, Map<String, String> choices, Focus focus) {
         this.old = md;
         this.map = map;
         this.chunks = chunks;
         this.settings = settings;
         this.splitter = splitter;
         this.choices = choices == null ? Map.of() : choices;
+        this.focus = focus;
         this.was = new Context(md);
     }
 
     public static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter,
                             Map<String, String> choices) {
-        return new EditPlanner(md, map, chunks, settings, splitter, choices).run(hunks);
+        return new EditPlanner(md, map, chunks, settings, splitter, choices, null).run(hunks);
+    }
+
+    /** 청크 화면의 계획 — {@code hunks} 는 {@link ChunkTextEdit} 이 만든, 이 청크의 자리 안의 수정이다. */
+    public static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter, Focus focus) {
+        return new EditPlanner(md, map, chunks, settings, splitter, null, focus).run(hunks);
+    }
+
+    private boolean focused(Unit u) {
+        return focus != null && u.chunk == focus.chunk();
     }
 
     // ── 줄과 묶음 ────────────────────────────────────────────────────────────
@@ -309,12 +327,12 @@ public final class EditPlanner {
             int lo = i;
             int hi = i;
             Room room = room(units, i, ctx, items);
-            String choice = room.settle(choices.getOrDefault(key(u), AUTO));
+            String choice = room.settle(!focused(u) ? choices.getOrDefault(key(u), AUTO) : focus.remove() ? NEXT : ONE);
             boolean widened = false;
             for (int round = 0; round < 2; round++) {
                 boolean wantPrev = round == 0 && PREV.equals(choice) && u.key == null;
                 boolean wantNext = round == 0 && NEXT.equals(choice) && u.key == null;
-                boolean tooSmall = tooSmall(u, length(units, lo, hi)) && !OWN.equals(choice) && !ONE.equals(choice) && !KEEP.equals(choice);
+                boolean tooSmall = !focused(u) && tooSmall(u, length(units, lo, hi)) && !OWN.equals(choice) && !ONE.equals(choice) && !KEEP.equals(choice);
                 if (!wantPrev && !wantNext && !tooSmall) break;
                 boolean next = mergeable(units, hi, hi + 1, ctx);
                 boolean prev = mergeable(units, lo - 1, lo, ctx) && absorbable(items, units.get(lo - 1));
@@ -611,7 +629,7 @@ public final class EditPlanner {
                 }
                 target = base.get(o);
             } else {
-                target = boundary(h, base, owner, own);
+                target = focus == null ? boundary(h, base, owner, own) : base.stream().filter(this::focused).findFirst().orElseThrow();
             }
             boolean pair = h.end() - h.start() >= 1 && !h.lines().isEmpty();
             for (int i = 0; i < h.lines().size(); i++) {
@@ -724,7 +742,7 @@ public final class EditPlanner {
         Arrays.fill(keep, -1);
         for (int i = lo; i <= hi; i++) {
             int c = units.get(i).chunk;
-            if (c < 0) continue;
+            if (c < 0 || focused(units.get(i)) && focus.remove()) continue;
             int best = -1;
             int most = 0;
             for (int r = 0; r < ranges.size(); r++) {
@@ -743,7 +761,7 @@ public final class EditPlanner {
         List<Item> lost = new ArrayList<>();
         for (int i = lo; i <= hi; i++) {
             int c = units.get(i).chunk;
-            if (c >= 0 && Arrays.stream(keep).noneMatch(k -> k == c)) lost.add(gone(c, units.get(i).hasContent() ? Why.of("gone.merged") : Why.of("gone.deleted")));
+            if (c >= 0 && Arrays.stream(keep).noneMatch(k -> k == c)) lost.add(gone(c, units.get(i).hasContent() && !focused(units.get(i)) ? Why.of("gone.merged") : Why.of("gone.deleted")));
         }
         List<String> options = options(u, room, ranges.size() > 1, fits, length(units, asked, asked), choice);
         Unit lead = units.get(lo);
@@ -964,7 +982,8 @@ public final class EditPlanner {
 
     /**
      * 분할기가 이 쪽에서 뺀 제목들이 지금도 모두 앞 제목의 되풀이인가 — 그러면 고친 뒤에도 뺀다. 하나라도 달라졌으면 그 쪽의 제목을 모두 되살린다(일부만
-     * 빠지면 무엇이 빠졌는지 되짚을 수 없다). 쪽 표지 바로 뒤에 이어져 있어야 한다 — 사이에 글을 넣었으면 되풀이가 아니라 그 글의 다음 제목이다.
+     * 빠지면 무엇이 빠졌는지 되짚을 수 없다). 쪽 표지 바로 뒤에 이어져 있어야 한다 — 사이에 글을 넣었으면 되풀이가 아니라 그 글의 다음 제목이다. 그 뒤에 글도
+     * 있어야 한다 — 그 쪽의 글을 모두 지워 제목만 남았으면, 청크에 없는 제목을 줄 대응표가 알아볼 수 없다.
      */
     private boolean stillRepeated(Unit u, Entry e, int page, List<String> before, Context ctx) {
         Set<String> seen = before.stream().map(MdLines::norm).collect(Collectors.toSet());
@@ -978,7 +997,8 @@ public final class EditPlanner {
             if (after < 0 ? prev < 0 || !MdLines.marker(ctx.lines.get(prev)) : prev != after) return false;
             after = l.at;
         }
-        return true;
+        for (Line l : u.lines) if (l.at > after && !MdLines.empty(l.text)) return ctx.page[l.at] == ctx.page[after];
+        return false;
     }
 
     /** 숨은 줄 묶음의 새 모습. */

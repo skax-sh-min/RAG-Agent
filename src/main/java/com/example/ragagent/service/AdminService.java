@@ -586,7 +586,8 @@ public class AdminService {
     }
 
     /**
-     * 청크 하나의 본문/메타데이터 편집. 저장된 벡터는 그대로 둔다(재임베딩은 {@link #reindexChunk}).
+     * 청크 하나의 본문/메타데이터 편집. 저장된 벡터는 그대로 둔다(재임베딩은 {@link #reindexChunk}). 변환 MD 도 그대로다 — MD 와 이어진 청크의 본문은
+     * 화면이 {@code editor.ChunkScreenService} 를 거쳐 MD 까지 함께 바꾸고, 여기로는 그럴 수 없는 저장만 온다.
      *
      * <p>{@link MetaKey#EDITED_AT} 를 찍는다 — 나중에 문서 단위 {@code ↺ 재인덱싱} 은 저장된 MD 에서
      * 모든 청크를 다시 만들어 이 편집을 버리므로, 그 전에 경고할 근거가 필요하다

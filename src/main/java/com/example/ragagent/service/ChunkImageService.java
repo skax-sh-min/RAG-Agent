@@ -16,7 +16,7 @@ import java.util.Locale;
  * {@code /admin} 청크 편집의 그림 추가·삭제·교체 — 텍스트 변환({@link ChunkImageEditor})에 파일 저장·경로 검사·Vision 설명을 붙인다.
  *
  * <p>화면은 <b>본문 텍스트를 보내고 바뀐 본문을 받는다</b>. 그림의 자리가 마커로 본문 안에 있으므로 편집이 곧 텍스트 편집이고,
- * 서버는 저장하지 않는다 — 저장은 평소의 청크 「저장」 버튼 하나다(그때 {@code AdminService.updateChunk} 가 {@code image_paths}
+ * 서버는 저장하지 않는다 — 저장은 평소의 청크 「저장」 버튼 하나다(그때 {@code AdminService.syncImagePaths} 가 {@code image_paths}
  * 메타데이터를 본문의 마커에 맞춘다). 임베딩·키워드 검색에 반영하려면 「이 청크만 재인덱싱」을 누른다 — 설명도 본문의 일부이기 때문이다.
  *
  * <p>클라이언트가 보내는 경로({@code insert}/{@code replace})는 <b>허용된 모양이고 실제로 있는 파일일 때만</b> 마커가 된다
