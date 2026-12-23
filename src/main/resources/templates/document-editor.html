@@ -58,11 +58,28 @@
             </div>
             <div class="ed-sec">
                 <h2 th:text="#{editor.tools}">Editing tools</h2>
+                <div id="ed-for-table" hidden>
+                    <p class="ed-note mt-0" id="ed-cell" role="status"></p>
+                    <div class="ed-tl" th:text="#{editor.table.row}">Row</div>
+                    <div class="ed-tools t3" role="group" th:attr="aria-label=#{editor.table.row}">
+                        <button type="button" data-table="row-above" disabled th:text="#{editor.table.row-above}">Row above</button>
+                        <button type="button" data-table="row-below" disabled th:text="#{editor.table.row-below}">Row below</button>
+                        <button type="button" data-table="row-del" disabled th:text="#{editor.table.row-del}">Delete row</button>
+                    </div>
+                    <div class="ed-tl" th:text="#{editor.table.col}">Column</div>
+                    <div class="ed-tools t3" role="group" th:attr="aria-label=#{editor.table.col}">
+                        <button type="button" data-table="col-left" disabled th:text="#{editor.table.col-left}">Column left</button>
+                        <button type="button" data-table="col-right" disabled th:text="#{editor.table.col-right}">Column right</button>
+                        <button type="button" data-table="col-del" disabled th:text="#{editor.table.col-del}">Delete column</button>
+                    </div>
+                </div>
+                <div id="ed-for-text">
                 <div class="ed-tl" th:text="#{editor.tools.type}">Change this block to</div>
                 <div class="ed-tools">
                     <button type="button" data-type="p" title="Ctrl+Alt+0" disabled th:text="#{editor.type.p}">Text</button>
                     <button type="button" th:each="n : ${#numbers.sequence(1, 6)}" th:attr="data-type='h' + ${n}, title='Ctrl+Alt+' + ${n}" disabled
                             th:text="#{editor.type.h(${n})}">Heading</button>
+                </div>
                 </div>
                 <div class="ed-tl" th:text="#{editor.tools.format}">Letters</div>
                 <div class="ed-tools">
@@ -72,10 +89,11 @@
                     <button type="button" data-fmt="code" disabled th:text="#{editor.fmt.code}">Code</button>
                 </div>
                 <div class="ed-tl" th:text="#{editor.tools.insert}">Insert below</div>
-                <div class="ed-tools">
+                <div class="ed-tools t5">
                     <button type="button" data-insert="p" disabled th:text="#{editor.insert.p}">Paragraph</button>
                     <button type="button" data-insert="h" disabled th:text="#{editor.insert.h}">Heading</button>
                     <button type="button" data-insert="ul" disabled th:text="#{editor.insert.ul}">List</button>
+                    <button type="button" data-insert="table" disabled th:text="#{editor.insert.table}">Table</button>
                     <button type="button" data-insert="code" disabled th:text="#{editor.insert.code}">Code</button>
                 </div>
                 <div class="ed-tl" th:text="#{editor.tools.block}">This block</div>
@@ -158,7 +176,16 @@
         hintLocked: /*[[#{editor.hint.locked}]]*/ 'Chunks and Markdown differ here, so it cannot be edited.',
         hintPage: /*[[#{editor.hint.page}]]*/ 'Page breaks cannot be edited.',
         hintMd: /*[[#{editor.hint.md}]]*/ 'Editing Markdown text. Press the button again to go back.',
-        hintObject: /*[[#{editor.hint.object}]]*/ 'Tables and images are edited as Markdown.',
+        hintObject: /*[[#{editor.hint.object}]]*/ 'Images are edited as Markdown.',
+        hintCell: /*[[#{editor.hint.cell}]]*/ 'This cell cannot be edited in place. Edit the table as Markdown.',
+        cellNone: /*[[#{editor.table.none}]]*/ 'Table — click a cell',
+        cellAt: /*[[#{editor.table.at}]]*/ 'Row {1}, column {0}',
+        cellHead: /*[[#{editor.table.at-head}]]*/ 'Header, column {0}',
+        tableSize: /*[[#{editor.table.size}]]*/ '{0} rows × {1} columns',
+        tableNoAbove: /*[[#{editor.table.no-above}]]*/ 'Nothing can go above the header.',
+        tableNoHead: /*[[#{editor.table.no-head}]]*/ 'The header row cannot be deleted.',
+        tableLastRow: /*[[#{editor.table.last-row}]]*/ 'The last row cannot be deleted.',
+        tableLastCol: /*[[#{editor.table.last-col}]]*/ 'The last column cannot be deleted.',
         hintRaw: /*[[#{editor.hint.raw}]]*/ 'Editing this block in place could lose its formatting. Edit it as Markdown.',
         selectFirst: /*[[#{editor.select-first}]]*/ 'Select some text first.',
         moveEdge: /*[[#{editor.move.edge}]]*/ 'Cannot move further here.',

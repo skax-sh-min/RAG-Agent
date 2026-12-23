@@ -855,6 +855,8 @@
 .ed-tw table { border-collapse: collapse; width: 100%; font-size: 14px; }
 .ed-tw td, .ed-tw th { border: 1px solid var(--border-default); padding: 5px 9px; text-align: left; vertical-align: top; min-width: 60px; }
 .ed-tw th { background: var(--bg-table-head); color: var(--fg-table-head); }
+.ed-tw .at { outline: 2px solid var(--ed-edit); outline-offset: -2px; }
+.ed-tw .doom, .ed-tw .doom.at { background: var(--ed-gone-bg); outline: 2px solid var(--ed-gone); outline-offset: -2px; text-decoration: line-through; }
 .ed-fig { border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden; margin: .5em 0; background: var(--bg-elevated); }
 .ed-fig img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; }
 .ed-fig-none { padding: 14px; font-size: 13px; color: var(--fg-muted); overflow-wrap: anywhere; }
@@ -872,6 +874,7 @@
 .ed-tl { font-size: 13px; color: var(--fg-muted); margin: 8px 0 4px; }
 .ed-tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .ed-tools.t3 { grid-template-columns: repeat(3, 1fr); }
+.ed-tools.t5 { grid-template-columns: repeat(5, 1fr); }
 .ed-tools.t1 { grid-template-columns: 1fr; }
 .ed-tools button { padding: 6px 2px; font-size: 13px; background: var(--bg-page); color: inherit; border: 1px solid var(--border-default); border-radius: 6px; }
 .ed-tools button:hover:not(:disabled) { background: var(--ed-edit-bg); }
@@ -895,7 +898,8 @@
 .ed-b:not(.locked):hover { background: var(--bg-elevated); }
 .ed-b.cur { background: var(--bg-page); outline: 2px solid var(--ed-edit); outline-offset: 1px; }
 .ed-b.locked.cur { outline-color: var(--ed-follow); }
-.ed-b [data-ed] { outline: 0; cursor: text; }
+.ed-b [data-ed] { cursor: text; }
+.ed-b [data-ed]:not(.at, .doom) { outline: 0; }
 .ed-md { display: block; width: 100%; min-height: 60px; padding: 8px 10px; font: 13px/1.55 var(--bs-font-monospace); background: var(--code-bg); color: inherit; border: 0; border-radius: 6px; resize: none; overflow: hidden; outline: 0; }
 .doc-editor.busy .ed-mid { opacity: .6; }
 .ed-only-narrow { display: none; }

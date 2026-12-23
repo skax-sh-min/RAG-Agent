@@ -157,10 +157,12 @@
         b.rows.forEach((row, r) => {
             const tr = el('tr');
             row.forEach(c => {
-                const cell = el(r ? 'td' : 'th', 'ed-text');
-                if (c.images && c.images.length) c.images.forEach(i => cell.appendChild(figure(i)));
-                else putSpans(cell, c.spans);
-                tr.appendChild(cell);
+                const x = el(r ? 'td' : 'th', 'ed-text');
+                putSpans(x, c.spans);
+                (c.images || []).forEach(i => x.appendChild(figure(i)));
+                x.dataset.cell = '1';
+                if (!c.rich) x.tabIndex = -1;       // 글자로 고치지 않는 칸도 Tab 으로 지나가며 고를 수 있게
+                tr.appendChild(x);
             });
             t.appendChild(tr);
         });
@@ -201,7 +203,11 @@
         if (s.blocks) return Promise.resolve(s);
         if (s.loading) return s.loading;
         s.loading = request('/blocks?token=' + outline.token + '&from=' + s.from + '&to=' + s.to).then(blocks => {
-            blocks.forEach(b => { b.was = b.raw; uidOf(b); });     // was: 받은 그대로의 MD — 바뀌었는지와 초안을 얹을 자리를 가린다
+            blocks.forEach(b => {
+                b.was = b.raw;          // 받은 그대로의 MD — 바뀌었는지와 초안을 얹을 자리를 가린다
+                uidOf(b);
+                if (b.type === 'TABLE' && b.rich) asTable(b);
+            });
             s.blocks = blocks;
             io.unobserve(s.el);
             draw(s);
@@ -467,6 +473,7 @@
     let planSeq = 0;
     let planTimer = null;
     let cur = null;             // 고른 블록
+    let cell = null;            // 고른 표 칸 {uid, r, c} — r 0 은 머리글
     let undoStack = [], redoStack = [];
     let typing = null;          // 이어서 치는 중인 블록 — 한 번에 되돌린다
     let typingTimer = null;
@@ -483,6 +490,7 @@
     const editable = b => !b.locked && b.type !== 'PAGE';
     const isText = b => b.rich && !b.md && ['HEADING', 'PARAGRAPH', 'QUOTE'].includes(b.type);
     const uidOf = b => b.uid || (b.uid = 'b' + b.id);
+    const isTable = b => b.rich && !b.md && b.type === 'TABLE';
 
     function fresh(type, o) {
         return Object.assign({ uid: 'n' + (++newSeq), isNew: true, type: type, level: 0, rich: true, spans: [], items: null, code: null, raw: null, locked: false }, o || {});
@@ -520,6 +528,39 @@
 
     const plainOf = spans => (spans || []).map(s => s.text).join('');
 
+    // 표의 칸은 원래 어느 칸이었는지(row·col, 새 칸은 -1)를 들고 다닌다 — 손대지 않은 칸은 그 이름만 보내고 글은 서버가 원문에서 옮긴다.
+
+    /** 받은 표에 칸마다의 이름을 붙인다. base 는 받은 그대로의 칸들(초안을 얹을 때 쓴다). */
+    function asTable(b) {
+        b.rows = b.rows.map((row, r) => row.map((c, k) => Object.assign({}, c, { row: r, col: k, edited: false })));
+        b.cols = b.rows[0].map((c, k) => k);
+        b.base = b.rows;
+    }
+
+    const blankCell = () => ({ row: -1, col: 0, spans: [], rich: true, images: [], edited: false });
+    const cellsOf = b => [...b.el.querySelectorAll('tr')].map(tr => [...tr.children]);
+
+    /** 같은 모양끼리 이은 조각 — 화면에서 읽은 글과 받은 글을 견준다. */
+    function joined(spans) {
+        const out = [];
+        (spans || []).forEach(s => {
+            const x = { text: s.text, b: !!s.b, i: !!s.i, u: !!s.u, c: !!s.c, href: s.href || null, mark: s.mark || null };
+            const l = out[out.length - 1];
+            if (l && ['b', 'i', 'u', 'c', 'href', 'mark'].every(k => l[k] === x[k])) l.text += x.text;
+            else out.push(x);
+        });
+        return out;
+    }
+
+    function readTable(b) {
+        const els = cellsOf(b);
+        b.rows = b.rows.map((row, r) => row.map((c, k) => {
+            if (!c.rich) return c;
+            const spans = joined(readSpans(els[r][k]));
+            return JSON.stringify(spans) === JSON.stringify(joined(c.spans)) ? c : Object.assign({}, c, { spans: spans, edited: true });
+        }));
+    }
+
     /** 고치는 중인 블록의 화면 글을 모델로 옮긴다. */
     function sync() {
         clearTimeout(typingTimer);
@@ -530,12 +571,13 @@
         if (b.md) b.raw = b.el.querySelector('textarea').value;
         else if (b.type === 'LIST') b.items = [...b.el.querySelectorAll('.ed-item')].map((r, i) => ({ prefix: b.items[i].prefix, spans: readSpans(r.querySelector('.ed-text')) }));
         else if (b.type === 'CODE') b.code = b.el.querySelector('.ed-code').innerText.replace(/\n$/, '');
+        else if (b.type === 'TABLE') readTable(b);
         else b.spans = readSpans(b.el.querySelector('[data-ed]'));
     }
 
     // ── 되돌리기 ──────────────────────────────────────────────────────────────
 
-    const copy = segs => segs.map(s => ({ s: s, blocks: s.blocks.map(b => Object.assign({}, b, { el: null })), cur: cur && cur.uid }));
+    const copy = segs => segs.map(s => ({ s: s, blocks: s.blocks.map(b => Object.assign({}, b, { el: null })), cur: cur && cur.uid, cell: cell }));
 
     /** 구조를 바꾸는 작업 하나 — 앞의 모습을 쌓고, 바꾸고, 그 구간만 다시 그린다. */
     function change(blocks, work) {
@@ -563,7 +605,7 @@
             draw(x.s);
         });
         const b = snap[0].s.blocks.find(x => x.uid === snap[0].cur && !x.gone);
-        if (b) focusBlock(b, 'end');
+        if (b) focusBlock(b, 'end', snap[0].cell && snap[0].cell.uid === b.uid ? snap[0].cell : undefined);
         else select(null);
         changed();
     }
@@ -576,6 +618,7 @@
         if (b.rich && b.type === 'CODE') ready(e.querySelector('.ed-code'), true);
         else if (isText(b)) ready(e.querySelector('.ed-h, .ed-text'));
         else if (b.rich && b.type === 'LIST') e.querySelectorAll('.ed-text').forEach(x => ready(x));
+        else if (isTable(b)) e.querySelectorAll('tr').forEach((tr, r) => [...tr.children].forEach((x, c) => { if (b.rows[r][c].rich) ready(x); }));
     }
 
     function ready(x, plain) {
@@ -600,6 +643,7 @@
     function focusBlock(b, at, item) {
         select(b);
         if (!b || !b.el) return;
+        if (isTable(b)) return focusCell(b, item ? item.r : 0, item ? item.c : 0, at);
         const t = b.md ? b.el.querySelector('textarea') : b.type === 'LIST' ? b.el.querySelectorAll('[data-ed]')[item || 0] : b.el.querySelector('[data-ed]');
         const r = b.el.getBoundingClientRect(), m = mid.getBoundingClientRect();
         if (r.top < m.top + 10 || r.top > m.bottom - 60) mid.scrollTop += r.top - m.top - 120;
@@ -614,6 +658,38 @@
             sel.selectAllChildren(t);
             if (at === 'start') sel.collapseToStart(); else sel.collapseToEnd();
         }
+    }
+
+    /** 표의 칸으로 — 글자로 고치지 않는 칸은 고르기만 한다. */
+    function focusCell(b, r, c, at) {
+        const rows = cellsOf(b);
+        const row = rows[Math.max(0, Math.min(r, rows.length - 1))];
+        const x = row[Math.max(0, Math.min(c, row.length - 1))];
+        const box = x.getBoundingClientRect(), m = mid.getBoundingClientRect();
+        if (box.top < m.top + 10 || box.bottom > m.bottom - 20) mid.scrollTop += box.top - m.top - 120;
+        x.focus({ preventScroll: true });
+        x.scrollIntoView({ block: 'nearest', inline: 'nearest' });      // 넓은 표는 옆으로도 밀어 보인다
+        if (x.dataset.ed) {
+            const sel = getSelection();
+            sel.selectAllChildren(x);
+            if (at === 'start') sel.collapseToStart(); else sel.collapseToEnd();
+        }
+        pickCell(b, x);
+    }
+
+    /** 이 칸을 고른다. 다른 칸으로 옮겨 가면 앞 칸에서 친 글을 한 번의 되돌리기로 묶는다. */
+    function pickCell(b, x) {
+        const next = { uid: b.uid, r: x.parentNode.rowIndex, c: x.cellIndex };
+        if (cell && cell.uid === next.uid && cell.r === next.r && cell.c === next.c) return;
+        if (typing === b && !composing) sync();
+        cell = next;
+        tools();
+    }
+
+    /** 고른 블록이 표일 때의 고른 칸, 없으면 null. */
+    function cellNow() {
+        if (!cur || !isTable(cur) || !cell || cell.uid !== cur.uid) return null;
+        return cell.r < cur.rows.length && cell.c < cur.cols.length ? cell : null;
     }
 
     /** 글자 수 n 만큼 들어간 자리. */
@@ -638,21 +714,38 @@
     function tools() {
         const on = canEdit() && cur && editable(cur);
         const text = on && isText(cur);
+        const at = on ? cellNow() : null;
+        const table = !!cur && isTable(cur);
+        $('ed-for-text').hidden = table;
+        $('ed-for-table').hidden = !table;
+        doc.querySelectorAll('.ed-tw .at').forEach(x => x.classList.remove('at'));
+        doom(null);
+        if (at && cur.el) cellsOf(cur)[at.r][at.c].classList.add('at');
+        if (table) $('ed-cell').textContent = !at ? T.cellNone
+            : fmt(at.r ? T.cellAt : T.cellHead, at.c + 1, at.r) + ' · ' + fmt(T.tableSize, cur.rows.length - 1, cur.cols.length);
+        root.querySelectorAll('[data-table]').forEach(x => {
+            const why = !at ? null : x.dataset.table === 'row-above' && !at.r ? T.tableNoAbove : x.dataset.table === 'row-del' && !at.r ? T.tableNoHead
+                : x.dataset.table === 'row-del' && cur.rows.length <= 2 ? T.tableLastRow : x.dataset.table === 'col-del' && cur.cols.length <= 1 ? T.tableLastCol : null;
+            x.disabled = !at || !!why;
+            x.title = why || '';
+        });
+        const letters = !!at && cur.rows[at.r][at.c].rich;
         root.querySelectorAll('[data-type]').forEach(x => {
             x.disabled = !text;
             x.classList.toggle('on', !!cur && !cur.md && (cur.type === 'HEADING' ? 'h' + cur.level : cur.type === 'PARAGRAPH' ? 'p' : '') === x.dataset.type);
         });
         root.querySelectorAll('[data-fmt]').forEach(x => {
             const list = on && cur.rich && cur.type === 'LIST' && !cur.md;
-            x.disabled = !(text || list) || cur.type === 'HEADING' && x.dataset.fmt !== 'code';
+            // 머리글 칸은 이미 굵게 그려져 굵게를 더해도 달라 보이지 않는다
+            x.disabled = !(text || list || letters) || cur.type === 'HEADING' && x.dataset.fmt !== 'code' || letters && !at.r && x.dataset.fmt === 'bold';
         });
         root.querySelectorAll('[data-insert]').forEach(x => { x.disabled = !canEdit() || !cur || cur.locked; });
         root.querySelectorAll('[data-op]').forEach(x => { x.disabled = !on; });
         const md = $('ed-md');
-        md.disabled = !on || cur.type === 'RULE' || !cur.md && (cur.isNew || cur.touched) && cur.raw === null;
+        md.disabled = !on || cur.type === 'RULE';
         md.setAttribute('aria-pressed', !!cur && !!cur.md);
         $('ed-hint').textContent = !cur ? T.hintNone : cur.locked ? T.hintLocked : cur.type === 'PAGE' ? T.hintPage : cur.md ? T.hintMd
-            : cur.rich && ['TABLE', 'IMAGE'].includes(cur.type) ? T.hintObject : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
+            : at && !letters ? T.hintCell : cur.rich && cur.type === 'IMAGE' ? T.hintObject : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
         $('ed-undo').disabled = !canEdit() || !undoStack.length && !typing;
         $('ed-redo').disabled = !canEdit() || !redoStack.length;
         $('ed-save').disabled = !canEdit() || !plan || !!plan.problem || planned === null;
@@ -662,8 +755,12 @@
 
     function contentOf(b) {
         const c = { type: b.type, level: b.level || 0 };
-        if (b.md || !b.rich || ['TABLE', 'IMAGE', 'RULE'].includes(b.type) || !b.touched && b.raw !== null) return { raw: b.raw === null ? '---' : b.raw };
-        if (b.type === 'LIST') c.items = b.items;
+        if (b.md || !b.rich || ['IMAGE', 'RULE'].includes(b.type) || !b.touched && b.raw !== null) return { raw: b.raw === null ? '---' : b.raw };
+        if (b.type === 'TABLE') {
+            c.rows = b.rows.map(row => row.map(x => ({ row: x.row, col: x.col, spans: x.edited ? x.spans : null, descriptions: null })));
+            c.cols = b.cols;
+            if (b.isNew && b.id !== undefined) c.from = b.id;       // 옮긴 표 — 손대지 않은 칸의 글이 있는 곳
+        } else if (b.type === 'LIST') c.items = b.items;
         else if (b.type === 'CODE') c.code = b.code;
         else c.spans = b.spans;
         return c;
@@ -781,8 +878,20 @@
         return x ? x.edBlock : null;
     };
 
-    doc.addEventListener('focusin', e => { const b = blockOf(e.target); if (b && b !== cur) select(b); });
-    doc.addEventListener('mousedown', e => { const b = blockOf(e.target); if (b && b !== cur) { sync(); select(b); } });
+    const cellOf = node => node.nodeType === 1 ? node.closest('[data-cell]') : null;
+
+    doc.addEventListener('focusin', e => {
+        const b = blockOf(e.target);
+        if (!b) return;
+        if (b !== cur) select(b);
+        if (isTable(b) && cellOf(e.target)) pickCell(b, cellOf(e.target));
+    });
+    doc.addEventListener('mousedown', e => {
+        const b = blockOf(e.target);
+        if (!b) return;
+        if (b !== cur) { sync(); select(b); }
+        if (isTable(b) && cellOf(e.target)) pickCell(b, cellOf(e.target));
+    });
     doc.addEventListener('dblclick', e => {
         const b = blockOf(e.target);
         if (b && canEdit() && editable(b) && !b.md && !b.rich && b.type !== 'RULE') toggleMd(b);
@@ -808,6 +917,7 @@
             return e.inputType === 'historyUndo' ? undo() : redo();
         }
         if (/^format/.test(e.inputType) && (b.type === 'HEADING' || b.type === 'CODE')) return e.preventDefault();
+        if (e.inputType === 'formatBold' && e.target.closest('th')) return e.preventDefault();
         if (e.inputType === 'insertFromDrop' || e.inputType === 'deleteByDrag') return e.preventDefault();
         begin(b);
     });
@@ -850,6 +960,7 @@
     doc.addEventListener('keydown', e => {
         const b = blockOf(e.target);
         if (!b || !canEdit() || e.isComposing || e.keyCode === 229 || b.md) return;
+        if (isTable(b)) return tableKey(e, b);
         const ed = e.target.closest('[data-ed]');
         if (!ed) return;
         const s = segOf(b);
@@ -904,19 +1015,101 @@
             });
         } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
             const up = e.key === 'ArrowUp';
-            const sel = getSelection();
-            if (!sel.rangeCount) return;
-            const r = sel.getRangeAt(0).getClientRects()[0] || ed.getBoundingClientRect();
-            const box = ed.getBoundingClientRect();
-            if (up ? r.top - box.top > r.height * 0.8 : box.bottom - r.bottom > r.height * 0.8) return;
+            if (!atEdge(ed, up)) return;
             const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
             const next = eds[eds.indexOf(ed) + (up ? -1 : 1)];
             if (!next) return;
             e.preventDefault();
-            next.focus();
-            if (next.dataset.ed) { sel.selectAllChildren(next); if (up) sel.collapseToEnd(); else sel.collapseToStart(); }
+            leaveTo(next, up);
         }
     });
+
+    /** 커서가 이 편집 칸의 첫 줄(위로)이나 마지막 줄(아래로)에 있는가. */
+    function atEdge(ed, up) {
+        const sel = getSelection();
+        if (!sel.rangeCount) return false;
+        const box = ed.getBoundingClientRect();
+        const r = sel.getRangeAt(0).getClientRects()[0];
+        if (!r) return true;                    // 빈 칸
+        return up ? r.top - box.top <= r.height * 0.8 : box.bottom - r.bottom <= r.height * 0.8;
+    }
+
+    function leaveTo(next, up) {
+        next.focus();
+        if (!next.dataset.ed) return;
+        const sel = getSelection();
+        sel.selectAllChildren(next);
+        if (up) sel.collapseToEnd(); else sel.collapseToStart();
+    }
+
+    function tableKey(e, b) {
+        const x = cellOf(e.target);
+        if (!x) return;
+        const r = x.parentNode.rowIndex, c = x.cellIndex, width = b.cols.length;
+        if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            if (!x.dataset.ed) return;
+            begin(b);
+            document.execCommand('insertLineBreak');
+        } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
+            const n = r * width + c + (e.shiftKey ? -1 : 1);
+            if (n < 0) return;                  // 첫 칸에서 뒤로 — 표를 나간다
+            e.preventDefault();
+            if (n < b.rows.length * width) focusCell(b, Math.floor(n / width), n % width, 'end');
+            else tableOp('row-below', 0);       // 마지막 칸에서 — 행을 하나 더한다
+        } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+            const up = e.key === 'ArrowUp';
+            if (x.dataset.ed && !atEdge(x, up)) return;
+            e.preventDefault();
+            const to = r + (up ? -1 : 1);
+            if (to >= 0 && to < b.rows.length) return focusCell(b, to, c, up ? 'end' : 'start');
+            const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
+            const own = eds.filter(y => b.el.contains(y));
+            const next = own.length ? eds[up ? eds.indexOf(own[0]) - 1 : eds.indexOf(own[own.length - 1]) + 1] : null;
+            if (next) leaveTo(next, up);
+        }
+    }
+
+    /**
+     * 표의 행·열을 넣고 뺀다. 지금 칸이 있는 행·열이 기준이다.
+     *
+     * @param column 끝난 뒤 커서를 둘 열(없으면 지금 열)
+     */
+    function tableOp(name, column) {
+        const b = cur;
+        const at = b && cellNow();
+        if (!at || !canEdit() || !editable(b)) return;
+        change([b], () => {
+            let r = at.r, c = column === undefined ? at.c : column;
+            const row = i => b.rows.slice(0, i).concat([b.cols.map(blankCell)], b.rows.slice(i));
+            const col = i => {
+                b.cols = b.cols.slice(0, i).concat([-1], b.cols.slice(i));
+                return b.rows.map(x => x.slice(0, i).concat([blankCell()], x.slice(i)));
+            };
+            switch (name) {
+                case 'row-above': b.rows = row(r); break;
+                case 'row-below': b.rows = row(++r); break;
+                case 'row-del': b.rows = b.rows.filter((x, i) => i !== r); r = Math.min(r, b.rows.length - 1); break;
+                case 'col-left': b.rows = col(c); break;
+                case 'col-right': b.rows = col(++c); break;
+                case 'col-del':
+                    b.rows = b.rows.map(x => x.filter((y, i) => i !== c));
+                    b.cols = b.cols.filter((y, i) => i !== c);
+                    c = Math.min(c, b.cols.length - 1);
+                    break;
+            }
+            b.touched = true;
+            return { block: b, at: 'end', item: { r: r, c: c } };
+        });
+    }
+
+    /** 지우기 단추에 올렸을 때 지워질 행·열을 보인다. */
+    function doom(name) {
+        doc.querySelectorAll('.ed-tw .doom').forEach(x => x.classList.remove('doom'));
+        const at = name && cellNow();
+        if (!at || !cur.el) return;
+        cellsOf(cur).forEach((row, r) => row.forEach((x, c) => { if (name === 'row-del' ? r === at.r : c === at.c) x.classList.add('doom'); }));
+    }
 
     function listEnter(b, s, ed, c) {
         const k = [...b.el.querySelectorAll('[data-ed]')].indexOf(ed);
@@ -968,12 +1161,14 @@
         if (!canEdit()) return;
         const text = ((e.clipboardData && e.clipboardData.getData('text/plain')) || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
         if (!text) return;
-        if (b.type !== 'CODE' && /\n\s*\n/.test(text.trim())) {       // 여러 문단 — MD 로 읽을 새 블록으로 넣는다
+        if (b.type === 'TABLE' && !e.target.closest('[data-ed]')) return;
+        if (b.type !== 'CODE' && b.type !== 'TABLE' && /\n\s*\n/.test(text.trim())) {       // 여러 문단 — MD 로 읽을 새 블록으로 넣는다
             change([b], () => ({ block: put(segOf(b), b, fresh('PARAGRAPH', { rich: false, raw: text.trim(), touched: true })) }));
             return;
         }
         begin(b);
-        const flat = b.type === 'HEADING' || b.type === 'LIST' ? text.replace(/\s*\n\s*/g, ' ').trim() : text.replace(/\n+$/, '');
+        const flat = b.type === 'HEADING' || b.type === 'LIST' ? text.replace(/\s*\n\s*/g, ' ').trim()
+            : b.type === 'TABLE' ? text.replace(/\t/g, ' ').replace(/\s*\n\s*/g, '\n').trim() : text.replace(/\n+$/, '');
         if (b.type === 'CODE') document.execCommand('insertText', false, flat);
         else flat.split('\n').forEach((l, i) => {
             if (i) document.execCommand('insertLineBreak');
@@ -1030,12 +1225,17 @@
         return 2;
     }
 
+    function emptyTable() {
+        const row = () => [blankCell(), blankCell(), blankCell()];
+        return fresh('TABLE', { rows: [row(), row(), row()], cols: [-1, -1, -1] });
+    }
+
     function insert(kind) {
         const b = cur;
         if (!b || b.locked) return;
         change([b], () => {
             const s = segOf(b);
-            const n = kind === 'h' ? fresh('HEADING', { level: nearLevel(s, b) }) : kind === 'ul' ? fresh('LIST', { items: [{ prefix: '- ', spans: [] }] })
+            const n = kind === 'table' ? emptyTable() : kind === 'h' ? fresh('HEADING', { level: nearLevel(s, b) }) : kind === 'ul' ? fresh('LIST', { items: [{ prefix: '- ', spans: [] }] })
                 : kind === 'code' ? fresh('CODE', { code: '' }) : fresh('PARAGRAPH');
             n.touched = true;
             return { block: put(s, b, n), at: 'start' };
@@ -1066,10 +1266,20 @@
     }
 
     function toggleMd(b) {
+        sync();
+        // 화면에서 고친 블록은 고친 모습의 MD 를 서버에서 받아 연다 — 받아 둔 raw 는 고치기 전 글이다
+        if (!b.md && b.rich && b.touched && b.type !== 'IMAGE') {
+            const sent = JSON.stringify(contentOf(b));
+            post('/markdown', { token: outline.token, block: b.isNew ? null : b.id, content: contentOf(b) }).then(r => {
+                if (cur !== b || JSON.stringify(contentOf(b)) !== sent) return;      // 그사이 더 고쳤거나 다른 곳으로 갔다
+                change([b], () => { b.raw = r.raw; b.md = true; return { block: b }; });
+            }).catch(e => { if (e.name !== 'AbortError') showToast(e.message, 'danger'); });
+            return;
+        }
         change([b], () => {
             if (b.md) {
                 b.md = false;
-                if (b.isNew || b.raw !== b.was) { b.rich = false; b.touched = true; }      // 고친 글은 저장할 때 서버가 다시 읽는다
+                if (b.isNew || b.touched || b.raw !== b.was) { b.rich = false; b.touched = true; }      // 고친 글은 저장할 때 서버가 다시 읽는다
             } else {
                 b.md = true;
             }
@@ -1080,7 +1290,12 @@
     const undo = () => { sync(); hop(undoStack, redoStack); };
     const redo = () => hop(redoStack, undoStack);
 
-    root.addEventListener('mousedown', e => { if (e.target.closest('[data-fmt], [data-type]')) e.preventDefault(); });
+    root.addEventListener('mousedown', e => { if (e.target.closest('[data-fmt], [data-type], [data-table]')) e.preventDefault(); });
+    ['pointerover', 'focusin'].forEach(n => $('ed-for-table').addEventListener(n, e => {
+        const x = e.target.closest('[data-table$="-del"]');
+        doom(x && !x.disabled ? x.dataset.table : null);
+    }));
+    ['pointerleave', 'focusout'].forEach(n => $('ed-for-table').addEventListener(n, () => doom(null)));
     $('ed-right').addEventListener('click', e => {
         const x = e.target.closest('button');
         if (!x || x.disabled) return;
@@ -1089,6 +1304,7 @@
         else if (d.fmt) format(d.fmt);
         else if (d.insert) insert(d.insert);
         else if (d.op) op(d.op);
+        else if (d.table) tableOp(d.table);
     });
     $('ed-md').addEventListener('click', () => cur && toggleMd(cur));
     $('ed-undo').addEventListener('click', undo);
@@ -1219,7 +1435,8 @@
         const at = d.token === outline.token ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
         at.then(r => {
             const where = r.placed.map(m => m.touch.block === -1 ? 0 : outline.ids.indexOf(m.touch.block));
-            return Promise.all([...new Set(where.map(i => Math.floor(i / SEGMENT)))].map(k => load(segments[k]))).then(() => {
+            const sources = r.placed.flatMap(m => (m.touch.after || []).filter(c => c.from !== null && c.from !== undefined).map(c => outline.ids.indexOf(c.from)));
+            return Promise.all([...new Set(where.concat(sources).map(i => Math.floor(i / SEGMENT)))].map(k => load(segments[k]))).then(() => {
                 undoStack.push(copy([...new Set(where.map(i => segmentOf(i)))]));
                 r.placed.forEach((m, k) => apply(m.touch, blockAt(where[k])));
                 new Set(where.map(i => segmentOf(i))).forEach(draw);
@@ -1234,22 +1451,36 @@
         if (!b) return;
         const s = segOf(b);
         const from = c => c.raw !== null && c.raw !== undefined ? fresh('PARAGRAPH', { rich: false, raw: c.raw, touched: true })
+            : c.type === 'TABLE' ? tableFrom(c, b)
             : fresh(c.type, { level: c.level, spans: c.spans || [], items: c.items, code: c.code, touched: true });
         if (t.action === 'delete') b.gone = true;
         if (t.action === 'set') {
             const n = from(t.content);
-            ['type', 'level', 'rich', 'spans', 'items', 'code', 'touched'].forEach(k => { b[k] = n[k]; });
+            ['type', 'level', 'rich', 'spans', 'items', 'code', 'rows', 'cols', 'touched'].forEach(k => { b[k] = n[k]; });
             if (n.raw !== null) b.raw = n.raw;
         }
         let at = b;
         (t.after || []).forEach(c => { at = put(s, at, from(c)); });
     }
 
+    /** 초안의 표 — 손대지 않은 칸은 이름만 남아 있어 원래 표(옮긴 표면 옮기기 전 자리)에서 글을 찾는다. */
+    function tableFrom(c, b) {
+        const moved = c.from !== null && c.from !== undefined;
+        const src = moved ? blockAt(outline.ids.indexOf(c.from)) : b;
+        const base = src && src.base || [];
+        const n = fresh('TABLE', { cols: c.cols, touched: true, rows: c.rows.map(row => row.map(x => {
+            const was = x.row >= 0 && base[x.row] && base[x.row][x.col];
+            return Object.assign(was ? Object.assign({}, was) : blankCell(), x.spans ? { spans: x.spans, edited: true } : {});
+        })) });
+        if (moved) { n.id = c.from; n.base = base; }
+        return n;
+    }
+
     function lostList(lost) {
         const n = notice(fmt(T.lost, lost.length), [{ text: T.lostClose, run: () => notice('') }]);
         lost.forEach(m => {
             const c = m.touch.content;
-            const mine = [c].concat(m.touch.after || []).filter(Boolean).map(x => x.raw || x.code || plainOf(x.spans) || (x.items || []).map(i => i.prefix + plainOf(i.spans)).join('\n')).join('\n\n');
+            const mine = [c].concat(m.touch.after || []).filter(Boolean).map(x => x.raw || x.code || plainOf(x.spans) || (x.rows || []).map(r => r.map(y => y.spans ? plainOf(y.spans) : '…').join(' | ')).join('\n') || (x.items || []).map(i => i.prefix + plainOf(i.spans)).join('\n')).join('\n\n');
             const p = el('pre', 'ed-lost', mine || T.kind.GONE + ': ' + m.was);
             n.appendChild(p);
         });
@@ -1266,6 +1497,7 @@
         plan = null;
         planned = null;
         cur = null;
+        cell = null;
         typing = null;
         blocked = false;
         dirty = false;
