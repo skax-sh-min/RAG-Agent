@@ -301,6 +301,10 @@
         conflict: /*[[#{editor.conflict}]]*/ 'Document changed',
         conflictHelp: /*[[#{editor.conflict.help}]]*/ 'Your edits are kept in this browser.',
         conflictReload: /*[[#{editor.conflict.reload}]]*/ 'Reload and re-apply',
+        signedOut: /*[[#{editor.signed-out}]]*/ 'Signed out',
+        signedOutHelp: /*[[#{editor.signed-out.help}]]*/ 'You are signed out. Sign in again in a new tab, then refresh this page to continue your edits. They are kept in this browser.',
+        signIn: /*[[#{editor.sign-in}]]*/ 'Open sign-in',
+        refresh: /*[[#{editor.refresh}]]*/ 'Refresh',
         draft: /*[[#{editor.draft}]]*/ 'Unsaved edits are left in this browser ({0}).',
         draftUse: /*[[#{editor.draft.use}]]*/ 'Continue',
         draftDrop: /*[[#{editor.draft.drop}]]*/ 'Discard',
@@ -341,6 +345,7 @@
         }
     };
 </script>
+<script th:src="@{/js/admin-task.js}"></script>
 <script th:src="@{/js/document-editor.js}"></script>
 </th:block>
 </body>

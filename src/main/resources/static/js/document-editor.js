@@ -45,8 +45,15 @@
         s.className = 'ed-status' + (cls ? ' ' + cls : '');
     }
 
+    /** 로그인이 끝났으면 그것을 알리고, 화면을 떠날 때처럼 조용히 멈춘다(부르는 쪽은 AbortError 를 흘려보낸다). */
+    function guard(r) {
+        if (!sessionEnded(r)) return r;
+        signedOut();
+        throw Object.assign(new Error(T.signedOut), { name: 'AbortError' });
+    }
+
     function request(path, options) {
-        return fetch(BASE + path, options).then(r => {
+        return fetch(BASE + path, options).then(guard).then(r => {
             if (r.ok) return r.status === 204 ? null : r.json();
             return r.text().then(t => {
                 const e = new Error(t && t.length < 400 && t.charAt(0) !== '<' && t.charAt(0) !== '{' ? t : T.failed + ' (' + r.status + ')');
@@ -515,14 +522,15 @@
             method: 'POST',
             headers: Object.assign({ 'Content-Type': 'application/json' }, getCsrfHeaders()),
             body: JSON.stringify(reason ? { reason: reason } : {})
-        }).then(x => {
+        }).then(guard).then(x => {
             if (!x.ok && x.status !== 409) throw new Error(T.report.failed);
             reports = reports.filter(y => y !== r);
             r.box.remove();
             drawReports();
             drawToc();
             showToast(x.status === 409 ? T.report.already : reason ? T.report.rejected : T.report.resolved, x.status === 409 ? 'info' : 'success');
-        }).catch(() => {
+        }).catch(e => {
+            if (e.name === 'AbortError') return;
             buttons.forEach(b => { b.disabled = false; });
             showToast(T.report.failed, 'danger');
         });
@@ -1097,14 +1105,16 @@
         status(T.uploading);
         tools();
         fetch('/admin/chunk-images', { method: 'POST', headers: getCsrfHeaders(), body: body })
+            .then(guard)
             .then(r => r.json().catch(() => ({})).then(d => { if (!r.ok) throw new Error(d.message || d.detail || T.uploadFailed); return d; }))
             .then(d => { uploading = false; $('ed-status').textContent = before; $('ed-status').className = cls; then(d); })
             .catch(x => {
                 uploading = false;
+                tools();
+                if (x.name === 'AbortError') return;
                 $('ed-status').textContent = before;
                 $('ed-status').className = cls;
-                tools();
-                if (x.name !== 'AbortError') showToast(x.message || T.uploadFailed, 'danger');
+                showToast(x.message || T.uploadFailed, 'danger');
             });
     });
 
@@ -2086,6 +2096,17 @@
     function stuck(again) {
         freeze();
         notice($('ed-status').textContent, [{ text: T.retry, main: true, run: again }]);
+    }
+
+    /** 로그인이 끝났다. 이 화면의 토큰도 함께 낡아, 다시 로그인한 뒤 새로 고쳐야 한다 — 고치던 것은 초안으로 남겨 그때 이어 간다. */
+    function signedOut() {
+        if (outline) {
+            sync();
+            keepDraft(MINE, nowDraft(collect().moved));
+        }
+        freeze();
+        status(T.signedOut, 'bad');
+        notice(T.signedOutHelp, [{ text: T.signIn, main: true, run: () => window.open('/login', '_blank') }, { text: T.refresh, run: () => location.reload() }]);
     }
 
     /** 초안을 지금 문서에 얹는다. 이 화면에서 이미 다시 고친 블록은 덮지 않고, 자리를 찾지 못한 것과 함께 글로 보여 준다. */

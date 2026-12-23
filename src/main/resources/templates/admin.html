@@ -744,6 +744,7 @@
 
 <!-- ── Page scripts ────────────────────────────────────────────────────── -->
 <th:block layout:fragment="scripts">
+<script th:src="@{/js/admin-task.js}"></script>
 <script th:inline="javascript">
 // Active vector store backend — sqlite-vec uses the version string as the "collection"
 // identifier (vec0 partition key); chroma uses the "manual_<version>" collection name.
@@ -1417,6 +1418,7 @@ function editChunkImages(req, busyLabel) {
 // 어디까지 바꾸는지는 서버(ChunkScreenService)가 정한다. 화면은 미리 알리고, 물어야 할 것을 묻고, 저장된 그대로를 다시 불러온다.
 
 const REINDEX_HINT = '검색에 반영하려면 「이 청크만 재인덱싱」을 누르세요.';
+const SIGNED_OUT = '로그인이 끝났습니다. 고친 글을 복사해 두고 다시 로그인해 주세요.';
 
 function showSaveNote(chunkId, collection, docId) {
     const fix = '<a href="/admin/documents/' + encodeURIComponent(docId) + '/edit?chunk=' + encodeURIComponent(chunkId) + '">문서에서 맞추기</a>';
@@ -1448,6 +1450,7 @@ function otherChunksText(s) {
 }
 
 async function chunkErrorText(r) {
+    if (sessionEnded(r)) return SIGNED_OUT;
     const text = await r.text();
     try { return JSON.parse(text).detail || '요청을 처리하지 못했습니다'; } catch (e) { return text || '요청을 처리하지 못했습니다'; }
 }
@@ -1478,7 +1481,7 @@ async function runChunkAction(send, ask) {
             opts = { chunkOnly: true, confirmed: true };
             continue;
         }
-        if (!r.ok) throw new Error(await chunkErrorText(r));
+        if (!r.ok || sessionEnded(r)) throw new Error(await chunkErrorText(r));
         const result = await r.json();
         if (result.done === 'CONFIRM') {
             if (!confirm(ask.confirm(result))) return null;
@@ -1563,6 +1566,7 @@ function reindexChunkInline(chunkId, collection) {
         body: JSON.stringify({ regenerateKeywords: regenerate })
     })
     .then(r => {
+        if (r.status === 403) { showToast(SIGNED_OUT, 'danger'); return null; }
         if (!r.ok) { showToast('재인덱싱 실패', 'danger'); return null; }
         showToast('청크가 재인덱싱되었습니다.', 'success');
         // 키워드·요약 재생성 시 메타데이터(excerpt_keywords/chunk_context)가 서버에서
