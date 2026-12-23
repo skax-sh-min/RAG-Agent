@@ -382,6 +382,53 @@ class DocumentSaveServiceTest {
         assertThat(edits.open(DOC).map().regions()).isEmpty();
     }
 
+    /** 청크를 화면에서 따로 고친 것처럼 MD 와 어긋나게 한다. */
+    private void diverge() throws Exception {
+        Files.writeString(md(), EditorFixture.MD.replace("매일 **확인**합니다.", "MD 에서만 고친 글입니다."));
+        jdbc.update("UPDATE vec_document_chunks SET metadata = json_set(metadata, '$.edited_at', '2026-12-01T00:00:00Z') WHERE spring_doc_id = 'chunk-1'");
+        assertThat(edits.open(DOC).map().regions()).hasSize(1);
+    }
+
+    private DocumentEditService.Draft resolving(String how) {
+        return new DocumentEditService.Draft(edits.open(DOC).token(), List.of(), Map.of("r0", how));
+    }
+
+    @Test
+    @DisplayName("어긋난 구간을 청크 내용으로 — MD 만 바뀌고 임베딩하지 않는다. 취소하면 처음과 같다")
+    void savesRegionToChunks() throws Exception {
+        diverge();
+        List<String> before = snapshot();
+        org.mockito.Mockito.clearInvocations(embedding);
+        assertThat(save(resolving(EditPlanner.TO_CHUNKS), true).stage()).isEqualTo("done");
+        assertThat(Files.readString(md())).isEqualTo(EditorFixture.MD);
+        assertThat(edits.open(DOC).map().regions()).isEmpty();
+        assertThat(snapshot().subList(1, before.size())).as("청크·색인은 그대로").isEqualTo(before.subList(1, before.size()));
+        verify(embedding, never()).embed(org.mockito.ArgumentMatchers.<List<String>>argThat(l -> l != null && !l.isEmpty()));
+
+        finish(saves.undo(DOC, edits.open(DOC).token(), "root"));
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(edits.open(DOC).map().regions()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("어긋난 구간을 MD 내용으로 — 그 청크만 같은 id 로 다시 만들고, 손으로 고친 표식을 지운다")
+    void savesRegionToMd() throws Exception {
+        diverge();
+        List<String> before = snapshot();
+        String md = Files.readString(md());
+        save(resolving(EditPlanner.TO_MD), false);
+        assertThat(Files.readString(md())).isEqualTo(md);
+        EditorDocument d = edits.open(DOC);
+        assertThat(d.map().regions()).isEmpty();
+        assertThat(d.chunks()).extracting(AdminService.ChunkRow::id).containsExactly("chunk-0", "chunk-1", "chunk-2");
+        assertThat(d.chunks().get(1).fullText()).isEqualTo("## 점검\n\n### 매일\n\nMD 에서만 고친 글입니다.");
+        assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNull();
+
+        finish(saves.undo(DOC, d.token(), "root"));
+        assertThat(snapshot()).isEqualTo(before);
+        assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNotNull();
+    }
+
     @Test
     @DisplayName("다른 저장 뒤 — 고치기 전 글이 그대로인 자리에만 앞서 모은 수정을 다시 얹는다")
     void rebase() throws Exception {

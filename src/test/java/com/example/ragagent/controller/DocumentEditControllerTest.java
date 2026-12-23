@@ -99,6 +99,14 @@ class DocumentEditControllerTest {
     }
 
     @Test
+    @DisplayName("없는 구간의 차이를 물으면 422, 관리자가 아니면 403")
+    void region() throws Exception {
+        mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "0").with(user(ADMIN)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(content().string(containsString("구간")));
+        mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "0").with(user(USER)).accept("text/html")).andExpect(status().isForbidden());
+    }
+
+    @Test
     @DisplayName("그사이 바뀐 문서는 409 와 사유, 없는 문서는 404")
     void conflictAndMissing() throws Exception {
         mvc.perform(get("/admin/documents/{id}/edit/blocks", DOC).param("token", "old").param("from", "0").param("to", "50").with(user(ADMIN)))

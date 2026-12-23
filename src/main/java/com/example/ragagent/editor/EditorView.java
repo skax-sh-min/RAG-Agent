@@ -1,6 +1,8 @@
 package com.example.ragagent.editor;
 
+import com.example.ragagent.service.ChunkDiff;
 import com.example.ragagent.service.ChunkImageService;
+import com.example.ragagent.workflow.ReviewDiff;
 import org.springframework.context.MessageSource;
 
 import java.util.ArrayList;
@@ -44,11 +46,15 @@ public final class EditorView {
     public record Border(int no, String kind, int length, String anchor, boolean inside) {}
 
     /**
-     * @param changed     MD 가 한 글자라도 달라지는가 — 고쳤다가 되돌려 같아졌으면 거짓이다
+     * @param md          어긋난 구간을 청크 내용으로 맞추며 고치는 MD — 청크는 그대로라 {@code items} 와 따로 센다({@code before}·{@code after} 는 뺀 줄·더한 줄 수)
+     * @param changed     저장하면 달라지는 것이 있는가 — 고쳤다가 되돌려 같아졌으면 거짓이다
      * @param misnumbered 이 수정으로 번호가 순서와 어긋나는 제목 수
      */
     public record PlanView(boolean changed, String digest, String problem, int edited, int added, int removed, int followed, int same, List<PlanItem> items,
-                           List<Border> borders, int misnumbered) {}
+                           List<PlanItem> md, List<Border> borders, int misnumbered) {}
+
+    /** 어긋난 구간의 두 글 — 왼쪽은 변환 MD, 오른쪽은 청크(숨은 줄을 뺀 모습). */
+    public record RegionView(int index, List<ReviewDiff.Row> md, List<ReviewDiff.Row> chunk) {}
 
     public record ImageView(int index, String path, String url, boolean unconvertible, String description, boolean described) {}
 
@@ -100,7 +106,7 @@ public final class EditorView {
     public static PlanView plan(DocumentEditService.Planned p, int misnumbered, MessageSource messages, Locale locale) {
         EditPlanner.Plan plan = p.plan();
         if (plan.problem() != null) {
-            return new PlanView(true, null, why(plan.problem(), messages, locale), 0, 0, 0, 0, 0, List.of(), List.of(), 0);
+            return new PlanView(true, null, why(plan.problem(), messages, locale), 0, 0, 0, 0, 0, List.of(), List.of(), List.of(), 0);
         }
         List<PlanItem> items = new ArrayList<>();
         List<Border> borders = new ArrayList<>();
@@ -116,8 +122,42 @@ public final class EditorView {
             }
             if (at != null) borders.add(new Border(no, i.kind().name(), i.text().length(), at.name(), at.inside()));
         }
-        return new PlanView(!plan.lines().equals(p.doc().lines()), p.digest(), null, (int) plan.count(EditPlanner.Kind.EDIT), (int) plan.count(EditPlanner.Kind.NEW),
-                (int) plan.count(EditPlanner.Kind.GONE), (int) plan.count(EditPlanner.Kind.FOLLOW), (int) plan.count(EditPlanner.Kind.SAME), items, borders, misnumbered);
+        return new PlanView(p.changed(), p.digest(), null, (int) plan.count(EditPlanner.Kind.EDIT), (int) plan.count(EditPlanner.Kind.NEW),
+                (int) plan.count(EditPlanner.Kind.GONE), (int) plan.count(EditPlanner.Kind.FOLLOW), (int) plan.count(EditPlanner.Kind.SAME), items, resolved(p, messages, locale), borders, misnumbered);
+    }
+
+    /** 청크 내용으로 맞추는 구간마다 MD 의 몇 줄이 바뀌는가. */
+    private static List<PlanItem> resolved(DocumentEditService.Planned p, MessageSource messages, Locale locale) {
+        List<PlanItem> out = new ArrayList<>();
+        for (EditPlanner.Hunk h : p.plan().hunks()) {
+            if (index(p, h) >= 0) continue;
+            List<String> was = p.doc().lines().subList(h.start(), h.end());
+            ChunkDiff.Result d = ChunkDiff.compare(content(was), content(h.lines()));
+            int removed = d == null ? 0 : d.removedLines();
+            int added = d == null ? 0 : d.addedLines();
+            String block = p.doc().blocks().stream().filter(b -> b.end() > h.start()).findFirst().map(b -> "b" + b.start()).orElse(null);
+            out.add(new PlanItem("MD", 0, name(h.lines().isEmpty() ? was : h.lines()), removed, added, why(EditPlanner.Why.of("resolve.md"), messages, locale), block,
+                    null, List.of(), EditPlanner.AUTO));
+        }
+        return out;
+    }
+
+    private static String content(List<String> lines) {
+        return String.join("\n", lines.stream().filter(l -> !MdLines.empty(l)).toList());
+    }
+
+    /** 화면이 보낸 수정 중 몇째인가, 어긋난 구간을 맞추는 수정이면 -1. */
+    private static int index(DocumentEditService.Planned p, EditPlanner.Hunk h) {
+        List<EditPlanner.Hunk> mine = p.edits().hunks();
+        for (int i = 0; i < mine.size(); i++) if (mine.get(i) == h) return i;
+        return -1;
+    }
+
+    public static RegionView region(EditorDocument d, int index) {
+        if (index < 0 || index >= d.map().regions().size()) throw new IllegalArgumentException("없는 구간입니다: " + index);
+        RegionMerge m = new RegionMerge(d.lines(), d.map().regions().get(index), d.chunkTexts(), !SectionSplitter.pageStructured(d.filename()));
+        ReviewDiff.Panes panes = ReviewDiff.of(m.mdText(), m.chunkText());
+        return new RegionView(index, panes.before(), panes.after());
     }
 
     private static String why(EditPlanner.Why w, MessageSource messages, Locale locale) {
@@ -141,9 +181,8 @@ public final class EditorView {
     /** 새 MD 의 줄이 화면의 어느 블록인가. */
     private static Anchor anchor(DocumentEditService.Planned p, int line) {
         int shift = 0;
-        List<EditPlanner.Hunk> hunks = p.edits().hunks();
-        for (int h = 0; h < hunks.size(); h++) {
-            EditPlanner.Hunk k = hunks.get(h);
+        for (EditPlanner.Hunk k : p.plan().hunks()) {
+            int h = index(p, k);
             int at = k.start() + shift;
             if (line < at) break;
             if (line < at + k.lines().size()) {
@@ -151,7 +190,7 @@ public final class EditorView {
                     if (x.hunk() != h || line - at < x.offset() || line - at >= x.offset() + x.length()) continue;
                     return new Anchor(x.after() < 0 ? "b" + x.block() : "a" + x.block() + ":" + x.after(), line - at > x.offset());
                 }
-                return null;
+                return null;        // 맞춘 구간의 새 줄은 저장하고 다시 열어야 블록이 된다
             }
             shift += k.lines().size() - (k.end() - k.start());
         }

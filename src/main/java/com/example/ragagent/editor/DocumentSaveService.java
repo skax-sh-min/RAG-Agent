@@ -155,7 +155,7 @@ public class DocumentSaveService {
             DocumentEditService.Planned planned = edits.plan(d, draft);
             if (planned.plan().problem() != null) throw new IllegalArgumentException("이 수정은 저장할 수 없습니다");
             if (digest != null && !digest.equals(planned.digest())) throw new PlanChangedException();
-            if (planned.plan().lines().equals(d.lines())) throw new IllegalArgumentException("바뀐 내용이 없습니다");
+            if (!planned.changed()) throw new IllegalArgumentException("바뀐 내용이 없습니다");
             return taskId -> run(taskId, d, planned.plan(), hunksOf(planned), keywords, editor);
         });
     }
@@ -206,7 +206,7 @@ public class DocumentSaveService {
     private static List<Patch> hunksOf(DocumentEditService.Planned p) {
         List<Patch> out = new ArrayList<>();
         int shift = 0;
-        for (EditPlanner.Hunk h : p.edits().hunks()) {
+        for (EditPlanner.Hunk h : p.plan().hunks()) {
             out.add(new Patch(h.start() + shift, h.lines().size(), List.copyOf(p.doc().lines().subList(h.start(), h.end()))));
             shift += h.lines().size() - (h.end() - h.start());
         }
@@ -246,7 +246,7 @@ public class DocumentSaveService {
             }
             int index = order.size();
             Map<String, Object> here = i.start() < 0 ? null : now.meta(i.start(), i.end());
-            Map<String, Object> section = here == null ? null : sectionChanges(base, baseEntry, was, here);
+            Map<String, Object> section = here == null ? null : baseEntry.aligned() ? sectionChanges(base, baseEntry, was, here) : sectionAnew(base, here);
             // 새 청크의 제목과 장 번호는 물려받을 것이 아니라 자기 자리의 것이다
             if (row == null && here != null) for (String k : List.of(MetaKey.HEADING, MetaKey.CHAPTER_NO)) section.put(k, here.get(k));
             if (i.kind() == EditPlanner.Kind.SAME) {
@@ -265,7 +265,10 @@ public class DocumentSaveService {
             order.add(id);
             if (row == null) added.add(id);
             else saved.add(new SavedChunk(id, row.fullText(), row.metadata()));
-            docs.add(new Document(id, i.text(), chunkMeta(base, row, i.text(), section, index, time)));
+            Map<String, Object> m = chunkMeta(base, row, i.text(), section, index, time);
+            // 어긋난 청크를 MD 내용으로 다시 만들었다 — 재인덱싱하면 사라질 손편집이 이제 없다
+            if (entry != null && !entry.aligned()) m.remove(MetaKey.EDITED_AT);
+            docs.add(new Document(id, i.text(), m));
             kinds.add(i.kind());
         }
 
@@ -376,6 +379,13 @@ public class DocumentSaveService {
             String stored = base.metadata().get(k);
             if (Objects.equals(stored, text(then.get(k))) && !Objects.equals(stored, text(now.get(k)))) out.put(k, now.get(k));
         }
+        return out;
+    }
+
+    /** 어긋나 있던 청크가 자리를 찾았다 — 견줄 옛 자리가 없으므로 지금 자리의 절 정보로 맞춘다. */
+    private static Map<String, Object> sectionAnew(AdminService.ChunkRow base, Map<String, Object> now) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String k : SectionIndex.KEYS) if (!Objects.equals(base.metadata().get(k), text(now.get(k)))) out.put(k, now.get(k));
         return out;
     }
 

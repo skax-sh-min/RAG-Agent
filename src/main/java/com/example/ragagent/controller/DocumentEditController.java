@@ -109,6 +109,13 @@ public class DocumentEditController {
         return EditorView.find(service.opened(docId, token), q);
     }
 
+    /** 청크와 MD 가 다른 구간의 차이 — {@code index} 는 목차가 준 구간 번호. */
+    @GetMapping("/admin/documents/{docId}/edit/region")
+    @ResponseBody
+    public EditorView.RegionView region(@PathVariable String docId, @RequestParam String token, @RequestParam int index) {
+        return EditorView.region(service.opened(docId, token), index);
+    }
+
     /** 저장하면 어떤 청크가 바뀌는가 — 아무것도 쓰지 않고 LLM 도 부르지 않는다. */
     @PostMapping("/admin/documents/{docId}/edit/plan")
     @ResponseBody

@@ -9,11 +9,15 @@ import com.example.ragagent.editor.DocumentLineMap.Region;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 저장 계획 — 변환 MD 의 수정이 어떤 청크를 어떻게 바꾸는가(DOCUMENT_EDITOR_DESIGN §5). 화면의 미리보기와 실제 저장이 <b>같은 함수</b>를 부른다.
@@ -21,6 +25,9 @@ import java.util.regex.Pattern;
  * <p><b>문서를 다시 나누지 않는다.</b> 손댄 청크만 보고, 크기에 맞으면 그 자리에서 고치고, 크거나 새 제목이 들어왔으면 그 청크의 글만 기존 분할기로 나누고,
  * 너무 작아졌으면 이웃과 합친다. 계획 밖의 청크는 본문이 바뀌지 않는다. 예외가 하나 있다 — 다른 자리의 제목·표 머리글을 숨은 줄로 옮겨 둔 청크는 원래 줄이
  * 바뀌면 함께 고친다({@link Kind#FOLLOW}).
+ *
+ * <p>청크와 MD 가 어긋난 구간은 건드리지 않는다. 고른 방법에 그 구간을 맞추는 방향이 있으면({@link #TO_MD}·{@link #TO_CHUNKS}) 함께 계획한다 — 편집과 같은
+ * 저장·취소 경로를 타게 하려는 것이다.
  *
  * <p>순수 클래스다: DB 도 LLM 도 부르지 않는다. 나누기는 {@link Splitter} 로 받는다(실제로는 {@code DocumentLoaderService} + {@link ChunkSplitter}).
  */
@@ -76,8 +83,11 @@ public final class EditPlanner {
     public record Item(Kind kind, int from, String text, String oldText, int start, int end, Why why, String key, List<String> options,
                        String choice) {}
 
-    /** @param problem 저장할 수 없는 까닭(메시지 키의 끝), 없으면 {@code null} */
-    public record Plan(List<String> lines, List<Item> items, Why problem) {
+    /**
+     * @param problem 저장할 수 없는 까닭(메시지 키의 끝), 없으면 {@code null}
+     * @param hunks   MD 에 실제로 하는 수정 전부 — 화면이 보낸 것과, 어긋난 구간을 청크 내용으로 맞추는 것(줄 순서)
+     */
+    public record Plan(List<String> lines, List<Item> items, Why problem, List<Hunk> hunks) {
         public long count(Kind k) {
             return items.stream().filter(i -> i.kind() == k).count();
         }
@@ -94,6 +104,15 @@ public final class EditPlanner {
     public static final String OWN = "own";
     /** 짧아진 청크를 이웃과 합치지 않고 그대로 둔다. */
     public static final String KEEP = "keep";
+
+    /** 어긋난 구간을 MD 내용으로(청크를 다시 만든다) · 청크 내용으로(MD 를 고친다) 맞춘다 — 이름은 {@link #regionKey}. */
+    public static final String TO_MD = "md";
+    public static final String TO_CHUNKS = "chunks";
+
+    /** 어긋난 구간의 이름 — {@link DocumentLineMap#regions()} 의 순번. */
+    public static String regionKey(int index) {
+        return "r" + index;
+    }
 
     private static final Pattern PIECE_NO = Pattern.compile(" \\((\\d+)\\)$");
     private static final Pattern PAGE = Pattern.compile("^\\[페이지:\\s*\\d+]$");
@@ -146,6 +165,7 @@ public final class EditPlanner {
         final List<Line> lines = new ArrayList<>();
         boolean touched;
         String key;                 // 경계에 넣은 내용의 이름
+        boolean resolved;           // MD 에만 있던 어긋난 구간 — 처리 방법을 묻지 않는다
         boolean canPrev;            // 그 내용을 앞·뒤 청크에 붙일 수 있는가
         boolean canNext;
 
@@ -222,15 +242,39 @@ public final class EditPlanner {
     // ── 계획 ────────────────────────────────────────────────────────────────
 
     private Plan run(List<Hunk> hunks) {
+        List<Hunk> edits = new ArrayList<>(hunks);
+        Map<Hunk, Region> ofRegion = new IdentityHashMap<>();
+        for (Region r : map.regions()) {
+            if (!TO_CHUNKS.equals(how(r))) continue;
+            Hunk h = new RegionMerge(old, r, chunks, settings.chapters()).toChunks();
+            if (h == null) return refused(Why.of("resolve.failed", r.firstChunk() + 1));
+            edits.add(h);
+            ofRegion.put(h, r);
+        }
+        edits.sort(Comparator.comparingInt(Hunk::start).thenComparingInt(Hunk::end));
         List<Hunk> small = new ArrayList<>();
-        for (Hunk h : hunks) {
+        for (Hunk h : edits) {
+            if (ofRegion.containsKey(h)) {
+                small.add(h);
+                continue;
+            }
             for (Region r : map.regions()) {
                 boolean hit = h.end() > h.start() ? h.start() < r.end() && r.start() < h.end() : h.start() > r.start() && h.start() < r.end();
-                if (hit) return new Plan(old, List.of(), Why.of("locked"));
+                if (hit) return refused(Why.of("locked"));
             }
             small.addAll(refine(h));
         }
-        List<Unit> units = assign(small, freshHeadings(hunks));
+        List<Unit> units = assign(small, freshHeadings(hunks), ofRegion);
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (!u.locked() || u.region.chunkCount() > 0 || !TO_MD.equals(how(u.region))) continue;
+            Unit found = new Unit(-1, null);        // MD 에만 있던 글 — 새로 넣은 글처럼 청크로 만든다
+            found.lines.addAll(u.lines);
+            found.touched = true;
+            found.resolved = true;
+            found.key = regionKey(map.regions().indexOf(u.region));
+            units.set(i, found);
+        }
         List<Line> all = new ArrayList<>();
         int[] moved = new int[old.size()];
         Arrays.fill(moved, -1);
@@ -247,6 +291,10 @@ public final class EditPlanner {
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
             if (u.locked()) {
+                if (TO_MD.equals(how(u.region))) {
+                    items.addAll(remake(u, ctx));
+                    continue;
+                }
                 for (int c = u.region.firstChunk(); c <= u.region.lastChunk(); c++) items.add(same(c, chunks.get(c), -1, -1));
                 continue;
             }
@@ -285,7 +333,66 @@ public final class EditPlanner {
             items.addAll(render(units, lo, hi, i, ctx, widened, choice, room));
             i = hi;
         }
-        return new Plan(now, List.copyOf(items), null);
+        Why failed = ofRegion.isEmpty() ? null : place(items, now);
+        return new Plan(now, List.copyOf(items), failed, List.copyOf(edits));
+    }
+
+    private Plan refused(Why why) {
+        return new Plan(old, List.of(), why, List.of());
+    }
+
+    /** 이 어긋난 구간을 어느 쪽으로 맞추기로 했나, 그대로 두면 {@code null}. */
+    private String how(Region r) {
+        return choices.get(regionKey(map.regions().indexOf(r)));
+    }
+
+    /** 청크 내용으로 맞춘 구간의 청크들이 새 MD 의 어디인지 채운다 — 이어지지 않는 청크가 있으면 그 까닭을 돌려준다. */
+    private Why place(List<Item> items, List<String> now) {
+        List<Integer> live = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) if (items.get(i).kind() != Kind.GONE) live.add(i);
+        List<Entry> entries = DocumentLineMap.of(now, live.stream().map(i -> items.get(i).text()).toList()).entries();
+        for (int k = 0; k < live.size(); k++) {
+            Item i = items.get(live.get(k));
+            Region r = i.start() >= 0 ? null : map.regions().stream().filter(x -> i.from() >= x.firstChunk() && i.from() <= x.lastChunk()).findFirst().orElse(null);
+            if (r == null || !TO_CHUNKS.equals(how(r))) continue;
+            Entry e = entries.get(k);
+            if (!e.aligned()) return Why.of("resolve.failed", i.from() + 1);
+            items.set(live.get(k), new Item(i.kind(), i.from(), i.text(), i.oldText(), e.start(), e.end(), i.why(), i.key(), i.options(), i.choice()));
+        }
+        return null;
+    }
+
+    /** 어긋난 구간의 청크를 MD 내용으로 다시 만든다 — 글이 가장 많이 겹치는 청크의 id 를 잇는다. */
+    private List<Item> remake(Unit u, Context ctx) {
+        List<Integer> free = new ArrayList<>();
+        for (int c = u.region.firstChunk(); c <= u.region.lastChunk(); c++) free.add(c);
+        List<Item> out = new ArrayList<>();
+        if (u.hasContent()) {
+            Range whole = range(u.lines);
+            boolean one = free.size() == 1 && ctx.page[whole.start()] == ctx.page[whole.end() - 1] && body(u.lines).length() <= settings.limit();
+            List<Range> ranges = one ? List.of(whole) : pieces(u.lines, ctx);
+            int[] number = {0};
+            for (int r = 0; r < ranges.size(); r++) {
+                Range g = ranges.get(r);
+                String text = decorate(g, r == 0 ? u : null, r > 0 ? ranges.get(r - 1) : null, ctx, number);
+                Set<String> lines = own(g, ctx).stream().filter(l -> !MdLines.empty(l)).map(MdLines::norm).collect(Collectors.toSet());
+                int best = -1;
+                int most = ranges.size() == 1 && free.size() == 1 ? -1 : 0;
+                for (int c : free) {
+                    int hits = MdLines.split(chunks.get(c)).stream().map(MdLines::norm).filter(lines::contains).mapToInt(String::length).sum();
+                    if (hits > most) {
+                        most = hits;
+                        best = c;
+                    }
+                }
+                free.remove((Integer) best);
+                String was = best < 0 ? null : chunks.get(best);
+                if (text.equals(was)) out.add(same(best, text, g.start(), g.end()));
+                else out.add(new Item(best < 0 ? Kind.NEW : Kind.EDIT, best, text, was, g.start(), g.end(), Why.of(best < 0 ? "new.resolved" : "edit.resolved"), null, List.of(), AUTO));
+            }
+        }
+        for (int c : free) out.add(gone(c, Why.of("gone.resolved")));
+        return out;
     }
 
     private static String key(Unit u) {
@@ -450,7 +557,7 @@ public final class EditPlanner {
         }
     }
 
-    private List<Unit> assign(List<Hunk> hunks, Map<Hunk, List<String>> fresh) {
+    private List<Unit> assign(List<Hunk> hunks, Map<Hunk, List<String>> fresh, Map<Hunk, Region> ofRegion) {
         List<String> freshLines = new ArrayList<>(fresh.values().stream().flatMap(List::stream).toList());
         // 원래 순서의 묶음들: 맞은 청크와 어긋난 구간
         List<Unit> base = new ArrayList<>();
@@ -493,7 +600,10 @@ public final class EditPlanner {
         for (Hunk h : hunks) {
             for (; at < h.start(); at++) base.get(owner[at]).lines.add(new Line(old.get(at), at, false, false));
             Unit target;
-            if (h.end() > h.start()) {
+            Region r = ofRegion.get(h);
+            if (r != null) {
+                target = base.stream().filter(u -> u.region == r).findFirst().orElseThrow();
+            } else if (h.end() > h.start()) {
                 int o = owner[h.start()];
                 for (int i = h.start(); i < h.end(); i++) {
                     base.get(owner[i]).touched |= !MdLines.empty(old.get(i));
@@ -506,7 +616,7 @@ public final class EditPlanner {
             boolean pair = h.end() - h.start() >= 1 && !h.lines().isEmpty();
             for (int i = 0; i < h.lines().size(); i++) {
                 String t = h.lines().get(i);
-                target.lines.add(new Line(t, pair && i == 0 && !MdLines.empty(t) ? h.start() : -1, true, freshLines.remove(t)));
+                target.lines.add(new Line(t, pair && i == 0 && !MdLines.empty(t) ? h.start() : -1, true, r == null && freshLines.remove(t)));
             }
             if (h.lines().stream().anyMatch(l -> !MdLines.empty(l))) target.touched = true;
             at = Math.max(at, h.end());
@@ -655,7 +765,7 @@ public final class EditPlanner {
                 continue;
             }
             // 고르는 칸은 이 묶음에서 처음으로 바뀐 청크에 단다(원래 청크가 글자까지 그대로일 수 있다)
-            boolean choosable = !offered && options.size() > 1;
+            boolean choosable = !offered && options.size() > 1 && !u.resolved;
             offered |= choosable;
             out.add(new Item(mine ? Kind.EDIT : Kind.NEW, keep[r], text, was, g.start(), g.end(), why, choosable ? key(u) : null, choosable ? options : List.of(), choice));
         }
@@ -732,7 +842,7 @@ public final class EditPlanner {
         int s = whole.start();
         int size = 0;
         for (int k = whole.start(); k < whole.end(); k++) {
-            boolean cut = ctx.lines.get(k).isBlank() && ctx.fence[k] < 0 && size >= settings.chunkSize();
+            boolean cut = ctx.fence[k] < 0 && (ctx.lines.get(k).isBlank() && size >= settings.chunkSize() || MdLines.marker(ctx.lines.get(k)) && size > 0);
             if (cut) {
                 out.add(new Range(s, k));
                 s = k + 1;
@@ -822,6 +932,7 @@ public final class EditPlanner {
         Line first = u.first();
         boolean leadChanged = first.old != e.start() || was.level[e.start()] != ctx.level[first.at];
         boolean started = false;
+        Map<Integer, Boolean> dropped = new HashMap<>();        // 쪽마다 — 반복 제목을 계속 빼는가
         for (Line l : u.lines) {
             if (!started) {
                 if (MdLines.empty(l.text)) continue;
@@ -837,6 +948,7 @@ public final class EditPlanner {
                     out.addAll(refresh(g, l.at, ctx));
                 }
             } else if (l.old >= 0) {
+                if (e.omitted().contains(l.old) && dropped.computeIfAbsent(was.page[l.old], page -> stillRepeated(u, e, page, out, ctx))) continue;
                 for (HiddenGroup g : List.copyOf(groups)) {
                     if (g.before() < 0 || g.before() > l.old) continue;
                     groups.remove(g);
@@ -848,6 +960,25 @@ public final class EditPlanner {
         while (!out.isEmpty() && MdLines.empty(out.get(out.size() - 1))) out.remove(out.size() - 1);
         for (HiddenGroup g : groups) if (g.before() < 0) out.addAll(refresh(g, u.last().at, ctx));
         return String.join("\n", out).strip();
+    }
+
+    /**
+     * 분할기가 이 쪽에서 뺀 제목들이 지금도 모두 앞 제목의 되풀이인가 — 그러면 고친 뒤에도 뺀다. 하나라도 달라졌으면 그 쪽의 제목을 모두 되살린다(일부만
+     * 빠지면 무엇이 빠졌는지 되짚을 수 없다). 쪽 표지 바로 뒤에 이어져 있어야 한다 — 사이에 글을 넣었으면 되풀이가 아니라 그 글의 다음 제목이다.
+     */
+    private boolean stillRepeated(Unit u, Entry e, int page, List<String> before, Context ctx) {
+        Set<String> seen = before.stream().map(MdLines::norm).collect(Collectors.toSet());
+        int after = -1;         // 앞의 반복 제목이 놓인 자리
+        for (int k : e.omitted()) {
+            if (was.page[k] != page) continue;
+            Line l = u.lines.stream().filter(x -> x.old == k && !x.changed).findFirst().orElse(null);
+            if (l == null || !seen.contains(MdLines.norm(l.text))) return false;
+            int prev = l.at - 1;
+            while (prev >= 0 && ctx.lines.get(prev).isBlank()) prev--;
+            if (after < 0 ? prev < 0 || !MdLines.marker(ctx.lines.get(prev)) : prev != after) return false;
+            after = l.at;
+        }
+        return true;
     }
 
     /** 숨은 줄 묶음의 새 모습. */

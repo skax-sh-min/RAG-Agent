@@ -86,6 +86,55 @@ class EditorCorpusTest {
         assertThat(blocks).isPositive();
     }
 
+    @Test
+    @DisplayName("어긋난 구간 — 하나씩, 그리고 한꺼번에 어느 쪽으로 맞춰도 저장 뒤 그 구간이 이어진다")
+    void resolvesRegions() throws Exception {
+        List<String> bad = new ArrayList<>();
+        int n = 0;
+        for (Doc d : load()) {
+            List<DocumentLineMap.Region> regions = d.map.regions();
+            for (String how : List.of(EditPlanner.TO_MD, EditPlanner.TO_CHUNKS)) {
+                Map<String, String> all = new java.util.HashMap<>();
+                for (int i = 0; i < regions.size(); i++) {
+                    all.put(EditPlanner.regionKey(i), how);
+                    n++;
+                    resolve(d, Map.of(EditPlanner.regionKey(i), how), List.of(i), how, bad);
+                }
+                if (!regions.isEmpty()) resolve(d, all, java.util.stream.IntStream.range(0, regions.size()).boxed().toList(), how, bad);
+            }
+        }
+        System.out.println("맞추기 " + n + "건 · 실패 " + bad.size());
+        bad.forEach(System.out::println);
+        assertThat(bad).isEmpty();
+    }
+
+    private static void resolve(Doc d, Map<String, String> choices, List<Integer> done, String how, List<String> bad) {
+        String at = how + " " + d.id.substring(0, Math.min(14, d.id.length())) + " " + (done.size() == 1 ? d.map.regions().get(done.get(0)) : "전부");
+        EditPlanner.Plan p = EditPlanner.plan(d.md, d.map, d.chunks, List.of(), d.settings, d.splitter, choices);
+        if (p.problem() != null) {
+            bad.add(at + " " + p.problem());
+            return;
+        }
+        if (!p.lines().equals(EditPlannerTest.applied(d.md, p.hunks()))) bad.add(at + " 계획의 MD 가 수정과 다르다");
+        List<String> live = p.items().stream().filter(i -> i.kind() != EditPlanner.Kind.GONE).map(EditPlanner.Item::text).toList();
+        DocumentLineMap back = DocumentLineMap.of(p.lines(), live);
+        long left = d.map.divergedChunks() - done.stream().mapToInt(i -> d.map.regions().get(i).chunkCount()).sum();
+        if (back.divergedChunks() != left || back.regions().size() > d.map.regions().size() - done.size()) bad.add(at + " 아직 어긋남 " + back.divergedChunks() + "/" + left + " 구간 " + back.regions().size());
+        if (p.items().stream().map(EditPlanner.Item::from).filter(i -> i >= 0).distinct().count() != d.chunks.size()) bad.add(at + " 청크를 잃었다");
+        for (int i : done) {
+            DocumentLineMap.Region r = d.map.regions().get(i);
+            for (EditPlanner.Item x : p.items()) {
+                if (x.from() < r.firstChunk() || x.from() > r.lastChunk()) continue;
+                if (how.equals(EditPlanner.TO_CHUNKS) && x.kind() != EditPlanner.Kind.SAME) bad.add(at + " 청크 " + x.from() + " 이 바뀐다");
+            }
+        }
+        if (how.equals(EditPlanner.TO_MD) && !p.lines().equals(d.md)) bad.add(at + " MD 가 바뀐다");
+        int page = 0;
+        for (String l : d.md) if (MdLines.marker(l)) page++;
+        for (String l : p.lines()) if (MdLines.marker(l)) page--;
+        if (page != 0) bad.add(at + " 쪽 표지 " + page + "개를 잃었다");
+    }
+
     private static final String P = "추가한 문단입니다. 설정을 바꾸면 다음 기동부터 적용됩니다. ".repeat(9).strip();
 
     @Test

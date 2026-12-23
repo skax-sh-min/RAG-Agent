@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 final class MdLines {
 
     private static final Pattern MARKER = Pattern.compile("^\\[(?:헤딩)?페이지:\\s*\\d+]$");
+    private static final Pattern RULE = Pattern.compile("^\\s{0,3}(?:-\\s*){3,}$|^\\s{0,3}(?:\\*\\s*){3,}$|^\\s{0,3}(?:_\\s*){3,}$");
     private static final Pattern WS = Pattern.compile("\\s+");
 
     private MdLines() {}
@@ -40,6 +41,11 @@ final class MdLines {
     /** 본문이 아니라 위치만 나르는 줄 — {@code [페이지: N]} · {@code [헤딩페이지: N]}. */
     static boolean marker(String line) {
         return MARKER.matcher(line.strip()).matches();
+    }
+
+    /** 구분선({@code ---} · {@code ***} · {@code ___}) — 글이 없어 분할기가 구분선뿐인 조각은 청크로 만들지 않는다. */
+    static boolean rule(String line) {
+        return RULE.matcher(line).matches();
     }
 
     /** 청크가 내용으로 갖지 않는 줄(빈 줄·페이지 표지). */

@@ -296,6 +296,138 @@ class EditPlannerTest {
         assertThat(p.items().get(c).text()).isEqualTo(chunks.get(c));
     }
 
+    // ── 어긋난 구간 맞추기(§7) ────────────────────────────────────────────────
+
+    /** 한 청크만 청크 화면에서 따로 고친 문서. */
+    private static List<String> editedChunk(String text, String from, String to) {
+        List<String> out = new ArrayList<>(CHUNKS);
+        out.set(chunk(text), out.get(chunk(text)).replace(from, to));
+        return out;
+    }
+
+    private static Plan resolve(List<String> md, List<String> chunks, Map<String, String> choices, EditPlanner.Hunk... hunks) {
+        DocumentLineMap map = DocumentLineMap.of(md, chunks);
+        Plan p = EditPlanner.plan(md, map, chunks, List.of(hunks), S, SPLITTER, choices);
+        assertThat(p.problem()).isNull();
+        assertThat(p.lines()).as("계획의 MD = 수정을 그대로 적용한 MD").isEqualTo(applied(md, p.hunks()));
+        assertThat(p.items().stream().map(Item::from).filter(i -> i >= 0).sorted().toList()).isEqualTo(IntStream.range(0, chunks.size()).boxed().toList());
+        assertThat(reopen(p).regions()).as("맞춘 구간은 더 어긋나지 않는다").isEmpty();
+        return p;
+    }
+
+    @Test
+    @DisplayName("청크 내용으로 맞추기 — MD 만 바뀌고, 숨은 상위 제목은 MD 에 들어가지 않는다")
+    void resolvesToChunks() {
+        List<String> chunks = editedChunk("### 주간", "주간 절차", "따로 고친 절차");
+        Plan p = resolve(MD, chunks, Map.of("r0", EditPlanner.TO_CHUNKS));
+        assertThat(p.changed()).as("청크는 그대로다").isFalse();
+        assertThat(p.items()).extracting(Item::text).isEqualTo(chunks);
+        assertThat(p.items().get(chunk("### 주간")).start()).isEqualTo(at("### 주간"));
+        assertThat(p.lines()).filteredOn(l -> l.equals("## 점검")).hasSize(1);
+        assertThat(String.join("\n", p.lines())).contains("### 주간\n\n따로 고친 절차").doesNotContain("주간 절차를 설명하는 문장입니다. 순서대로 확인하고 결과를 적습니다. 주간");
+    }
+
+    @Test
+    @DisplayName("MD 내용으로 맞추기 — 그 청크만 다시 만들고 id 를 잇는다. 다른 곳의 수정과 함께 할 수 있다")
+    void resolvesToMd() {
+        List<String> chunks = editedChunk("### 주간", "주간 절차", "따로 고친 절차");
+        int far = at("장애 절차");
+        Plan p = resolve(MD, chunks, Map.of("r0", EditPlanner.TO_MD), h(far, far + 1, MD.get(far) + " 고침"));
+        assertThat(changed(p)).hasSize(2);
+        assertThat(changed(p).get(0)).satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.EDIT);
+            assertThat(i.from()).isEqualTo(chunk("### 주간"));
+            assertThat(i.text()).isEqualTo(CHUNKS.get(chunk("### 주간")));
+            assertThat(i.why().code()).isEqualTo("edit.resolved");
+        });
+        // 고르지 않은 구간은 그대로 어긋난 채 남고, 그 자리는 여전히 고칠 수 없다
+        int l = at("주간 절차");
+        assertThat(EditPlanner.plan(MD, DocumentLineMap.of(MD, chunks), chunks, List.of(h(l, l + 1, "x")), S, SPLITTER, Map.of("r0", EditPlanner.TO_MD)).problem().code())
+                .isEqualTo("locked");
+    }
+
+    @Test
+    @DisplayName("한쪽에만 있는 글 — 청크에 넣거나 MD 에서 지우고, MD 에 넣거나 청크를 지운다")
+    void resolvesOneSided() {
+        int c = chunk("### 주간");
+        List<String> less = new ArrayList<>(CHUNKS);
+        less.remove(c);
+        Plan add = resolve(MD, less, Map.of("r0", EditPlanner.TO_MD));
+        assertThat(changed(add)).singleElement().satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.NEW);
+            assertThat(i.text()).contains("### 주간").contains("주간 절차");
+            assertThat(i.key()).as("처리 방법은 묻지 않는다").isNull();
+        });
+        assertThat(String.join("\n", resolve(MD, less, Map.of("r0", EditPlanner.TO_CHUNKS)).lines())).doesNotContain("### 주간").contains("### 매일").doesNotContain("\n\n\n");
+
+        List<String> more = new ArrayList<>(CHUNKS);
+        more.add(c + 1, "## 점검\n### 월간\n\n청크에만 있는 월간 점검 글입니다.");
+        assertThat(DocumentLineMap.of(MD, more).regions()).singleElement().satisfies(r -> assertThat(r.start()).isEqualTo(r.end()));
+        assertThat(String.join("\n", resolve(MD, more, Map.of("r0", EditPlanner.TO_CHUNKS)).lines()))
+                .contains("\n\n### 월간\n\n청크에만 있는 월간 점검 글입니다.\n\n## 백업");
+        assertThat(changed(resolve(MD, more, Map.of("r0", EditPlanner.TO_MD)))).singleElement().satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.GONE);
+            assertThat(i.from()).isEqualTo(c + 1);
+        });
+    }
+
+    @Test
+    @DisplayName("MD 의 제목이 청크 내용으로 바뀌면, 그 제목을 숨은 줄로 가진 다른 청크도 따라 바뀐다")
+    void resolvedHeadingIsFollowed() {
+        List<String> chunks = editedChunk("### 매일", "## 점검", "## 정기 점검");
+        Plan p = resolve(MD, chunks, Map.of("r0", EditPlanner.TO_CHUNKS));
+        assertThat(p.items().get(chunk("### 주간"))).satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.FOLLOW);
+            assertThat(i.text()).startsWith("## 정기 점검\n### 주간");
+        });
+    }
+
+    @Test
+    @DisplayName("분할기가 원래 빼는 줄은 어긋난 것이 아니다 — 합친 슬라이드의 반복 제목과 청크 사이의 구분선")
+    void droppedLinesAreNotDiverged() {
+        EditPlanner.Settings s = new EditPlanner.Settings(600, 200, 0, false, false);
+        EditPlanner.Splitter sp = new SectionSplitter(LOADER, new ChunkSplitter(), "x.pptx", s);
+        List<String> md = MdLines.split("[페이지: 1]\n\n## 장\n\n### 절\n\n" + p("첫 쪽", 200) + "\n\n[페이지: 2]\n\n## 장\n\n### 절\n\n" + p("둘째 쪽", 200));
+        List<String> chunks = sp.split(String.join("\n", md));
+        assertThat(chunks).as("같은 제목의 슬라이드 둘은 한 청크다").hasSize(1);
+        DocumentLineMap map = DocumentLineMap.of(md, chunks);
+        assertThat(map.regions()).isEmpty();
+        assertThat(map.entries().get(0).omitted()).hasSize(2);
+
+        // 고친 뒤에도 뺀 채로 둔다. 앞의 제목을 고쳐 더는 반복이 아니면 뒤의 제목이 나온다
+        int l = md.size() - 1;
+        Plan body = EditPlanner.plan(md, map, chunks, List.of(h(l, l + 1, md.get(l) + " 고침")), s, sp, Map.of());
+        assertThat(body.items()).singleElement().satisfies(i -> assertThat(i.text().lines().filter("## 장"::equals)).hasSize(1));
+        Plan head = EditPlanner.plan(md, map, chunks, List.of(h(2, 3, "## 새 장")), s, sp, Map.of());
+        assertThat(reopen(head).regions()).isEmpty();
+        assertThat(head.items().stream().map(Item::text).filter(java.util.Objects::nonNull)).anyMatch(t -> t.contains("## 새 장")).anyMatch(t -> t.lines().anyMatch("## 장"::equals));
+
+        int second = md.lastIndexOf("## 장");
+        for (EditPlanner.Hunk edit : List.of(h(second, second + 1, "## 다른 장"), h(second + 2, second + 3, "### 다른 절"), h(second, second + 1), h(4, 5, "### 새 절"),
+                h(second - 1, second - 1, "", "쪽 표지와 제목 사이에 넣은 글"), h(second + 1, second + 1, "제목 사이에 넣은 글"))) {
+            Plan other = EditPlanner.plan(md, map, chunks, List.of(edit), s, sp, Map.of());
+            assertThat(reopen(other).regions()).as(edit.toString()).isEmpty();
+        }
+
+        List<String> ruled = new ArrayList<>(MD);
+        ruled.addAll(at("## 백업"), List.of("---", ""));
+        assertThat(DocumentLineMap.of(ruled, CHUNKS).regions()).isEmpty();
+        ruled.set(ruled.indexOf("---"), "청크에 없는 글");
+        assertThat(DocumentLineMap.of(ruled, CHUNKS).regions()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("쪽 단위 문서를 청크 내용으로 맞춰도 쪽 표지는 제자리다")
+    void keepsPageMarks() {
+        List<String> md = MdLines.split("[페이지: 1]\n\n## 하나\n\n옛 글 하나\n\n[페이지: 2]\n\n## 둘\n\n옛 글 둘\n\n[페이지: 3]\n\n## 셋\n\n글 셋");
+        List<String> chunks = List.of("## 하나\n\n새 글 하나", "## 둘\n\n새 글 둘", "## 셋\n\n글 셋");
+        DocumentLineMap map = DocumentLineMap.of(md, chunks);
+        assertThat(map.regions()).hasSize(1);
+        EditPlanner.Hunk h = new RegionMerge(md, map.regions().get(0), chunks, false).toChunks();
+        assertThat(String.join("\n", applied(md, List.of(h))))
+                .isEqualTo("[페이지: 1]\n\n## 하나\n\n새 글 하나\n\n[페이지: 2]\n\n## 둘\n\n새 글 둘\n\n[페이지: 3]\n\n## 셋\n\n글 셋");
+    }
+
     @Test
     @DisplayName("쪽 단위 문서 — 쪽을 넘어 합치지 않고, 쪽 표지 뒤에 넣은 글은 그 쪽의 것이다")
     void respectsPages() {

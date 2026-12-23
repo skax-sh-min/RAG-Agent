@@ -4,8 +4,10 @@ import com.example.ragagent.ingestion.ChunkSplitter;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -16,7 +18,8 @@ import java.util.regex.Pattern;
  * 따라가며 MD 의 다음 줄과 같으면 자기 줄, 아니면 앞에 나온 줄의 사본인지 본다. 둘 다 아니면 그 청크는 MD 와 <b>어긋난</b> 것이다(청크 화면에서 따로
  * 고쳤거나 인덱싱 뒤에 MD 가 바뀌었다).
  *
- * <p>빈 줄과 페이지 표지는 비교에서 뺀다. 줄은 공백을 접어 비교한다.
+ * <p>빈 줄과 페이지 표지는 비교에서 뺀다. 줄은 공백을 접어 비교한다. 분할기가 <b>원래 빼는 줄</b>도 어긋난 것이 아니다: 제목이 같은 슬라이드를 합칠 때 뒤
+ * 슬라이드의 반복 제목({@link Entry#omitted()}), 청크 사이에 홀로 남은 구분선.
  */
 public final class DocumentLineMap {
 
@@ -40,8 +43,9 @@ public final class DocumentLineMap {
      *
      * @param start   자기 줄의 시작(MD 줄 번호) — 어긋난 청크는 -1
      * @param end     자기 줄의 끝(다음 줄)
+     * @param omitted 자기 줄이지만 본문에는 없는 MD 줄 — 쪽이 바뀐 뒤 되풀이된 제목
      */
-    public record Entry(int index, boolean aligned, int start, int end, List<HiddenGroup> hidden) {}
+    public record Entry(int index, boolean aligned, int start, int end, List<HiddenGroup> hidden, List<Integer> omitted) {}
 
     /**
      * 청크와 MD 가 다른 구간 — MD 의 [{@code start}, {@code end}) 와 청크 {@code firstChunk}~{@code lastChunk}. 청크가 없으면(MD 에만 있는 내용)
@@ -108,12 +112,18 @@ public final class DocumentLineMap {
         /** 내용 줄만 모은 MD(정규화)와 그 원래 줄 번호. */
         private final List<String> text = new ArrayList<>();
         private final List<Integer> raw = new ArrayList<>();
+        /** 이 내용 줄 바로 앞에서 쪽이 바뀌는가. */
+        private final List<Boolean> newPage = new ArrayList<>();
         /** 내용 → 나오는 자리들(오름차순). */
         private final Map<String, List<Integer>> positions = new HashMap<>();
 
         Aligner(List<String> md) {
+            boolean page = false;
             for (int i = 0; i < md.size(); i++) {
+                page |= MdLines.marker(md.get(i));
                 if (MdLines.empty(md.get(i))) continue;
+                newPage.add(page);
+                page = false;
                 String n = MdLines.norm(md.get(i));
                 positions.computeIfAbsent(n, k -> new ArrayList<>()).add(text.size());
                 text.add(n);
@@ -142,12 +152,12 @@ public final class DocumentLineMap {
                     }
                 }
                 if (m == null) {
-                    entries.add(new Entry(c, false, -1, -1, List.of()));
+                    entries.add(new Entry(c, false, -1, -1, List.of(), List.of()));
                     if (pendingFrom < 0) pendingFrom = c;
                     pendingLines += lines.size();
                     continue;
                 }
-                if (pendingFrom >= 0 || from > p) {
+                if (pendingFrom >= 0 || !rulesOnly(p, from)) {
                     regions.add(region(p, from, pendingFrom < 0 ? c : pendingFrom, c - 1));
                     pendingFrom = -1;
                     pendingLines = 0;
@@ -155,10 +165,16 @@ public final class DocumentLineMap {
                 entries.add(m.entry);
                 p = m.next;
             }
-            if (pendingFrom >= 0 || p < text.size()) {
+            if (pendingFrom >= 0 || !rulesOnly(p, text.size())) {
                 regions.add(region(p, text.size(), pendingFrom < 0 ? chunkTexts.size() : pendingFrom, chunkTexts.size() - 1));
             }
             return new DocumentLineMap(entries, regions);
+        }
+
+        /** 청크 사이에 남은 줄이 없거나 구분선뿐인가. */
+        private boolean rulesOnly(int from, int to) {
+            for (int i = from; i < to; i++) if (!MdLines.rule(text.get(i))) return false;
+            return true;
         }
 
         private Region region(int from, int to, int firstChunk, int lastChunk) {
@@ -176,6 +192,8 @@ public final class DocumentLineMap {
             int first = -1;
             int last = -1;
             boolean afterCodeMark = false;
+            List<Integer> omitted = new ArrayList<>();
+            Set<String> headings = new HashSet<>();
             for (int k = 0; k < lines.size(); k++) {
                 String line = lines.get(k);
                 if (line.isBlank()) {
@@ -187,6 +205,12 @@ public final class DocumentLineMap {
                     continue;
                 }
                 String n = MdLines.norm(line);
+                int skip = repeatedHeadings(p, headings);
+                if (skip > 0 && !text.get(p).equals(n) && p + skip < text.size() && text.get(p + skip).equals(n)) {
+                    for (int q = p; q < p + skip; q++) omitted.add(raw.get(q));
+                    p += skip;
+                }
+                if (MdLines.headingLevel(n) > 0) headings.add(n);
                 if (p < text.size() && text.get(p).equals(n)) {
                     int at = raw.get(p);
                     if (first < 0) first = at;
@@ -204,7 +228,15 @@ public final class DocumentLineMap {
             }
             if (first < 0) return null;
             if (pending.stream().anyMatch(h -> h.kind() != HiddenKind.BLANK)) groups.add(new HiddenGroup(-1, List.copyOf(pending)));
-            return new Match(new Entry(index, true, first, last + 1, List.copyOf(groups)), p);
+            return new Match(new Entry(index, true, first, last + 1, List.copyOf(groups), List.copyOf(omitted)), p);
+        }
+
+        /** 쪽이 바뀐 자리에서 이 청크에 이미 나온 제목이 몇 줄 되풀이되는가 — 분할기는 제목이 같은 슬라이드를 합칠 때 이 줄들을 뺀다. */
+        private int repeatedHeadings(int p, Set<String> seen) {
+            if (p >= text.size() || !newPage.get(p)) return 0;
+            int n = 0;
+            while (p + n < text.size() && (n == 0 || !newPage.get(p + n)) && MdLines.headingLevel(text.get(p + n)) > 0 && seen.contains(text.get(p + n))) n++;
+            return n;
         }
 
         private Hidden hidden(int at, String line, String n, int p, boolean afterCodeMark) {

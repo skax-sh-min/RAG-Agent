@@ -76,7 +76,12 @@ public class DocumentEditService {
     public record Draft(String token, List<BlockEdits.Touch> touches, Map<String, String> choices) {}
 
     /** @param digest 계획의 지문 — 화면이 본 계획과 저장할 때 다시 세운 계획이 같은지 가린다 */
-    public record Planned(EditorDocument doc, BlockEdits.Resolved edits, EditPlanner.Plan plan, String digest) {}
+    public record Planned(EditorDocument doc, BlockEdits.Resolved edits, EditPlanner.Plan plan, String digest) {
+        /** 저장하면 달라지는 것이 있는가 — MD 는 그대로인데 어긋난 청크만 다시 만드는 저장도 있다. */
+        public boolean changed() {
+            return !plan.lines().equals(doc.lines()) || plan.changed();
+        }
+    }
 
     /**
      * 저장 계획을 세운다. 미리보기와 저장이 같은 이 함수를 부른다.
@@ -99,13 +104,26 @@ public class DocumentEditService {
             // 저장한 뒤 다시 열었을 때 모든 청크가 새 MD 와 이어져야 한다 — 이어지지 않는 계획은 쓰지 않는다
             DocumentLineMap back = DocumentLineMap.of(plan.lines(),
                     plan.items().stream().filter(i -> i.kind() != EditPlanner.Kind.GONE).map(EditPlanner.Item::text).toList());
-            if (back.divergedChunks() != d.map().divergedChunks() || back.regions().size() > d.map().regions().size()) {
-                plan = new EditPlanner.Plan(plan.lines(), plan.items(), EditPlanner.Why.of("mismatch"));
+            int left = 0;           // 맞추지 않고 그대로 둔 구간은 어긋난 채 남는다
+            int open = 0;
+            for (int i = 0; i < d.map().regions().size(); i++) {
+                if (resolution(draft, i) != null) continue;
+                open++;
+                left += d.map().regions().get(i).chunkCount();
+            }
+            if (back.divergedChunks() != left || back.regions().size() > open) {
+                plan = new EditPlanner.Plan(plan.lines(), plan.items(), EditPlanner.Why.of("mismatch"), plan.hunks());
             }
         }
         StringBuilder sb = new StringBuilder();
         for (EditPlanner.Item i : plan.items()) if (i.kind() != EditPlanner.Kind.SAME) sb.append(i.kind()).append(i.from()).append(TextHash.sha256(i.text()));
         return new Planned(d, edits, plan, TextHash.sha256(sb.append(String.join("\n", plan.lines())).toString()));
+    }
+
+    /** 어긋난 구간 {@code index} 를 맞추기로 한 방향({@link EditPlanner#TO_MD}·{@link EditPlanner#TO_CHUNKS}), 그대로 두면 {@code null}. */
+    static String resolution(Draft draft, int index) {
+        String how = draft.choices() == null ? null : draft.choices().get(EditPlanner.regionKey(index));
+        return EditPlanner.TO_MD.equals(how) || EditPlanner.TO_CHUNKS.equals(how) ? how : null;
     }
 
     /** 그림 파일이 실제로 있는지 — 세터 주입(없으면 새 그림을 받지 않는다). */

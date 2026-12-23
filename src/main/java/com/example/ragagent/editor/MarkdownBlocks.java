@@ -35,7 +35,6 @@ public final class MarkdownBlocks {
 
     private static final Pattern ITEM = Pattern.compile("^(\\s*(?:[-*+]|\\d{1,9}[.)])\\s+)(\\S.*)$");
     private static final Pattern ITEM_START = Pattern.compile("^\\s*(?:[-*+]|\\d{1,9}[.)])(?:\\s.*)?$");
-    private static final Pattern RULE = Pattern.compile("^\\s{0,3}(?:-\\s*){3,}$|^\\s{0,3}(?:\\*\\s*){3,}$|^\\s{0,3}(?:_\\s*){3,}$");
     private static final Pattern IMAGE = Pattern.compile("^\\s*\\[이미지(\\([^)]*\\))?:[ \\t]*([^\\]]+?)[ \\t]*]\\s*$");
     private static final Pattern DESCRIPTION = Pattern.compile("^\\s*\\[이미지 설명:([^\\]]*)]\\s*$");
     private static final Pattern PAGE_NO = Pattern.compile("(\\d+)");
@@ -66,7 +65,7 @@ public final class MarkdownBlocks {
             for (int k = i + 1; k < n; k++) if (MdLines.fence(lines.get(k))) return k + 1;
             return n;
         }
-        if (MdLines.marker(line) || MdLines.headingLevel(line) > 0 || RULE.matcher(line).matches()) return i + 1;
+        if (MdLines.marker(line) || MdLines.headingLevel(line) > 0 || MdLines.rule(line)) return i + 1;
         if (IMAGE.matcher(line).matches()) return i + 1 < n && DESCRIPTION.matcher(lines.get(i + 1)).matches() ? i + 2 : i + 1;
         boolean table = MdLines.table(line);
         boolean list = ITEM_START.matcher(line).matches();
@@ -76,7 +75,7 @@ public final class MarkdownBlocks {
             String next = lines.get(k);
             if (next.isBlank() || MdLines.fence(next) || MdLines.marker(next) || MdLines.headingLevel(next) > 0 || IMAGE.matcher(next).matches()) break;
             if (table != MdLines.table(next) || quote != next.strip().startsWith(">")) break;
-            if (!list && !table && !quote && (ITEM_START.matcher(next).matches() || RULE.matcher(next).matches())) break;
+            if (!list && !table && !quote && (ITEM_START.matcher(next).matches() || MdLines.rule(next))) break;
         }
         return k;
     }
@@ -98,7 +97,7 @@ public final class MarkdownBlocks {
         if (level > 0) {
             InlineText.Parsed p = InlineText.parse(first.substring(level).strip());
             b = new Block(start, end, Type.HEADING, level, p.exact(), raw, p.spans(), null, null, null, null, null);
-        } else if (RULE.matcher(first).matches()) {
+        } else if (MdLines.rule(first)) {
             return new Block(start, end, Type.RULE, 0, false, raw, null, null, null, null, null, null);
         } else if (IMAGE.matcher(first).matches()) {
             Matcher m = IMAGE.matcher(first);
@@ -150,7 +149,7 @@ public final class MarkdownBlocks {
     private static boolean plainStart(String line) {
         List<String> one = List.of(line);
         return !line.isBlank() && !MdLines.fence(line) && !MdLines.marker(line) && MdLines.headingLevel(line) == 0 && !MdLines.table(line)
-                && !IMAGE.matcher(line).matches() && !ITEM_START.matcher(line).matches() && !RULE.matcher(line).matches()
+                && !IMAGE.matcher(line).matches() && !ITEM_START.matcher(line).matches() && !MdLines.rule(line)
                 && !one.get(0).strip().startsWith(">");
     }
 
