@@ -15,7 +15,6 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -206,11 +205,10 @@ public class DocxAnnotationShapeMerger {
 
         BufferedImage picImg;
         try {
-            picImg = ImageIO.read(new ByteArrayInputStream(pictureBytes));
-        } catch (IOException e) {
+            picImg = DocumentImageOverwriteService.decode(pictureBytes);     // 크기를 먼저 보고 상한 안일 때만 푼다 — 크기는 문서가 정한다
+        } catch (IOException | RuntimeException e) {
             return null;
         }
-        if (picImg == null) return null;
 
         double scaleX = picWidthPt > 0 ? picImg.getWidth() / picWidthPt : 1.0;
         double scaleY = picHeightPt > 0 ? picImg.getHeight() / picHeightPt : 1.0;

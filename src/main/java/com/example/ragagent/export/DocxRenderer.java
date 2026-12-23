@@ -16,7 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.io.InputStream;
@@ -610,16 +611,21 @@ public final class DocxRenderer {
 
     private static int[] scaledSize(Path path, int maxWidthEmu) {
         int maxHeight = Math.min(MAX_IMAGE_HEIGHT_EMU, maxWidthEmu * 4);
-        try {
-            BufferedImage img = ImageIO.read(path.toFile());
-            if (img == null || img.getWidth() <= 0 || img.getHeight() <= 0) {
-                return new int[]{maxWidthEmu, maxWidthEmu};
+        try (ImageInputStream in = ImageIO.createImageInputStream(path.toFile())) {
+            // 크기만 읽는다 — 그림을 다 풀면 큰 사진 한 장이 수백 MB 를 쓴다.
+            ImageReader reader = ImageIO.getImageReaders(in).next();
+            int width, height;
+            try {
+                reader.setInput(in, true, true);
+                width = reader.getWidth(0);
+                height = reader.getHeight(0);
+            } finally {
+                reader.dispose();
             }
-            double scale = Math.min(1.0, (double) maxWidthEmu / Units.toEMU(img.getWidth()));
-            int h = (int) (Units.toEMU(img.getHeight()) * scale);
+            double scale = Math.min(1.0, (double) maxWidthEmu / Units.toEMU(width));
+            int h = (int) (Units.toEMU(height) * scale);
             if (h > maxHeight) scale *= (double) maxHeight / h;
-            return new int[]{(int) (Units.toEMU(img.getWidth()) * scale),
-                             (int) (Units.toEMU(img.getHeight()) * scale)};
+            return new int[]{(int) (Units.toEMU(width) * scale), (int) (Units.toEMU(height) * scale)};
         } catch (Exception e) {
             return new int[]{maxWidthEmu, maxWidthEmu};
         }
