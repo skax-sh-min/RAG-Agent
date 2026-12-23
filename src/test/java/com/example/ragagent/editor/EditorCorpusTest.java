@@ -134,6 +134,9 @@ class EditorCorpusTest {
                     if (used.add(x.start())) many.add(q % 3 == 0 ? new BlockEdits.Touch(x.start(), "set", raw(x.raw() + " 고침"), null) : q % 3 == 1 ? after(x, P) : new BlockEdits.Touch(x.start(), x.type() == MarkdownBlocks.Type.PAGE ? "keep" : "delete", null, null));
                 }
                 run("16 여섯 곳 한꺼번에", d, blocks, many, stats, bad);
+                if (k % 4 == 0) for (BlockEdits.Touch t : List.of(after(g, P), after(g, "#### 새 소제목", "짧은 안내 한 줄입니다."), after(b, P, P, P, P, P),
+                        new BlockEdits.Touch(b.start(), "set", raw("짧게"), List.of(raw(P))))) choose(d, blocks, List.of(t), stats, bad);
+                if (k % 4 == 0 && cut.size() > 2) choose(d, blocks, cut.subList(1, cut.size() - 1), stats, bad);
             }
         });
         new TreeMap<>(stats).forEach((k, v) -> System.out.printf("%s n=%d | 임베딩 %s | 새 청크 %d | 따라 바뀜 %s | 가장 긴 청크 %s%n", k, v.size(), pct(v, 0),
@@ -173,14 +176,40 @@ class EditorCorpusTest {
         run(kind, d, blocks, List.of(t), stats, bad);
     }
 
+    /** 내놓은 처리 방법은 모두 지켜져야 한다 — 고르면 그 선택이 계획에 남고, 저장 뒤에도 청크가 MD 와 이어진다. */
+    private static void choose(Doc d, List<MarkdownBlocks.Block> blocks, List<BlockEdits.Touch> t, Map<String, List<int[]>> stats, List<String> bad) {
+        EditPlanner.Plan auto;
+        List<EditPlanner.Hunk> hunks;
+        try {
+            hunks = BlockEdits.toHunks(d.md, blocks, t);
+            auto = EditPlanner.plan(d.md, d.map, d.chunks, hunks, d.settings, d.splitter, Map.of());
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        for (EditPlanner.Item i : auto.items()) {
+            for (String o : i.options()) {
+                if (o.equals(EditPlanner.AUTO)) continue;
+                Map<String, String> choices = Map.of(i.key(), o);
+                run("17 고른 방법 " + o, d, blocks, t, choices, stats, bad);
+                EditPlanner.Plan p = EditPlanner.plan(d.md, d.map, d.chunks, hunks, d.settings, d.splitter, choices);
+                if (p.items().stream().noneMatch(x -> i.key().equals(x.key()) && x.choice().equals(o))) bad.add("17 " + o + " " + d.id + "@" + t.get(0).block() + " 고른 방법이 계획에 없다");
+            }
+        }
+    }
+
     private static void run(String kind, Doc d, List<MarkdownBlocks.Block> blocks, List<BlockEdits.Touch> t, Map<String, List<int[]>> stats, List<String> bad) {
+        run(kind, d, blocks, t, Map.of(), stats, bad);
+    }
+
+    private static void run(String kind, Doc d, List<MarkdownBlocks.Block> blocks, List<BlockEdits.Touch> t, Map<String, String> choices, Map<String, List<int[]>> stats,
+                            List<String> bad) {
         String at = kind + " " + d.id.substring(0, Math.min(14, d.id.length())) + "@" + t.get(0).block();
         try {
             EditPlanner.Plan p;
             List<EditPlanner.Hunk> hunks;
             try {
                 hunks = BlockEdits.toHunks(d.md, blocks, t);
-                p = EditPlanner.plan(d.md, d.map, d.chunks, hunks, d.settings, d.splitter, Map.of());
+                p = EditPlanner.plan(d.md, d.map, d.chunks, hunks, d.settings, d.splitter, choices);
             } catch (IllegalArgumentException e) {
                 return;     // 쪽 구분선처럼 원래 못 고치는 것
             }

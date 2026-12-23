@@ -94,9 +94,9 @@ public final class BlockEdits {
             if (KEEP.equals(action)) {
                 if (!added.isEmpty()) put(out, placed, b.end(), b.end(), t.block(), added, true, tight);
             } else if (SET.equals(action)) {
-                boolean more = !added.isEmpty();
-                added.add(0, new Part(own, -1));
-                put(out, placed, b.start(), b.end(), t.block(), added, false, more && tight);
+                put(out, placed, b.start(), b.end(), t.block(), List.of(new Part(own, -1)), false, false);
+                // 뒤에 넣은 글은 따로 둔다 — 한 구간으로 묶으면 청크 경계에 넣은 글인데도 앞 청크의 수정으로 보여 자리를 고를 수 없다
+                if (!added.isEmpty()) put(out, placed, b.end(), b.end(), t.block(), added, true, tight);
             } else if (DELETE.equals(action)) {
                 if (b.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 지울 수 없습니다");
                 if (added.isEmpty()) {

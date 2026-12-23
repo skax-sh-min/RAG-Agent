@@ -120,6 +120,17 @@ class MarkdownBlocksTest {
     }
 
     @Test
+    @DisplayName("고치고 그 뒤에 넣으면 두 구간이다 — 넣은 글이 어느 청크로 갈지 따로 정할 수 있다")
+    void editAndInsertAreSeparate() {
+        Block p = block(Type.PARAGRAPH);
+        Touch t = new Touch(p.start(), "set", text("PARAGRAPH", 0, "고친 글"), List.of(text("PARAGRAPH", 0, "넣은 글")));
+        BlockEdits.Resolved r = BlockEdits.resolve(LINES, BLOCKS, List.of(t));
+        assertThat(r.hunks()).containsExactly(new EditPlanner.Hunk(p.start(), p.end(), List.of("고친 글")), new EditPlanner.Hunk(p.end(), p.end(), List.of("", "넣은 글")));
+        assertThat(r.placed()).extracting(BlockEdits.Placed::hunk).containsExactly(0, 1);
+        assertThat(apply(t)).contains("## 점검\n고친 글\n\n넣은 글\n\n- 하나");
+    }
+
+    @Test
     @DisplayName("지우면 뒤따르는 빈 줄도 함께 지워 빈 줄이 겹치지 않는다")
     void deletesTrailingBlank() {
         assertThat(apply(new Touch(block(Type.IMAGE).start(), "delete", null, null))).contains("```\n\n---").doesNotContain("순서도");

@@ -364,6 +364,25 @@ class DocumentSaveServiceTest {
     }
 
     @Test
+    @DisplayName("고른 처리 방법대로 저장한다 — 뒤 청크에 붙이거나 새 청크로 떼고, 취소하면 처음과 같다")
+    void savesAsChosen() throws Exception {
+        List<String> before = snapshot();
+        Touch t = new Touch(8, "keep", null, List.of(raw("경계에 넣은 글입니다.")));
+        EditPlanner.Item asked = edits.plan(edits.open(DOC), draft(t)).plan().items().stream().filter(i -> i.key() != null).findFirst().orElseThrow();
+
+        save(new DocumentEditService.Draft(edits.open(DOC).token(), List.of(t), Map.of(asked.key(), EditPlanner.NEXT)), false);
+        assertThat(edits.open(DOC).chunks()).hasSize(3).filteredOn(c -> c.fullText().contains("경계에 넣은 글입니다.")).singleElement()
+                .satisfies(c -> assertThat(c.id()).isEqualTo("chunk-2"));
+        finish(saves.undo(DOC, edits.open(DOC).token(), "root"));
+        assertThat(snapshot()).isEqualTo(before);
+
+        save(new DocumentEditService.Draft(edits.open(DOC).token(), List.of(t), Map.of(asked.key(), EditPlanner.OWN)), false);
+        assertThat(edits.open(DOC).chunks()).hasSize(4).filteredOn(c -> c.fullText().contains("경계에 넣은 글입니다.")).singleElement()
+                .satisfies(c -> assertThat(c.id()).doesNotStartWith("chunk-"));
+        assertThat(edits.open(DOC).map().regions()).isEmpty();
+    }
+
+    @Test
     @DisplayName("다른 저장 뒤 — 고치기 전 글이 그대로인 자리에만 앞서 모은 수정을 다시 얹는다")
     void rebase() throws Exception {
         save(draft(new Touch(0, "keep", null, List.of(raw("맨 앞에 넣은 새 문단입니다."))), new Touch(12, "set", raw("주간 정리를 바꿨습니다."), null)), false);

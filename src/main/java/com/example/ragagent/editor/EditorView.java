@@ -34,8 +34,11 @@ public final class EditorView {
      *
      * @param no     저장 뒤의 순번(1부터), 없어지는 청크는 지금의 순번
      * @param anchor 화면의 블록 — {@code b줄번호}(원래 블록) 또는 {@code a줄번호:순번}(그 뒤에 넣은 블록), 없어지는 청크는 {@code null}
+     * @param key     처리 방법을 고를 때의 이름, 고를 것이 없으면 {@code null}
+     * @param options 고를 수 있는 처리 방법, {@code choice} 는 그중 지금 따르는 것
      */
-    public record PlanItem(String kind, int no, String name, int before, int after, String why, String anchor) {}
+    public record PlanItem(String kind, int no, String name, int before, int after, String why, String anchor, String key, List<String> options,
+                           String choice) {}
 
     /** 저장 뒤의 청크 경계. {@code inside} 는 블록 안에서 시작한다는 뜻. */
     public record Border(int no, String kind, int length, String anchor, boolean inside) {}
@@ -109,7 +112,7 @@ public final class EditorView {
             if (i.kind() != EditPlanner.Kind.SAME) {
                 items.add(new PlanItem(i.kind().name(), gone ? i.from() + 1 : no, name(gone ? MdLines.split(i.oldText()) : plan.lines().subList(i.start(), i.end())),
                         i.oldText() == null ? 0 : i.oldText().length(), i.text() == null ? 0 : i.text().length(), why(i.why(), messages, locale),
-                        at == null ? null : at.name()));
+                        at == null ? null : at.name(), i.key(), i.options(), i.choice()));
             }
             if (at != null) borders.add(new Border(no, i.kind().name(), i.text().length(), at.name(), at.inside()));
         }

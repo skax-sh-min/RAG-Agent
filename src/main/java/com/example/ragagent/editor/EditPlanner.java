@@ -70,7 +70,8 @@ public final class EditPlanner {
      * @param text    새 본문({@link Kind#GONE} 이면 {@code null})
      * @param start   새 MD 에서 자기 줄의 시작(어긋난 청크·없어지는 청크는 -1)
      * @param key     처리 방법을 고를 때의 이름, 고를 것이 없으면 {@code null}
-     * @param options 고를 수 있는 처리 방법({@code auto} 포함)
+     * @param options 고를 수 있는 처리 방법({@code auto} 포함) — 지킬 수 없는 것은 넣지 않는다
+     * @param choice  이 계획이 실제로 따른 처리 방법. 고른 것을 지킬 수 없게 됐으면 {@code auto}
      */
     public record Item(Kind kind, int from, String text, String oldText, int start, int end, Why why, String key, List<String> options,
                        String choice) {}
@@ -91,6 +92,8 @@ public final class EditPlanner {
     public static final String PREV = "prev";
     public static final String NEXT = "next";
     public static final String OWN = "own";
+    /** 짧아진 청크를 이웃과 합치지 않고 그대로 둔다. */
+    public static final String KEEP = "keep";
 
     private static final Pattern PIECE_NO = Pattern.compile(" \\((\\d+)\\)$");
     private static final Pattern PAGE = Pattern.compile("^\\[페이지:\\s*\\d+]$");
@@ -143,6 +146,8 @@ public final class EditPlanner {
         final List<Line> lines = new ArrayList<>();
         boolean touched;
         String key;                 // 경계에 넣은 내용의 이름
+        boolean canPrev;            // 그 내용을 앞·뒤 청크에 붙일 수 있는가
+        boolean canNext;
 
         Unit(int chunk, Region region) {
             this.chunk = chunk;
@@ -255,14 +260,14 @@ public final class EditPlanner {
             }
             int lo = i;
             int hi = i;
-            String choice = choices.getOrDefault(key(u), AUTO);
+            Room room = room(units, i, ctx, items);
+            String choice = room.settle(choices.getOrDefault(key(u), AUTO));
             boolean widened = false;
             for (int round = 0; round < 2; round++) {
                 boolean wantPrev = round == 0 && PREV.equals(choice) && u.key == null;
                 boolean wantNext = round == 0 && NEXT.equals(choice) && u.key == null;
-                int len = length(units, lo, hi);
-                boolean small1 = len < settings.min() && (u.chunk < 0 || chunks.get(u.chunk).length() >= settings.min()) && !OWN.equals(choice) && !ONE.equals(choice);
-                if (!wantPrev && !wantNext && !small1) break;
+                boolean tooSmall = tooSmall(u, length(units, lo, hi)) && !OWN.equals(choice) && !ONE.equals(choice) && !KEEP.equals(choice);
+                if (!wantPrev && !wantNext && !tooSmall) break;
                 boolean next = mergeable(units, hi, hi + 1, ctx);
                 boolean prev = mergeable(units, lo - 1, lo, ctx) && absorbable(items, units.get(lo - 1));
                 boolean continues = next && ctx.level[units.get(hi + 1).first().at] == 0;
@@ -277,7 +282,7 @@ public final class EditPlanner {
                 Unit p = units.get(lo);
                 items.removeIf(x -> x.from() == p.chunk && x.from() >= 0);
             }
-            items.addAll(render(units, lo, hi, i, ctx, widened, choice));
+            items.addAll(render(units, lo, hi, i, ctx, widened, choice, room));
             i = hi;
         }
         return new Plan(now, List.copyOf(items), null);
@@ -287,11 +292,47 @@ public final class EditPlanner {
         return u.key != null ? u.key : "c" + u.chunk;
     }
 
-    /** 이미 결과를 낸 앞 묶음과 합쳐도 되는가 — 손대지 않은 청크 하나일 때만(이미 나뉘거나 합쳐진 것은 다시 건드리지 않는다). */
+    /** 최소 크기보다 작아진 묶음인가 — 원래부터 작던 청크는 아니다. */
+    private boolean tooSmall(Unit u, int length) {
+        return length < settings.min() && (u.chunk < 0 || chunks.get(u.chunk).length() >= settings.min());
+    }
+
+    /**
+     * 이 묶음에서 지킬 수 있는 처리 방법.
+     *
+     * @param prev  앞 청크에 붙일 수 있는가(쪽을 넘거나 어긋난 구간이거나 이미 나뉜 청크면 아니다)
+     * @param small 자동이면 이웃과 합칠 만큼 작아졌는가
+     * @param join  원래 청크라 이웃과 통째로 합치는 것인가 — 거짓이면 경계에 넣은 글만 옮긴다
+     */
+    private record Room(boolean prev, boolean next, boolean small, boolean join) {
+        String settle(String choice) {
+            boolean ok = switch (choice) {
+                case PREV -> prev;
+                case NEXT -> next;
+                case OWN -> !join;
+                case KEEP -> join && small;
+                case ONE -> true;
+                default -> false;
+            };
+            return ok ? choice : AUTO;
+        }
+    }
+
+    private Room room(List<Unit> units, int i, Context ctx, List<Item> items) {
+        Unit u = units.get(i);
+        if (u.key != null) return new Room(u.canPrev, u.canNext, false, false);
+        boolean prev = mergeable(units, i - 1, i, ctx) && absorbable(items, units.get(i - 1));
+        boolean next = mergeable(units, i, i + 1, ctx) && units.get(i + 1).chunk >= 0;
+        return new Room(prev, next, tooSmall(u, length(units, i, i)) && (prev || next), true);
+    }
+
+    /** 이미 결과를 낸 앞 묶음과 합쳐도 되는가 — 통째로 청크 하나일 때만(이미 나뉘거나 합쳐진 것은 다시 건드리지 않는다). */
     private static boolean absorbable(List<Item> items, Unit prev) {
         if (prev.chunk < 0) return false;
         List<Item> made = items.stream().filter(x -> x.from() == prev.chunk).toList();
-        return made.size() == 1 && made.get(0).kind() != Kind.GONE && items.get(items.size() - 1) == made.get(0);
+        if (made.size() != 1 || made.get(0).kind() == Kind.GONE || items.get(items.size() - 1) != made.get(0)) return false;
+        // 나뉜 청크의 끝 조각이 원래 id 를 가진 경우 — 합치면 앞 조각의 글이 두 번 들어간다
+        return made.get(0).start() == prev.first().at && made.get(0).end() == prev.last().at + 1;
     }
 
     private boolean mergeable(List<Unit> units, int a, int b, Context ctx) {
@@ -526,11 +567,18 @@ public final class EditPlanner {
         else if (canPrev) pick = chunks.get(base.get(p).chunk).length() <= chunks.get(base.get(n).chunk).length() ? base.get(p) : base.get(n);
         else pick = canNext ? base.get(n) : null;
         if (pick != null) {
-            pick.key = key;
+            // 앞뒤 경계에 모두 넣어 같은 청크로 모였으면, 이미 고른 쪽의 칸을 남긴다
+            if (pick.key == null || AUTO.equals(choices.getOrDefault(pick.key, AUTO))) {
+                pick.key = key;
+                pick.canPrev = canPrev;
+                pick.canNext = canNext;
+            }
             return pick;
         }
         Unit fresh = new Unit(-1, null);
         fresh.key = key;
+        fresh.canPrev = canPrev;
+        fresh.canNext = canNext;
         if (n >= 0 && !base.get(n).hasContent()) {      // 쪽 표지 바로 뒤에 넣었다 — 이미 뒤 묶음에 담긴 표지를 이리로 옮겨 순서를 지킨다
             fresh.lines.addAll(base.get(n).lines);
             base.get(n).lines.clear();
@@ -544,7 +592,7 @@ public final class EditPlanner {
     /** 한 청크 몫으로 정해진 새 MD 줄 구간. */
     private record Range(int start, int end) {}
 
-    private List<Item> render(List<Unit> units, int lo, int hi, int asked, Context ctx, boolean widened, String choice) {
+    private List<Item> render(List<Unit> units, int lo, int hi, int asked, Context ctx, boolean widened, String choice, Room room) {
         List<Line> lines = new ArrayList<>();
         for (int i = lo; i <= hi; i++) lines.addAll(units.get(i).lines);
         Unit u = units.get(asked);
@@ -554,7 +602,9 @@ public final class EditPlanner {
         boolean fresh = lines.stream().anyMatch(l -> l.fresh);
         // 경계에 통째로 새로 선 묶음의 첫 제목은 그 묶음의 제목이라 나눌 까닭이 아니다
         if (u.chunk < 0 && lo == hi) fresh = lines.stream().filter(l -> l.fresh).count() > 1;
-        boolean one = (len <= settings.limit() || len <= before) && !fresh || ONE.equals(choice) && len <= settings.hardMax();
+        boolean fits = settings.maxChars() <= 0 || whole(units, lo, hi, lines, ctx).length() <= settings.maxChars();
+        if (ONE.equals(choice) && !fits) choice = AUTO;
+        boolean one = (len <= settings.limit() || len <= before) && !fresh || ONE.equals(choice);
         List<Range> ranges = one ? List.of(range(lines)) : pieces(lines, ctx);
 
         // 원래 청크의 id 는 그 글이 가장 많이 남은 조각이 갖는다
@@ -585,19 +635,19 @@ public final class EditPlanner {
             int c = units.get(i).chunk;
             if (c >= 0 && Arrays.stream(keep).noneMatch(k -> k == c)) lost.add(gone(c, units.get(i).hasContent() ? Why.of("gone.merged") : Why.of("gone.deleted")));
         }
-        List<String> options = options(units, lo, hi, asked, ctx, ranges.size(), len, widened, choice);
+        List<String> options = options(u, room, ranges.size() > 1, fits, length(units, asked, asked), choice);
         Unit lead = units.get(lo);
         int[] number = {pieceNumber(lead)};
         boolean offered = false;
         for (int r = 0; r < ranges.size(); r++) {
             Range g = ranges.get(r);
-            String text = ranges.size() == 1 && lo == hi && lead.chunk >= 0 ? inPlace(lead, ctx) : decorate(g, r == 0 ? lead : null, r > 0 ? ranges.get(r - 1) : null, ctx, number);
+            String text = ranges.size() == 1 ? whole(units, lo, hi, lines, ctx) : decorate(g, r == 0 ? lead : null, r > 0 ? ranges.get(r - 1) : null, ctx, number);
             boolean mine = keep[r] >= 0;
             String was = mine ? chunks.get(keep[r]) : null;
             Why why;
-            if (!mine) why = u.chunk < 0 && ranges.size() == 1 ? Why.of("new.own") : ctx.level[g.start()] > 0 ? Why.of("new.heading") : Why.of("new.overflow");
+            if (!mine) why = u.chunk < 0 && r == 0 ? Why.of("new.own") : ctx.level[g.start()] > 0 ? Why.of("new.heading") : Why.of("new.overflow");
             else if (ranges.size() > 1) why = Why.of("edit.split", len, ranges.size());
-            else if (widened) why = Why.of("edit.merged", text.length());
+            else if (widened) why = Why.of(PREV.equals(choice) || NEXT.equals(choice) ? "edit.joined" : "edit.merged", text.length());
             else if (len > settings.limit() && ONE.equals(choice)) why = Why.of("edit.one", text.length());
             else why = Why.of("edit.fits", text.length());
             if (mine && text.equals(was)) {
@@ -613,20 +663,23 @@ public final class EditPlanner {
         return out;
     }
 
-    private List<String> options(List<Unit> units, int lo, int hi, int asked, Context ctx, int pieces, int len, boolean widened, String choice) {
-        Unit u = units.get(asked);
+    /** 묶음 전체를 나누지 않고 한 청크로 둘 때의 본문. */
+    private String whole(List<Unit> units, int lo, int hi, List<Line> lines, Context ctx) {
+        Unit lead = units.get(lo);
+        return lo == hi && lead.chunk >= 0 ? inPlace(lead, ctx) : decorate(range(lines), lead, null, ctx, new int[] {pieceNumber(lead)});
+    }
+
+    /** @param length 고른 묶음만의 길이 */
+    private List<String> options(Unit u, Room room, boolean split, boolean fits, int length, String choice) {
         List<String> out = new ArrayList<>(List.of(AUTO));
-        if ((pieces > 1 || ONE.equals(choice)) && len <= settings.hardMax()) out.add(ONE);
-        if (u.key != null) {
-            // 경계에 넣은 내용: 앞에 붙일지, 뒤에 붙일지, 따로 둘지
-            int p = u.chunk < 0 ? asked - 1 : asked;
-            if (u.chunk >= 0 || mergeable(units, p, asked, ctx)) out.add(PREV);
-            if (u.chunk >= 0 || mergeable(units, asked, asked + 1, ctx)) out.add(NEXT);
-            out.add(OWN);
-        } else if (widened || PREV.equals(choice) || NEXT.equals(choice) || len < settings.chunkSize() / 2) {
-            if (mergeable(units, asked - 1, asked, ctx) && units.get(asked - 1).chunk >= 0) out.add(PREV);
-            if (mergeable(units, asked, asked + 1, ctx) && units.get(asked + 1).chunk >= 0) out.add(NEXT);
+        if ((split || ONE.equals(choice)) && fits) out.add(ONE);
+        // 이웃과 합치기는 짧은 청크에서만 묻는다 — 긴 청크를 합치면 곧바로 다시 나뉜다
+        if (!room.join() || room.small() || PREV.equals(choice) || NEXT.equals(choice) || length < settings.chunkSize() / 2) {
+            if (room.prev()) out.add(PREV);
+            if (room.next()) out.add(NEXT);
         }
+        if (!room.join()) out.add(OWN);
+        else if (room.small()) out.add(KEEP);
         return List.copyOf(out);
     }
 

@@ -146,6 +146,90 @@ class EditPlannerTest {
         assertThat(changed(own)).singleElement().extracting(Item::kind).isEqualTo(Kind.NEW);
     }
 
+    /** 고를 칸이 달린 항목 하나. */
+    private static Item asked(Plan p) {
+        return p.items().stream().filter(i -> i.key() != null).reduce((a, b) -> {
+            throw new AssertionError("고르는 칸이 둘");
+        }).orElseThrow();
+    }
+
+    @Test
+    @DisplayName("경계에 넣은 글 — 앞 청크·뒤 청크·새 청크를 고른 대로 따른다")
+    void boundaryChoices() {
+        int l = at("## 백업");
+        EditPlanner.Hunk hunk = h(l, l, "경계에 넣은 짧은 글입니다.", "");
+        Item auto = asked(plan(hunk));
+        assertThat(auto.from()).isEqualTo(chunk("### 주간"));
+        assertThat(auto.options()).containsExactly(EditPlanner.AUTO, EditPlanner.PREV, EditPlanner.NEXT, EditPlanner.OWN);
+
+        Item next = asked(plan(Map.of(auto.key(), EditPlanner.NEXT), hunk));
+        assertThat(next.from()).isEqualTo(chunk("백업 하나"));
+        assertThat(next.text()).contains("경계에 넣은 짧은 글입니다.").contains("백업 하나");
+        assertThat(next.choice()).isEqualTo(EditPlanner.NEXT);
+        assertThat(next.options()).isEqualTo(auto.options());
+        assertThat(asked(plan(Map.of(auto.key(), EditPlanner.PREV), hunk)).from()).isEqualTo(auto.from());
+        assertThat(asked(plan(Map.of(auto.key(), EditPlanner.OWN), hunk))).satisfies(i -> {
+            assertThat(i.kind()).isEqualTo(Kind.NEW);
+            assertThat(i.why().code()).isEqualTo("new.own");
+        });
+    }
+
+    @Test
+    @DisplayName("짧아진 청크 — 합치지 않고 그대로 두거나, 어느 이웃과 합칠지 고른다")
+    void shrunkenChoices() {
+        int l = at("주간 절차");
+        EditPlanner.Hunk hunk = h(l, l + 1, "짧게 남김.");
+        Item auto = asked(plan(hunk));
+        assertThat(auto.why().code()).isEqualTo("edit.merged");
+        assertThat(auto.options()).contains(EditPlanner.PREV, EditPlanner.NEXT, EditPlanner.KEEP).doesNotContain(EditPlanner.OWN);
+
+        Plan keep = plan(Map.of(auto.key(), EditPlanner.KEEP), hunk);
+        assertThat(changed(keep)).singleElement().satisfies(i -> {
+            assertThat(i.from()).isEqualTo(chunk("### 주간"));
+            assertThat(i.text()).isEqualTo("## 점검\n### 주간\n\n짧게 남김.");
+            assertThat(i.choice()).isEqualTo(EditPlanner.KEEP);
+            assertThat(i.options()).isEqualTo(auto.options());
+        });
+        Item next = asked(plan(Map.of(auto.key(), EditPlanner.NEXT), hunk));
+        assertThat(next.text()).contains("짧게 남김.").contains("백업 하나").doesNotContain("매일 절차");
+        assertThat(next.why().code()).isIn("edit.joined", "edit.split");
+        assertThat(asked(plan(Map.of(auto.key(), EditPlanner.PREV), hunk)).text()).contains("매일 절차").contains("짧게 남김.");
+    }
+
+    @Test
+    @DisplayName("지킬 수 없는 선택은 내놓지 않고, 골라 두었어도 자동으로 본다")
+    void impossibleChoices() {
+        // 문서 맨 앞에는 앞 청크가, 맨 뒤에는 뒤 청크가 없다
+        EditPlanner.Hunk top = h(0, 0, "맨 앞에 넣은 글입니다.", "");
+        Item first = asked(plan(top));
+        assertThat(first.options()).doesNotContain(EditPlanner.PREV).contains(EditPlanner.NEXT, EditPlanner.OWN);
+        assertThat(asked(plan(Map.of(first.key(), EditPlanner.PREV), top)).choice()).isEqualTo(EditPlanner.AUTO);
+        assertThat(asked(plan(h(MD.size(), MD.size(), "", "맨 뒤에 넣은 글입니다."))).options()).doesNotContain(EditPlanner.NEXT).contains(EditPlanner.PREV);
+
+        // 길이 상한이 있으면 그보다 긴 '한 청크로'는 없다
+        int l = at("주간 절차") + 1;
+        List<EditPlanner.Hunk> hunk = List.of(h(l, l, "", p("추가 하나", 400), "", p("추가 둘", 400)));
+        EditPlanner.Settings capped = new EditPlanner.Settings(600, 200, 1000, false, true);
+        Plan p = EditPlanner.plan(MD, MAP, CHUNKS, hunk, capped, SPLITTER, Map.of("c" + chunk("### 주간"), EditPlanner.ONE));
+        assertThat(p.count(Kind.NEW)).isPositive();
+        assertThat(p.items()).allSatisfy(i -> {
+            assertThat(i.options()).doesNotContain(EditPlanner.ONE);
+            assertThat(i.choice()).isEqualTo(EditPlanner.AUTO);
+        });
+    }
+
+    @Test
+    @DisplayName("앞 청크가 이미 나뉘었으면 그 끝 조각과 합치지 않는다 — 앞 조각의 글이 두 번 들어간다")
+    void doesNotJoinSplitNeighbour() {
+        int a = at("매일 절차");
+        int b = at("주간 절차");
+        EditPlanner.Hunk[] both = {h(a, a, p("앞에 넣은 하나", 400), "", p("앞에 넣은 둘", 400), ""), h(b, b + 1, "짧게 남김.")};
+        for (String choice : List.of(EditPlanner.AUTO, EditPlanner.PREV)) {
+            Plan p = plan(Map.of("c" + chunk("### 주간"), choice), both);
+            assertThat(p.items().stream().filter(i -> i.text() != null && i.text().contains("앞에 넣은 하나")).count()).isEqualTo(1);
+        }
+    }
+
     @Test
     @DisplayName("경계의 넣기·지우기가 겹쳐도 새 MD 의 줄 순서와 빈 줄은 고친 그대로다")
     void keepsLineOrder() {
@@ -223,6 +307,7 @@ class EditPlannerTest {
         assertThat(chunks).hasSize(2);
         Plan small = EditPlanner.plan(md, map, chunks, List.of(h(4, 5, "짧다")), s, sp, Map.of());
         assertThat(small.items()).extracting(Item::kind).containsExactly(Kind.EDIT, Kind.SAME);
+        assertThat(small.items().get(0).options()).as("쪽을 넘는 합치기는 고를 수 없다").doesNotContain(EditPlanner.NEXT);
         int after = md.indexOf("[페이지: 2]") + 1;
         Plan own = EditPlanner.plan(md, map, chunks, List.of(h(after, after, "", "## 앞선 둘", "", p("앞선", 300))), s, sp, Map.of());
         assertThat(own.items()).extracting(Item::kind).containsExactly(Kind.SAME, Kind.NEW, Kind.SAME);

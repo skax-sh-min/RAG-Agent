@@ -69,7 +69,8 @@ public class DocumentEditService {
      *
      * @param token   화면이 연 문서의 표({@link EditorDocument#token()})
      * @param touches 고친 블록들
-     * @param choices 청크마다 고른 처리 방법({@link EditPlanner.Item#key()} → {@code one}·{@code prev}·{@code next}·{@code own})
+     * @param choices 청크마다 고른 처리 방법({@link EditPlanner.Item#key()} → {@code one}·{@code prev}·{@code next}·{@code own}·{@code keep}).
+     *                지킬 수 없는 선택은 자동으로 본다
      */
     public record Draft(String token, List<BlockEdits.Touch> touches, Map<String, String> choices) {}
 
