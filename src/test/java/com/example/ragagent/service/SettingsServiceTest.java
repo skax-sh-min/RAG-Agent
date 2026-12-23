@@ -457,6 +457,21 @@ class SettingsServiceTest {
     }
 
     @Test
+    @DisplayName("setProviderEnabled — 키가 없어 등록되지 않은 프로바이더는 '남은 것'으로 세지 않는다")
+    void setProviderEnabled_unconfiguredProviderDoesNotCount() {
+        List<AppProperties.ProviderConfig> pcs = List.of(
+                new AppProperties.ProviderConfig("local", "http://x/v1", null, "m", "BOTH", "LOCAL", 1, true, null, null, null),
+                new AppProperties.ProviderConfig("openai", "https://y/v1", "", "m", "BOTH", "PREMIUM", 1, true, null, null, null));
+        AppProperties p = mock(AppProperties.class);
+        when(p.llmSafe()).thenReturn(new AppProperties.LlmConfig(pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false));
+        ProviderToggle tg = new ProviderToggle();
+        SettingsService svc = new SettingsService(repo, p, audit, circuitBreaker, tg, new ProviderContextWindows(), quotaService());
+
+        assertThatThrownBy(() -> svc.setProviderEnabled("local", false)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(tg.isEnabled("local")).isTrue();
+    }
+
+    @Test
     @DisplayName("providerRows — LOCAL_ONLY 배포에서는 LOCAL 역할 프로바이더만 노출된다")
     void providerRows_localOnlyDeployment_showsOnlyLocalRoleProviders() {
         Map<String, String> nameToRole = new LinkedHashMap<>();

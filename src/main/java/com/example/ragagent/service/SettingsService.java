@@ -786,7 +786,9 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             throw new IllegalArgumentException("알 수 없는 프로바이더입니다: " + name);
         }
         if (!enabled) {
+            // 서버를 만들지 못한 줄(주소·키 없음, 표의 "미설정")은 켜져 있어도 아무 요청도 받지 못한다 — 남은 것으로 세지 않는다.
             long remaining = providers.stream()
+                    .filter(AppProperties.ProviderConfig::isEnabled)
                     .map(AppProperties.ProviderConfig::name)
                     .distinct()
                     .filter(n -> !n.equals(name) && providerToggle.isEnabled(n))
