@@ -278,7 +278,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | 메서드 · 경로 | 하는 일 |
 |---|---|
 | `GET /admin/documents/{docId}/edit?chunk=` | 화면(그 청크 자리에서 열기) |
-| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장 · 번호가 어긋난 제목 수(`misnumbered`) · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
+| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장(`lastSave` — 다른 사람이 했으면 이름 `by`, 그 뒤에 맥락·키워드를 손질한 청크 수 `retouched`) · 번호가 어긋난 제목 수(`misnumbered`) · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
 | `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
 | `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
 | `GET …/edit/region?token=&index=` | 청크와 MD 가 다른 구간의 차이(두 칸, 숨은 줄은 뺀다) |
@@ -289,7 +289,9 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 
 그림 올리기는 청크 화면의 `POST /admin/chunk-images` 를 함께 쓴다.
 
-거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용(사유 평문).
+거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용. 사유는 평문이고 보는 사람의 언어다(`editor.why.*`).
+
+화면 쪽: 저장 진행과 로그인 만료는 `js/admin-task.js`(`followTask` · `sessionEnded`)를 청크 편집과 함께 쓴다. 저장하지 않은 수정은 `localStorage` 의 `doc-edit:<사용자>:<화면>:<문서>` 에 남고, 로그아웃 폼(`layout/base.html`)이 그 사용자의 것을 지운다.
 
 ### 3.5 설정 관리 (SettingsController)
 

@@ -369,13 +369,14 @@ SQLite FTS5 `chunk_fts`(하이브리드 검색의 BM25 축), `tokenize='trigram'
 
 ### `service/DatabaseBackupService.java`
 
-SQLite DB 의 정기 백업. 결정 넷:
+SQLite DB 의 정기 백업. 결정 다섯:
 
 - **앱 풀의 연결을 쓰지 않는다.** 풀이 1개라 그 연결로 백업하면 백업 동안 모든 요청이 기다린다. 원본과 같은 JDBC URL 로 **새 연결**을 연다 — vec0 확장은 싣지 않는다(`VACUUM INTO` 는 가상 테이블을 스키마 행으로, 데이터는 그림자 테이블로 옮기므로 모듈이 필요 없다; 사본의 `vec_*`·`chunk_fts*` 행 수와 FTS 검색이 원본과 같다 — 실측).
 - **파일 복사가 아니라 `VACUUM INTO` 다.** WAL 모드에서는 최근 커밋이 체크포인트 전까지 `-wal` 에만 있어 `memory.db` 복사가 그것을 놓치고, 쓰는 도중 복사는 찢어진 파일이다. `VACUUM INTO` 는 원본에 읽기 트랜잭션 하나만 쥐고 일관된 사본을 쓰므로 다른 연결의 쓰기를 막지 않는다(57 MB 백업 0.5초 동안 쓰기 383건, 최악 13 ms). Online Backup API 는 쓰기를 만나면 처음부터 다시 시작할 수 있어 쓰지 않았다.
-- **이름이 완성의 표시다.** `.partial` 로 쓰고 사본을 열어 `PRAGMA quick_check` 가 `ok` 일 때만 `memory-yyyyMMdd-HHmmss.db` 로 바꾼다. 보관 개수 정리와 `/admin` 목록은 **그 이름 패턴만** 본다. 실패는 예외가 아니라 결과(`RunResult.error`)로 남는다(정기 실행은 스케줄러 스레드, `CuratedImageStore.sweepOrphans()` 와 공유).
+- **이름이 완성의 표시다.** `.partial` 로 쓰고 사본을 열어 `PRAGMA quick_check` 가 `ok` 일 때만 `memory-yyyyMMdd-HHmmss.db` 로 바꾼다. 보관 정리와 `/admin` 목록은 **그 이름 패턴만** 본다. 실패는 예외가 아니라 결과(`RunResult.error`)로 남는다(정기 실행은 스케줄러 스레드, `CuratedImageStore.sweepOrphans()` 와 공유).
 
 - **정기 실행은 바뀐 것이 없으면 사본을 남기지 않는다**(2026-11-23). 보존이 **개수**(`keep`)라, 쓰지 않는 날마다 같은 사본을 쌓으면 그보다 오래된 서로 다른 시점과 유지보수·업데이트 직전 사본(`pre-change-*`·`pre-update-*` — 같은 개수 안에서 센다)이 그만큼 일찍 밀려났다. 판정은 **"뜬 사본 = 가장 최근 완성본"**(크기 → SHA-256, `sameAsNewest`)이다 — 같은 내용이면 `VACUUM INTO` 가 같은 바이트를 낸다(테스트 + 실제 58MB DB·앱 실행 중 실측). DB 파일의 수정 시각으로 가르지 않는 이유는 기동 때의 정리 같은 쓰기·체크포인트가 내용과 무관하게 시각을 바꾸기 때문이다. 같으면 새 사본을 지우고 `RunResult.unchangedFrom` 에 그 최근 사본 이름을 남긴다(카드: "변화 없음 — 건너뜀"). **정기 실행(`scheduled`)만** 건너뛴다 — 수동·`pre-change-*`·`pre-update-*` 는 그 시점의 사본 자체가 목적이라 늘 남긴다(작업이 이름을 기록한다). 대가는 사본을 한 번 뜨는 비용(약 1초)이 그대로라는 것뿐이다.
+- **보관은 개수와 날짜를 함께 본다**(`prune()`). 최근 `keep` 개에 더해, 백업이 있는 최근 `keep` 일의 그날 마지막 것을 남긴다(많아야 두 배). 개수로만 세던 동안 문서 편집·유지보수 직전 사본이 정기 사본을 밀어내, 문서를 고친 날이 이어지면 되돌아갈 수 있는 기간이 절반으로 줄었다.
 
 ### `service/DocumentBackupCleaner.java`
 
@@ -664,7 +665,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 - **공유 빈 하나.** 두 곳이 같은 `DocumentWriteLocks` 를 쓴다(`ChangeApplyService` 는 생성자 주입, `DocumentIndexer` 는 세터 — 생성자가 여럿이다). **기다리지 않고 거절**한다: 적용은 `approved` 로 남아 다시 시도할 수 있고(`DocResult.error` "다른 쓰기 작업이 진행 중"), 재인덱싱은 `IllegalStateException` → 컨트롤러 워커의 오류 이벤트로 사용자에게 간다(아무것도 읽거나 쓰기 전에).
 - **비재진입이다 — 처음 구현이 틀렸다.** `ReentrantLock` 으로 만들었더니 같은 스레드가 다시 잡으면 통과해, 잠금을 쥔 채 같은 스레드에서 부르는 테스트가 거절 대신 정상 진행했다(2건 실패). "이 문서가 쓰이는 중"은 부르는 스레드가 누구든 같으므로 `ConcurrentHashMap.newKeySet()` 의 `add` 로 바꿨다. 증표는 두 번 닫아도 한 번만 풀린다 — 이미 닫은 증표가 그 사이 다른 작업이 잡은 잠금을 풀면 안 된다.
 - **끝나면(실패·조기 반환 포함) 풀린다**(`try-with-resources`/`finally`). 거절이 잠금을 남기지 않는다.
-- **범위.** 문서 삭제·태그 편집·청크 단건 편집(`updateChunk`/`reindexChunk`)·큐레이션 재임베딩은 이 잠금을 **잡지 않는다** — 새로 같은 문서의 청크·벡터·변환 MD 를 쓰는 경로를 만들 때 잡을 것. 같은 JVM 안의 잠금이다(앱은 한 프로세스 · SQLite 단일 파일 전제).
+- **범위.** 문서 삭제·태그 편집·청크 단건 편집(`updateChunk`/`reindexChunk`)·큐레이션 재임베딩은 이 잠금을 **잡지 않는다** — 새로 같은 문서의 청크·벡터·변환 MD 를 쓰는 경로를 만들 때 잡을 것. 그래서 LLM·임베딩을 기다렸다가 쓰는 쪽(`AdminService.rewrite`, `DocumentSaveService.requireUnchanged`)은 쓰기 직전에 청크를 다시 읽어 견준다. 같은 JVM 안의 잠금이다(앱은 한 프로세스 · SQLite 단일 파일 전제).
 - **검증은 단위 테스트뿐이다** — 실제 앱에서 적용과 재인덱싱을 겹쳐 돌려 보지는 않았다(`DocumentWriteLocksTest` · `ChangeApplyServiceTest` · `DocumentIndexerTest`).
 
 ### MCP 서버 (Phase 2)
@@ -899,6 +900,8 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 ### `ingestion/MarkdownNoiseNormalizer.normalizeForPrompt()`
 
 답변·검증 LLM 에 보내는 텍스트에서만 `[이미지: 경로]` → `[이미지]`, `[페이지: N]` 단독 줄을 뺀다. 쓰는 곳은 **세 자리뿐**(`AnswerService.buildEvalExcerpts()` · `SizedDoc.measured` · `SizedDoc.promptText`) — 답변 프롬프트와 검증 발췌가 같은 형태를 봐야 하고 사다리가 재는 크기가 실제로 보내는 크기와 같아야 한다. **임베딩·FTS 입력(`SearchTextBuilder`)과 청크 해시(`content_hash`)에는 쓰지 말 것** — 바꾸면 전체 재인덱싱이 필요하고 재사용 스냅샷이 전부 "수정됨"으로 뒤집힌다. 이미지 **설명**(`[이미지 설명: …]`)은 일부러 남긴다(경로는 노이즈, 설명은 답의 재료).
+
+`normalize()` 도 하나는 바꾼다: 문서 편집 화면이 글자를 지키려고 붙인 `\`(`List\<String>`, `\_\_init\_\_.py`)를 벗긴다(`editor/Escapes`). 두면 키워드 검색이 그 낱말을 못 찾고 답변이 `\` 까지 베낀다. **원본 문서의 `\` 는 벗기면 안 된다**(`C:\_temp`, `\\서버\공유`) — 모양으로는 가를 수 없어, 다시 쓰면 글자까지 같은 블록에서만 벗긴다. 그런 블록의 `\` 는 빼면 모양이 달라지는 것뿐이다. 로컬 청크 2,389개는 하나도 바뀌지 않아 재인덱싱이 필요 없었다. 벗긴 글자는 정리가 끝날 때까지 다른 글자로 가려 둔다(`shield` → `reveal`) — 바로 벗기면 `*중요*` 가 다시 굵게 표시로 읽혀 사라진다.
 
 ### `service/VisionDescriptionService.java` — 설명 프롬프트
 
@@ -1247,7 +1250,7 @@ DB·API 의 값은 UTC(`DbTimestamp`), 사람이 읽는 서버의 시계는 `app
 
 ### AdminService.reindexChunk
 
-`reindexChunk()` 는 기존 청크와 **같은 id**(`chunkId`, 새 id 가 아님)로 `Document` 를 만들어 `VectorStoreFacade.add()` 를 부른다 — 두 provider 가 id 로 upsert 하므로(Chroma `upsertEmbeddings` 덮어쓰기, sqlite-vec `add()` 가 id 로 지운 뒤 삽입) 중복 없이 제자리 갱신된다. `enrichSingle()` 이 돌려주는 `Document` 의 id 는 무관한 새 id 이므로 **메타데이터만** 읽는다.
+`reindexChunk()` 는 기존 청크와 **같은 id**(`chunkId`, 새 id 가 아님)로 `Document` 를 만들어 쓴다 — 두 provider 가 id 로 갈아 끼우므로 중복 없이 제자리 갱신된다. **임베딩(`embed`)과 쓰기(`write`)를 나누고, 쓰기 직전에 청크를 다시 읽는다**(`rewrite()`, sqlite-vec 는 한 트랜잭션). 처음 읽은 글을 그대로 쓰던 동안, 요약을 다시 만드는 LLM 을 기다리는 몇 초 사이에 저장한 글이 말없이 옛 글로 돌아갔다 — 두 화면 모두 성공이라고 했다. 본문·맥락·키워드가 바뀌었으면 새 글로 다시 하고, 태그·순번은 지금 저장된 값을 따른다. `enrichSingle()` 이 돌려주는 `Document` 의 id 는 무관한 새 id 이므로 **메타데이터만** 읽는다.
 
 ### ChromaVectorStoreProvider.add
 
@@ -1419,4 +1422,13 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 - **신고 상자는 한 번 만들어 계속 쓴다**(`reportBox`). 청크 경계는 계획을 받을 때마다 다시 그리므로, 상자도 새로 만들면 치던 반려 사유가 사라진다. 문서 영역 안의 입력 칸이라 `input`·`paste` 를 밖으로 내보내지 않고, Ctrl+Z 도 문서 되돌리기로 보내지 않는다.
 - **제목 번호의 규칙을 편집기에 따로 만들지 말 것**(`HeadingNumbers`). 재인덱싱이 부르는 `MarkdownCorrectionService.reapplyHeadingNumbers()` 를 그대로 쓴다. 다르게 매기면 다음 재인덱싱이 번호를 또 바꾼다. 번호는 다른 수정이 모두 끝난 MD 에서 정해지므로, 계획을 한 번 세워 그 결과에서 틀린 제목을 찾고 수정에 얹어 다시 세운다.
 - **번호만 바뀐 청크를 "고침"으로 다루지 말 것.** 자릿수가 늘어 청크가 몇 글자 길어지면 멀쩡한 청크가 둘로 나뉘고, 수백 개의 맥락·키워드를 LLM 으로 다시 만들게 된다. `EditPlanner` 는 번호만 고치는 수정을 따로 받아(`numbering`) 그 줄만 갈아 끼우고 `FOLLOW` 로 센다. 번호 수정은 문서 하나에 3,000개를 넘기도 하므로 수정마다 목록을 처음부터 찾는 코드를 넣으면 화면이 멈춘다.
+- **초안을 문서마다 하나만 두지 말 것.** 안내가 떠 있는 동안 한 글자만 쳐도 남아 있던 초안이 덮였고, 저장 취소와 다른 탭의 저장이 그것을 지웠다. 열린 화면마다 따로 두고(`keepDraft(MINE, …)`), 남은 초안은 사람이 고를 때까지 지우지 않는다. 충돌했을 때 얹을 것은 저장해 둔 초안이 아니라 화면에서 모은다(`setAside`). 이름에 사용자가 들어가고 로그아웃할 때 지운다(`layout/base.html`).
+- **문서를 다시 받는 동안 화면을 풀지 말 것.** 새 문서가 그려지면 앞의 화면은 버려진다. 저장이 끝나자마자 풀던 동안 그 0.3초에 친 글이 사라지고 상태는 "저장됨"이 됐다. 상태를 처음으로 돌리는 것도 새 문서를 받은 뒤다(`start()`) — 먼저 돌리면 받지 못했을 때 옛 문서를 고치게 된다.
+- **쓰기 직전에 다시 읽을 것**(`requireUnchanged`). 청크만 바꾸는 저장과 재인덱싱은 문서 잠금을 잡지 않으므로, LLM·임베딩을 기다리는 사이에 청크가 바뀔 수 있다. 정보를 읽어서 고쳐 쓰는 일(`updateTags` · `updateChunk`)도 한 트랜잭션에서 한다 — 나눠 하면 그 사이에 끝난 저장의 순번·맥락이 옛 값으로 돌아간다.
+- **태그는 청크의 것이 아니라 문서의 것이다**(`withDocumentTags`). 저장을 시작할 때 읽은 청크나 되살릴 옛 청크에 적힌 태그를 쓰면, 그사이 바꾼 태그가 그 청크에서만 되돌아가 문서 목록과 검색 필터가 어긋난다.
+- **저장을 따라가는 화면은 `followTask` 를 쓸 것**(`js/admin-task.js`). `EventSource` 는 서버가 내려가면 끝없이 다시 잇고, 로그인 화면 같은 답을 받으면 말없이 멈춘다. 끝났는지 알 수 없을 때 고치던 것을 저절로 얹지 않는다 — 이미 저장됐으면 넣은 글이 두 번 들어간다.
+- **거절 문구를 예외에 적지 말 것**(`Reason`). 문구는 번들에 두고 보는 사람의 언어로 푼다. 저장은 워커 스레드에서 끝나므로 언어·사용자·IP 를 요청 스레드에서 떠 둔다(`Asker`).
+- **여러 문단을 붙여넣은 글은 글자 그대로가 기본이다.** MD 로 읽으면 스크립트의 `# 설명` 이 제목이 되어 뒤 절들의 소속까지 바뀐다. MD 표시가 있을 때만 묻는다.
+- **MD 의 줄 끝이 섞여 있으면 저장 전 파일을 통째로 남긴다**(`Before.markdown`). 바뀐 줄만으로는 원래 파일을 되살리지 못해 저장 취소가 언제나 거절됐다.
+- **문서는 Tab 하나로 지나간다.** 블록마다 멈추면 도구까지 수백 번이다. 새 편집 요소를 더하면 `tabIndex = -1` 로 두고 `stops()` 에 넣는다 — 그래야 화살표로 갈 수 있다.
 - 실제 데이터로 다시 재려면 `./mvnw test -Dtest=EditorCorpusTest -Deditor.corpus=<DATA_DIR>`(읽기 전용).
