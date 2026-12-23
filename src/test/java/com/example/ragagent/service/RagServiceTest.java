@@ -226,6 +226,20 @@ class RagServiceTest {
     }
 
     @Test
+    @DisplayName("updateDocumentTags — 레지스트리를 먼저 쓰고 그 뒤에 읽은 청크 목록을 고친다(같은 때 끝나는 편집 저장과 어긋나지 않게)")
+    void updateDocumentTags_writesTheRegistryBeforeReadingTheChunks() {
+        when(docRegistry.findByDocId("doc1", DocRegistry.SHARED)).thenReturn(java.util.Optional.of(entry("sha", "v2", "2026-01-01T00:00:00Z", 3)));
+        when(keywordRepo.updateDocTags("doc1", "faq")).thenReturn(3);
+
+        service.updateDocumentTags("u1", "doc1", List.of("faq"));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(docRegistry, vectorStore);
+        order.verify(docRegistry).updateTags("doc1", DocRegistry.SHARED, "faq");
+        order.verify(docRegistry).findByDocId("doc1", DocRegistry.SHARED);
+        order.verify(vectorStore).updateTags(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("updateDocumentTags — chunk_fts에 매칭되는 행이 0개(고아 registry entry) → DocumentIndexingException")
     void updateDocumentTags_noFtsRowsUpdated_throwsIndexingException() {
         DocRegistry.DocRegistryEntry existing = entry("sha", "v2", "2026-01-01T00:00:00Z", 3);

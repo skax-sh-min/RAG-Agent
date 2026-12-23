@@ -45,10 +45,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.function.Predicate;
@@ -89,8 +91,13 @@ public class DocumentSaveService {
 
     record SavedChunk(String id, String text, Map<String, String> meta) {}
 
-    /** 저장 전의 모습 — 취소가 이대로 되돌린다. {@code meta} 는 본문이 안 바뀐 청크에서 바꾼 키의 옛 값. */
-    record Before(List<String> order, List<SavedChunk> chunks, Map<String, Map<String, String>> meta, List<String> added) {}
+    /**
+     * 저장 전의 모습 — 취소가 이대로 되돌린다.
+     *
+     * @param meta    본문이 안 바뀐 청크에서 바꾼 키의 옛 값
+     * @param written 이 저장이 쓴 맥락·키워드의 해시(청크 id 별) — 그 뒤에 손질했는지 견준다
+     */
+    record Before(List<String> order, List<SavedChunk> chunks, Map<String, Map<String, String>> meta, List<String> added, Map<String, String> written) {}
 
     /** 새 MD 의 {@code at} 줄부터 {@code length} 줄이 원래는 {@code lines} 였다. */
     record Patch(int at, int length, List<String> lines) {}
@@ -345,7 +352,9 @@ public class DocumentSaveService {
         }
 
         Summary summary = summary(plan);
-        Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added);
+        Map<String, String> written = new LinkedHashMap<>();
+        ready.forEach(x -> written.put(x.getId(), notes(x.getMetadata())));
+        Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added, written);
         String text = String.join(d.crlf() ? "\r\n" : "\n", plan.lines());
         long id = history.insert(d.docId(), editor, d.mdPath().getFileName().toString(), TextHash.sha256(read(d.mdPath())), TextHash.sha256(text), backup,
                 json.writeValueAsString(summary), json.writeValueAsString(before), json.writeValueAsString(hunksOf(planned)));
@@ -373,6 +382,10 @@ public class DocumentSaveService {
                 store(d, change);
                 history.setStatus(editId, DocumentEditRepository.STORED);
             });
+        } catch (MeanwhileChangedException e) {
+            Files.deleteIfExists(tmp);
+            history.setStatus(editId, DocumentEditRepository.FAILED);
+            throw e;
         } catch (RuntimeException e) {
             Files.deleteIfExists(tmp);
             history.setStatus(editId, DocumentEditRepository.FAILED);
@@ -389,24 +402,66 @@ public class DocumentSaveService {
         history.applied(editId, edits.open(d.docId()).token());
     }
 
+    /** 저장을 준비하는 사이에 쓰려던 청크를 누가 고쳤다 — 아무것도 쓰지 않았다. */
+    private static final class MeanwhileChangedException extends IllegalStateException {
+        MeanwhileChangedException() {
+            super("저장하는 사이에 이 문서의 청크가 바뀌어 저장하지 않았습니다. 다시 저장해 주세요");
+        }
+    }
+
     private void store(EditorDocument d, Change c) {
+        requireUnchanged(d, c);
+        List<Document> docs = withDocumentTags(d.docId(), c.docs());
         Map<String, String> hashes = new HashMap<>();
-        for (Document x : c.docs()) hashes.put(x.getId(), reuse.currentChunkHash(x.getId()));
-        vectorStore.write(d.version(), c.docs(), c.vectors());
+        for (Document x : docs) hashes.put(x.getId(), reuse.currentChunkHash(x.getId()));
+        vectorStore.write(d.version(), docs, c.vectors());
         if (!c.removed().isEmpty()) vectorStore.deleteByDocIds(DocRegistry.SHARED, d.version(), c.removed());
         vectorStore.updateMetadata(d.version(), c.meta());
         List<String> stale = new ArrayList<>(c.removed());
-        c.docs().forEach(x -> stale.add(x.getId()));
+        docs.forEach(x -> stale.add(x.getId()));
         keywordRepo.deleteBySpringDocIds(stale);
-        keywordRepo.indexChunks(c.docs());
+        keywordRepo.indexChunks(docs);
         keywordRepo.updatePositions(c.positions());
         DocRegistry.DocRegistryEntry e = docRegistry.findByDocId(d.docId(), DocRegistry.SHARED)
                 .orElseThrow(() -> new IllegalStateException("문서가 지워졌습니다"));
         docRegistry.put(d.docId(), DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(e.sha256(), e.version(), e.indexedAt(), c.order().size(), c.order(),
                 e.errors(), e.chunkOverlap(), e.displayName()));
         // 고친 청크를 근거로 한 옛 답변이 그대로 재사용되지 않게 알린다
-        for (Document x : c.docs()) reuse.invalidateChunkIfHashChanged(x.getId(), hashes.get(x.getId()));
+        for (Document x : docs) reuse.invalidateChunkIfHashChanged(x.getId(), hashes.get(x.getId()));
         reuse.markChunksDeleted(c.removed());
+    }
+
+    /**
+     * 쓸 청크와 지울 청크가 이 일을 시작할 때 읽은 그대로인가 — LLM·임베딩을 기다리는 사이에, 문서 잠금을 잡지 않는 작업(청크만 바꾸는 저장, 청크 하나의
+     * 재인덱싱)이 고친 것을 덮지 않는다.
+     */
+    private void requireUnchanged(EditorDocument d, Change c) {
+        Set<String> ids = new LinkedHashSet<>(c.removed());
+        c.docs().forEach(x -> ids.add(x.getId()));
+        List<AdminService.ChunkRow> read = d.chunks().stream().filter(r -> ids.contains(r.id())).toList();
+        Map<String, Document> now = new HashMap<>();
+        vectorStore.findByIds(DocRegistry.SHARED, d.version(), read.stream().map(AdminService.ChunkRow::id).toList()).forEach(x -> now.put(x.getId(), x));
+        for (AdminService.ChunkRow r : read) {
+            Document x = now.get(r.id());
+            if (x == null || !Objects.equals(x.getText(), r.fullText()) || !notes(x.getMetadata()).equals(notes(r.metadata()))) throw new MeanwhileChangedException();
+        }
+    }
+
+    /** 태그는 문서의 것이고 저장과 따로 바뀐다 — 저장을 시작할 때 읽은 청크나 되살릴 옛 청크에 적힌 값이 아니라 지금 문서의 값을 적는다. */
+    private List<Document> withDocumentTags(String docId, List<Document> docs) {
+        String tags = docRegistry.tagsCsv(docId);
+        if (tags == null) return docs;
+        return docs.stream().map(x -> {
+            Map<String, Object> m = new HashMap<>(x.getMetadata());
+            if (tags.isBlank()) m.remove(MetaKey.TAGS);
+            else m.put(MetaKey.TAGS, tags);
+            return new Document(x.getId(), x.getText(), m);
+        }).toList();
+    }
+
+    /** 청크에 손으로 적을 수 있는 두 값(맥락·키워드)의 해시. */
+    private static String notes(Map<String, ?> meta) {
+        return TextHash.sha256(Objects.toString(meta.get(MetaKey.CHUNK_CONTEXT), "") + "\n" + Objects.toString(meta.get(MetaKey.EXCERPT_KEYWORDS), ""));
     }
 
     /** 트랜잭션이 없는 저장소(Chroma)의 되돌리기 — 못 하면 재인덱싱으로 맞출 수 있다고 로그에 남긴다(MD 는 바뀌지 않았다). */
@@ -534,7 +589,14 @@ public class DocumentSaveService {
 
     /** 화면이 [마지막 저장 취소] 옆에 보일 것 — 취소할 수 없으면 {@code null}. */
     public EditorView.LastSave lastSave(EditorDocument d) {
-        return undoable(d).map(e -> new EditorView.LastSave(UtcTime.iso(e.createdAt()), e.editor(), summaryOf(e))).orElse(null);
+        return undoable(d).map(e -> new EditorView.LastSave(UtcTime.iso(e.createdAt()), e.editor(), summaryOf(e), retouched(d, e))).orElse(null);
+    }
+
+    /** 이 저장 뒤에 맥락·키워드를 손질한 청크의 수 — 본문이 그대로라 취소할 수 있지만, 취소하면 그 손질도 저장 전으로 돌아가므로 먼저 알린다. */
+    private int retouched(EditorDocument d, DocumentEditRepository.Edit e) {
+        Map<String, String> written = json.readValue(e.beforeJson(), Before.class).written();
+        if (written == null) return 0;
+        return (int) d.chunks().stream().filter(r -> written.containsKey(r.id()) && !written.get(r.id()).equals(notes(r.metadata()))).count();
     }
 
     private Summary summaryOf(DocumentEditRepository.Edit e) {
@@ -592,6 +654,9 @@ public class DocumentSaveService {
                 store(d, new Change(docs, vectors, before.added(), meta, positions, before.order()));
                 history.setStatus(e.id(), DocumentEditRepository.UNDOING);
             });
+        } catch (MeanwhileChangedException x) {
+            Files.deleteIfExists(tmp);
+            throw x;
         } catch (RuntimeException x) {
             Files.deleteIfExists(tmp);
             log.error("[EDITOR] 저장 취소 실패 doc={} edit={}", d.docId(), e.id(), x);

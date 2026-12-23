@@ -1965,7 +1965,8 @@
     $('ed-save').addEventListener('click', save);
     $('ed-undo-save').addEventListener('click', () => {
         if (!canEdit() || dirty) { showToast(T.undoSaveDirty, 'info'); return; }
-        if (confirm(T.undoSaveConfirm)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
+        const n = outline.lastSave ? outline.lastSave.retouched : 0;
+        if (confirm(n ? fmt(T.undoSaveRetouched, n) : T.undoSaveConfirm)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
     });
 
     // ── 초안·충돌 ─────────────────────────────────────────────────────────────

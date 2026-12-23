@@ -133,6 +133,12 @@ public class DocRegistry {
         return List.copyOf(all);
     }
 
+    /** 이 문서의 태그(CSV) — 태그가 없으면 빈 문자열, 없는 문서이거나 아직 채워지지 않은 행이면 {@code null}. */
+    public String tagsCsv(String docId) {
+        List<String> found = jdbc.query("SELECT tags FROM doc_registry WHERE user_id = ? AND doc_id = ?", (rs, i) -> rs.getString(1), SHARED, docId);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
     /** {@code tags} 가 아직 채워지지 않은(NULL) 문서 id — {@code DocTagsBackfill} 전용. */
     public List<String> docIdsWithoutTags() {
         return jdbc.queryForList(
