@@ -6,6 +6,7 @@ import com.example.ragagent.editor.DocumentSaveService;
 import com.example.ragagent.editor.EditorDocument;
 import com.example.ragagent.editor.EditorView;
 import com.example.ragagent.security.CurrentUser;
+import com.example.ragagent.service.VisionDescriptionService;
 import org.springframework.context.MessageSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -84,6 +85,7 @@ public class DocumentEditController {
         model.addAttribute("docId", docId);
         model.addAttribute("docTitle", d.title());
         model.addAttribute("filename", d.filename());
+        model.addAttribute("maxCaption", VisionDescriptionService.MAX_CAPTION_CHARS);
         model.addAttribute("startBlock", chunk == null ? 0 : EditorView.blockOfChunk(d, chunk));
         return "document-editor";
     }

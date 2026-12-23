@@ -70,7 +70,7 @@ public class VisionDescriptionService {
     }
 
     /** 설명 한 줄의 글자 수 상한 — 넘으면 마지막 공백에서 자르고 말줄임표를 붙인다. */
-    static final int MAX_CAPTION_CHARS = 300;
+    public static final int MAX_CAPTION_CHARS = 300;
 
     /**
      * 모델의 응답을 {@code [이미지 설명: …]} 안에 넣어도 되는 한 줄로 정리한다: 첫 비어 있지 않은 줄, 감싼 따옴표·백틱·글머리 제거,

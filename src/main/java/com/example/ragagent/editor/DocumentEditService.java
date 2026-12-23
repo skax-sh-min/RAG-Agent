@@ -5,6 +5,7 @@ import com.example.ragagent.ingestion.ChunkSplitter;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.TextHash;
 import com.example.ragagent.service.AdminService;
+import com.example.ragagent.service.CuratedImageStore;
 import com.example.ragagent.service.DocumentLoaderService;
 import com.example.ragagent.service.MarkdownCorrectionService;
 import com.github.benmanes.caffeine.cache.Cache;
@@ -84,6 +85,10 @@ public class DocumentEditService {
      */
     public Planned plan(EditorDocument d, Draft draft) {
         if (d.state() != EditorDocument.State.OK) throw new IllegalArgumentException("이 문서는 여기서 고칠 수 없습니다");
+        for (BlockEdits.Touch t : draft.touches() == null ? List.<BlockEdits.Touch>of() : draft.touches()) {
+            checkImages(t.content());
+            if (t.after() != null) t.after().forEach(this::checkImages);
+        }
         BlockEdits.Resolved edits = BlockEdits.resolve(d.lines(), d.blocks(), draft.touches());
         boolean pages = SectionSplitter.pageStructured(d.filename());
         EditPlanner.Settings settings = new EditPlanner.Settings(props.chunkSizeSafe(), props.minChunkSizeSafe(), props.embeddingSafe().maxChunkChars(),
@@ -101,6 +106,21 @@ public class DocumentEditService {
         StringBuilder sb = new StringBuilder();
         for (EditPlanner.Item i : plan.items()) if (i.kind() != EditPlanner.Kind.SAME) sb.append(i.kind()).append(i.from()).append(TextHash.sha256(i.text()));
         return new Planned(d, edits, plan, TextHash.sha256(sb.append(String.join("\n", plan.lines())).toString()));
+    }
+
+    /** 그림 파일이 실제로 있는지 — 세터 주입(없으면 새 그림을 받지 않는다). */
+    private CuratedImageStore images;
+
+    @Autowired(required = false)
+    public void setImages(CuratedImageStore images) {
+        this.images = images;
+    }
+
+    /** 새로 쓰는 그림은 허용된 모양이고 실제로 있는 파일이어야 한다 — 화면이 보낸 경로를 그대로 믿으면 임의 경로가 청크에 박힌다. */
+    private void checkImages(BlockEdits.Content c) {
+        for (String path : BlockEdits.newImages(c)) {
+            if (images == null || !images.isResolvable(path)) throw new IllegalArgumentException("사용할 수 없는 그림입니다: " + path);
+        }
     }
 
     /** 제목 번호 규칙 — 세터 주입(없으면 어긋난 번호를 세지 않는다). */
@@ -178,6 +198,7 @@ public class DocumentEditService {
 
     /** 화면에서 고치던 블록을 MD 글자로 — [MD 글자로 고치기]가 고친 내용을 이어받게 한다. */
     public String markdown(EditorDocument d, Integer block, BlockEdits.Content content) {
+        checkImages(content);
         return BlockEdits.markdown(d.lines(), d.blocks(), block, content);
     }
 

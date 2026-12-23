@@ -130,7 +130,7 @@ class DocumentEditControllerTest {
     @DisplayName("고치던 블록의 MD 글자 — 표의 칸 목록이 그대로 전달된다")
     void markdown() throws Exception {
         String body = """
-                {"token":"tok","block":2,"content":{"type":"TABLE","level":0,"rows":[[{"row":0,"col":0,"spans":null,"descriptions":null},{"row":-1,"col":0,"spans":[{"text":"새"}]}]],"cols":[0,-1]}}""";
+                {"token":"tok","block":2,"content":{"type":"TABLE","level":0,"rows":[[{"row":0,"col":0,"spans":null,"images":null},{"row":-1,"col":0,"spans":[{"text":"새"}]}]],"cols":[0,-1]}}""";
         when(service.markdown(any(), eq(2), any())).thenReturn("| 가 | 새 |");
         mvc.perform(post("/admin/documents/{id}/edit/markdown", DOC).contentType("application/json").content(body).with(user(USER)).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(post("/admin/documents/{id}/edit/markdown", DOC).contentType("application/json").content(body).with(user(ADMIN)).with(csrf()))

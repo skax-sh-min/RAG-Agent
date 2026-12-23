@@ -1,6 +1,7 @@
 package com.example.ragagent.editor;
 
 import com.example.ragagent.service.ChunkImageEditor;
+import com.example.ragagent.service.VisionDescriptionService;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,8 +27,8 @@ public final class BlockEdits {
      * @param type        {@link MarkdownBlocks.Type} 이름
      * @param rows        표의 새 모양, {@code cols} 는 열마다 원래 열 번호(새 열은 -1)
      * @param path        그림 경로 — 새 그림이거나 바꿀 때만
-     * @param description 그림 설명 — {@code null} 이면 그대로
-     * @param from        새 자리로 옮긴 표가 원래 어느 블록이었나(시작 줄 번호) — 손대지 않은 칸의 글을 거기서 찾는다. 새로 만든 표는 {@code null}
+     * @param description 그림 설명 — {@code null} 이면 그대로, 빈 글이면 지운다
+     * @param from        새 자리로 옮긴 표·그림이 원래 어느 블록이었나(시작 줄 번호) — 손대지 않은 칸의 글이나 그림을 거기서 찾는다. 새로 만든 것은 {@code null}
      */
     public record Content(String type, int level, List<InlineText.Span> spans, List<MarkdownBlocks.Item> items, String code, String raw,
                           List<List<TableEdit.NewCell>> rows, List<Integer> cols, String path, String description, Integer from) {
@@ -158,21 +159,18 @@ public final class BlockEdits {
         switch (type) {
             case PAGE -> throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
             case TABLE -> {
-                if (same) return TableEdit.write(was, c.rows(), c.cols());
-                if (c.from() != null) {
-                    MarkdownBlocks.Block src = byStart.get(c.from());
-                    if (src == null || src.type() != type) throw new IllegalArgumentException("옮긴 표의 원래 자리를 찾을 수 없습니다: " + c.from());
-                    return TableEdit.write(md.subList(src.start(), src.end()), c.rows(), c.cols());
-                }
+                MarkdownBlocks.Block src = same ? old : moved(c, type, byStart);
+                if (src != null) return TableEdit.write(md.subList(src.start(), src.end()), c.rows(), c.cols());
                 List<String> made = TableEdit.write(List.of(), c.rows(), c.cols());
                 // 넣기만 하고 아무 칸도 채우지 않은 표는 빈 문단처럼 저장하지 않는다
                 boolean blank = made.stream().filter(l -> l != made.get(1)).flatMap(l -> TableEdit.cells(l).stream()).allMatch(String::isBlank);
                 return blank ? List.of() : made;
             }
             case IMAGE -> {
-                String text = same ? String.join("\n", was) : "[이미지: " + requirePath(c.path()) + "]";
-                if (same && c.path() != null && !c.path().equals(old.image().path())) text = ChunkImageEditor.replace(text, 0, c.path());
-                if (c.description() != null) text = ChunkImageEditor.setDescription(text, 0, ChunkImageEditor.cleanDescription(c.description()));
+                MarkdownBlocks.Block src = same ? old : moved(c, type, byStart);
+                String text = src != null ? String.join("\n", md.subList(src.start(), src.end())) : "[이미지: " + requirePath(c.path()) + "]";
+                if (src != null && c.path() != null && !c.path().equals(src.image().path())) text = ChunkImageEditor.replace(text, 0, c.path());
+                if (c.description() != null) text = ChunkImageEditor.setDescription(text, 0, caption(c.description()));
                 return MdLines.split(text);
             }
             case CODE -> {
@@ -187,6 +185,36 @@ public final class BlockEdits {
                 return MarkdownBlocks.write(type, c.level(), c.spans(), c.items(), null);
             }
         }
+    }
+
+    /** 옮기기 전의 블록 — 옮긴 것이 아니면 {@code null}. */
+    private static MarkdownBlocks.Block moved(Content c, MarkdownBlocks.Type type, Map<Integer, MarkdownBlocks.Block> byStart) {
+        if (c.from() == null) return null;
+        MarkdownBlocks.Block src = byStart.get(c.from());
+        if (src == null || src.type() != type) throw new IllegalArgumentException("옮긴 블록의 원래 자리를 찾을 수 없습니다: " + c.from());
+        return src;
+    }
+
+    /** 사람이 쓴 그림 설명 — 구조를 깨는 글자를 바꾸고, 너무 길면 자르지 않고 거절한다. */
+    static String caption(String description) {
+        String d = ChunkImageEditor.cleanDescription(description);
+        if (d.length() > VisionDescriptionService.MAX_CAPTION_CHARS) {
+            throw new IllegalArgumentException("그림 설명은 " + VisionDescriptionService.MAX_CAPTION_CHARS + "자까지 쓸 수 있습니다(지금 " + d.length() + "자)");
+        }
+        return d;
+    }
+
+    /** 이 수정이 새로 쓰는 그림 경로들 — 쓸 수 있는 그림인지는 부르는 쪽이 확인한다. */
+    static List<String> newImages(Content c) {
+        List<String> out = new ArrayList<>();
+        if (c == null || c.raw() != null) return out;
+        if (c.path() != null) out.add(c.path());
+        for (List<TableEdit.NewCell> row : c.rows() == null ? List.<List<TableEdit.NewCell>>of() : c.rows()) {
+            for (TableEdit.NewCell x : row) {
+                for (TableEdit.CellImage i : x.images() == null ? List.<TableEdit.CellImage>of() : x.images()) if (i != null && i.path() != null) out.add(i.path());
+            }
+        }
+        return out;
     }
 
     private static List<String> raw(String raw) {

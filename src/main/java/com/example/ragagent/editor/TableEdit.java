@@ -18,12 +18,23 @@ public final class TableEdit {
      * @param row          원래 칸의 행(0 = 머리글, 구분선은 세지 않는다). 새 칸이면 -1
      * @param col          원래 칸의 열
      * @param spans        고친 글 — {@code null} 이면 원래 글 그대로(새 칸이면 빈 칸). 고쳤다가 되돌려 원래 글과 같아진 칸은 그대로인 칸으로 본다
-     * @param descriptions 칸 안 그림의 새 설명 — 그림 순서대로, 바꾸지 않는 자리는 {@code null}
+     * @param images       칸 안 그림의 수정 — 원래 그림 순서대로, 손대지 않은 자리는 {@code null}
      */
-    public record NewCell(int row, int col, List<InlineText.Span> spans, List<String> descriptions) {}
+    public record NewCell(int row, int col, List<InlineText.Span> spans, List<CellImage> images) {}
+
+    /**
+     * 칸 안 그림 하나의 수정.
+     *
+     * @param gone        뺀다(설명도 함께)
+     * @param path        바꿀 그림 — {@code null} 이면 그대로. 바꾸면 옛 설명은 지운다
+     * @param description 새 설명 — {@code null} 이면 그대로, 빈 글이면 지운다
+     */
+    public record CellImage(boolean gone, String path, String description) {}
 
     private static final Pattern SEPARATOR = Pattern.compile("^\\s*:?-+:?\\s*$");
     private static final Pattern BR = Pattern.compile("<br\\s*/?>", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern LEADING_BR = Pattern.compile("^(?:<br\\s*/?>\\s*)+", Pattern.CASE_INSENSITIVE);
 
     private TableEdit() {}
 
@@ -110,10 +121,10 @@ public final class TableEdit {
             boolean untouched = sameCols;
             for (int c = 0; c < row.size() && untouched; c++) {
                 NewCell x = row.get(c);
-                untouched = x.row() >= 0 && x.row() == row.get(0).row() && x.col() == c && x.descriptions() == null
-                        && (x.spans() == null || x.row() < was.size() && encode(x.spans()).equals(was.get(x.row()).get(c).strip()));
+                untouched = x.row() >= 0 && x.row() < was.size() && x.row() == row.get(0).row() && x.col() == c
+                        && text(x, was).equals(was.get(x.row()).get(c).strip());
             }
-            if (untouched && row.get(0).row() < was.size()) {
+            if (untouched) {
                 int src = row.get(0).row();
                 out.add(old.get(src == 0 ? 0 : src + 1));
             } else {
@@ -138,13 +149,22 @@ public final class TableEdit {
         if (x.spans() != null) return encode(x.spans());
         if (x.row() < 0 || x.row() >= was.size() || x.col() < 0 || x.col() >= was.get(x.row()).size()) return "";
         String raw = was.get(x.row()).get(x.col()).strip();
-        if (x.descriptions() == null) return raw;
+        if (x.images() == null) return raw;
         // 앞에 | 를 붙여 표 줄로 보이게 한다 — 설명이 없던 그림에 설명을 붙일 때 줄바꿈이 아니라 <br> 로 잇는 근거다
         String line = "| " + raw;
-        for (int i = 0; i < x.descriptions().size(); i++) {
-            String d = x.descriptions().get(i);
-            if (d != null) line = ChunkImageEditor.setDescription(line, i, ChunkImageEditor.cleanDescription(d));
+        boolean gone = false;
+        for (int i = x.images().size() - 1; i >= 0; i--) {      // 뒤에서부터 — 빼도 앞 그림의 순번이 그대로다
+            CellImage e = x.images().get(i);
+            if (e == null) continue;
+            if (e.gone()) {
+                line = ChunkImageEditor.remove(line, i);
+                gone = true;
+                continue;
+            }
+            if (e.path() != null) line = ChunkImageEditor.replace(line, i, e.path());
+            if (e.description() != null) line = ChunkImageEditor.setDescription(line, i, BlockEdits.caption(e.description()));
         }
-        return line.substring(2).strip();
+        String out = line.substring(1).strip();
+        return gone ? LEADING_BR.matcher(out).replaceFirst("") : out;       // 칸 첫머리의 그림을 뺀 자리에 줄바꿈이 매달리지 않게
     }
 }

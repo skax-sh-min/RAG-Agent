@@ -220,6 +220,9 @@ class MarkdownBlocksTest {
         TableEdit.NewCell same = new TableEdit.NewCell(1, 1, List.of(Span.plain("나")), null);
         TableEdit.NewCell other = new TableEdit.NewCell(1, 1, List.of(Span.plain("다")), null);
         assertThat(BlockEdits.toHunks(md, blocks, List.of(new Touch(0, "set", tableOf(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), same)), null), null)))).isEmpty();
+        List<String> pics = List.of("|가|", "|---|", "|[이미지: images/a/1.png]<br>[이미지 설명: 하나]|");
+        TableEdit.NewCell sameCaption = new TableEdit.NewCell(1, 0, null, List.of(new TableEdit.CellImage(false, null, "하나")));
+        assertThat(BlockEdits.toHunks(pics, MarkdownBlocks.parse(pics), List.of(new Touch(0, "set", tableOf(List.of(0), List.of(List.of(o(0, 0)), List.of(sameCaption)), null), null)))).isEmpty();
         assertThat(BlockEdits.markdown(md, blocks, 0, tableOf(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), other)), null)))
                 .isEqualTo("|이름|값|\n|---|:-:|\n| 가 | 다 |");
     }
@@ -270,6 +273,52 @@ class MarkdownBlocksTest {
         assertThat(TableEdit.read(List.of("| 가 |", "| --- |", "| [이미지: images/a/b.png]<br>[이미지 설명: 화면] |")).get(1).get(0).spans()).isEmpty();
     }
 
+    /** 한 칸짜리 표에서 그 칸의 그림을 고친 결과. */
+    private static String cellAfter(String cell, TableEdit.CellImage... edits) {
+        List<String> md = List.of("| 가 |", "| --- |", "| " + cell + " |");
+        String out = BlockEdits.markdown(md, MarkdownBlocks.parse(md), 0,
+                tableOf(List.of(0), List.of(List.of(o(0, 0)), List.of(new TableEdit.NewCell(1, 0, null, java.util.Arrays.asList(edits)))), null));
+        return out.substring(out.lastIndexOf("\n| ") + 3, out.length() - 1).strip();
+    }
+
+    @Test
+    @DisplayName("표 칸의 그림 — 빼거나 바꿔도 함께 있는 글과 다른 그림은 그대로다")
+    void imagesInCell() {
+        String a = "[이미지: images/a/1.png]<br>[이미지 설명: 하나]";
+        String b = "[이미지: images/a/2.png]<br>[이미지 설명: 둘]";
+        TableEdit.CellImage gone = new TableEdit.CellImage(true, null, null);
+        assertThat(cellAfter("앞글<br>" + a + "<br>" + b, gone, null)).isEqualTo("앞글<br>" + b);
+        assertThat(cellAfter("앞글<br>" + a + "<br>" + b, null, gone)).isEqualTo("앞글<br>" + a);
+        assertThat(cellAfter(a + "<br>뒷글", gone)).isEqualTo("뒷글");
+        assertThat(cellAfter(a, gone)).isEmpty();
+        assertThat(cellAfter(a + "<br>" + b, gone, gone)).isEmpty();
+        assertThat(cellAfter(a + "<br>" + b, new TableEdit.CellImage(false, "images/chunks/n.png", null), null)).isEqualTo("[이미지: images/chunks/n.png]<br>" + b);
+        assertThat(cellAfter(a, new TableEdit.CellImage(false, "images/chunks/n.png", "새 | 설명"))).isEqualTo("[이미지: images/chunks/n.png]<br>[이미지 설명: 새 / 설명]");
+        assertThat(cellAfter(a, new TableEdit.CellImage(false, null, ""))).isEqualTo("[이미지: images/a/1.png]");
+    }
+
+    @Test
+    @DisplayName("그림 설명은 300자까지 — 자르지 않고 거절한다. 빈 글이면 설명을 지운다")
+    void captionLimit() {
+        int at = block(Type.IMAGE).start();
+        assertThat(apply(new Touch(at, "set", image(null, "가".repeat(300)), null))).contains("[이미지 설명: " + "가".repeat(300) + "]");
+        assertThatThrownBy(() -> apply(new Touch(at, "set", image(null, "가".repeat(301)), null))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("301");
+        assertThatThrownBy(() -> cellAfter("[이미지: images/a/1.png]", new TableEdit.CellImage(false, null, "가".repeat(301)))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(apply(new Touch(at, "set", image(null, " "), null))).contains("[이미지: images/a/c.png]\n\n---").doesNotContain("순서도");
+        assertThat(BlockEdits.toHunks(LINES, BLOCKS, List.of(new Touch(at, "set", image(null, "순서도"), null)))).as("같은 설명은 수정이 아니다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("설명을 고친 뒤 옮긴 그림 — 원래 자리의 그림을 그대로 쓴다. 새 그림은 경로가 있어야 한다")
+    void movedImage() {
+        int from = block(Type.IMAGE).start();
+        Content moved = new Content("IMAGE", 0, null, null, null, null, null, null, null, "고친 설명", from);
+        assertThat(apply(new Touch(0, "keep", null, List.of(moved)), new Touch(from, "delete", null, null)))
+                .startsWith("# 안내서\n\n[이미지: images/a/c.png]\n[이미지 설명: 고친 설명]\n\n[페이지: 2]").doesNotContain("순서도");
+        assertThat(apply(new Touch(0, "keep", null, List.of(image("images/chunks/n.png", null))))).startsWith("# 안내서\n\n[이미지: images/chunks/n.png]\n\n[페이지: 2]");
+        assertThatThrownBy(() -> apply(new Touch(0, "keep", null, List.of(image(null, "설명만"))))).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static Content tableOf(List<Integer> cols, List<List<TableEdit.NewCell>> rows, Integer from) {
         return new Content("TABLE", 0, null, null, null, null, rows, cols, null, null, from);
     }
@@ -278,7 +327,7 @@ class MarkdownBlocksTest {
     @DisplayName("표 칸 안의 그림 설명은 <br> 로 이어 쓴다")
     void descriptionInCell() {
         assertThat(table(List.of(0, 1), List.of(List.of(o(0, 0), o(0, 1)), List.of(o(1, 0), o(1, 1)),
-                List.of(o(2, 0), new TableEdit.NewCell(2, 1, null, List.of("새 설명"))))))
+                List.of(o(2, 0), new TableEdit.NewCell(2, 1, null, List.of(new TableEdit.CellImage(false, null, "새 설명")))))))
                 .contains("| 나 | [이미지: images/a/b.png]<br>[이미지 설명: 새 설명] |");
     }
 }

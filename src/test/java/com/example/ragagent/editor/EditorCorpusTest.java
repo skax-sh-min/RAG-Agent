@@ -99,6 +99,8 @@ class EditorCorpusTest {
             List<MarkdownBlocks.Block> blocks = MarkdownBlocks.parse(d.md);
             List<MarkdownBlocks.Block> heads = blocks.stream().filter(b -> b.type() == MarkdownBlocks.Type.HEADING).toList();
             List<MarkdownBlocks.Block> tables = blocks.stream().filter(b -> b.type() == MarkdownBlocks.Type.TABLE && b.rich()).toList();
+            List<MarkdownBlocks.Block> images = blocks.stream().filter(b -> b.type() == MarkdownBlocks.Type.IMAGE).toList();
+            List<MarkdownBlocks.Block> imageTables = tables.stream().filter(b -> b.rows().stream().anyMatch(row -> row.stream().anyMatch(c -> !c.images().isEmpty()))).toList();
             List<MarkdownBlocks.Block> edge = blocks.stream().filter(b -> d.map.entries().stream().anyMatch(e -> e.aligned() && e.end() == b.end())).toList();
             for (int k = 0; k < per; k++) {
                 MarkdownBlocks.Block b = any(blocks, r);
@@ -120,6 +122,16 @@ class EditorCorpusTest {
                     MarkdownBlocks.Block t = any(tables, r);
                     run("12 표 열 추가", d, blocks, table(t, true, r), stats, bad);
                     run("13 표 행 추가", d, blocks, table(t, false, r), stats, bad);
+                }
+                if (!images.isEmpty()) {
+                    MarkdownBlocks.Block i = any(images, r);
+                    run("18 그림 설명 고치기", d, blocks, imageEdit(i, null, "순서도: 고친 설명입니다"), stats, bad);
+                    run("19 그림 바꾸기", d, blocks, imageEdit(i, "images/chunks/new.png", null), stats, bad);
+                }
+                if (!imageTables.isEmpty()) {
+                    MarkdownBlocks.Block t = any(imageTables, r);
+                    run("20 표 칸 그림 설명", d, blocks, cellImages(t, new TableEdit.CellImage(false, null, "표 안의 고친 설명")), stats, bad);
+                    run("21 표 칸 그림 빼기", d, blocks, cellImages(t, new TableEdit.CellImage(true, null, null)), stats, bad);
                 }
                 DocumentLineMap.Entry c = d.map.entries().get(r.nextInt(d.map.entries().size()));
                 List<BlockEdits.Touch> cut = blocks.stream().filter(x -> x.type() != MarkdownBlocks.Type.PAGE && x.start() >= c.start() && x.end() <= c.end()).map(x -> new BlockEdits.Touch(x.start(), "delete", null, null)).toList();
@@ -155,6 +167,22 @@ class EditorCorpusTest {
 
     private static BlockEdits.Touch after(MarkdownBlocks.Block b, String... raws) {
         return new BlockEdits.Touch(b.start(), "keep", null, java.util.Arrays.stream(raws).map(EditorCorpusTest::raw).toList());
+    }
+
+    private static BlockEdits.Touch imageEdit(MarkdownBlocks.Block b, String path, String description) {
+        return new BlockEdits.Touch(b.start(), "set", new BlockEdits.Content("IMAGE", 0, null, null, null, null, null, null, path, description, null), null);
+    }
+
+    /** 그림이 든 칸마다 첫 그림을 고친다. */
+    private static BlockEdits.Touch cellImages(MarkdownBlocks.Block t, TableEdit.CellImage e) {
+        List<List<TableEdit.NewCell>> rows = new ArrayList<>();
+        for (int r = 0; r < t.rows().size(); r++) {
+            List<TableEdit.NewCell> row = new ArrayList<>();
+            for (int c = 0; c < t.rows().get(r).size(); c++) row.add(new TableEdit.NewCell(r, c, null, t.rows().get(r).get(c).images().isEmpty() ? null : List.of(e)));
+            rows.add(row);
+        }
+        List<Integer> cols = java.util.stream.IntStream.range(0, t.rows().get(0).size()).boxed().toList();
+        return new BlockEdits.Touch(t.start(), "set", new BlockEdits.Content("TABLE", 0, null, null, null, null, rows, cols, null, null, null), null);
     }
 
     private static BlockEdits.Touch table(MarkdownBlocks.Block t, boolean column, Random r) {
