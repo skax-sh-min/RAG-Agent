@@ -1029,6 +1029,7 @@ public class Deep {
 - 재인덱싱 경로(`DocumentIndexer.postProcessIfNeeded()`)는 `postProcess()` 만 돌려 이미 깨진 저장 파일을 **스스로 고치지 않는다** — 대신 `POST /admin/documents/{docId}/reindex` 가 읽기 전용 사전 점검(`RagService.checkReindexFenceHealth()` → `MarkdownCorrectionService.findFenceProblems()`)을 하고 **아무 작업도 시작하지 않은 채 409** (`{status:"fence_problems", problems:[{line,kind,message}]}`)를 돌려준다. 화면은 줄 번호를 보여 주고 무시하고 진행(`?force=true`)/중지를 고르게 한다. `findFenceProblems()` 는 `fixClosingFences()` 의 읽기 전용 짝이라 같은 줄 기반 스캔·같은 세 결함 종류를 유지해야 한다.
 - `postProcessMarkdown()` 의 Pass B 는 펜스 코드 블록·GFM 표 블록(`markTableRows()`)·H2–H7 헤딩(`looksLikeChapterHeadingNotComment()` — `### 주석 ###` 배너 주석과 펜스 안 `#` 줄 제외)의 **앞뒤 빈 줄**을 보장한다(전부 펜스 인지, 코드 블록 *내용*은 안 건드린다). 헤딩 규칙은 **원문 줄**에 맞춰(`stripLeading()` 없음) 목록 항목이나 들여쓴 코드 안의 들여쓴 `##` 를 건드리지 않고 H1(문서 제목)은 범위 밖이다. 같은 패스의 빈 줄 *압축*과 함께 돌아 삽입한 빈 줄이 겹치지 않는다. 재인덱싱과 내보내기(`DocumentExportService` → `postProcess()`)에서도 돌아 손으로 편집한 MD 도 같은 보장을 받는다.
 - `correctSection()` 은 **GFM 표 내용을 LLM 에 보내지 않는다** — `extractTables()` 가 표 블록을 `[TABLE_PLACEHOLDER_N]` 으로 바꿔 프롬프트를 만들고 `restoreTables()` 가 응답에 원문 표를 되돌린다(산문 "표는 변경 금지" 지시만으로는 로컬 모델이 셀 안의 `:` 를 `|` 로 바꾸는 일이 있었다). 자리표시자가 응답에서 빠지면(모델이 버리거나 망가뜨림) 표의 위치를 추측하지 않고 섹션 전체를 원문으로 폴백한다(`cutOverlap()` 의 `<<<SECTION_START/END>>>` 검사와 같은 규율).
+- **다시 쓴 답은 내용이 남아 있을 때만 받는다**(`RewriteGuard` — MD 교정과 TXT 구조화가 함께 쓴다). 빈 답, 출력 상한에서 잘린 답(`finish_reason=length`), 글자·숫자가 원문의 80% 아래로 줄어든 답(40자까지는 봐준다)이면 원문을 남기고 WARN 한 줄을 찍는다. 이것이 없던 동안에는 빈 답이 "교정 완료"로 통과해 **그 장이 문서에서 통째로 사라졌고**, 오류도 경고도 없었다. 형식 교정을 못 받는 것이 내용을 잃는 것보다 낫다.
 
 ### 응답 모드 (S / N / C)
 

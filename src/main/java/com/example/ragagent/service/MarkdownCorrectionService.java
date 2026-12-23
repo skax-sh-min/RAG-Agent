@@ -833,14 +833,15 @@ public class MarkdownCorrectionService {
                 [DOCUMENT]
                 %s
                 [/DOCUMENT]""").formatted(defaultCodeLanguage, boundaryNote, tableExtraction.protectedText());
+        RewriteGuard guard = new RewriteGuard();
         try {
             String result = llmRouter.executeWithTracking(
                     ThinkingSite.MD_CORRECT.taskType(), ThinkingSite.MD_CORRECT.fixedRoutingMode(),
                     BackgroundUsage.MDCORRECT_PREFIX,
-                    model -> model.call(new Prompt(prompt, indexingOptions(ThinkingSite.MD_CORRECT,
+                    guard.watching(model -> model.call(new Prompt(prompt, indexingOptions(ThinkingSite.MD_CORRECT,
                             // 재작성이라 출력은 이 섹션 크기에 묶인다 — 지시문은 입력일 뿐 출력이 아니다.
                             IndexingOutputCap.forRewrite(tableExtraction.protectedText(),
-                                    props.llmSafe().maxTokens())))));
+                                    props.llmSafe().maxTokens()))))));
             log.debug("[MD_CORRECT] 섹션 교정 완료: {}자 → {}자", safeSection.length(), result.length());
 
             if (!tableExtraction.tables().isEmpty()) {
@@ -857,20 +858,28 @@ public class MarkdownCorrectionService {
             if (hasOverlap) {
                 String cut = cutOverlap(result, hasHead, hasTail);
                 if (cut != null) {
-                    return acceptIfFencesBalanced(cut, section);
+                    return accept(guard, cut, section);
                 }
                 // A marker the code injected is gone from the response → we can't tell where the
                 // overlap ends, so re-correct with no overlap at all rather than risk keeping it.
                 log.debug("[MD_CORRECT] 경계 마커 누락 — 오버랩 없이 재교정");
                 return correctSection(section, "", "");
             }
-            return acceptIfFencesBalanced(result, section);
+            return accept(guard, result, section);
         } catch (LlmProviderExhaustedException e) {
             throw e;
         } catch (Exception e) {
             log.warn("[MD_CORRECT] 섹션 교정 실패, 원본 유지: {}", e.getMessage());
             return section;
         }
+    }
+
+    /** 문서에 실제로 들어갈 교정 결과를 받을지 정한다 — 내용이 남아 있고({@link RewriteGuard}) 펜스가 짝을 이룰 때만 받고, 아니면 원문이다. */
+    private static String accept(RewriteGuard guard, String corrected, String original) {
+        String why = guard.reject(original, corrected);
+        if (why == null) return acceptIfFencesBalanced(corrected, original);
+        log.warn("[MD_CORRECT] {} — 섹션 교정을 건너뛰고 원본 유지", why);
+        return original;
     }
 
     /**

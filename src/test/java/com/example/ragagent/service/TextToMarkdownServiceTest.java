@@ -79,6 +79,16 @@ class TextToMarkdownServiceTest {
     }
 
     @Test
+    @DisplayName("빈 답이나 내용이 빠진 답: 해당 블록 원본 유지 — 문서에서 사라지지 않는다")
+    void convert_lostContent_keepsBlock() {
+        String original = "서버 포트를 8080 으로 바꾸고 다시 띄운다. ".repeat(12).strip();
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("").thenReturn("## 포트\n8080 으로 바꾼다.");
+
+        assertThat(service.convert(original, "doc1").strip()).isEqualTo(original);
+        assertThat(service.convert(original, "doc1").strip()).isEqualTo(original);
+    }
+
+    @Test
     @DisplayName("블록 단위 일반 오류: 해당 블록 원본 유지(폴백)")
     void convert_perBlockError_keepsBlock() {
         when(llmRouter.executeWithTracking(any(), any(), any(), any()))

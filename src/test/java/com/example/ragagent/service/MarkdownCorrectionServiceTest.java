@@ -455,6 +455,48 @@ class MarkdownCorrectionServiceTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // correctSection — 내용이 빠진 답은 쓰지 않는다 (RewriteGuard)
+    // ---------------------------------------------------------------------------------------------
+
+    private static final String PORTS = "## 1장\n\n" + "서버 포트를 8080 으로 바꾸고 다시 띄운다. ".repeat(12) + "\n";
+
+    @Test
+    @DisplayName("correctSection — 빈 답이면 원문을 남긴다 (그 장이 문서에서 사라지던 자리)")
+    void correctSection_blankAnswer_keepsOriginal() {
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("  \n");
+
+        assertThat(service.correctSection(PORTS)).isEqualTo(PORTS);
+        assertThat(service.correctSection("짧은 절\n")).isEqualTo("짧은 절\n");
+    }
+
+    @Test
+    @DisplayName("correctSection — 내용이 뭉텅이로 빠진 답이면 원문을 남기고, 오타·띄어쓰기만 고친 답은 받는다")
+    void correctSection_lostContent_keepsOriginal() {
+        String fixed = PORTS.replace("다시 띄운다.", "재기동한다.");
+        when(llmRouter.executeWithTracking(any(), any(), any(), any()))
+                .thenReturn("## 1장\n\n서버 포트를 8080 으로 바꾸고 다시 띄운다.").thenReturn(fixed);
+
+        assertThat(service.correctSection(PORTS)).isEqualTo(PORTS);
+        assertThat(service.correctSection(PORTS)).isEqualTo(fixed);
+    }
+
+    @Test
+    @DisplayName("correctSection — 출력 상한에서 잘린 답(finish_reason=length)이면 거의 다 왔어도 원문을 남긴다")
+    void correctSection_truncatedAnswer_keepsOriginal() {
+        String cut = PORTS.substring(0, PORTS.length() - 12);
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new org.springframework.ai.chat.model.Generation(
+                new org.springframework.ai.chat.messages.AssistantMessage(cut),
+                org.springframework.ai.chat.metadata.ChatGenerationMetadata.builder().finishReason("LENGTH").build()))));
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenAnswer(inv -> {
+            Function<ChatModel, ChatResponse> call = inv.getArgument(3);
+            return call.apply(model).getResult().getOutput().getText();
+        });
+
+        assertThat(service.correctSection(PORTS)).isEqualTo(PORTS);
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // correctSection — table protection (LLM must never see/touch table content)
     // ---------------------------------------------------------------------------------------------
 
