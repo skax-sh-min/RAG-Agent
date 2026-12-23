@@ -1457,14 +1457,9 @@ async function chunkErrorText(r) {
 
 /** 문서 편집과 같은 저장 작업이 끝날 때까지 기다린다. 끝나면 알릴 말(없으면 빈 문자열), 실패하면 예외. */
 function followChunkTask(taskId, onStage) {
-    return new Promise((ok, fail) => {
-        const es = new EventSource('/ui/documents/progress/' + taskId);
-        es.addEventListener('progress', m => {
-            const e = JSON.parse(m.data);
-            if (e.stage === 'done') { es.close(); ok(e.message || ''); }
-            else if (['error', 'cancelled', 'unknown'].includes(e.stage)) { es.close(); fail(new Error(e.message || '저장하지 못했습니다')); }
-            else if (e.message) onStage(e.message);
-        });
+    return followTask(taskId, e => { if (e.message) onStage(e.message); }).catch(e => {
+        throw new Error(e.signedOut ? SIGNED_OUT
+            : e.lost ? '서버와 연결이 끊겨 저장이 끝났는지 알 수 없습니다. 고친 글을 복사해 두고 화면을 새로 고쳐 확인해 주세요.' : e.message || '저장하지 못했습니다');
     });
 }
 

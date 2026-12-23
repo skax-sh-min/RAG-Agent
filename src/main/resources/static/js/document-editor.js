@@ -1928,15 +1928,7 @@
             list.textContent = '';
             seen.forEach((s, i) => list.appendChild(el('li', i < seen.length - 1 ? 'done' : '', T.stage[s] + (i < seen.length - 1 ? ' ✓' : e.total ? ' ' + e.done + '/' + e.total : '…'))));
         };
-        return new Promise((ok, fail) => {
-            const es = new EventSource('/ui/documents/progress/' + taskId);
-            es.addEventListener('progress', m => {
-                const e = JSON.parse(m.data);
-                if (e.stage === 'done') { es.close(); ok(e.message); }
-                else if (['error', 'cancelled', 'unknown'].includes(e.stage)) { es.close(); fail(new Error(e.message)); }
-                else show(e);
-            });
-        });
+        return followTask(taskId, show);
     }
 
     function save() {
@@ -1966,6 +1958,8 @@
         }).catch(e => {
             setBusy(false);
             if (e.name === 'AbortError') return;
+            if (e.signedOut) return signedOut();
+            if (e.lost) return lostTrack(at);
             if (e.status === 409) return conflict(e.message);
             showToast(e.message, 'danger');
             status(e.message, 'bad');
@@ -2096,6 +2090,14 @@
     function stuck(again) {
         freeze();
         notice($('ed-status').textContent, [{ text: T.retry, main: true, run: again }]);
+    }
+
+    /** 서버와 끊겨 저장이 끝났는지 알 수 없다. 이미 저장됐을 수도 있으므로 고치던 것을 저절로 얹지 않고, 다시 받은 문서를 보고 고르게 한다. */
+    function lostTrack(at) {
+        setAside();
+        freeze();
+        status(T.lostTrack, 'bad');
+        notice(T.lostTrackHelp, [{ text: T.reload, main: true, run: () => reopen(at) }]);
     }
 
     /** 로그인이 끝났다. 이 화면의 토큰도 함께 낡아, 다시 로그인한 뒤 새로 고쳐야 한다 — 고치던 것은 초안으로 남겨 그때 이어 간다. */
