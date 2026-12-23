@@ -228,7 +228,7 @@
             const box = el('div', 'ed-lock', e.message + ' ');
             const b = el('button', 'btn btn-sm btn-outline-secondary', e.status === 409 ? T.reload : T.retry);
             b.type = 'button';
-            b.onclick = () => e.status === 409 ? start(currentBlock()) : load(s);
+            b.onclick = () => e.status === 409 ? reopen(Math.floor(currentBlock()), setAside()) : load(s);
             box.appendChild(b);
             s.el.appendChild(box);
             throw e;
@@ -1899,8 +1899,9 @@
     function setBusy(on) {
         busy = on;
         root.classList.toggle('busy', on);
-        doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = on ? 'false' : 'true'; });
-        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = on; });
+        const locked = on || blocked;
+        doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = locked ? 'false' : 'true'; });
+        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = locked; });
         $('ed-progress').hidden = !on;
         if (on) $('ed-stages').textContent = '';
         tools();
@@ -1949,9 +1950,9 @@
         status(label);
         call().then(r => follow(r.taskId)).then(message => {
             dropDraft(MINE);
-            setBusy(false);
             showToast(message || doneText, message ? 'warning' : 'success');
-            return reopen(at);
+            // 새 문서를 받을 때까지 잠근 채로 둔다 — 그 사이에 친 글은 앞의 화면과 함께 사라진다
+            return reopen(at).then(() => setBusy(false));
         }).catch(e => {
             setBusy(false);
             if (e.name === 'AbortError') return;
@@ -2052,18 +2053,25 @@
     function freeze() {
         blocked = true;
         doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = 'false'; });
+        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = true; });
         tools();
     }
 
-    /** 다른 사람이 먼저 저장했거나 재인덱싱했다. 화면에 있는 수정을 남은 초안으로 옮겨 두고, 문서를 다시 받아 그것을 얹는다. */
-    function conflict(message) {
+    /** 화면에 있는 수정을 남은 초안으로 옮겨 둔다. 없으면 null. */
+    function setAside() {
         sync();
         const kept = Object.assign(nowDraft(collect().moved), { key: draftKey(newPage()) });
         keepDraft(kept.key, kept);
         dropDraft(MINE);
+        return hasDraft(kept) ? kept : null;
+    }
+
+    /** 다른 사람이 먼저 저장했거나 재인덱싱했다. 문서를 다시 받아, 고치던 것을 그 위에 얹는다. */
+    function conflict(message) {
+        const kept = setAside();
         freeze();
         status(T.conflict, 'bad');
-        notice(message + ' ' + T.conflictHelp, [{ text: T.conflictReload, main: true, run: () => reopen(Math.floor(currentBlock()), hasDraft(kept) ? kept : null) }]);
+        notice(message + ' ' + T.conflictHelp, [{ text: T.conflictReload, main: true, run: () => reopen(Math.floor(currentBlock()), kept) }]);
     }
 
     /** 문서를 다시 받고, 고치던 것이 있으면 얹는다. */
@@ -2181,25 +2189,26 @@
 
     // ── 시작 ────────────────────────────────────────────────────────────────
 
-    /** 문서를 받아 처음부터 그린다. 받았으면 true, 받지 못했으면 false(화면은 앞의 문서 그대로), 화면을 떠나는 중이면 null. */
+    /** 문서를 받아 처음부터 그린다. 받았으면 true, 받지 못했으면 false(화면과 잠금은 앞의 것 그대로), 화면을 떠나는 중이면 null. */
     function start(at, keepPlace) {
         status(T.loading);
-        plan = null;
-        planned = null;
-        choices = {};
-        regionOpen = new Set();
-        regionData = {};
-        regionAt = null;
-        cur = null;
-        cell = null;
-        caption = null;
-        typing = null;
-        blocked = false;
-        dirty = false;
-        undoStack = [];
-        redoStack = [];
+        clearTimeout(planTimer);
         planSeq++;
         return request('/outline').then(o => {
+            plan = null;
+            planned = null;
+            choices = {};
+            regionOpen = new Set();
+            regionData = {};
+            regionAt = null;
+            cur = null;
+            cell = null;
+            caption = null;
+            typing = null;
+            blocked = false;
+            dirty = false;
+            undoStack = [];
+            redoStack = [];
             outline = o;
             reports = o.reports;
             status(o.state === 'OK' ? T.saved : T.readonly);
