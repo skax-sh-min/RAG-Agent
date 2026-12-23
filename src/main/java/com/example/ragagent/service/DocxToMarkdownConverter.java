@@ -11,14 +11,23 @@ import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTNumPr;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTStyle;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.STMerge;
 
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Converts a DOCX to Markdown, extracting embedded images to imagesDir.
@@ -71,7 +80,7 @@ public class DocxToMarkdownConverter {
         int[] imgCounter = {0};
         int[] paraIdx = {0};
 
-        try (XWPFDocument docx = new XWPFDocument(Files.newInputStream(docxPath))) {
+        try (XWPFDocument docx = openWithoutContentControls(docxPath)) {
             String title = resolveDocumentTitle(docx, docxPath);
             if (!title.isBlank()) {
                 sb.append("# ").append(title).append("\n\n");
@@ -88,18 +97,54 @@ public class DocxToMarkdownConverter {
         return sb.toString();
     }
 
+    private static final String W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+    /**
+     * 문서를 열되 콘텐츠 컨트롤({@code w:sdt} — 양식의 입력 칸, 날짜 고르기 등)을 풀어 안의 내용만 제자리에 남긴다. POI 는 컨트롤 안의 문단·표·글자를
+     * 보통 본문으로 돌려주지 않아, 풀지 않으면 그 내용이 통째로 빠진다. 자동 목차와 아직 채우지 않은 안내 글("여기를 클릭하여 입력")은 본문이 아니라 버린다.
+     */
+    private static XWPFDocument openWithoutContentControls(Path path) throws IOException {
+        XWPFDocument docx = new XWPFDocument(Files.newInputStream(path));
+        Document xml = docx.getDocument().getBody().getDomNode().getOwnerDocument();
+        NodeList controls = xml.getElementsByTagNameNS(W, "sdt");
+        if (controls.getLength() == 0) return docx;
+        try (docx) {
+            List<Element> all = new ArrayList<>();
+            for (int i = 0; i < controls.getLength(); i++) all.add((Element) controls.item(i));
+            for (int i = all.size() - 1; i >= 0; i--) unwrap(all.get(i));       // 안쪽부터 — 겹쳐 있으면 바깥 것이 안의 것을 품는다
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            docx.write(out);
+            return new XWPFDocument(new ByteArrayInputStream(out.toByteArray()));   // 문단·표 목록은 열 때 만들어지므로 다시 연다
+        }
+    }
+
+    private static void unwrap(Element control) {
+        Node parent = control.getParentNode();
+        boolean drop = control.getElementsByTagNameNS(W, "showingPlcHdr").getLength() > 0 || isTableOfContents(control);
+        for (Node c = control.getFirstChild(); c != null && !drop; c = c.getNextSibling()) {
+            if (!"sdtContent".equals(c.getLocalName())) continue;
+            while (c.getFirstChild() != null) parent.insertBefore(c.getFirstChild(), control);
+        }
+        parent.removeChild(control);
+    }
+
+    private static boolean isTableOfContents(Element control) {
+        NodeList gallery = control.getElementsByTagNameNS(W, "docPartGallery");
+        return gallery.getLength() > 0 && "Table of Contents".equals(((Element) gallery.item(0)).getAttributeNS(W, "val"));
+    }
+
     /** 단일 문단을 제목/목록/일반 텍스트 마크다운으로 변환해 출력 버퍼에 추가한다. */
     private void appendParagraph(XWPFDocument doc, StringBuilder sb, XWPFParagraph para,
                                  String imageId, Path imagesDir,
                                  int[] imgCounter, int paraIdx) throws IOException {
         int heading = headingLevel(doc, para);
-        String text = paragraphText(doc, para, imageId, imagesDir, imgCounter, paraIdx, false);
+        String text = tabsToSpace(paragraphText(doc, para, imageId, imagesDir, imgCounter, paraIdx, false));
         ListInfo listInfo = resolveListInfo(doc, para);
 
         if (heading > 0) {
             if (!text.isBlank()) {
                 sb.append("#".repeat(Math.min(heading + 1, 6)))
-                        .append(" ").append(text.trim())
+                        .append(" ").append(joinLines(text, " "))
                         .append("\n\n");
             }
             return;
@@ -108,7 +153,7 @@ public class DocxToMarkdownConverter {
         if (listInfo != null) {
             String indent = "  ".repeat(Math.max(0, listInfo.ilvl()));
             String marker = isOrderedList(doc, listInfo.numId(), listInfo.ilvl()) ? "1." : "-";
-            sb.append(indent).append(marker).append(" ").append(text).append("\n");
+            sb.append(indent).append(marker).append(" ").append(joinLines(text, "\n" + indent + "  ")).append("\n");
             return;
         }
 
@@ -170,7 +215,6 @@ public class DocxToMarkdownConverter {
                             ? marker
                             : extractPictureMarker(pic.getPictureData(), imageId, imagesDir, imgCounter, paraIdx));
                 }
-                continue;
             }
 
             String text = runText(run);
@@ -184,7 +228,7 @@ public class DocxToMarkdownConverter {
                         pending.setLength(0);
                         hasPending = false;
                     }
-                    sb.append("[").append(text).append("](").append(url).append(")");
+                    sb.append("[").append(joinLines(text, " ")).append("](").append(url).append(")");
                     continue;
                 }
             }
@@ -300,20 +344,36 @@ public class DocxToMarkdownConverter {
         return lead + marker + core + marker + trail;
     }
 
-    /** run 내부의 모든 텍스트 세그먼트를 안전하게 이어 붙인다. */
-    private String runText(XWPFRun run) {
-        int size = run.getCTR().sizeOfTArray();
-        if (size == 0) return "";
-        if (size == 1) {
-            String t = run.getText(0);
-            return t != null ? t : "";
-        }
+    /**
+     * run 안의 글자를 적힌 순서대로. 줄바꿈(Shift+Enter, {@code w:br}·{@code w:cr})은 {@code \n}, 탭은 {@code \t} 다 — 글자({@code w:t})만 이으면
+     * "서버 주소⏎포트 번호"가 "서버 주소포트 번호"로 붙는다. 쪽·단 나누기는 글이 아니라 뺀다.
+     */
+    private static String runText(XWPFRun run) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < size; i++) {
-            String t = run.getText(i);
-            if (t != null) sb.append(t);
+        for (Node c = run.getCTR().getDomNode().getFirstChild(); c != null; c = c.getNextSibling()) {
+            if (!W.equals(c.getNamespaceURI())) continue;
+            switch (c.getLocalName()) {
+                case "t" -> {       // XmlBeans 의 DOM 에는 getTextContent() 가 없다
+                    for (Node t = c.getFirstChild(); t != null; t = t.getNextSibling()) if (t.getNodeValue() != null) sb.append(t.getNodeValue());
+                }
+                case "tab", "ptab" -> sb.append('\t');
+                case "cr" -> sb.append('\n');
+                case "br" -> { if (!((Element) c).getAttributeNS(W, "type").matches("page|column")) sb.append('\n'); }
+                case "noBreakHyphen" -> sb.append('-');
+                default -> { }
+            }
         }
         return sb.toString();
+    }
+
+    /** 코드가 아닌 자리의 탭 — 그대로 두면 줄 앞의 탭 하나가 마크다운의 코드 블록이 된다. */
+    private static String tabsToSpace(String s) {
+        return s.replaceAll("\t+", " ");
+    }
+
+    /** 한 줄이어야 하거나 이어지는 줄에 들여쓰기가 필요한 자리 — 줄을 다듬어 {@code separator} 로 잇는다. */
+    private static String joinLines(String s, String separator) {
+        return s.lines().map(String::strip).filter(l -> !l.isEmpty()).collect(Collectors.joining(separator));
     }
 
     /** 하이퍼링크 run의 URL을 조회한다. */
@@ -451,6 +511,7 @@ public class DocxToMarkdownConverter {
         StringBuilder out = new StringBuilder();
         for (XWPFParagraph p : cell.getParagraphs()) {
             String line = paragraphText(doc, p, imageId, imagesDir, imgCounter, paraIdx[0]++, plain).trim();
+            if (!plain) line = joinLines(tabsToSpace(line), separator);     // 표의 한 줄은 줄바꿈을 담을 수 없다
             if (line.isEmpty()) continue;
 
             ListInfo li = resolveListInfo(doc, p);
