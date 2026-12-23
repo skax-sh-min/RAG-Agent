@@ -163,9 +163,16 @@ REM stdout/stderr.encoding are what actually control console+redirect output
 REM on JDK 19+; file.encoding alone does not.
 set "JAVA_ENC=-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8"
 
-java %JAVA_ENC% -jar "data\rag-agent.jar"
+REM JDK 21 on Windows can die without a log or an hs_err file (exit code
+REM 0xC0000005) when a virtual thread pauses deep in its stack and resumes on
+REM another thread. More shadow pages make that much less likely: the default
+REM is 8 and 38 is the most this JDK accepts. How to recognize it:
+REM docs\OPERATOR_MANUAL.md, chapter 8.
+set "JAVA_STACK=-XX:StackShadowPages=38"
+
+java %JAVA_ENC% %JAVA_STACK% -jar "data\rag-agent.jar"
 set "EXIT_CODE=!ERRORLEVEL!"
-REM java %JAVA_ENC% -jar "data\rag-agent.jar" >> run.log 2>&1
+REM java %JAVA_ENC% %JAVA_STACK% -jar "data\rag-agent.jar" >> run.log 2>&1
 
 echo =======================================================
 echo Done.

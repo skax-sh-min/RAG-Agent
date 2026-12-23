@@ -966,6 +966,34 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 
 `.properties` 는 줄 끝에 `\` 가 없으면 거기서 값을 끝낸다 — **첫 줄만 값**이 되고 아래 줄들은 첫 낱말을 키로 삼은 엉뚱한 항목이 된다. 오류도 경고도 없다. 독립화 프롬프트·큐레이션 질문 제안 프롬프트·검색 0건 정형 답변이 한·영 번들 모두 그렇게 깨져 있었다. 그 값을 쓰는 서비스의 테스트가 `MessageSource` 를 목으로 바꿔 의도한 문장을 넣고 있어 아무도 몰랐다. 검사는 둘이다: **번들 전체**는 `MessageBundleConventionTest` 가 키 모양으로 잡고(깨진 값의 꼬리는 한국어 낱말·`[블록]`·`{자리표시자}`·`-` 가 키가 된다 — 점으로 이은 식별자가 아닌 키가 하나라도 있거나 한/영 키 집합이 다르면 실패), **값의 내용**은 그 값을 쓰는 서비스 테스트가 **목이 아니라 실제 번들**로 자리표시자를 확인한다. 여러 줄 값은 줄 끝마다 `\n\`, 값 안의 빈 줄도 `\n\` 한 줄로 쓴다.
 
+### Windows 실행 스크립트의 `-XX:StackShadowPages=38`
+
+`run_by_jar.cmd` · `run_by_mvn.cmd` 가 이 옵션을 싣는다. 빼면 Windows 에서 JVM 이 앱 로그도 `hs_err` 도 없이 `0xC0000005` 로 죽을 수 있다. 2026-12-23 에 로그인을 켠 시험 서버가 두 번, 2026-10-06 에 한 번 그렇게 꺼졌다. 겉으로는 그때 만지던 기능이 서버를 죽인 것처럼 보인다.
+
+- **원인은 앱이 아니라 JDK 21 이다.** 이벤트 로그의 오류 오프셋을 같은 JVM 의 코드 영역과 견주면(`jcmd <pid> Compiler.CodeHeap_Analytics all 4096`) 늘 `StubRoutines (continuation stubs)`, 곧 쉬던 가상 스레드를 다시 얹는 코드다. 아래 프로그램도 같은 자리에서 죽는다. 짐작하는 까닭: JVM 이 저장해 둔 스택만큼 자리를 한 번에 건너뛰어 잡는데, Windows 는 차례로 건드려야 스택을 늘려 주므로 아직 깊이 써 본 적 없는 캐리어에서는 그 자리가 없는 메모리다.
+- **기본값으로는 모자란다.** `StackShadowPages` 는 미리 건드려 두는 폭이고 Windows 기본값은 8(32KB)이다. 이 앱에서 커넥션을 기다리는 요청은 170~180프레임, 평균 44KB 를 쥔다(`jcmd GC.class_histogram` 의 `StackChunk`). 38(152KB)이 이 JDK 가 받는 최댓값이고 50 을 적으면 JVM 이 뜨지 않는다. `-Xss` · `ThreadStackSize` 는 효과가 없었다.
+- **앱에서 일부러 되살리지는 못했다**(겹친 요청 3,000건, 깊은 곳에서 기다리게 하기 8회). 그래서 옵션이 앱에서 완전히 막는지는 모른다. 아래 프로그램에서는 견디는 깊이가 200~500단계에서 1,000~1,500단계로 늘었다.
+- **pom 의 `<jvmArguments>` 에 넣지 말 것.** 거기 적은 값은 명령줄의 `-Dspring-boot.run.jvmArguments` 를 이겨, 다른 옵션을 주며 띄우던 사람의 설정이 말없이 무시된다.
+- **JDK 를 올리면 다시 재 볼 것.** 공개된 버그 보고나 고쳐진 버전은 찾지 못했다. 기본값으로도 1500 이 `ok` 나 `StackOverflowError` 로 끝나면 옵션을 빼도 된다.
+
+```java
+// java -Djdk.virtualThreadScheduler.parallelism=2 -Djdk.virtualThreadScheduler.maxPoolSize=2 Deep.java 1000
+public class Deep {
+    static int go(int n, long a, long b, long c) throws Exception {
+        if (n == 0) { Thread.sleep(200); return 1; }                    // 깊은 곳에서 쉰다
+        return go(n - 1, a + 1, b + 2, c + 3) + (int) (a ^ b ^ c);
+    }
+    public static void main(String[] x) throws Exception {
+        Thread deep = Thread.ofVirtual().start(() -> {
+            try { go(Integer.parseInt(x[0]), 1, 2, 3); System.out.println("ok"); } catch (Throwable e) { System.out.println(e); }
+        });
+        Thread.sleep(100);                                              // 처음 캐리어를 붙잡아 두면 새 캐리어에서 이어진다
+        Thread.ofVirtual().start(() -> { long end = System.nanoTime() + 600_000_000L; while (System.nanoTime() < end) Thread.onSpinWait(); });
+        deep.join();
+    }
+}
+```
+
 ### `/api/**` 에 CORS 매핑을 두지 않는다
 
 `WebConfig` 에 `addCorsMappings` 가 **없는 것이 규칙**이다. `/api/**` 가 `allowedOrigins("*")` 였을 때, 인증 없는 두 모드에서 그 접두사는 `permitAll` + CSRF 예외라 크로스 오리진 허용이 곧 "방문자가 연 아무 페이지나 그 브라우저를 통해 코퍼스를 읽는다"였다 — 검색 답변·문서·청크 본문을 응답까지 가져가고 와일드카드 프리플라이트로 `DELETE` 도 닿았다. 이 앱의 API 소비자는 전부 같은 오리진이고 curl 등은 CORS 를 보지 않으므로 그 매핑은 노출면만 만들었다. 되살린다면 `*` 가 아니라 **구체적인 오리진 목록**으로. `SecurityHeadersTest` 가 크로스 오리진 GET 과 프리플라이트 양쪽에서 `Access-Control-Allow-Origin` 이 없음을 고정한다.

@@ -49,10 +49,13 @@ echo =======================================================
 echo Starting... port: !SERVER_PORT!
 echo =======================================================
 
+REM Makes a JDK 21 crash on Windows much less likely - see run_by_jar.cmd.
+set "JVM_ARGS=-Dspring-boot.run.jvmArguments=-XX:StackShadowPages=38"
+
 REM "call" is required: mvnw.cmd is a batch file, and without call this script
 REM would end when Maven exits (the lines below would never run).
-call "%CD%\mvnw.cmd" spring-boot:run
-REM call "%CD%\mvnw.cmd" spring-boot:run >> run.log 2>&1
+call "%CD%\mvnw.cmd" spring-boot:run "%JVM_ARGS%"
+REM call "%CD%\mvnw.cmd" spring-boot:run "%JVM_ARGS%" >> run.log 2>&1
 
 echo =======================================================
 echo Done.

@@ -147,7 +147,7 @@ rag_java/
 
 | OS / 아키텍처 | 앱(jar) | sqlite-vec — jar 에 번들 | 제공 스크립트(`scripts/`) | 비고 |
 |---|---|---|---|---|
-| Windows 10 이상, x64 | 지원 | 번들(Windows x64) | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` | 테스트·런처 업데이트 확인이 이뤄진 환경. 릴리즈 스크립트는 Git for Windows(Git Bash) 필요 |
+| Windows 10 이상, x64 | 지원 | 번들(Windows x64) | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` | 테스트·런처 업데이트 확인이 이뤄진 환경. 릴리즈 스크립트는 Git for Windows(Git Bash) 필요. 스크립트 없이 띄울 때는 JVM 옵션이 하나 필요합니다([§8](#windows-에서-앱이-로그-없이-꺼짐-0xc0000005)) |
 | Linux x64 · arm64, **glibc**(Ubuntu · Debian · RHEL 계열 등) | 지원 | 번들(Linux x64 / arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`ubuntu_run_by_docker.sh`·`ubuntu_stop_by_docker.sh`·`ubuntu_reset_data_by_docker.sh` | arm64(라즈베리 파이 포함)는 **64비트 OS + 64비트 JDK** 여야 합니다 |
 | macOS Apple Silicon(arm64) | 지원 | 번들(macOS arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`macos_run_by_apple_container.sh`·`macos_stop_by_apple_container.sh`·`macos_reset_data_by_apple_container.sh` | Docker Desktop 또는 Apple Container(위 표) |
 | macOS Intel(x64) | 지원 | 번들(macOS x64) | `run_by_jar.sh`·`run_by_mvn.sh` | Apple Container 는 Apple Silicon 대안이라 Docker Desktop 사용 |
@@ -2616,6 +2616,34 @@ curl http://localhost:8001/api/v2/heartbeat   # v1 경로는 1.x 서버에서 40
 
 ---
 
+### Windows 에서 앱이 로그 없이 꺼짐 (`0xC0000005`)
+
+앱이 갑자기 사라졌는데 앱 로그에도 `hs_err_pid*.log` 에도 남은 것이 없으면, Windows 용 JDK 21 의 결함일 수 있습니다. 이 앱의 요청은 가상 스레드에서 도는데, 깊이 들어간 가상 스레드가 잠시 기다렸다가 다른 스레드에서 이어질 때 JVM 이 통째로 죽는 일이 있습니다.
+
+**확인** — Windows 이벤트 로그에 남습니다. `mvn` 으로 띄웠으면 콘솔에 `Process terminated with exit code: -1073741819` 도 나옵니다.
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} | Where-Object Message -match 'java.exe' | Select-Object -First 3 | Format-List TimeCreated, Message
+```
+
+예외 코드가 `0xc0000005`, 오류 모듈이 `unknown`, 오류 오프셋의 끝이 `6d12`(Microsoft OpenJDK 21.0.13.1) 또는 `6d18`(21.0.11)이면 이 결함입니다. 끝자리는 JDK 빌드마다 다를 수 있습니다.
+
+**대책** — JVM 옵션 `-XX:StackShadowPages=38` 을 넣습니다. 이어질 때 쓸 수 있는 스택 여유가 32KB(기본값 8)에서 152KB 로 늘어납니다. 이 앱에서 DB 연결을 기다리는 요청은 약 44KB 를 씁니다. 가능성을 크게 줄이는 것이지 결함을 고치는 것은 아닙니다.
+
+| 띄우는 방법 | 할 일 |
+|------|------|
+| `run_by_jar.cmd` · `run_by_mvn.cmd` | 없습니다. 스크립트에 들어 있습니다 |
+| `java -jar` 로 직접 | `java -XX:StackShadowPages=38 -jar …` 처럼 `-jar` **앞에** 적습니다 |
+| app-launcher | 런처의 `apps/rag-agent.properties` 에서 `java.opts` 에 더합니다(예: `java.opts=-Xmx2g -XX:StackShadowPages=38`). 다음 기동부터 쓰입니다. `run_by_jar.cmd` 로 띄운 앱이 새로 [등록](#자동-등록--런처-밖에서-java--jar-로-띄웠을-때)될 때는 옵션도 함께 넘어갑니다 |
+| IDE | 실행 설정의 VM 옵션에 적습니다 |
+
+- 38 은 Windows x64 용 JDK 21 이 받는 가장 큰 값입니다. 더 크게 적으면 앱이 뜨지 않습니다.
+- Windows 에서만 확인한 문제입니다. Linux · macOS · Docker 는 시험하지 않았고, 그쪽 스크립트에는 이 옵션이 없습니다.
+
+원인을 찾은 과정과 재현 프로그램은 [PITFALLS](PITFALLS.md#windows-실행-스크립트의--xxstackshadowpages38)에 있습니다.
+
+---
+
 ### LLM 호출 오류 (500)
 
 ```bash
@@ -3271,6 +3299,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 **초기 설정**:
 - [ ] `sh scripts/install-hooks.sh` — pre-commit 훅 설치 (팀원 각자 1회)
+- [ ] (Windows) `run_by_*.cmd` 없이 띄운다면(`java -jar` · app-launcher · IDE) JVM 옵션 `-XX:StackShadowPages=38` 확인 (§8)
 - [ ] 인증 모드 설정 확인 — `.env`의 `AUTH_ENABLED` 또는 `application.properties`의 `app.auth.enabled` (기본 `true` = 로그인 필요 / `false` = no-auth 모드)
 - [ ] (no-auth 모드) 문서 관리·`/admin`도 로그인 없이 열어둘지, 관리 전용으로 잠글지 결정 — 잠그려면 `AUTH_MANAGEMENT_ONLY=true` (§9.4.2)
 - [ ] (no-auth 모드) 여러 사람이 접속한다면 채팅을 방문자별로 나눌지 결정 — 나누려면 `AUTH_GUEST_IDENTITY=hybrid` (§9.4.3)
