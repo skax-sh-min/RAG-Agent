@@ -1192,6 +1192,8 @@ function wireChunkImagePanel() {
 
 function setChunkImageBusy(busy, label) {
     chunkImageBusy = busy;
+    const text = document.getElementById('edit-text');
+    if (text) text.readOnly = busy;         // 답이 오면 본문을 통째로 갈아 끼운다 — 그사이 친 글자가 사라지지 않게
     const panel = document.getElementById('edit-images-panel');
     if (!panel) return;
     panel.querySelectorAll('button').forEach(b => { b.disabled = busy; });
@@ -1256,6 +1258,7 @@ function uploadChunkImage(file) {
     const replacing = chunkImageReplaceIndex;
     const describe = document.getElementById('edit-image-describe').checked;
     const textEl = document.getElementById('edit-text');
+    const opened = currentChunkEdit;
     setChunkImageBusy(true, '올리는 중…');
     const fd = new FormData();
     fd.append('file', file);
@@ -1267,7 +1270,7 @@ function uploadChunkImage(file) {
             return editChunkImages(replacing == null
                 ? { action: 'insert', path: d.path, offset, describe }
                 : { action: 'replace', index: replacing, path: d.path, describe },
-                describe ? '설명을 만드는 중…' : '반영 중…');
+                describe ? '설명을 만드는 중…' : '반영 중…', opened);
         })
         .catch(e => { setChunkImageBusy(false); showToast(e.message || '이미지 업로드에 실패했습니다.', 'danger'); });
 }
@@ -1366,6 +1369,7 @@ function submitImageOverwrite() {
     const { index, path, described, file } = imageOverwrite;
     const descMode = described ? document.querySelector('input[name="iow-desc-mode"]:checked').value : null;
     const btn = document.getElementById('iow-submit');
+    const opened = currentChunkEdit;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>바꾸는 중…';
     const fd = new FormData();
@@ -1382,7 +1386,7 @@ function submitImageOverwrite() {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('imageOverwriteModal')).hide();
             showToast('그림 내용을 바꿨습니다.', 'success');
             if (descMode) {
-                return editChunkImages({ action: descMode, index }, descMode === 'describe' ? '설명을 만드는 중…' : '반영 중…');
+                return editChunkImages({ action: descMode, index }, descMode === 'describe' ? '설명을 만드는 중…' : '반영 중…', opened);
             }
             refreshChunkImages();
             const textEl = document.getElementById('edit-text');
@@ -1393,7 +1397,15 @@ function submitImageOverwrite() {
 }
 
 // 서버에 편집을 시키고, 돌아온 본문을 텍스트 칸에 넣는다. 저장은 하지 않는다.
-function editChunkImages(req, busyLabel) {
+/** @param opened 이 일을 시작한 청크(currentChunkEdit). 설명을 만드는 몇 초 사이 다른 청크로 옮겨 갔으면 그 청크의 본문·그림 목록에 손대지 않는다. */
+function editChunkImages(req, busyLabel, opened = currentChunkEdit) {
+    const movedOn = () => {
+        if (currentChunkEdit === opened) return false;
+        setChunkImageBusy(false);
+        showToast('그사이 다른 청크를 열어 그림 편집을 반영하지 않았습니다.', 'warning');
+        return true;
+    };
+    if (movedOn()) return Promise.resolve();
     const textEl = document.getElementById('edit-text');
     setChunkImageBusy(true, busyLabel);
     return fetch('/admin/chunk-images/edit', {
@@ -1402,6 +1414,7 @@ function editChunkImages(req, busyLabel) {
     })
         .then(chunkImageJson)
         .then(d => {
+            if (movedOn()) return;
             textEl.value = d.text;
             textEl.dispatchEvent(new Event('input'));   // 미리보기·목록 갱신
             renderChunkImages(d.markers);
@@ -1546,6 +1559,10 @@ async function saveChunkEdit(chunkId, collection) {
 // 이 청크만 재임베딩 + FTS 재색인 — 청크만 저장했을 때(변환 MD 가 없거나 이미 다른 청크, 요약·키워드만
 // 고친 저장)는 임베딩이 옛것이라 이것으로 검색에 반영한다. 키워드 재생성 체크 시 LLM 1회 추가 호출.
 function reindexChunkInline(chunkId, collection) {
+    const opened = currentChunkEdit;
+    // 끝나면 요약·키워드 칸을 저장된 값으로 다시 채운다 — 저장하지 않은 것이 말없이 사라지지 않게 먼저 묻는다(본문은 그대로 둔다).
+    const unsaved = opened && chunkEditSnapshot().slice(0, 2).some((v, i) => v !== opened.snapshot[i]);
+    if (unsaved && !confirm('저장하지 않은 요약·키워드가 있습니다. 재인덱싱하면 저장된 값으로 되돌아갑니다. 계속할까요?')) return;
     const regenerate = document.getElementById('edit-regen-keywords').checked;
     const btn = document.getElementById('reindex-chunk-btn');
     const originalHtml = btn.innerHTML;
@@ -1567,7 +1584,7 @@ function reindexChunkInline(chunkId, collection) {
                 .then(r2 => r2.ok ? r2.json() : null);
     })
     .then(data => {
-        if (!data) return;
+        if (!data || currentChunkEdit !== opened) return;       // 그사이 다른 청크를 열었다
         document.getElementById('edit-meta-view').textContent = metaJsonExcludingInlineFields(data.metadata);
         document.getElementById('edit-keywords').value = data.metadata.excerpt_keywords || '';
         // 서버가 나눠 준 값을 그대로 쓴다 — 위와 같은 응답 형식이라 두 자리가 갈릴 수 없다.
@@ -2559,6 +2576,11 @@ function reindexFromMd(btn) {
 
     // 1차 요청은 force 없이 — 서버가 사전 점검(펜스 문제·편집된 청크)에서 뭐라도 찾으면 409로 돌려주고
     // 아무 작업도 시작하지 않는다. 사용자가 "무시하고 진행"을 고르면 force=true 로 재요청.
+    // 로그인이 끝났거나 서버가 거절하면 taskId 가 없다 — 까닭을 알리고 버튼을 풀어 준다.
+    const started = async res => {
+        if (!res.ok || sessionEnded(res)) throw new Error(await chunkErrorText(res));
+        return res.json();
+    };
     postReindex(docId, false)
         .then(res => {
             if (res.status === 409) {
@@ -2570,17 +2592,16 @@ function reindexFromMd(btn) {
                         return null;
                     }
                     setRegistryBusy(true, '[REINDEX] 준비 중(경고 무시): ' + filename);
-                    return postReindex(docId, true).then(r => r.json());
+                    return postReindex(docId, true).then(started);
                 });
             }
-            return res.json();
+            return started(res);
         })
         .then(body => {
-            if (!body || !body.taskId) return;
-            subscribeReindexProgress(body.taskId, btn, icon);
+            if (body) subscribeReindexProgress(body.taskId, btn, icon);
         })
-        .catch(() => {
-            showToast('재인덱싱 요청 실패', 'danger');
+        .catch(e => {
+            showToast('재인덱싱을 시작하지 못했습니다: ' + e.message, 'danger');
             btn.innerHTML = icon;
             setRegistryBusy(false, '');
         });
