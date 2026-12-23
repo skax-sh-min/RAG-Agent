@@ -212,7 +212,7 @@ container system stop
 | `IMAGE_DESCRIPTION_ENABLED` | `true` | `LazyVisionService` on/off (`app.image-description.enabled`). `@ConditionalOnProperty` 빈 게이트라 **재기동 필요**. `false`면 이미지 마커만 저장하고 검색 시 Vision 호출 없음. 지식 제안 본문 이미지의 승인 시점 설명 생성도 같은 스위치가 막는다 — 꺼두면 이미지는 표시만 되고 검색에는 기여하지 않음 |
 | `IMAGE_OCR_ENABLED` | `true` | 스캔 PDF 페이지의 Tesseract OCR (`OcrService`, 동일한 구조적 빈 게이트) |
 | `IMAGE_OCR_TESSDATA_PATH` | (빈 값) | Tesseract `tessdata` 디렉터리 절대경로. 비우면 `TESSDATA_PREFIX` 환경변수 → 시스템 기본 경로 순으로 탐색 |
-| `DOCX_EMF_CONVERT` | `true` | DOCX EMF 벡터 이미지를 Batik으로 PNG 변환 (추가 설치 불필요) |
+| `DOCX_EMF_CONVERT` | `true` | DOCX EMF 벡터 이미지를 PNG 로 변환 (Apache POI — 추가 설치 불필요) |
 | `DOCX_WMF_CONVERT` | `false` | DOCX WMF 이미지를 LibreOffice headless로 변환 (`soffice`가 PATH에 있어야 해서 기본 off). 끄면 해당 이미지는 `[이미지(변환불가): …]` 마커로 남음 |
 | `RATE_LIMIT_ENABLED` | `true` | 사용자별 토큰 버킷 전체 스위치 (`app.rate-limit.*`) |
 | `RATE_LIMIT_CHAT_PER_MINUTE` | `60` | 사용자당 `/chat` 분당 요청 수 |
@@ -382,7 +382,7 @@ rag_java/
     │       ├── VisionDescriptionService.java  # 이미지 → 한국어 설명 (Vision LLM)
     │       ├── LazyVisionService.java         # 검색 시점 Vision 설명 생성 + SQLite 캐시
     │       ├── OcrService.java                # Tesseract OCR — 스캔 PDF (kor+eng)
-    │       ├── EmfToPngConverter.java         # Batik WMFTranscoder→SVG→PNGTranscoder 파이프라인
+    │       ├── EmfToPngConverter.java         # EMF → PNG (Apache POI HEMF)
     │       ├── LibreOfficeConverter.java      # LibreOffice headless WMF→PNG (20s 타임아웃)
     │       ├── ThreadMetaService.java         # 대화 스레드 메타 관리
     │       └── VectorStoreRegistry.java       # 버전별 ChromaVectorStore 관리 (chroma 백엔드)
@@ -487,7 +487,7 @@ rag_java/
 - **채팅 중 이미지 분석 진행 표시 + 건너뛰기** — 검색 결과에 아직 청크 텍스트에 설명이 임베딩되지 않은 이미지가 포함돼 있으면 답변 생성 전에 Lazy Vision이 해당 이미지를 분석하며, 헤더 배지에 "이미지 분석 중 (2/5)"처럼 분석 완료 개수가 실시간으로 표시됨. 옆의 **건너뛰기** 링크는 *대기*만 중단할 뿐 — 분석 자체는 백그라운드에서 계속 진행되어 SQLite 캐시에 저장되므로 다음에 같은 이미지가 다시 검색되면 즉시 재사용됨. 업로드 시 "이미지 설명 추가"로 이미 `[이미지 설명: ...]`이 청크에 임베딩된 이미지는 쿼리 시점에 재분석하지 않음
 - **그림 설명** — 모든 이미지에 같은 간결한 프롬프트: `형식: 한두 문장`(표·다이어그램·순서도·IDE 화면·소스코드·로그·사진 등) + 이미지에서 실제로 읽히는 것만 — "이 이미지는 ~을 보여줍니다" 같은 일반 서술은 금지. 답변·검증 프롬프트에는 이미지 경로 대신 `[이미지]` 만 실린다(임베딩은 그대로)
 - **스캔 PDF OCR** — Tesseract OCR (kor+eng)로 텍스트 없는 페이지 처리 (`app.image-description.ocr-enabled=true`)
-- **EMF/WMF 변환** — DOCX Windows Metafile 이미지를 Batik(EMF) 또는 LibreOffice headless(WMF)로 PNG 변환
+- **EMF/WMF 변환** — DOCX Windows Metafile 이미지를 Apache POI(EMF) 또는 LibreOffice headless(WMF)로 PNG 변환
 - **멀티턴 대화** — `thread_id` 기반 대화 이력 유지 (SQLite WAL, 재시작 후에도 영속)
 - **메시지 버블 복원** — `/chat/{threadId}` 재진입 시 이전 turn 메시지 버블 서버 렌더링
 - **출처 hover 미리보기** — `SourceRef` 구조체 기반 Bootstrap Popover, 출처 hover 시 청크 텍스트 600자 미리보기. 새 스트리밍 답변뿐 아니라 재사용 답변(`db-reuse`)과 `/chat/{threadId}` 재진입 시 복원되는 과거 turn에도 동일하게 렌더링됨. 모바일이 아닌 화면에서는 팝오버 폭을 기존 대비 10% 더 넓히고(기본 Bootstrap 대비 약 2.2배) 글자 크기를 살짝 줄여 줄바꿈을 줄임. 글자 크기는 채팅 글자 크기 설정을 함께 따름

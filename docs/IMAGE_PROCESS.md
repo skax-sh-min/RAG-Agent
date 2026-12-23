@@ -98,7 +98,7 @@
 | `LazyVisionService` | 검색 시점 Vision 설명 생성 + SQLite 캐시 | `enabled=true` |
 | `ImageDescriptionRepository` | `image_descriptions` 테이블 CRUD | 항상 활성 |
 | `OcrService` | Tesseract 호출 → 이미지 내 텍스트 추출 (L3) | `ocr-enabled=true` |
-| `EmfToPngConverter` | Batik `WMFTranscoder` → SVG → `PNGTranscoder` 파이프라인 | `docx-emf-convert=true` |
+| `EmfToPngConverter` | POI `HemfPicture` 로 그려 PNG 로 | `docx-emf-convert=true` |
 | `LibreOfficeConverter` | `soffice --headless` 기반 WMF→PNG 변환 (20s 타임아웃) | `docx-wmf-convert=true` |
 
 ### 3.3 저장 구조
@@ -611,7 +611,7 @@ app.image-description.ocr-enabled=${IMAGE_OCR_ENABLED:true}
 app.image-description.tessdata-path=${IMAGE_OCR_TESSDATA_PATH:}
 
 
-# DOCX EMF→PNG 변환 (Batik — 추가 설치 불필요)
+# DOCX EMF→PNG 변환 (POI — 추가 설치 불필요)
 app.image-description.docx-emf-convert=${DOCX_EMF_CONVERT:true}
 
 # DOCX WMF→PNG 변환 (LibreOffice headless 필요)
@@ -648,7 +648,7 @@ public record AppProperties(
 | `enabled` | `IMAGE_DESCRIPTION_ENABLED` | `true` | `true`이면 `LazyVisionService` 빈이 등록됨. `false`이면 이미지는 추출·저장되지만 검색 시 Vision 설명이 프롬프트에 합성되지 않음. `@ConditionalOnProperty` 빈 게이트라 **재기동 필요**(핫 수정 불가) |
 | `ocr-enabled` | `IMAGE_OCR_ENABLED` | `true` | `true`이면 `OcrService` 빈이 등록됨. 스캔 PDF 판정(페이지 텍스트 50자 미만) 시 Tesseract OCR로 텍스트를 추출하여 청크에 `source_type=ocr` 태깅. Tesseract(`tesseract-ocr`, `tesseract-ocr-data-kor`)가 시스템에 설치되어 있어야 함. 역시 빈 게이트라 재기동 필요 |
 | `tessdata-path` | `IMAGE_OCR_TESSDATA_PATH` | _(빈 값)_ | Tesseract tessdata 디렉터리 절대 경로. 미설정 시 `TESSDATA_PREFIX` 환경변수 → 시스템 기본 경로(`/usr/share/tesseract-ocr/…`) 순으로 탐색. Docker 이미지에서는 `apk add tesseract-ocr-data-kor` 설치 후 미설정해도 동작. 폐쇄망에서 언어 데이터를 임의 경로에 둔 경우 여기서 지정 |
-| `docx-emf-convert` | `DOCX_EMF_CONVERT` | `true` | `true`: DOCX 내 EMF(Enhanced Metafile) 이미지를 Apache Batik으로 PNG 변환 후 저장. 변환 실패 시 원본 `.emf` 보존. Batik 의존성은 `pom.xml`에 이미 포함되어 있어 별도 설치 불필요 |
+| `docx-emf-convert` | `DOCX_EMF_CONVERT` | `true` | `true`: DOCX 내 EMF(Enhanced Metafile) 이미지를 POI(HEMF)로 PNG 변환 후 저장. 변환 실패 시 원본 `.emf` 보존. Batik 의존성은 `pom.xml`에 이미 포함되어 있어 별도 설치 불필요 |
 | `docx-wmf-convert` | `DOCX_WMF_CONVERT` | `false` | `true`: DOCX 내 WMF(Windows Metafile) 이미지를 LibreOffice headless로 PNG 변환(14절). `soffice` 명령이 PATH에 있어야 하며 변환 타임아웃은 20s. LibreOffice 미설치 환경에서는 `false`로 유지하면 WMF 원본만 저장되고 Vision 설명은 건너뜀 |
 
 > 예전의 `mode`·`min-image-bytes` 는 읽는 코드가 없어 2026-11-18 에 지웠다(strip/describe 판단은 업로드 화면 체크박스(5절)와 `LazyVisionService` 의 질의 시점 캐시(12절)로 옮겨갔다). 작은 아이콘을 걸러내는 필터는 PPTX 의 `app.pptx-image.min-shape-dimension-pt` 뿐이다.
@@ -682,7 +682,7 @@ app.image-description.ocr-enabled=true
 **DOCX 메타파일 변환 포함 (완전 처리)**
 ```properties
 app.image-description.enabled=true
-app.image-description.docx-emf-convert=true   # Batik — 추가 설치 불필요
+app.image-description.docx-emf-convert=true   # POI — 추가 설치 불필요
 app.image-description.docx-wmf-convert=true   # LibreOffice 설치 필요
 ```
 
@@ -720,7 +720,7 @@ app.image-description.docx-wmf-convert=true   # LibreOffice 설치 필요
 - **답변·검증 프롬프트에는 마커가 줄어서 들어간다**: `MarkdownNoiseNormalizer.normalizeForPrompt()` 가 `[이미지: 경로]` 를 `[이미지]` 로(뒤따르는 `[이미지 설명: …]` 은 유지) 줄이고 `[페이지: N]` 단독 줄을 뺀다 — 경로는 모델에게 쓸모가 없고 토큰만 먹는다. 임베딩·FTS 입력과 청크 해시는 `normalize()` 그대로여야 한다(바꾸면 전체 재인덱싱). 화면의 출처 미리보기와 `/admin` 청크 화면은 저장 원문(경로 포함)이다.
 - **문서 유지보수(§6.33 4b)는 그림 마커를 건드리지 않는다**: 수정안 안전 검사가 청크의 `[이미지: …]` 마커(와 `[페이지: N]`)가 그대로인지 확인하고 어기면 그 수정안을 버린다. 설명 문구(`[이미지 설명: …]`)는 본문이라 글자 치환의 대상이 된다 — 바꿀 말이 설명에 나오면 설명도 바뀐다. `image_paths` 는 마커가 그대로이므로 변하지 않는다. 변환 MD 되쓰기도 마커를 그대로 둔다.
 - **검색 결과의 그림은 최종 컷의 청크에서만 모은다**: 교차 인코더가 후보 20개를 5개로 줄이므로(§6.33 1a) `imageRefs`·Lazy Vision 대상도 그 5개에서만 나온다 — 리랭크를 켜면 보이는 그림 수가 줄 수 있다.
-- **WMF/EMF 포맷** (DOCX에서 발생): Java 표준 `ImageIO`가 지원하지 않으므로 Apache Batik 또는 외부 변환 필요 (14절 상세)
+- **WMF/EMF 포맷** (DOCX에서 발생): Java 표준 `ImageIO`가 지원하지 않으므로 POI(EMF) 또는 외부 변환(WMF) 필요 (14절 상세)
 
 ---
 
@@ -869,8 +869,8 @@ if (!imagePaths.isEmpty() && lazyVision != null) {
 | 완화책 | (a) 가상 스레드로 병렬 호출, (b) Critic 재검색 시 동일 이미지면 캐시 hit → 0 비용 재호출 |
 | 임베딩 미보강 | 설명은 프롬프트 합성 시점에만 추가됨 — 벡터 검색의 recall에는 기여하지 않음 |
 | recall 개선 옵션 | 후속 작업으로 캐시된 설명을 다음 인덱싱 사이클에 청크 임베딩에 포함시키는 "warm-up reindex" 스케줄 잡 |
-| 실패한 설명 | 실패한 호출도 캐시된다 — 빈 값이 아니라 **실패 안내 글**(`[이미지 설명 생성 오류]`·`[이미지 설명 불가…]`)이 그대로 저장되고, 그 그림은 다시 부르지 않는다. 만료(TTL)는 없다 |
-| 다시 만들기 | Vision 서버가 일시적으로 멈췄거나 차단된 동안 저장된 실패 글도 **저절로 고쳐지지 않는다** — `image_descriptions` 에서 그 행을 지우면(`DELETE FROM image_descriptions WHERE description LIKE '[이미지 설명%'`) 다음 검색 때 다시 부른다 |
+| 실패한 설명 | 저장하지 않는다. 실패한 그림은 10분 동안만(메모리) 다시 부르지 않고, 그 뒤 검색에 걸리면 다시 만든다. 예전 버전이 저장해 둔 실패 글(`[이미지 설명 …]`)도 설명으로 치지 않고 다시 만들어 덮는다 |
+| 다시 만들기 | 성공한 설명에는 만료(TTL)가 없다 — 새로 받으려면 `image_descriptions` 에서 그 행을 지운다 |
 | 설정 | `app.image-description.enabled=true`로 항상 활성화; 인덱싱 시 즉시 임베딩에 포함시키려면 업로드 화면 체크박스(5절) 사용 |
 
 ---
@@ -888,7 +888,7 @@ if (!imagePaths.isEmpty() && lazyVision != null) {
 
 ## 14. WMF/EMF 변환 (DOCX 한정)
 
-> **구현 완료** — `EmfToPngConverter` (Batik, `docx-emf-convert=true`), `LibreOfficeConverter` (`docx-wmf-convert=true`), `DocxToMarkdownConverter`에 통합.
+> **구현 완료** — `EmfToPngConverter` (POI HEMF, `docx-emf-convert=true`), `LibreOfficeConverter` (`docx-wmf-convert=true`), `DocxToMarkdownConverter`에 통합.
 
 
 ### 14.1 문제
@@ -900,24 +900,11 @@ Java 표준 `ImageIO`는 WMF/EMF를 디코딩하지 못하므로:
 
 ### 14.2 변환 전략
 
-Apache Batik (SVG·메타파일 변환 라이브러리)을 활용하여 WMF/EMF → PNG로 변환:
+**EMF 는 Apache POI 의 HEMF**(`poi-scratchpad` 의 `HemfPicture.draw(Graphics2D, …)`)로 흰 바탕의 PNG 에 두 배 크기로 그립니다. 그림 크기는 문서가 정하므로 넓이가 1,600만 픽셀을 넘으면 배율을 낮춥니다.
 
-```xml
-<dependency>
-    <groupId>org.apache.xmlgraphics</groupId>
-    <artifactId>batik-transcoder</artifactId>
-    <version>1.19</version>
-</dependency>
-<dependency>
-    <groupId>org.apache.xmlgraphics</groupId>
-    <artifactId>batik-codec</artifactId>
-    <version>1.19</version>
-</dependency>
-```
+> 처음에는 Batik 의 `WMFTranscoder` 를 썼는데, 그것은 **WMF 만 읽습니다**. EMF 는 형식이 달라 한 장도 변환되지 않았고 "변환불가" 마커로만 남았습니다(2026-12-23 교체). Batik 은 PPTX 의 SVG 그림을 그리는 데 POI 가 쓰므로 의존성은 남아 있습니다.
 
-> Batik 자체는 WMF 직접 디코딩이 약합니다. WMF의 경우 보조로 `freehep-graphicsio-emf` 또는
-> 외부 `LibreOffice headless` 변환을 권장합니다. 본 절에서는 EMF 변환 위주로 다루고,
-> WMF는 LibreOffice fallback을 명시합니다.
+**WMF 는 외부 LibreOffice headless** 로 변환합니다(기본 꺼짐, `soffice` 가 PATH 에 있어야 합니다).
 
 ### 14.3 DocxImageExtractor 통합
 
@@ -928,7 +915,7 @@ private void persistPicture(XWPFPictureData pic, Path imagesDir, int idx) throws
     byte[] bytes = pic.getData();
 
     if ("emf".equalsIgnoreCase(ext)) {
-        bytes = EmfToPngConverter.convert(bytes);   // Batik / freehep
+        bytes = EmfToPngConverter.convert(bytes);
         ext = "png";
     } else if ("wmf".equalsIgnoreCase(ext)) {
         try {
@@ -984,10 +971,10 @@ public class LibreOfficeConverter {
 | 항목 | 내용 |
 |------|------|
 | 장점 | DOCX 처리 완결성 ↑, Vision LLM이 PNG로 정상 입력, Web UI에서 모든 이미지 표시 |
-| 단점 | Batik 의존성 추가(약 5MB), LibreOffice 사용 시 OS 패키지 설치 전제 |
+| 단점 | `poi-scratchpad` 의존성 추가(약 2MB), LibreOffice 사용 시 OS 패키지 설치 전제 |
 | 운영 | LibreOffice 미설치 환경에서는 WMF 원본만 보존되고 다운스트림에서 무시 → 시스템 무중단 |
 | 보안 | `ProcessBuilder` 호출 시 인자에 사용자 제어 입력 없음 (모두 임시 파일) — command injection 방어됨 |
-| 성능 | EMF는 Batik 인메모리 변환으로 수백ms, WMF는 LibreOffice 호출로 수 초 — 인덱싱 처리량 영향 큼 |
-| 권장 설정 | `app.image-description.docx-emf-convert=true` (Batik), `app.image-description.docx-wmf-convert=false` (기본 비활성, 운영 환경에서 LibreOffice 확인 후 enable) |
+| 성능 | EMF는 인메모리 변환으로 수십~수백ms, WMF는 LibreOffice 호출로 수 초 — 인덱싱 처리량 영향 큼 |
+| 권장 설정 | `app.image-description.docx-emf-convert=true` (POI), `app.image-description.docx-wmf-convert=false` (기본 비활성, 운영 환경에서 LibreOffice 확인 후 enable) |
 
 ---

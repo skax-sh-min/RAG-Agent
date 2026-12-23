@@ -4,7 +4,7 @@
 
 /**
  * 로그인이 끝난 뒤의 응답인가. 읽기는 로그인 화면으로 넘겨져 200 의 HTML 로 오고(그대로 JSON 으로 읽으면 "Unexpected token '<'" 가 화면에 나온다),
- * 쓰기는 이 화면의 CSRF 토큰이 함께 낡아 403 이다. 동시 로그인 수를 넘겨 밀려난 세션은 200 의 글자로 온다.
+ * 쓰기는 이 화면의 CSRF 토큰이 함께 낡아 403 이다. 동시 로그인 수를 넘겨 밀려난 세션도 로그인 화면으로 넘겨진다.
  */
 function sessionEnded(response) {
     if (response.status === 403 || response.redirected && /\/login$/.test(new URL(response.url).pathname)) return true;

@@ -130,117 +130,139 @@ public class AgentGraph {
                 current, initialState.directMode(), initialState.routingMode());
         AgentState state = initialState;
 
+        AgentState answered = null;     // 재시도에 들어가기 직전의, 완성은 됐지만 검증을 통과하지 못한 답변
+
         while (current != Node.END) {
-            current = switch (current) {
-                case CLASSIFIER -> {
-                    listener.onNodeEnter("classifier");
-                    if (state.questionType() != null) {
+            try {
+                current = switch (current) {
+                    case CLASSIFIER -> {
+                        listener.onNodeEnter("classifier");
+                        if (state.questionType() != null) {
+                            yield afterClassify(state);
+                        }
+                        state = classifierService.execute(state);
                         yield afterClassify(state);
                     }
-                    state = classifierService.execute(state);
-                    yield afterClassify(state);
-                }
-                case DIRECT_ANSWER -> {
-                    // §6.31 — RAG 로 물었는데 분류기가 meta 로 판정한 턴은 이력이 곧 답이라 이력 제외를 무시하고, 저장되는 값
-                    // (TurnPersistence 가 결과에서 읽는다)도 실제로 한 것으로 맞춘다. 사용자가 Direct 로 고른 턴은 그대로 둔다 —
-                    // DirectAnswerService 가 이력만 뺀다(문서 부스트는 없다).
-                    state = state.directMode()
-                            ? state.toBuilder().historyBoost(0).build()
-                            : state.toBuilder().excludeHistory(false).historyBoost(0).build();
-                    state = (listener == GraphListener.NOOP)
-                            ? directAnswerService.execute(state)
-                            : directAnswerService.executeStreaming(state, listener);
-                    yield Node.FINALIZE;
-                }
-                case TOOL -> {
-                    listener.onNodeEnter("tool");
-                    state = toolDispatchService.execute(state);
-                    // 실패하면 서비스가 계획을 지웠다 — 그 턴은 평소처럼 검색한다. 성공이면 Tool 결과가 근거 문서로 실렸고 출처는 비어 있다.
-                    if (state.toolPlan() == null) yield Node.RETRIEVAL;
-                    if (state.answer() != null) {
-                        // 워크플로를 시작한 턴 — 서비스가 정형 답을 남겼다. 답변 노드를 거치지 않는다(검색 0건 경로와 같은 이벤트 모양).
-                        listener.onNodeEnter("answer");
-                        listener.onToken(state.answer());
+                    case DIRECT_ANSWER -> {
+                        // §6.31 — RAG 로 물었는데 분류기가 meta 로 판정한 턴은 이력이 곧 답이라 이력 제외를 무시하고, 저장되는 값
+                        // (TurnPersistence 가 결과에서 읽는다)도 실제로 한 것으로 맞춘다. 사용자가 Direct 로 고른 턴은 그대로 둔다 —
+                        // DirectAnswerService 가 이력만 뺀다(문서 부스트는 없다).
+                        state = state.directMode()
+                                ? state.toBuilder().historyBoost(0).build()
+                                : state.toBuilder().excludeHistory(false).historyBoost(0).build();
+                        state = (listener == GraphListener.NOOP)
+                                ? directAnswerService.execute(state)
+                                : directAnswerService.executeStreaming(state, listener);
                         yield Node.FINALIZE;
                     }
-                    listener.onSourcesReady(state.sources());
-                    yield Node.ANSWER;
-                }
-                case RETRIEVAL -> {
-                    listener.onNodeEnter("retrieval");
-                    state = retrievalService.execute(state, listener);
-                    listener.onSourcesReady(state.sources());
-                    listener.onImagesReady(state.imageRefs());
-                    yield Node.ANSWER;
-                }
-                case ANSWER -> {
-                    listener.onNodeEnter("answer");
-                    state = (listener == GraphListener.NOOP)
-                            ? answerService.execute(state)
-                            : answerService.executeStreaming(state, listener);
-                    // sufficient=false — "질문에 답하지 못했다". 근거가 모자라거나 잘못 검색된
-                    // 것이므로 검색을 다시 한다. retrievalRetries 가 함께 오르고, 그 값이
-                    // RetrievalService 의 escalation·교체 입력이 된다.
-                    if (state.needsRetry() && state.retryCount() < maxRetryCount) {
-                        if (state.repeatsLastRejection(AgentState.RetryGate.INSUFFICIENT)) {
-                            // 재검색이 청크를 하나도 바꾸지 못한 채 같은 이유로 또 반려됐다 — 한 바퀴 더 돌아도 같은
-                            // 재료다. 소진과 같이 다룬다(아래로 내려가 CRITIC — 그 게이트는 다른 실패라 따로 판단한다).
-                            log.info("[AgentGraph] retry stopped early reason=ANSWER_INSUFFICIENT thread={} — rejected again "
-                                    + "on the same {} chunk(s) after retry #{}; another search round would bring the same material (detail={})",
-                                    state.threadId(), state.seenDocCount(), state.retryCount(), state.evalReason());
-                        } else {
-                            state = state.toBuilder().incrementRetry().incrementRetrievalRetry()
-                                    .rememberRejection(AgentState.RetryGate.INSUFFICIENT).build();
-                            log.info("[AgentGraph] retry #{} reason=ANSWER_INSUFFICIENT thread={} detail={}",
-                                    state.retryCount(), state.threadId(), state.evalReason());
-                            listener.onRetry("answer", state.retryCount(), state.evalReason());
-                            yield Node.RETRIEVAL;
-                        }
-                    }
-                    // CRITIC은 ANSWER의 eval이 남긴 grounded 플래그만 소비하므로, 검증을 건너뛴
-                    // 모드에서는 판단할 재료가 없다 — 값이 아니라 성질로 묻는다(§6.24 Step 0-b).
-                    if (state.responseMode().skipsVerification()) {
-                        yield Node.FINALIZE;
-                    }
-                    yield Node.CRITIC;
-                }
-                case CRITIC -> {
-                    listener.onNodeEnter("critic");
-                    state = criticService.execute(state);
-                    // grounded=false — "문서에 없는 것을 말했다". 근거는 이미 손에 있고 답변이
-                    // 그 밖으로 나간 것이므로 RETRIEVAL 을 다시 도는 것은 임베딩 + MultiQuery 확장
-                    // 호출을 쓰고 사실상 같은 집합(+1)을 받아오는 낭비다. 답변만 다시 쓴다.
-                    //
-                    // 이 분기가 성립하려면 AnswerService 의 [직전 시도 메모] 가 반드시 있어야
-                    // 한다 — 프롬프트가 그대로면 온도 0에서 같은 답변이 그대로 다시 나온다.
-                    // retrievalRetries 는 올리지 않는다: 검색을 다시 하지 않았으므로 escalation 이
-                    // 한 칸 앞서 나가면 안 된다.
-                    if (state.needsRetry() && state.retryCount() < maxRetryCount) {
-                        if (state.repeatsLastRejection(AgentState.RetryGate.UNGROUNDED)) {
-                            // 같은 근거로 다시 썼는데 또 문서 밖으로 나갔다 — 메모를 보고 한 번 고쳐 쓴 뒤의 반려라
-                            // 같은 재료로 한 번 더 써 봐야 같은 쪽으로 기운다.
-                            log.info("[AgentGraph] retry stopped early reason=CRITIC_UNGROUNDED thread={} — ungrounded again "
-                                    + "on the same {} chunk(s) after retry #{} (detail={})",
-                                    state.threadId(), state.seenDocCount(), state.retryCount(), state.evalReason());
+                    case TOOL -> {
+                        listener.onNodeEnter("tool");
+                        state = toolDispatchService.execute(state);
+                        // 실패하면 서비스가 계획을 지웠다 — 그 턴은 평소처럼 검색한다. 성공이면 Tool 결과가 근거 문서로 실렸고 출처는 비어 있다.
+                        if (state.toolPlan() == null) yield Node.RETRIEVAL;
+                        if (state.answer() != null) {
+                            // 워크플로를 시작한 턴 — 서비스가 정형 답을 남겼다. 답변 노드를 거치지 않는다(검색 0건 경로와 같은 이벤트 모양).
+                            listener.onNodeEnter("answer");
+                            listener.onToken(state.answer());
                             yield Node.FINALIZE;
                         }
-                        state = state.toBuilder().incrementRetry()
-                                .rememberRejection(AgentState.RetryGate.UNGROUNDED).build();
-                        log.info("[AgentGraph] retry #{} reason=CRITIC_UNGROUNDED thread={} detail={} (재검색 없이 답변만 재생성)",
-                                state.retryCount(), state.threadId(), state.evalReason());
-                        listener.onRetry("critic", state.retryCount(), state.evalReason());
+                        listener.onSourcesReady(state.sources());
                         yield Node.ANSWER;
                     }
-                    yield Node.FINALIZE;
-                }
-                case FINALIZE -> {
-                    state = finalizeService.execute(state);
-                    yield Node.END;
-                }
-                case END -> Node.END;
-            };
+                    case RETRIEVAL -> {
+                        listener.onNodeEnter("retrieval");
+                        state = retrievalService.execute(state, listener);
+                        listener.onSourcesReady(state.sources());
+                        listener.onImagesReady(state.imageRefs());
+                        yield Node.ANSWER;
+                    }
+                    case ANSWER -> {
+                        listener.onNodeEnter("answer");
+                        state = (listener == GraphListener.NOOP)
+                                ? answerService.execute(state)
+                                : answerService.executeStreaming(state, listener);
+                        // sufficient=false — "질문에 답하지 못했다". 근거가 모자라거나 잘못 검색된
+                        // 것이므로 검색을 다시 한다. retrievalRetries 가 함께 오르고, 그 값이
+                        // RetrievalService 의 escalation·교체 입력이 된다.
+                        if (state.needsRetry() && state.retryCount() < maxRetryCount) {
+                            if (state.repeatsLastRejection(AgentState.RetryGate.INSUFFICIENT)) {
+                                // 재검색이 청크를 하나도 바꾸지 못한 채 같은 이유로 또 반려됐다 — 한 바퀴 더 돌아도 같은
+                                // 재료다. 소진과 같이 다룬다(아래로 내려가 CRITIC — 그 게이트는 다른 실패라 따로 판단한다).
+                                log.info("[AgentGraph] retry stopped early reason=ANSWER_INSUFFICIENT thread={} — rejected again "
+                                        + "on the same {} chunk(s) after retry #{}; another search round would bring the same material (detail={})",
+                                        state.threadId(), state.seenDocCount(), state.retryCount(), state.evalReason());
+                            } else {
+                                answered = state;
+                                state = state.toBuilder().incrementRetry().incrementRetrievalRetry()
+                                        .rememberRejection(AgentState.RetryGate.INSUFFICIENT).build();
+                                log.info("[AgentGraph] retry #{} reason=ANSWER_INSUFFICIENT thread={} detail={}",
+                                        state.retryCount(), state.threadId(), state.evalReason());
+                                listener.onRetry("answer", state.retryCount(), state.evalReason());
+                                yield Node.RETRIEVAL;
+                            }
+                        }
+                        // CRITIC은 ANSWER의 eval이 남긴 grounded 플래그만 소비하므로, 검증을 건너뛴
+                        // 모드에서는 판단할 재료가 없다 — 값이 아니라 성질로 묻는다(§6.24 Step 0-b).
+                        if (state.responseMode().skipsVerification()) {
+                            yield Node.FINALIZE;
+                        }
+                        yield Node.CRITIC;
+                    }
+                    case CRITIC -> {
+                        listener.onNodeEnter("critic");
+                        state = criticService.execute(state);
+                        // grounded=false — "문서에 없는 것을 말했다". 근거는 이미 손에 있고 답변이
+                        // 그 밖으로 나간 것이므로 RETRIEVAL 을 다시 도는 것은 임베딩 + MultiQuery 확장
+                        // 호출을 쓰고 사실상 같은 집합(+1)을 받아오는 낭비다. 답변만 다시 쓴다.
+                        //
+                        // 이 분기가 성립하려면 AnswerService 의 [직전 시도 메모] 가 반드시 있어야
+                        // 한다 — 프롬프트가 그대로면 온도 0에서 같은 답변이 그대로 다시 나온다.
+                        // retrievalRetries 는 올리지 않는다: 검색을 다시 하지 않았으므로 escalation 이
+                        // 한 칸 앞서 나가면 안 된다.
+                        if (state.needsRetry() && state.retryCount() < maxRetryCount) {
+                            if (state.repeatsLastRejection(AgentState.RetryGate.UNGROUNDED)) {
+                                // 같은 근거로 다시 썼는데 또 문서 밖으로 나갔다 — 메모를 보고 한 번 고쳐 쓴 뒤의 반려라
+                                // 같은 재료로 한 번 더 써 봐야 같은 쪽으로 기운다.
+                                log.info("[AgentGraph] retry stopped early reason=CRITIC_UNGROUNDED thread={} — ungrounded again "
+                                        + "on the same {} chunk(s) after retry #{} (detail={})",
+                                        state.threadId(), state.seenDocCount(), state.retryCount(), state.evalReason());
+                                yield Node.FINALIZE;
+                            }
+                            answered = state;
+                            state = state.toBuilder().incrementRetry()
+                                    .rememberRejection(AgentState.RetryGate.UNGROUNDED).build();
+                            log.info("[AgentGraph] retry #{} reason=CRITIC_UNGROUNDED thread={} detail={} (재검색 없이 답변만 재생성)",
+                                    state.retryCount(), state.threadId(), state.evalReason());
+                            listener.onRetry("critic", state.retryCount(), state.evalReason());
+                            yield Node.ANSWER;
+                        }
+                        yield Node.FINALIZE;
+                    }
+                    case FINALIZE -> {
+                        state = finalizeService.execute(state);
+                        yield Node.END;
+                    }
+                    case END -> Node.END;
+                };
+            } catch (RuntimeException e) {
+                if (answered == null || current == Node.FINALIZE || cancelled(e)) throw e;
+                // 재시도가 실패했다(서버가 막혔거나 창을 넘겼다). 앞 답변은 이미 손에 있다 — 오류 대신 그것을 미검증인 채로 내보낸다.
+                log.warn("[AgentGraph] retry #{} failed at {} — keeping the previous answer thread={}: {}",
+                        state.retryCount(), current, state.threadId(), e.getMessage());
+                state = answered.toBuilder().needsRetry(false).build();
+                listener.onSourcesReady(state.sources());
+                listener.onImagesReady(state.imageRefs());
+                current = Node.FINALIZE;
+            }
         }
 
         return state;
+    }
+
+    /** 사용자가 멈췄거나 유휴 워치독이 끊은 것인가 — 그때는 어떤 답변도 대신 내보내지 않는다. */
+    public static boolean cancelled(Throwable e) {
+        if (Thread.currentThread().isInterrupted()) return true;
+        for (Throwable t = e; t != null; t = t.getCause()) if (t instanceof InterruptedException) return true;
+        return false;
     }
 }

@@ -9,11 +9,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
@@ -44,6 +48,16 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping(value = "/test/sse-unexpected", produces = "text/event-stream")
         void sseUnexpected() { throw new RuntimeException("sse boom"); }
+
+        enum Mode { ON, OFF }
+
+        record Body(int limit, Mode mode) {}
+
+        @PostMapping(value = "/test/json", consumes = "application/json")
+        String json(@RequestBody Body body) { return body.toString(); }
+
+        @GetMapping("/test/number")
+        String number(@RequestParam("n") int n) { return "n=" + n; }
 
         @GetMapping("/test/client-abort")
         void clientAbort() {
@@ -175,5 +189,20 @@ class GlobalExceptionHandlerTest {
         mvc.perform(get("/test/unexpected").header("Accept", "text/html").header("HX-Request", "true"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.errorCode").value("RAG-INT-001"));
+    }
+
+    @Test
+    @DisplayName("부른 쪽의 잘못은 500 이 아니다 — 깨진 JSON·틀린 값·빠진 파라미터 400, 틀린 메서드 405, 틀린 형식 415")
+    void badRequestsGetTheirOwnStatus() throws Exception {
+        mvc.perform(post("/test/json").contentType("application/json").content("{\"limit\": "))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("The request could not be read."));
+        mvc.perform(post("/test/json").contentType("application/json").content("{\"mode\": \"NOPE\"}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/test/json").contentType("text/csv").content("a,b")).andExpect(status().isUnsupportedMediaType());
+        mvc.perform(get("/test/json")).andExpect(status().isMethodNotAllowed()).andExpect(header().string("Allow", "POST"));
+        mvc.perform(get("/test/number")).andExpect(status().isBadRequest());
+        mvc.perform(get("/test/number").param("n", "abc"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("Invalid value for parameter 'n'."));
+        mvc.perform(get("/test/json").header("Accept", "text/html"))
+                .andExpect(status().isMethodNotAllowed()).andExpect(content().contentTypeCompatibleWith("text/html"));
     }
 }

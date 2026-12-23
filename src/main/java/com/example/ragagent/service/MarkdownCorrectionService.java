@@ -24,6 +24,7 @@ import com.openai.errors.OpenAIServiceException;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -87,6 +88,8 @@ public class MarkdownCorrectionService {
     /** 이미지 설명(2~3문장)이 {@code app.llm.max-tokens} 중 쓸 몫 — {@link IndexingOutputCap} 참고. */
     private static final double IMAGE_DESCRIPTION_OUTPUT_RATIO = 0.05;
     private static final Pattern MD_IMAGE_LINK = Pattern.compile("!\\[([^\\]]*)]\\(([^)]+)\\)");
+    /** 마크다운 링크 주소 뒤의 제목 — {@code ![로고](a.png "회사 로고")}. */
+    private static final Pattern LINK_TITLE = Pattern.compile("\\s+(?:\"[^\"]*\"|'[^']*')$");
     private static final Pattern IMAGE_MARKER = Pattern.compile("\\[이미지:\\s*([^\\]]+)]");
     /** Whole-line variants of the above, used by the PPTX-only shape-group formatting passes
      *  ({@link #applyPptxShapeFormatting}) — these only ever match a marker sitting alone on its
@@ -833,14 +836,15 @@ public class MarkdownCorrectionService {
                 [DOCUMENT]
                 %s
                 [/DOCUMENT]""").formatted(defaultCodeLanguage, boundaryNote, tableExtraction.protectedText());
+        RewriteGuard guard = new RewriteGuard();
         try {
             String result = llmRouter.executeWithTracking(
                     ThinkingSite.MD_CORRECT.taskType(), ThinkingSite.MD_CORRECT.fixedRoutingMode(),
                     BackgroundUsage.MDCORRECT_PREFIX,
-                    model -> model.call(new Prompt(prompt, indexingOptions(ThinkingSite.MD_CORRECT,
+                    guard.watching(model -> model.call(new Prompt(prompt, indexingOptions(ThinkingSite.MD_CORRECT,
                             // 재작성이라 출력은 이 섹션 크기에 묶인다 — 지시문은 입력일 뿐 출력이 아니다.
                             IndexingOutputCap.forRewrite(tableExtraction.protectedText(),
-                                    props.llmSafe().maxTokens())))));
+                                    props.llmSafe().maxTokens()))))));
             log.debug("[MD_CORRECT] 섹션 교정 완료: {}자 → {}자", safeSection.length(), result.length());
 
             if (!tableExtraction.tables().isEmpty()) {
@@ -857,20 +861,28 @@ public class MarkdownCorrectionService {
             if (hasOverlap) {
                 String cut = cutOverlap(result, hasHead, hasTail);
                 if (cut != null) {
-                    return acceptIfFencesBalanced(cut, section);
+                    return accept(guard, cut, section);
                 }
                 // A marker the code injected is gone from the response → we can't tell where the
                 // overlap ends, so re-correct with no overlap at all rather than risk keeping it.
                 log.debug("[MD_CORRECT] 경계 마커 누락 — 오버랩 없이 재교정");
                 return correctSection(section, "", "");
             }
-            return acceptIfFencesBalanced(result, section);
+            return accept(guard, result, section);
         } catch (LlmProviderExhaustedException e) {
             throw e;
         } catch (Exception e) {
             log.warn("[MD_CORRECT] 섹션 교정 실패, 원본 유지: {}", e.getMessage());
             return section;
         }
+    }
+
+    /** 문서에 실제로 들어갈 교정 결과를 받을지 정한다 — 내용이 남아 있고({@link RewriteGuard}) 펜스가 짝을 이룰 때만 받고, 아니면 원문이다. */
+    private static String accept(RewriteGuard guard, String corrected, String original) {
+        String why = guard.reject(original, corrected);
+        if (why == null) return acceptIfFencesBalanced(corrected, original);
+        log.warn("[MD_CORRECT] {} — 섹션 교정을 건너뛰고 원본 유지", why);
+        return original;
     }
 
     /**
@@ -1028,9 +1040,9 @@ public class MarkdownCorrectionService {
             return md;
         }
 
-        Path baseDir = correctedOutputPath != null && correctedOutputPath.getParent() != null
-                ? correctedOutputPath.getParent() : null;
-        Path dataDir = baseDir != null ? baseDir.getParent() : null;
+        // {작업 폴더}/converted/{docId}_corrected.md — 방금 꺼낸 그림은 {작업 폴더}/images/ 에 있다.
+        Path converted = correctedOutputPath != null ? correctedOutputPath.getParent() : null;
+        Path stageDir = converted != null ? converted.getParent() : null;
         Map<String, String> descCache = new ConcurrentHashMap<>();
 
         // Describe all distinct images in parallel, bounded by INDEXING_MAX_LLM (same knob and
@@ -1039,10 +1051,10 @@ public class MarkdownCorrectionService {
         // made one-at-a-time on the regex loop anymore. Previously each image was described
         // strictly sequentially per file, so indexing image-analysis concurrency was effectively
         // bounded by INDEXING_MAX_FILES (files-in-parallel) rather than the LLM knob.
-        prewarmImageDescriptions(md, baseDir, dataDir, descCache, onImageDescribed);
+        prewarmImageDescriptions(md, stageDir, descCache, onImageDescribed);
 
-        String withMarkerDesc = injectDescriptionsForPattern(md, IMAGE_MARKER, true, baseDir, dataDir, descCache);
-        return injectDescriptionsForPattern(withMarkerDesc, MD_IMAGE_LINK, false, baseDir, dataDir, descCache);
+        String withMarkerDesc = injectDescriptionsForPattern(md, IMAGE_MARKER, true, stageDir, descCache);
+        return injectDescriptionsForPattern(withMarkerDesc, MD_IMAGE_LINK, false, stageDir, descCache);
     }
 
     /**
@@ -1057,11 +1069,11 @@ public class MarkdownCorrectionService {
      * "이미지 분석 중 (N/M)" progress instead of leaving the last pre-correction message (e.g. "PPTX →
      * Markdown 변환 중...") stuck on screen for the whole Vision phase.
      */
-    private void prewarmImageDescriptions(String md, Path baseDir, Path dataDir, Map<String, String> cache,
+    private void prewarmImageDescriptions(String md, Path stageDir, Map<String, String> cache,
                                           BiConsumer<Integer, Integer> onImageDescribed) {
         Map<String, Path> toDescribe = new LinkedHashMap<>();
-        collectImagePaths(md, IMAGE_MARKER, true, baseDir, dataDir, toDescribe);
-        collectImagePaths(md, MD_IMAGE_LINK, false, baseDir, dataDir, toDescribe);
+        collectImagePaths(md, IMAGE_MARKER, true, stageDir, toDescribe);
+        collectImagePaths(md, MD_IMAGE_LINK, false, stageDir, toDescribe);
         if (toDescribe.isEmpty()) return;
 
         int total = toDescribe.size();
@@ -1100,41 +1112,40 @@ public class MarkdownCorrectionService {
     /** Collects distinct {@code key → imagePath} for images that would be described — same resolve,
      *  file-exists, and already-described-skip predicates as {@link #injectDescriptionsForPattern}. */
     private void collectImagePaths(String input, Pattern pattern, boolean imageMarker,
-                                   Path baseDir, Path dataDir, Map<String, Path> out) {
+                                   Path stageDir, Map<String, Path> out) {
         Matcher m = pattern.matcher(input);
         while (m.find()) {
             if (hasFollowingImageDescription(input, m.end())) continue;
             String pathRaw = imageMarker ? m.group(1) : m.group(2);
-            Path imagePath = resolveLocalImagePath(pathRaw, baseDir, dataDir);
-            if (imagePath == null || !Files.exists(imagePath) || !Files.isRegularFile(imagePath)) continue;
-            out.putIfAbsent(imagePath.toAbsolutePath().normalize().toString(), imagePath);
+            Path imagePath = resolveLocalImagePath(pathRaw, stageDir);
+            if (imagePath == null) continue;
+            out.putIfAbsent(imagePath.toString(), imagePath);
         }
     }
 
     private String injectDescriptionsForPattern(String input,
                                                 Pattern pattern,
                                                 boolean imageMarker,
-                                                Path baseDir,
-                                                Path dataDir,
+                                                Path stageDir,
                                                 Map<String, String> cache) {
         Matcher m = pattern.matcher(input);
         StringBuffer out = new StringBuffer();
         while (m.find()) {
             String full = m.group(0);
             String pathRaw = imageMarker ? m.group(1) : m.group(2);
-            Path imagePath = resolveLocalImagePath(pathRaw, baseDir, dataDir);
+            Path imagePath = resolveLocalImagePath(pathRaw, stageDir);
 
             if (hasFollowingImageDescription(input, m.end())) {
                 m.appendReplacement(out, Matcher.quoteReplacement(full));
                 continue;
             }
 
-            if (imagePath == null || !Files.exists(imagePath) || !Files.isRegularFile(imagePath)) {
+            if (imagePath == null) {
                 m.appendReplacement(out, Matcher.quoteReplacement(full));
                 continue;
             }
 
-            String key = imagePath.toAbsolutePath().normalize().toString();
+            String key = imagePath.toString();
             // Cache is pre-warmed in parallel by prewarmImageDescriptions(); computeIfAbsent is the
             // correctness fallback for any path that pre-warm missed (then described synchronously).
             String desc = cache.computeIfAbsent(key, k -> describeImage(imagePath));
@@ -1163,35 +1174,37 @@ public class MarkdownCorrectionService {
         return out.toString();
     }
 
-    private Path resolveLocalImagePath(String raw, Path baseDir, Path dataDir) {
-        if (raw == null || raw.isBlank()) return null;
-        String cleaned = raw.strip();
-        if ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
-                || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
-            cleaned = cleaned.substring(1, cleaned.length() - 1);
-        }
-        if (cleaned.startsWith("http://") || cleaned.startsWith("https://") || cleaned.startsWith("data:")) {
+    /**
+     * 문서에 적힌 그림 주소 → <b>이 앱이 저장해 둔</b> 그림 파일. 그 밖의 주소는 {@code null}(설명을 붙이지 않는다).
+     *
+     * <p>주소는 올린 사람이 쓴 글이다. 이 변환의 작업 폴더와 {@code {DATA_DIR}/images} 밖은 절대 경로든 {@code ../} 든 읽지 않는다 — 읽은 바이트가 그대로 Vision
+     * 서버로 나간다. 파일 이름이 될 수 없는 주소({@code a.png "제목"} · {@code a.png?v=2} · {@code <a b.png>})는 다듬어 보고, 안 되면 그냥 넘어간다 —
+     * 그림 하나 때문에 업로드 전체가 실패하면 안 된다.
+     */
+    private Path resolveLocalImagePath(String raw, Path stageDir) {
+        if (raw == null) return null;
+        String link = LINK_TITLE.matcher(raw.strip()).replaceFirst("").strip();
+        if (link.startsWith("<") && link.endsWith(">")) link = link.substring(1, link.length() - 1).strip();
+        link = link.replaceFirst("[?#].*$", "");
+        if (link.isEmpty()) return null;
+        try {
+            Path wanted = Path.of(link);
+            if (stageDir != null) {
+                Path found = fileInside(stageDir, stageDir.resolve(wanted));
+                if (found != null) return found;
+            }
+            // 작업 폴더에는 방금 꺼낸 그림만 있다 — 예전에 올린 문서의 그림을 가리키는 MD 는 앱의 그림 폴더에서 찾는다.
+            if (props.dataDir() == null) return null;
+            Path dataDir = Path.of(props.dataDir());
+            return fileInside(dataDir.resolve("images"), dataDir.resolve(wanted));
+        } catch (InvalidPathException e) {
             return null;
         }
+    }
 
-        Path p = Path.of(cleaned);
-        if (p.isAbsolute()) return p.normalize();
-
-        if (baseDir != null) {
-            Path candidate = baseDir.resolve(cleaned).normalize();
-            if (Files.exists(candidate)) return candidate;
-        }
-        if (dataDir != null) {
-            Path candidate = dataDir.resolve(cleaned).normalize();
-            if (Files.exists(candidate)) return candidate;
-        }
-        // A staged conversion resolves freshly extracted images first; existing MD image links
-        // can still refer to published images under the application's data directory.
-        if (props.dataDir() != null) {
-            Path candidate = Path.of(props.dataDir()).resolve(cleaned).normalize();
-            if (Files.exists(candidate)) return candidate;
-        }
-        return p.normalize();
+    private static Path fileInside(Path folder, Path candidate) {
+        Path file = candidate.toAbsolutePath().normalize();
+        return file.startsWith(folder.toAbsolutePath().normalize()) && Files.isRegularFile(file) ? file : null;
     }
 
     private boolean hasFollowingImageDescription(String input, int markerEndIndex) {

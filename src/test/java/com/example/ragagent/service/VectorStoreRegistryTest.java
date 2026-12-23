@@ -40,6 +40,14 @@ class VectorStoreRegistryTest {
     }
 
     @Test
+    @DisplayName("바꿔 쓴 이름이 서로 겹치지 않는다 — '개발' 과 '운영' 은 다른 컬렉션")
+    void differentVersionsNeverShareACollection() {
+        assertThat(java.util.stream.Stream.of("개발", "운영", "v 1.0", "v_1.0", "v(1.0", "latest", "가".repeat(50), "가".repeat(49) + "나")
+                .map(v -> registry.collectionName("shared", v)).toList())
+                .doesNotHaveDuplicates().allMatch(n -> n.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{1,61}[a-zA-Z0-9]"));
+    }
+
+    @Test
     @DisplayName("63자 초과 → 자르고, 끝자리는 알파벳/숫자여야 함")
     void truncatesAndStripsTrailingNonAlnum() {
         String longVersion = "a".repeat(80) + "___";

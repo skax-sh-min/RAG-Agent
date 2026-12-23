@@ -640,7 +640,7 @@ class StreamingAgentServiceTest {
         service.setToolPlanService(planner);
         when(agentGraph.runStreaming(any(), any())).thenReturn(resultState("답"));
 
-        service.run("root", true, form(false, null), emitter);
+        service.run("root", true, Locale.KOREAN, form(false, null), emitter);
 
         verify(planner).planFor(eq(false), any(), eq("질문"), eq("root"), eq(true), eq("t1"), any());
         org.mockito.ArgumentCaptor<AgentState> captor = org.mockito.ArgumentCaptor.forClass(AgentState.class);

@@ -117,7 +117,8 @@ class ChatControllerHtmxTest {
                 null, "gemini-flash", 1L,
                 true, null, null, null,    // 검증 통과 → 사유·환경 안내·축소 안내 모두 없음
                 false, java.util.List.of(), // 생성 모드 아님 → 발명된 심볼도 없음
-                null);                      // 짧은 후속 질문이 아니었다 → 검색어 재작성 없음
+                null,                       // 짧은 후속 질문이 아니었다 → 검색어 재작성 없음
+                "N");
     }
 
     @Test
@@ -297,6 +298,30 @@ class ChatControllerHtmxTest {
     }
 
     @Test
+    @DisplayName("POST /ui/chat — 서버가 잠시 꽉 찬 것은 오류가 아니라 '몰려 있다'고 안내한다")
+    void postChat_backpressureGetsItsOwnMessage() throws Exception {
+        when(agentService.chat(any(), any())).thenThrow(new com.example.ragagent.exception.LlmBackpressureException("full", 1));
+
+        String html = mvc.perform(post("/ui/chat").param("question", "질문").param("threadId", "t1").param("version", "latest").with(csrf()))
+                .andExpect(view().name("fragments/message-error :: message")).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("몰려");
+    }
+
+    @Test
+    @DisplayName("POST /ui/chat — 제안할 수 있는지는 요청이 아니라 실제로 답한 모드로 정한다(검색 0건이면 S)")
+    void postChat_proposableFollowsTheAnsweredMode() throws Exception {
+        when(agentService.chat(any(), any())).thenReturn(new ChatResponse(
+                "문서를 찾지 못했습니다", "manual", List.of(), List.of(),
+                0, 0, 0, 0.1, null, null, 1L,
+                false, null, null, null,
+                false, List.of(), null, "S"));
+
+        mvc.perform(post("/ui/chat").param("question", "질문").param("threadId", "t1").param("version", "latest").param("responseMode", "N").with(csrf()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.model().attribute("proposable", false));
+    }
+
+    @Test
     @DisplayName("POST /ui/chat — 진짜 소진은 종전 문구 그대로다 (구분이 한쪽만 바꿨는지 확인)")
     void postChat_plainExhaustedKeepsItsOwnMessage() throws Exception {
         when(agentService.chat(any(), any())).thenThrow(
@@ -370,7 +395,7 @@ class ChatControllerHtmxTest {
 
         assertThat(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("event:error", "질문이 너무 깁니다");
         org.mockito.Mockito.verify(threadMetaService, org.mockito.Mockito.never()).getOrCreate(any(), any(), any());
-        org.mockito.Mockito.verify(streamingAgentService, org.mockito.Mockito.never()).run(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any());
+        org.mockito.Mockito.verify(streamingAgentService, org.mockito.Mockito.never()).run(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any());
     }
 
     @Test
@@ -454,7 +479,7 @@ class ChatControllerHtmxTest {
 
         verify(streamingAgentService,
                 org.mockito.Mockito.timeout((int) TimeUnit.SECONDS.toMillis(1)))
-                .run(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                .run(any(), org.mockito.ArgumentMatchers.anyBoolean(), any(),
                         argThat(form -> form.responseModeOrDefault() == com.example.ragagent.model.ResponseMode.S), any());
     }
 
@@ -468,13 +493,13 @@ class ChatControllerHtmxTest {
                         .param("userId", "root").param("admin", "true").with(csrf()))
                 .andExpect(request().asyncStarted());
         verify(streamingAgentService, org.mockito.Mockito.timeout((int) TimeUnit.SECONDS.toMillis(1)))
-                .run(org.mockito.ArgumentMatchers.eq("root"), org.mockito.ArgumentMatchers.eq(true), any(), any());
+                .run(org.mockito.ArgumentMatchers.eq("root"), org.mockito.ArgumentMatchers.eq(true), any(), any(), any());
 
         mvc.perform(post("/ui/chat/stream").param("question", "테스트").param("threadId", "t1").param("version", "latest")
                         .param("userId", "guest").with(csrf()))
                 .andExpect(request().asyncStarted());
         verify(streamingAgentService, org.mockito.Mockito.timeout((int) TimeUnit.SECONDS.toMillis(1)))
-                .run(org.mockito.ArgumentMatchers.eq("guest"), org.mockito.ArgumentMatchers.eq(false), any(), any());
+                .run(org.mockito.ArgumentMatchers.eq("guest"), org.mockito.ArgumentMatchers.eq(false), any(), any(), any());
     }
 
     /**
@@ -511,7 +536,7 @@ class ChatControllerHtmxTest {
                 120, 80, 2, 0.42,
                 null, "local", 1L,
                 true, null, "포트는 환경마다 다릅니다", null,
-                true, List.of("parseDateEx"), null);
+                true, List.of("parseDateEx"), null, "C");
     }
 
     @Test
@@ -525,7 +550,7 @@ class ChatControllerHtmxTest {
                 "## 요약\n답변", "manual", List.of(), List.of(),
                 120, 80, 2, 0.42, null, "local", 1L,
                 true, null, null, note,
-                false, List.of(), null));
+                false, List.of(), null, "N"));
         String justSent = mvc.perform(post("/ui/chat")
                         .param("question", "질문")
                         .param("threadId", "thread-01")
@@ -561,7 +586,7 @@ class ChatControllerHtmxTest {
                 "## 요약\n답변", "usage", List.of(), List.of(),
                 120, 80, 2, 0.42, null, "local", 1L,
                 true, null, null, null,
-                false, List.of(), condensed));
+                false, List.of(), condensed, "N"));
         String justSent = mvc.perform(post("/ui/chat")
                         .param("question", "그거 어디야?")
                         .param("threadId", "thread-01")
@@ -958,5 +983,40 @@ class ChatControllerHtmxTest {
                 .andExpect(status().isNoContent());
 
         verify(imageSkipRegistry).requestSkip("id-1", "turn-token");
+    }
+
+    @Test
+    @DisplayName("POST /ui/chat — 고른 답변 전략을 대화에 남긴다. 비었거나 모르는 값이면 배포의 기본값")
+    void postChat_remembersTheRoutingMode() throws Exception {
+        when(agentService.chat(any(), any())).thenThrow(new IllegalStateException("여기까지만 본다"));
+        when(llmRouter.getDefaultMode()).thenReturn(com.example.ragagent.llm.RoutingMode.QUALITY_FIRST);
+        for (String[] c : new String[][] {{"LOCAL_ONLY", "LOCAL_ONLY"}, {"", "QUALITY_FIRST"}, {"nope", "QUALITY_FIRST"}}) {
+            org.mockito.Mockito.clearInvocations(threadMetaService);
+            mvc.perform(post("/ui/chat").param("question", "포트?").param("threadId", "t-new").param("version", "latest").param("routingMode", c[0]).with(csrf()));
+            verify(threadMetaService).rememberRoutingMode(any(), eq("t-new"), eq(com.example.ragagent.llm.RoutingMode.valueOf(c[1])));
+        }
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/chat — routing_mode 를 비우면 배포의 기본값(LLM_ROUTING_MODE)으로 묻는다")
+    void chatApi_usesTheDeploymentDefaultMode() throws Exception {
+        when(llmRouter.getDefaultMode()).thenReturn(com.example.ragagent.llm.RoutingMode.QUALITY_FIRST);
+        mvc.perform(post("/api/v1/chat").contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"question\":\"포트?\"}").with(csrf()));
+        verify(agentService).chat(any(), org.mockito.ArgumentMatchers.argThat(r -> r.routingMode() == com.example.ragagent.llm.RoutingMode.QUALITY_FIRST));
+    }
+
+    @Test
+    @DisplayName("POST /ui/chat/stream — 보는 사람의 언어를 요청 스레드에서 읽어 워커에 넘긴다 (워커에서 읽으면 서버 컴퓨터의 언어다)")
+    void streamChat_passesTheViewersLanguage() throws Exception {
+        mvc.perform(post("/ui/chat/stream").param("question", "port?").param("threadId", "t1").param("version", "latest").param("locale", "en").with(csrf()));
+        verify(streamingAgentService, org.mockito.Mockito.timeout(1000)).run(any(), org.mockito.ArgumentMatchers.anyBoolean(),
+                eq(java.util.Locale.ENGLISH), any(), any());
+
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+        try {
+            assertThat(new com.example.ragagent.security.SessionCurrentUser().locale()).isEqualTo(java.util.Locale.ENGLISH);
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+        }
     }
 }

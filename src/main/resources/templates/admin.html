@@ -255,7 +255,7 @@
                                 <button type="button"
                                         class="btn btn-sm btn-outline-primary py-0 px-2"
                                         style="font-size:0.75rem;"
-                                        th:attr="data-doc-id=${doc.docId()}, data-version=${doc.version()}"
+                                        th:attr="data-doc-id=${doc.docId()}, data-collection=${collectionOf[doc.version()]}"
                                         onclick="loadChunksByDoc(this)">
                                     청크 보기
                                 </button>
@@ -746,10 +746,6 @@
 <th:block layout:fragment="scripts">
 <script th:src="@{/js/admin-task.js}"></script>
 <script th:inline="javascript">
-// Active vector store backend — sqlite-vec uses the version string as the "collection"
-// identifier (vec0 partition key); chroma uses the "manual_<version>" collection name.
-const IS_SQLITE_VEC = /*[[${vectorStore.isSqliteVec()}]]*/ false;
-
 // 채팅의 「청크 수정」 딥링크(/admin?chunk=…)가 무엇을 열지 — 서버가 이미 정해서 내려보냈다
 // (AdminController.openChunkOnLoad). **이 값들이 여기 있는 이유**: 아래 큰 <script> 는
 // th:inline="javascript" 가 없어서 `/*[[${x}]]*/ 기본값` 이 값을 주석 안에 써 넣고 기본값을
@@ -828,8 +824,7 @@ document.addEventListener('htmx:afterSwap', function (e) {
 // Load chunks filtered by docId from the registry table
 function loadChunksByDoc(btn) {
     const docId   = btn.getAttribute('data-doc-id');
-    const version = btn.getAttribute('data-version');
-    const colName = IS_SQLITE_VEC ? version : ('manual_' + version);
+    const colName = btn.getAttribute('data-collection');    // 이름의 규칙은 서버에만 있다(AdminService.collectionFor)
     const url = '/admin/chunks?collection=' + encodeURIComponent(colName)
               + '&docId=' + encodeURIComponent(docId);
 
@@ -1025,7 +1020,7 @@ function openChunkEdit(chunkId, collection) {
                     </label>
                     <div id="edit-context-breadcrumb-display" class="text-muted small font-monospace mb-1"
                          style="word-break:break-all;">${escHtml(breadcrumbText)}</div>
-                    <input type="hidden" id="edit-context-breadcrumb" value="${escAttr(contextParts.breadcrumb)}"/>
+                    <input type="hidden" id="edit-context-breadcrumb" value="${escHtml(contextParts.breadcrumb)}"/>
                     <textarea id="edit-context" class="form-control form-control-sm" ${enrichmentLocked ? 'readonly' : ''}
                               style="min-height:56px; font-size:0.8rem; resize:vertical;">${escHtml(contextParts.summary)}</textarea>
                 </div>
@@ -1072,7 +1067,8 @@ function openChunkEdit(chunkId, collection) {
                     <div id="edit-images-list" class="d-flex flex-column gap-1"></div>
                     <div class="form-text small">그림을 바꾼 뒤 「저장」을 눌러야 남습니다. 설명은 본문의 일부로 함께 임베딩됩니다.</div>
                 </div>
-                <button class="btn btn-primary btn-sm" id="save-chunk-btn" onclick="saveChunkEdit('${escAttr(chunkId)}', '${escAttr(collection)}')">
+                <button class="btn btn-primary btn-sm" id="save-chunk-btn" data-id="${escHtml(chunkId)}" data-collection="${escHtml(collection)}"
+                        onclick="saveChunkEdit(this.dataset.id, this.dataset.collection)">
                     <i class="bi bi-save me-1"></i>저장
                 </button>
                 <hr class="my-1">
@@ -1087,7 +1083,8 @@ function openChunkEdit(chunkId, collection) {
                            title="저장된(위 &quot;저장&quot; 버튼으로 반영한) 텍스트 기준으로 재임베딩 + 키워드 검색(FTS) 인덱스를 다시 만듭니다. 체크 해제 시 위 키워드/요약을 (방금 저장한 값 그대로) 두고 재임베딩·FTS만 갱신합니다(LLM 미사용, 즉시)."></i>
                     </div>
                     <button class="btn btn-outline-warning btn-sm mt-2" id="reindex-chunk-btn"
-                            onclick="reindexChunkInline('${escAttr(chunkId)}', '${escAttr(collection)}')">
+                            data-id="${escHtml(chunkId)}" data-collection="${escHtml(collection)}"
+                            onclick="reindexChunkInline(this.dataset.id, this.dataset.collection)">
                         <i class="bi bi-arrow-repeat me-1"></i>이 청크만 재인덱싱
                     </button>
                 </div>`;
@@ -1195,6 +1192,8 @@ function wireChunkImagePanel() {
 
 function setChunkImageBusy(busy, label) {
     chunkImageBusy = busy;
+    const text = document.getElementById('edit-text');
+    if (text) text.readOnly = busy;         // 답이 오면 본문을 통째로 갈아 끼운다 — 그사이 친 글자가 사라지지 않게
     const panel = document.getElementById('edit-images-panel');
     if (!panel) return;
     panel.querySelectorAll('button').forEach(b => { b.disabled = busy; });
@@ -1259,6 +1258,7 @@ function uploadChunkImage(file) {
     const replacing = chunkImageReplaceIndex;
     const describe = document.getElementById('edit-image-describe').checked;
     const textEl = document.getElementById('edit-text');
+    const opened = currentChunkEdit;
     setChunkImageBusy(true, '올리는 중…');
     const fd = new FormData();
     fd.append('file', file);
@@ -1270,7 +1270,7 @@ function uploadChunkImage(file) {
             return editChunkImages(replacing == null
                 ? { action: 'insert', path: d.path, offset, describe }
                 : { action: 'replace', index: replacing, path: d.path, describe },
-                describe ? '설명을 만드는 중…' : '반영 중…');
+                describe ? '설명을 만드는 중…' : '반영 중…', opened);
         })
         .catch(e => { setChunkImageBusy(false); showToast(e.message || '이미지 업로드에 실패했습니다.', 'danger'); });
 }
@@ -1369,6 +1369,7 @@ function submitImageOverwrite() {
     const { index, path, described, file } = imageOverwrite;
     const descMode = described ? document.querySelector('input[name="iow-desc-mode"]:checked').value : null;
     const btn = document.getElementById('iow-submit');
+    const opened = currentChunkEdit;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>바꾸는 중…';
     const fd = new FormData();
@@ -1385,7 +1386,7 @@ function submitImageOverwrite() {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('imageOverwriteModal')).hide();
             showToast('그림 내용을 바꿨습니다.', 'success');
             if (descMode) {
-                return editChunkImages({ action: descMode, index }, descMode === 'describe' ? '설명을 만드는 중…' : '반영 중…');
+                return editChunkImages({ action: descMode, index }, descMode === 'describe' ? '설명을 만드는 중…' : '반영 중…', opened);
             }
             refreshChunkImages();
             const textEl = document.getElementById('edit-text');
@@ -1396,7 +1397,15 @@ function submitImageOverwrite() {
 }
 
 // 서버에 편집을 시키고, 돌아온 본문을 텍스트 칸에 넣는다. 저장은 하지 않는다.
-function editChunkImages(req, busyLabel) {
+/** @param opened 이 일을 시작한 청크(currentChunkEdit). 설명을 만드는 몇 초 사이 다른 청크로 옮겨 갔으면 그 청크의 본문·그림 목록에 손대지 않는다. */
+function editChunkImages(req, busyLabel, opened = currentChunkEdit) {
+    const movedOn = () => {
+        if (currentChunkEdit === opened) return false;
+        setChunkImageBusy(false);
+        showToast('그사이 다른 청크를 열어 그림 편집을 반영하지 않았습니다.', 'warning');
+        return true;
+    };
+    if (movedOn()) return Promise.resolve();
     const textEl = document.getElementById('edit-text');
     setChunkImageBusy(true, busyLabel);
     return fetch('/admin/chunk-images/edit', {
@@ -1405,6 +1414,7 @@ function editChunkImages(req, busyLabel) {
     })
         .then(chunkImageJson)
         .then(d => {
+            if (movedOn()) return;
             textEl.value = d.text;
             textEl.dispatchEvent(new Event('input'));   // 미리보기·목록 갱신
             renderChunkImages(d.markers);
@@ -1549,6 +1559,10 @@ async function saveChunkEdit(chunkId, collection) {
 // 이 청크만 재임베딩 + FTS 재색인 — 청크만 저장했을 때(변환 MD 가 없거나 이미 다른 청크, 요약·키워드만
 // 고친 저장)는 임베딩이 옛것이라 이것으로 검색에 반영한다. 키워드 재생성 체크 시 LLM 1회 추가 호출.
 function reindexChunkInline(chunkId, collection) {
+    const opened = currentChunkEdit;
+    // 끝나면 요약·키워드 칸을 저장된 값으로 다시 채운다 — 저장하지 않은 것이 말없이 사라지지 않게 먼저 묻는다(본문은 그대로 둔다).
+    const unsaved = opened && chunkEditSnapshot().slice(0, 2).some((v, i) => v !== opened.snapshot[i]);
+    if (unsaved && !confirm('저장하지 않은 요약·키워드가 있습니다. 재인덱싱하면 저장된 값으로 되돌아갑니다. 계속할까요?')) return;
     const regenerate = document.getElementById('edit-regen-keywords').checked;
     const btn = document.getElementById('reindex-chunk-btn');
     const originalHtml = btn.innerHTML;
@@ -1570,7 +1584,7 @@ function reindexChunkInline(chunkId, collection) {
                 .then(r2 => r2.ok ? r2.json() : null);
     })
     .then(data => {
-        if (!data) return;
+        if (!data || currentChunkEdit !== opened) return;       // 그사이 다른 청크를 열었다
         document.getElementById('edit-meta-view').textContent = metaJsonExcludingInlineFields(data.metadata);
         document.getElementById('edit-keywords').value = data.metadata.excerpt_keywords || '';
         // 서버가 나눠 준 값을 그대로 쓴다 — 위와 같은 응답 형식이라 두 자리가 갈릴 수 없다.
@@ -1649,7 +1663,7 @@ function openCuratedEdit(id) {
                         <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 ms-auto"
                                 id="curated-suggest-btn" style="font-size:0.72rem;"
                                 title="본문을 근거로 더 구체적인 질문을 제안받습니다. 검토 후 적용됩니다."
-                                onclick="suggestCuratedQuestion('${escAttr(id)}')">
+                                data-id="${escHtml(id)}" onclick="suggestCuratedQuestion(this.dataset.id)">
                             <i class="bi bi-magic me-1"></i>본문으로 구체화
                         </button>
                     </div>
@@ -1704,7 +1718,7 @@ function openCuratedEdit(id) {
                     ${isWide ? '' : previewTogglePane('curated-answer', 280)}
                     <div class="form-text small">저장하면 검색 임베딩이 자동으로 다시 계산됩니다.</div>
                 </div>
-                <button class="btn btn-primary btn-sm" onclick="saveCuratedEdit('${escAttr(id)}')">
+                <button class="btn btn-primary btn-sm" data-id="${escHtml(id)}" onclick="saveCuratedEdit(this.dataset.id)">
                     <i class="bi bi-save me-1"></i>저장
                 </button>`;
             // 제안 상자를 다시 그릴 때 쓰는 현재 질문 — 적용 전후 비교를 위해 보관한다.
@@ -2294,11 +2308,11 @@ function openSubmissionReview(id) {
             const actions = !pending ? '' : `
                 <div class="d-flex gap-2">
                     <button class="btn btn-primary btn-sm flex-grow-1" id="submission-approve-btn"
-                            onclick="approveSubmission('${escAttr(id)}')">
+                            data-id="${escHtml(id)}" onclick="approveSubmission(this.dataset.id)">
                         <i class="bi bi-database-add me-1"></i>임베딩 실행
                     </button>
                     <button class="btn btn-outline-danger btn-sm"
-                            onclick="rejectSubmission('${escAttr(id)}')">
+                            data-id="${escHtml(id)}" onclick="rejectSubmission(this.dataset.id)">
                         <i class="bi bi-x-circle me-1"></i>거부
                     </button>
                 </div>`;
@@ -2562,6 +2576,11 @@ function reindexFromMd(btn) {
 
     // 1차 요청은 force 없이 — 서버가 사전 점검(펜스 문제·편집된 청크)에서 뭐라도 찾으면 409로 돌려주고
     // 아무 작업도 시작하지 않는다. 사용자가 "무시하고 진행"을 고르면 force=true 로 재요청.
+    // 로그인이 끝났거나 서버가 거절하면 taskId 가 없다 — 까닭을 알리고 버튼을 풀어 준다.
+    const started = async res => {
+        if (!res.ok || sessionEnded(res)) throw new Error(await chunkErrorText(res));
+        return res.json();
+    };
     postReindex(docId, false)
         .then(res => {
             if (res.status === 409) {
@@ -2573,17 +2592,16 @@ function reindexFromMd(btn) {
                         return null;
                     }
                     setRegistryBusy(true, '[REINDEX] 준비 중(경고 무시): ' + filename);
-                    return postReindex(docId, true).then(r => r.json());
+                    return postReindex(docId, true).then(started);
                 });
             }
-            return res.json();
+            return started(res);
         })
         .then(body => {
-            if (!body || !body.taskId) return;
-            subscribeReindexProgress(body.taskId, btn, icon);
+            if (body) subscribeReindexProgress(body.taskId, btn, icon);
         })
-        .catch(() => {
-            showToast('재인덱싱 요청 실패', 'danger');
+        .catch(e => {
+            showToast('재인덱싱을 시작하지 못했습니다: ' + e.message, 'danger');
             btn.innerHTML = icon;
             setRegistryBusy(false, '');
         });
@@ -2674,7 +2692,6 @@ function escHtml(s) {
     return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
                            .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
-function escAttr(s) { return String(s || '').replace(/'/g, "\\'"); }
 
 /* ── 채팅의 「청크 수정」이 보낸 청크를 바로 연다 (/admin?chunk=…) ───────────────────
    어느 화면을 열지는 서버가 이미 정해서 내려보냈다(AdminController.openChunkOnLoad) —

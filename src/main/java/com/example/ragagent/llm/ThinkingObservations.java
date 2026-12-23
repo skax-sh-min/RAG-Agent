@@ -269,7 +269,7 @@ public class ThinkingObservations {
     }
 
     /** 잘림 — {@code finish_reason=length}. 대소문자는 가리지 않는다(Spring AI 는 블로킹에서 {@code LENGTH} 로 준다). */
-    private static boolean isTruncation(String finish) {
+    public static boolean isTruncation(String finish) {
         return "length".equalsIgnoreCase(finish);
     }
 

@@ -239,6 +239,17 @@ class ProviderConnectivityTest {
     }
 
     @Test
+    @DisplayName("/v1 로 끝나지 않는 경로(Gemini 의 /v1beta/openai/)는 그대로 — 채팅이 쓰는 주소와 같은 곳에 묻는다")
+    void keepsAnyOtherPathAsItIs() throws IOException {
+        AtomicReference<Seen> seen = new AtomicReference<>();
+        String base = start(200, "{\"data\":[]}", seen);
+
+        ask(base + "/v1beta/openai/");
+
+        assertThat(seen.get().path()).isEqualTo("/v1beta/openai/models");
+    }
+
+    @Test
     @DisplayName("키가 비어 있으면 앱이 프로바이더를 만들 때와 같은 자리표시자를, 있으면 그 키를 Bearer 로 싣는다")
     void sendsTheSameBearerTheAppUses() throws IOException {
         AtomicReference<Seen> seen = new AtomicReference<>();

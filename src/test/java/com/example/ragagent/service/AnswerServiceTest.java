@@ -1319,7 +1319,7 @@ class AnswerServiceTest {
     void progressive_upgrade_triggersQualityFirst() {
         when(llmRouter.executeGatedWithUsage(eq(TaskType.TEXT), eq(RoutingMode.PROGRESSIVE), any()))
                 .thenReturn(new LlmRouter.LlmResult("초안 답변", 0, 0),
-                            new LlmRouter.LlmResult("{\"sufficient\":false}", 0, 0));
+                            new LlmRouter.LlmResult("{\"sufficient\":false,\"grounded\":false,\"reason\":\"초안이 부족함\"}", 0, 0));
         when(llmRouter.findProviderName(any(), eq(RoutingMode.PROGRESSIVE)))
                 .thenReturn("gemini-flash");
         LlmProvider premiumProvider = new LlmProvider(
@@ -1339,10 +1339,28 @@ class AnswerServiceTest {
         assertThat(result.usedProvider()).isEqualTo("gemini-pro");
         assertThat(result.premiumUpgraded()).isEqualTo("gemini-pro");
         assertThat(result.needsRetry()).isFalse();
+        assertThat(result.grounded()).as("1차 답변의 판정을 물려받지 않는다").isNull();
+        assertThat(result.evalReason()).isNull();
         assertThat(result.totalInputTokens()).isEqualTo(200);
         assertThat(result.totalOutputTokens()).isEqualTo(90);
         verify(llmRouter, times(1))
                 .executeGatedWithUsage(eq(TaskType.TEXT), eq(RoutingMode.QUALITY_FIRST), any(Function.class));
+    }
+
+    @Test
+    @DisplayName("PROGRESSIVE — 상위 모델 호출이 실패하면 1차 답변을 그 판정과 함께 돌려준다")
+    void progressive_failedUpgradeKeepsTheFirstAnswer() {
+        when(llmRouter.executeGatedWithUsage(eq(TaskType.TEXT), eq(RoutingMode.PROGRESSIVE), any()))
+                .thenReturn(new LlmRouter.LlmResult("초안 답변", 0, 0),
+                            new LlmRouter.LlmResult("{\"sufficient\":false,\"grounded\":true,\"reason\":\"초안이 부족함\"}", 0, 0));
+        when(llmRouter.routeProvider(any(), eq(RoutingMode.QUALITY_FIRST)))
+                .thenThrow(new com.example.ragagent.exception.LlmProviderExhaustedException("상위 모델 차단 중"));
+
+        AgentState result = service.execute(newState(RoutingMode.PROGRESSIVE).toBuilder().incrementRetry().incrementRetry().build());
+
+        assertThat(result.answer()).isEqualTo("초안 답변");
+        assertThat(result.premiumUpgraded()).isNull();
+        assertThat(result.evalReason()).isEqualTo("초안이 부족함");
     }
 
     @Test

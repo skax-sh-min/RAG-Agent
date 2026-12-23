@@ -107,7 +107,8 @@ public class AgentService {
         this.toolPlanService = toolPlanService;
     }
 
-    public ChatResponse chat(ThreadContext ctx, ChatRequest request) {
+    public ChatResponse chat(ThreadContext ctx, ChatRequest raw) {
+        ChatRequest request = raw.withRoutingDefault(RoutingMode.COST_FIRST);   // 진입점(ChatController)은 이미 채워 온다
         if (questionLimit != null) {
             questionLimit.validate(request.question(), request.directMode(), request.routingMode(),
                     request.responseMode(), false);
@@ -213,7 +214,8 @@ public class AgentService {
                 result.budgetNote(),
                 result.responseMode().generative(),
                 result.inventedSymbols(),
-                result.wasCondensed() ? result.searchQuestion() : null
+                result.wasCondensed() ? result.searchQuestion() : null,
+                result.responseMode().name()
         );
     }
 

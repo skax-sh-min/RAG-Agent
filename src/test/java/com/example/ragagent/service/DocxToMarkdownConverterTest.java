@@ -67,6 +67,73 @@ class DocxToMarkdownConverterTest {
     }
 
     @Test
+    void keepsLineBreaksAndTabs() throws Exception {
+        Path docxPath = writeDocx(doc -> {
+            XWPFRun p = doc.createParagraph().createRun();
+            p.setText("서버 주소");
+            p.addBreak();
+            p.setText("포트 번호", 1);
+            XWPFRun t = doc.createParagraph().createRun();
+            t.addTab();
+            t.setText("이름");
+            t.addTab();
+            t.setText("값", 1);
+            XWPFParagraph h = doc.createParagraph();
+            h.setStyle("Heading1");
+            XWPFRun hr = h.createRun();
+            hr.setText("설치");
+            hr.addBreak();
+            hr.setText("안내", 1);
+            XWPFTable callout = doc.createTable(1, 1);
+            XWPFRun c = callout.getRow(0).getCell(0).getParagraphs().get(0).createRun();
+            c.setText("int a = 1;");
+            c.addBreak();
+            c.addTab();
+            c.setText("int b = 2;", 1);
+            XWPFTable table = doc.createTable(2, 2);
+            XWPFRun d = table.getRow(1).getCell(1).getParagraphs().get(0).createRun();
+            d.setText("8080");
+            d.addBreak();
+            d.setText("기본값", 1);
+        });
+
+        String md = converter.convert(docxPath, "doc1", tempDir());
+
+        assertThat(md).contains("서버 주소\n포트 번호\n").contains("\n 이름 값\n").contains("## 설치 안내\n")
+                .contains("```\nint a = 1;\n\tint b = 2;\n```").contains("| 8080 기본값 |");
+    }
+
+    @Test
+    void keepsWhatIsInsideContentControls() throws Exception {
+        String w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        Path docxPath = writeDocx(doc -> {
+            addRun(doc.createParagraph(), "앞 문단", false);
+            org.w3c.dom.Element body = (org.w3c.dom.Element) doc.getDocument().getBody().getDomNode();
+            String xml = """
+                    <x xmlns:w="%s">
+                    <w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>목차 줄</w:t></w:r></w:p></w:sdtContent></w:sdt>
+                    <w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>담당자는 </w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>홍길동</w:t></w:r></w:sdtContent></w:sdt></w:p></w:sdtContent></w:sdt>
+                    <w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>여기를 클릭하여 입력</w:t></w:r></w:p></w:sdtContent></w:sdt>
+                    </x>""".formatted(w);
+            try {
+                var factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+                factory.setNamespaceAware(true);
+                var parsed = factory.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                var children = parsed.getDocumentElement().getChildNodes();
+                for (int i = 0; i < children.getLength(); i++) {
+                    if (children.item(i) instanceof org.w3c.dom.Element e) body.appendChild(body.getOwnerDocument().importNode(e, true));
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+
+        String md = converter.convert(docxPath, "doc1", tempDir());
+
+        assertThat(md).contains("앞 문단").contains("담당자는 홍길동").doesNotContain("목차 줄").doesNotContain("여기를 클릭");
+    }
+
+    @Test
     void skipsEmphasisInsideFencedCodeSingleCellTable() throws Exception {
         Path docxPath = writeDocx(doc -> {
             XWPFTable table = doc.createTable(1, 1);

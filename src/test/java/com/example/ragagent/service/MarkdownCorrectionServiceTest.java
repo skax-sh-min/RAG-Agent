@@ -61,13 +61,14 @@ class MarkdownCorrectionServiceTest {
 
     private MarkdownCorrectionService service;
     private LlmRouter llmRouter;
+    private AppProperties props;
     private Logger correctionLogger;
     private ListAppender<ILoggingEvent> logAppender;
 
     @BeforeEach
     void setUp() {
         llmRouter = mock(LlmRouter.class);
-        AppProperties props = mock(AppProperties.class);
+        props = mock(AppProperties.class);
         AppProperties.IndexingConfig indexing = mock(AppProperties.IndexingConfig.class);
         when(indexing.maxConcurrentLlmCalls()).thenReturn(2);
         when(props.indexingSafe()).thenReturn(indexing);
@@ -455,6 +456,57 @@ class MarkdownCorrectionServiceTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // correctSection — 내용이 빠진 답은 쓰지 않는다 (RewriteGuard)
+    // ---------------------------------------------------------------------------------------------
+
+    private static final String PORTS = "## 1장\n\n" + "서버 포트를 8080 으로 바꾸고 다시 띄운다. ".repeat(12) + "\n";
+
+    @Test
+    @DisplayName("correctSection — 빈 답이면 원문을 남긴다 (그 장이 문서에서 사라지던 자리)")
+    void correctSection_blankAnswer_keepsOriginal() {
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("  \n");
+
+        assertThat(service.correctSection(PORTS)).isEqualTo(PORTS);
+        assertThat(service.correctSection("짧은 절\n")).isEqualTo("짧은 절\n");
+    }
+
+    @Test
+    @DisplayName("correctSection — 내용이 뭉텅이로 빠진 답이면 원문을 남기고, 오타·띄어쓰기만 고친 답은 받는다")
+    void correctSection_lostContent_keepsOriginal() {
+        String fixed = PORTS.replace("다시 띄운다.", "재기동한다.");
+        when(llmRouter.executeWithTracking(any(), any(), any(), any()))
+                .thenReturn("## 1장\n\n서버 포트를 8080 으로 바꾸고 다시 띄운다.").thenReturn(fixed);
+
+        assertThat(service.correctSection(PORTS)).isEqualTo(PORTS);
+        assertThat(service.correctSection(PORTS)).isEqualTo(fixed);
+    }
+
+    @Test
+    @DisplayName("correctSection — 한두 문장짜리 절도 절반 넘게 사라진 답이면 원문을 남긴다")
+    void correctSection_shortSectionReplacedByAnotherText_keepsOriginal() {
+        String section = "## 연락처\n\n관리자 내선은 1234 이고 야간에는 5678 입니다.\n";
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("## 연락처\n\n교정 완료");
+
+        assertThat(service.correctSection(section)).isEqualTo(section);
+    }
+
+    @Test
+    @DisplayName("correctSection — 출력 상한에서 잘린 답(finish_reason=length)이면 거의 다 왔어도 원문을 남긴다")
+    void correctSection_truncatedAnswer_keepsOriginal() {
+        String cut = PORTS.substring(0, PORTS.length() - 12);
+        ChatModel model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new org.springframework.ai.chat.model.Generation(
+                new org.springframework.ai.chat.messages.AssistantMessage(cut),
+                org.springframework.ai.chat.metadata.ChatGenerationMetadata.builder().finishReason("LENGTH").build()))));
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenAnswer(inv -> {
+            Function<ChatModel, ChatResponse> call = inv.getArgument(3);
+            return call.apply(model).getResult().getOutput().getText();
+        });
+
+        assertThat(service.correctSection(PORTS)).isEqualTo(PORTS);
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // correctSection — table protection (LLM must never see/touch table content)
     // ---------------------------------------------------------------------------------------------
 
@@ -724,6 +776,10 @@ class MarkdownCorrectionServiceTest {
     @TempDir
     Path tmpDir;
 
+    private Path correctedMd() {
+        return tmpDir.resolve("stage/converted/doc_corrected.md");
+    }
+
     /** describeImage()가 mock을 통해 실제로 호출되도록 최소한의 스텁을 건다. */
     private void stubVisionAndCorrection(String imageDesc) {
         when(llmRouter.routeProvider(eq(TaskType.VISION), eq(RoutingMode.LOCAL_ONLY)))
@@ -735,8 +791,9 @@ class MarkdownCorrectionServiceTest {
                 eq(BackgroundUsage.IMAGE_PREFIX), any())).thenReturn(imageDesc);
     }
 
+    /** 변환 작업 폴더의 모양 — 그림은 images/, 결과 MD 는 converted/. */
     private Path writeImage(String name) throws Exception {
-        Path p = tmpDir.resolve(name);
+        Path p = Files.createDirectories(tmpDir.resolve("stage/images/doc")).resolve(name);
         Files.write(p, new byte[]{(byte) 0x89, 'P', 'N', 'G'}); // 내용은 무의미(호출은 mock)
         return p;
     }
@@ -748,7 +805,7 @@ class MarkdownCorrectionServiceTest {
         Path img = writeImage("a.png");
         String md = "## 절\n[이미지: " + img.toAbsolutePath() + "]\n본문\n";
 
-        service.correct(md, "doc", null, true); // addImageDescriptions=true
+        service.correct(md, "doc", correctedMd(), true); // addImageDescriptions=true
 
         // 핵심: 이미지 분석이 raw ChatClient가 아니라 tracked executeWithTracking(IMAGE_PREFIX)으로 감
         verify(llmRouter, times(1)).executeWithTracking(
@@ -763,11 +820,51 @@ class MarkdownCorrectionServiceTest {
         String abs = img.toAbsolutePath().toString();
         String md = "## 절1\n[이미지: " + abs + "]\n본문1\n\n## 절2\n[이미지: " + abs + "]\n본문2\n";
 
-        service.correct(md, "doc", null, true);
+        service.correct(md, "doc", correctedMd(), true);
 
         // prewarm이 distinct 경로만 모으고 캐시를 공유하므로 동일 파일은 1회만 분석
         verify(llmRouter, times(1)).executeWithTracking(
                 eq(TaskType.VISION), eq(RoutingMode.LOCAL_ONLY), eq(BackgroundUsage.IMAGE_PREFIX), any());
+    }
+
+    @Test
+    @DisplayName("이미지 설명 — 제목·물음표·꺾쇠가 붙은 주소도 읽고, 파일 이름이 될 수 없는 주소는 건너뛴다(업로드가 실패하지 않는다)")
+    void imageDescription_readsDecoratedLinks() throws Exception {
+        stubVisionAndCorrection("설명");
+        writeImage("a.png");
+        writeImage("b b.png");
+        writeImage("c.png");
+        String md = """
+                ![로고](images/doc/a.png "회사 로고")
+                ![공백](<images/doc/b b.png>)
+                ![판](images/doc/c.png?v=2)
+                ![이상](images/doc/<x>|*.png)
+                ![원격](https://example.com/a.png)
+                """;
+
+        service.correct(md, "doc", correctedMd(), true);
+
+        verify(llmRouter, times(3)).executeWithTracking(
+                eq(TaskType.VISION), eq(RoutingMode.LOCAL_ONLY), eq(BackgroundUsage.IMAGE_PREFIX), any());
+    }
+
+    @Test
+    @DisplayName("이미지 설명 — 앱의 그림 폴더 밖(절대 경로·../)은 읽지 않는다: 읽은 내용이 Vision 서버로 나간다")
+    void imageDescription_neverReadsOutsideTheImageFolders() throws Exception {
+        stubVisionAndCorrection("설명");
+        when(props.dataDir()).thenReturn(tmpDir.resolve("data").toString());
+        Path published = Files.createDirectories(tmpDir.resolve("data/images/old")).resolve("ok.png");
+        Files.write(published, new byte[]{1});
+        Path secret = tmpDir.resolve("data/memory.db");
+        Files.write(secret, new byte[]{1});
+        String md = "![a](" + secret.toAbsolutePath().toString().replace('\\', '/') + ")\n[이미지: ../memory.db]\n[이미지: memory.db]\n"
+                + "![b](images/../memory.db)\n![c](../../data/memory.db)\n";
+
+        service.correct(md, "doc", correctedMd(), true);
+        verify(llmRouter, never()).executeWithTracking(eq(TaskType.VISION), any(), eq(BackgroundUsage.IMAGE_PREFIX), any());
+
+        service.correct("[이미지: images/old/ok.png]\n", "doc", correctedMd(), true);
+        verify(llmRouter, times(1)).executeWithTracking(eq(TaskType.VISION), any(), eq(BackgroundUsage.IMAGE_PREFIX), any());
     }
 
     @Test
@@ -782,7 +879,7 @@ class MarkdownCorrectionServiceTest {
         List<int[]> calls = new CopyOnWriteArrayList<>();
         BiConsumer<Integer, Integer> onImageDescribed = (done, total) -> calls.add(new int[]{done, total});
 
-        service.correct(md, "doc", null, true, false, false, null, onImageDescribed);
+        service.correct(md, "doc", correctedMd(), true, false, false, null, onImageDescribed);
 
         // 시작 신호(0,2) + 이미지 2장 완료마다 1회씩(합쳐서 1과 2) — 완료 순서는 병렬이라 비결정적.
         assertThat(calls).hasSize(3);

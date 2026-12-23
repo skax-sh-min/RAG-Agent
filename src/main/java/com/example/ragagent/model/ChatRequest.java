@@ -18,7 +18,6 @@ public record ChatRequest(
     public ChatRequest {
         if (version == null || version.isBlank()) version = "latest";
         if (threadId == null || threadId.isBlank()) threadId = "default";
-        if (routingMode == null) routingMode = RoutingMode.COST_FIRST;
         if (responseMode == null) responseMode = ResponseMode.DEFAULT;
         // Direct 배타 (PLAN §6.24 Step 4-a) — 검색 결과가 전제인 모드는 검색 없는 호출과 함께
         // 성립할 수 없다. REST 는 채팅 UI 를 거치지 않으므로 클라이언트 비활성화가 존재하지 않는
@@ -32,6 +31,12 @@ public record ChatRequest(
     public ChatRequest(String question, String version, String threadId, RoutingMode routingMode, boolean directMode,
                        List<String> selectedTags, ResponseMode responseMode) {
         this(question, version, threadId, routingMode, directMode, selectedTags, responseMode, false);
+    }
+
+    /** 요청이 전략을 말하지 않았으면({@code null}) 배포의 기본값을 채운다 — 레코드 안에서는 그 값을 알 수 없다. */
+    public ChatRequest withRoutingDefault(RoutingMode defaultMode) {
+        return routingMode != null ? this
+                : new ChatRequest(question, version, threadId, defaultMode, directMode, selectedTags, responseMode, excludeHistory);
     }
 
     public ChatRequest(String question, String version, String threadId, RoutingMode routingMode) {

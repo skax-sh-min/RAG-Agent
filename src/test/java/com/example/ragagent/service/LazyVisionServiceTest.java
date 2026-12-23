@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,6 +78,22 @@ class LazyVisionServiceTest {
         assertThat(result).hasSize(2);
         assertThat(events).isEmpty();
         verify(visionService, never()).describe(any(), anyString());
+    }
+
+    @Test
+    @DisplayName("실패 글은 저장하지도 돌려주지도 않는다 — 잠시 쉬었다 다시 만들고, 예전에 저장된 실패 글은 설명으로 치지 않는다")
+    void failuresAreNeitherStoredNorReturned() throws Exception {
+        String broken = createImage("images/a/broken.png");
+        String old = createImage("images/a/old.png");
+        List<String> paths = List.of(broken, old);
+        when(descRepo.findAll(any())).thenReturn(Map.of(old, "[이미지 설명 생성 오류]"));
+        when(visionService.describe(any(), anyString())).thenReturn("[이미지 설명 불가: Vision 프로바이더 미등록]");
+
+        assertThat(service.describeIfNeeded(paths)).isEmpty();
+        assertThat(service.describeIfNeeded(paths)).isEmpty();
+
+        verify(descRepo, never()).save(anyString(), anyString(), any());
+        verify(visionService, times(2)).describe(any(), anyString());       // 두 장을 한 번씩 — 바로 이어진 두 번째 질문은 다시 부르지 않는다
     }
 
     @Test

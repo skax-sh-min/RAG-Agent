@@ -1,6 +1,7 @@
 package com.example.ragagent.llm;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.config.OpenAiClients;
 import com.example.ragagent.web.MdcPropagation;
 import org.springframework.stereotype.Component;
 
@@ -213,14 +214,12 @@ public class ProviderConnectivity {
     }
 
     /**
-     * 앱이 실제로 요청을 보내는 주소와 키로 묻는다. {@code ProviderConfig#apiBase} 는 base-url 에서 {@code /v1} 을 걷어낸 루트라
-     * 여기서 다시 {@code /v1} 을 붙여 모델 목록 주소를 만든다 — 설정에 {@code /v1} 이 없는 주소가 상태
-     * 열에서만 404 로 "접속불가" 가 되는 일이 없게. 키는 {@code LlmConfig} 가 프로바이더를 만들 때 쓰는 값과 같다(LOCAL 은 비어 있으면
-     * 자리표시자).
+     * 앱이 실제로 요청을 보내는 주소({@link OpenAiClients#sdkBaseUrl} — 채팅 클라이언트가 쓰는 같은 함수)와 키로 묻는다. {@code /v1} 을 여기서 따로 붙이면
+     * Gemini 의 {@code …/v1beta/openai/} 처럼 {@code /v1} 로 끝나지 않는 주소가 답변은 되는데 표에는 늘 "접속불가" 로 보인다. 키는 {@code LlmConfig} 가
+     * 프로바이더를 만들 때 쓰는 값과 같다(LOCAL 은 비어 있으면 자리표시자).
      */
     private static LlmPing.Reach probe(AppProperties.ProviderConfig cfg) {
         String apiKey = (cfg.apiKey() != null && !cfg.apiKey().isBlank()) ? cfg.apiKey() : "no-key";
-        String modelsBase = cfg.apiBase().replaceAll("/+$", "") + "/v1";
-        return LlmPing.reach(modelsBase, apiKey, cfg.model(), CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS);
+        return LlmPing.reach(OpenAiClients.sdkBaseUrl(cfg.baseUrl()), apiKey, cfg.model(), CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS);
     }
 }

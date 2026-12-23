@@ -219,7 +219,7 @@ copy .env.example .env
 | `LOCAL_FAST_LLM_KEY` | — | `no-key` | `providers[0]` API 키. `LOCAL_LLM_KEY`와 마찬가지로 로컬 엔드포인트는 보통 불필요 — 비워도(URL만 설정돼 있다면) `no-key`가 치환되어 등록됨 |
 | `LOCAL_FAST_LLM_MODEL` | — | `Qwen3.5-0.8B-Q4_K_M.gguf` | `providers[0]` 모델 식별자. 사용 중인 소형 모델명으로 변경 |
 | `LLM_VERIFY_LOCAL_MODELS_ON_STARTUP` | — | `true` | (`app.llm.verify-local-models-on-startup`) — G3 토글. `true`면 `LOCAL_LLM_URL`/`LOCAL_LLM_URL_2`/`LOCAL_FAST_LLM_URL`이 설정된 각 provider에 대해 기동 시 `GET {URL}/models`를 호출해 접속 가능·모델명 일치(정확 일치, 또는 유일한 부분 일치 → 서버 id 사용)를 확인하고, 어느 모델에도 없거나 여러 모델에 걸리거나 서버가 안 뜨면 애플리케이션이 시작되지 않는다. **예외 하나**: `LOCAL_LLM_URL`·`LOCAL_LLM_URL_2` 처럼 같은 type·priority 로 묶인 복제본 중 **한 대만** 안 뜨면(연결 안 됨·응답 없음·5xx — 4xx 나 모델 목록이 아닌 응답은 설정 오류라 해당하지 않는다) 기동을 이어 가고 그 서버는 30초 차단된 채 시작한다(모델명은 검증하지 못해 설정값 그대로 — 서버가 다른 id 로 부르면 전체 id 로 적을 것). 둘 다 안 뜨거나, 닿은 서버에 모델이 없으면 여전히 기동 실패. 로컬 서버가 앱보다 늦게 뜨는 배포 순서 레이스가 있을 때만 `false`로 끌 것 — 그 경우 예전처럼 첫 채팅 요청이 실패한 뒤 다른 provider로 런타임 폴백된다(설정한 모델명이 그대로 실린다) |
-| `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`) — `COST_FIRST`/`QUALITY_FIRST`/`PROGRESSIVE`/`LOCAL_ONLY`.<br>**폐쇄망·로컬 전용은 `LOCAL_ONLY`** 로 외부 프로바이더 호출을 원천 차단. `LOCAL_ONLY`로 설정하면 채팅 화면 사이드바의 라우팅 전략 드롭다운 자체가 사라진다(어떤 모드를 골라도 결과가 같으므로) — 상세는 [LLM_ROUTING.md §8](LLM_ROUTING.md#8-제약-및-주의사항) 참고 |
+| `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`) — `COST_FIRST`/`QUALITY_FIRST`/`PROGRESSIVE`/`LOCAL_ONLY`.<br>**폐쇄망·로컬 전용은 `LOCAL_ONLY`** 로 외부 프로바이더 호출을 원천 차단 — 클라우드 키가 있어도 등록하지 않고, 로컬 서버가 막혀도 밖으로 넘기지 않는다(그때는 오류로 답한다). 임베딩·리랭커 주소는 이 설정과 별개라 `EMBED_BASE_URL`·`RERANK_BASE_URLS` 에 외부 주소를 적으면 그리로 나간다. 모르는 값이면 기동 로그에 ERROR 를 남기고 `COST_FIRST` 로 동작한다. `LOCAL_ONLY`로 설정하면 채팅 화면 사이드바의 라우팅 전략 드롭다운 자체가 사라진다(어떤 모드를 골라도 결과가 같으므로) — 상세는 [LLM_ROUTING.md §8](LLM_ROUTING.md#8-제약-및-주의사항) 참고 |
 | `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. 미설정 또는 빈 값이면 해당 providers 자동 비활성화. providers 설정에서 `${OPENAI_API_KEY}` 형태로 참조 |
 | `OPENAI_BASE_URL` | — | `https://api.openai.com` | OpenAI 호환 엔드포인트 기본 URL. providers 설정에서 `${OPENAI_BASE_URL}` 형태로 참조. Azure OpenAI 등 호환 엔드포인트로 교체 가능 |
 | `GEMINI_API_KEY1` | — | — | Gemini 1번 API 키 — `providers[3]`(gemini-flash-lite, NORMAL), `providers[6]`(gemma-4-31b, PREMIUM) 공유. 미설정 시 해당 providers 자동 비활성화. providers 설정에서 `${GEMINI_API_KEY1}` 형태로 참조 |
@@ -249,7 +249,7 @@ copy .env.example .env
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
 | `CHUNK_SIZE` | `1500` | 300 ~ 2000 | 청크 크기 (문자 수). 작을수록 정밀, 클수록 문맥 풍부 |
-| `CHUNK_OVERLAP` | `0` | 0 ~ CHUNK_SIZE × 0.25 | 청크 간 중복 (문자 수). 청크 경계 문맥 보완 전용. **기본값 0**은 관리자 매뉴얼 §3.3 문서 내보내기의 유일한 휴리스틱 단계(overlap 제거)를 애초에 불필요하게 만들고, 섹션 인식 분할이 이미 소제목·부모 헤딩 컨텍스트를 청크에 붙여 주므로 문자 단위 중복의 실익이 크지 않다는 판단 |
+| `CHUNK_OVERLAP` | `0` | 0 ~ CHUNK_SIZE × 0.25 | 청크 간 중복 (문자 수). `CHUNK_SIZE` 의 절반을 넘으면 절반으로 눌러 쓴다(화면에서는 저장을 거절). 청크 경계 문맥 보완 전용. **기본값 0**은 관리자 매뉴얼 §3.3 문서 내보내기의 유일한 휴리스틱 단계(overlap 제거)를 애초에 불필요하게 만들고, 섹션 인식 분할이 이미 소제목·부모 헤딩 컨텍스트를 청크에 붙여 주므로 문자 단위 중복의 실익이 크지 않다는 판단 |
 | `MIN_CHUNK_SIZE` | `500` | 50 ~ CHUNK_SIZE × 0.25 | 청크/섹션 병합 최소 길이 기준. DOCX·TXT·MD는 이 값 미만인 챕터(헤딩) 섹션을 다음 섹션과 병합하고(단 상위=부모 헤딩 방향은 금지), 슬라이딩 분할 뒤에도 이보다 작은 청크는 직전 청크로 뒤로 병합한다(§청킹 상세는 PIPELINE.md §6.4) |
 | `CHUNK_SPLIT_GRANULAR` | `false` | true/false | 청크 분할 전략 (hot). `false`=크기 기준 병합(기본, 위 `MIN_CHUNK_SIZE` 적용). `true`=소제목 최대 분할 — `MIN_CHUNK_SIZE`를 무시하고 헤딩마다 분할하되 "제목+2문장 이내" 도입부만 하위 챕터와 통합, 표·코드 블록은 경계를 옮겨 보존, PPTX/PDF는 1슬라이드=1청크. **이미 인덱싱된 문서는 ↺ 재인덱싱해야 전환됨** — [§6.5](#65-청크-분할-전략-크기-기준-병합--소제목-최대-분할) |
 | `IMAGE_STORAGE` | `local` | local / db | 새로 인덱싱하는 문서에서 뽑은 **그림을 둘 곳** (hot — `/settings` 인덱싱 카드의 「그림 저장 위치」, 다음 업로드부터). `local`=`{DATA_DIR}/images/`, `db`=`memory.db` 의 `document_image` 테이블(DB 백업에 그림이 함께 실려 백업 파일이 그만큼 커집니다). 이미 인덱싱된 문서의 그림은 지금 있는 곳에 남습니다 |
@@ -484,7 +484,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | `app.image-description.enabled` | `IMAGE_DESCRIPTION_ENABLED` | `true` | 검색 시점 Lazy Vision(`LazyVisionService`) 활성화 여부. `false`이면 이미지 마커만 저장하고 검색 시 LLM 호출 없음. `@ConditionalOnProperty` 빈 게이트라 **재시작 필요** |
 | `app.image-description.ocr-enabled` | `IMAGE_OCR_ENABLED` | `true` | 스캔 PDF 페이지에 대해 OCR 처리 활성화 여부. `OcrService`의 빈 게이트라 **재시작 필요** |
 | `app.image-description.tessdata-path` | `IMAGE_OCR_TESSDATA_PATH` | (빈 값) | Tesseract `tessdata` 디렉터리 절대경로. 비우면 `TESSDATA_PREFIX` 환경변수 또는 시스템 기본 경로를 따름 |
-| `app.image-description.docx-emf-convert` | `DOCX_EMF_CONVERT` | `true` | DOCX 내 EMF 벡터 이미지를 PNG로 변환 (Apache Batik — 추가 설치 불필요) |
+| `app.image-description.docx-emf-convert` | `DOCX_EMF_CONVERT` | `true` | DOCX 내 EMF 벡터 이미지를 PNG로 변환 (Apache POI — 추가 설치 불필요. 글자는 서버의 글꼴로 그리므로, 한글 글꼴이 없는 컨테이너에서는 그림 속 한글이 네모로 나온다) |
 | `app.image-description.docx-wmf-convert` | `DOCX_WMF_CONVERT` | `false` | DOCX 내 WMF 벡터 이미지를 PNG로 변환 (LibreOffice headless 필요 — EMF보다 변환 품질이 낮아 기본 비활성) |
 
 > **이미지 설명 전제 조건**: `enabled=true` + Vision 모델 프로바이더 등록 (`type=VISION`·`type=LIGHT_BOTH`·`type=BOTH` — `supports(VISION)`이 참인 세 가지).
@@ -493,7 +493,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > 화면의 "이미지 설명 추가" 체크박스 활성 여부는 `DocumentController`가 `LlmRouter.hasEnabledProviderFor(VISION)`으로
 > 판단합니다 — `supports()`에서 능력을 파생하므로 위 세 타입과 항상 일치합니다.
 
-> **EMF/WMF 변환**: LibreOffice(`soffice`)가 PATH에 있어야 합니다. 없으면 변환이 건너뛰어지며 `[TIMEOUT:LIBREOFFICE]` 로그가 출력됩니다.
+> **WMF 변환**(EMF 는 필요 없음): LibreOffice(`soffice`)가 PATH에 있어야 합니다. 없으면 변환이 건너뛰어지며 `[TIMEOUT:LIBREOFFICE]` 로그가 출력됩니다.
 
 > **인덱싱 시점 즉시 설명 생성**은 프로퍼티가 아니라 문서 업로드 화면의 "이미지 설명 추가" 체크박스로 제어됩니다
 > (DOCX·TXT·MD·PPTX·PDF(스캔 아님) 전부 — PPTX/PDF도 `[이미지: ...]` 인라인 마커 방식이 DOCX와 동일해

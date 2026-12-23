@@ -1,5 +1,6 @@
 package com.example.ragagent.service;
 
+import com.example.ragagent.model.TextHash;
 import org.springframework.ai.chroma.vectorstore.ChromaApi;
 import org.springframework.ai.chroma.vectorstore.ChromaVectorStore;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -42,15 +43,21 @@ public class VectorStoreRegistry {
     }
 
     public String collectionName(String userId, String version) {
+        return nameOf(userId, version);
+    }
+
+    /** 컬렉션 이름의 유일한 규칙 — 색인·검색({@code ChromaVectorStoreProvider})과 관리 화면({@code AdminService.collectionFor})이 함께 쓴다. */
+    public static String nameOf(String userId, String version) {
         // userId → take first 8 alphanumeric chars (hyphens stripped)
         String uid = userId == null || userId.isBlank() ? "anonymous" : userId;
         uid = uid.replace("-", "").replaceAll("[^a-zA-Z0-9]", "_");
         uid = uid.substring(0, Math.min(8, uid.length()));
         if (uid.isBlank()) uid = "anon";
 
-        String ver = (version == null || version.isBlank())
-                ? FALLBACK_VERSION
-                : version.replaceAll("[^a-zA-Z0-9._\\-]", "_");
+        String raw = (version == null || version.isBlank()) ? FALLBACK_VERSION : version;
+        String ver = raw.replaceAll("[^a-zA-Z0-9._\\-]", "_");
+        // Chroma 가 받지 않는 글자를 바꿨으면 원래 이름의 해시를 붙인다 — 안 그러면 '개발' 과 '운영' 이 한 컬렉션이 된다
+        if (!ver.equals(raw)) ver = ver.substring(0, Math.min(30, ver.length())) + "_" + TextHash.sha256(raw).substring(0, 12);
 
         String name = "u_" + uid + "_" + ver;
         if (name.length() > MAX_NAME_LEN) name = name.substring(0, MAX_NAME_LEN);

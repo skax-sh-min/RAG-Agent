@@ -283,6 +283,18 @@ class ToolPlanServiceTest {
     }
 
     @Test
+    @DisplayName("되묻기 뒤에 Direct 로 다른 말을 하면 대기는 끝난다 — 그다음의 \"네\" 는 확정이 아니다")
+    void anotherModeAlsoEndsThePendingQuestion() {
+        PendingChangeConfirmations pending = new PendingChangeConfirmations();
+        pending.put("root", "t1", new PendingChangeConfirmations.Pending("A 를 B 로", "A", "B"));
+        ToolPlanService s = new ToolPlanService(mock(LlmRouter.class), catalogWithChange(), bundle(), props(), true, pending);
+
+        s.planFor(true, ResponseMode.N, "안녕", "root", true, "t1", Locale.KOREAN);
+
+        assertThat(pending.resolveReply("root", "t1", "네").outcome()).isNotEqualTo(PendingChangeConfirmations.Outcome.CONFIRMED);
+    }
+
+    @Test
     @DisplayName("만료된 되묻기에 \"네\" — 모델을 부르지 않고 만료 안내 계획(확정 표지)으로 간다. 유지보수 Tool 계획이 아니다")
     void aLateConfirmationBecomesAnExpiryNotice() {
         java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000);

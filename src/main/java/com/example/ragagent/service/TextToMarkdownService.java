@@ -223,14 +223,20 @@ public class TextToMarkdownService {
                 [DOCUMENT]
                 %s
                 [/DOCUMENT]""".formatted(safeBlock);
+        RewriteGuard guard = new RewriteGuard();
         try {
             String result = llmRouter.executeWithTracking(
                     ThinkingSite.TXT_TO_MD.taskType(), ThinkingSite.TXT_TO_MD.fixedRoutingMode(),
                     BackgroundUsage.TXT2MD_PREFIX,
-                    model -> model.call(new Prompt(prompt, indexingOptions(
+                    guard.watching(model -> model.call(new Prompt(prompt, indexingOptions(
                             // 구조화도 재작성이라 출력이 이 블록 크기에 묶인다.
-                            IndexingOutputCap.forRewrite(safeBlock, props.llmSafe().maxTokens())))));
+                            IndexingOutputCap.forRewrite(safeBlock, props.llmSafe().maxTokens()))))));
             log.debug("[TXT2MD] 블록 구조화 완료: {}자 → {}자", safeBlock.length(), result.length());
+            String why = guard.reject(block, result);
+            if (why != null) {
+                log.warn("[TXT2MD] {} — 이 블록은 원문을 그대로 쓴다", why);
+                return block;
+            }
             return result;
         } catch (LlmProviderExhaustedException e) {
             throw e;

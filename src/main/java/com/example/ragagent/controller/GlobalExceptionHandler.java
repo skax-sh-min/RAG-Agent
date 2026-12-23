@@ -6,14 +6,19 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -111,6 +116,12 @@ public class GlobalExceptionHandler {
             return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
         }
 
+        HttpStatusCode badRequest = clientErrorStatus(ex);
+        if (badRequest != null) {
+            log.info("[{}] {} {} → {}: {}", traceId, req.getMethod(), req.getRequestURI(), badRequest.value(), ex.getMessage());
+            return clientError(ex, badRequest, req);
+        }
+
         if (isSseRequest(req)) {
             log.warn("[RAG-INT-001][{}] SSE exception on {} {}", traceId, req.getMethod(), req.getRequestURI(), ex);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -122,9 +133,8 @@ public class GlobalExceptionHandler {
             // Full browser page navigation (not HTMX/API) — ProblemDetail has no HTML
             // message converter, so writing it here would throw a second exception
             // (HttpMessageNotWritableException) on top of the original one.
-            String html = "<!DOCTYPE html><html><body><h1>500 - Internal Server Error</h1>"
-                    + "<p>An unexpected error occurred. Please try again.</p></body></html>";
-            return ResponseEntity.internalServerError().contentType(MediaType.TEXT_HTML).body(html);
+            return ResponseEntity.internalServerError().contentType(MediaType.TEXT_HTML)
+                    .body(htmlPage("500 - Internal Server Error", "An unexpected error occurred. Please try again."));
         }
 
         ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -133,6 +143,38 @@ public class GlobalExceptionHandler {
         pd.setProperty("errorCode", "RAG-INT-001");
         pd.setProperty("traceId", traceId);
         return ResponseEntity.internalServerError().body(pd);
+    }
+
+    /**
+     * 부른 쪽의 잘못인가 — 깨진 JSON · 모르는 값 · 빠진 파라미터(400), 틀린 메서드(405), 틀린 형식(415). 스프링이 컨트롤러에 닿기 전에 던지는 것들이라
+     * 이것이 없으면 전부 500 + ERROR 로그가 되어, 호출자는 서버가 고장 난 줄 알고 로그에는 장애처럼 쌓인다.
+     */
+    private static HttpStatusCode clientErrorStatus(Exception ex) {
+        if (ex instanceof ErrorResponse e && e.getStatusCode().is4xxClientError()) return e.getStatusCode();
+        return ex instanceof HttpMessageNotReadableException || ex instanceof TypeMismatchException ? HttpStatus.BAD_REQUEST : null;
+    }
+
+    private ResponseEntity<?> clientError(Exception ex, HttpStatusCode status, HttpServletRequest req) {
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if (ex instanceof ErrorResponse e) response.headers(e.getHeaders());       // 405 의 Allow, 415 의 Accept
+        if (isSseRequest(req) || status.value() == HttpStatus.NOT_ACCEPTABLE.value()) return response.build();  // 받겠다는 형식으로는 본문을 쓸 수 없다
+
+        HttpStatus known = HttpStatus.resolve(status.value());
+        String title = known != null ? known.getReasonPhrase() : "Bad Request";
+        // 파싱 오류의 원문은 싣지 않는다 — 내부 클래스 이름이 들어 있다.
+        String detail = ex instanceof ErrorResponse e && e.getBody().getDetail() != null ? e.getBody().getDetail()
+                : ex instanceof MethodArgumentTypeMismatchException m ? "Invalid value for parameter '" + m.getName() + "'."
+                : "The request could not be read.";
+        if (isHtmlPageRequest(req)) {
+            return response.contentType(MediaType.TEXT_HTML).body(htmlPage(status.value() + " - " + title, "This address cannot be opened like this."));
+        }
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(status, detail);
+        pd.setTitle(title);
+        return response.body(pd);
+    }
+
+    private static String htmlPage(String heading, String text) {
+        return "<!DOCTYPE html><html><body><h1>" + heading + "</h1><p>" + text + "</p></body></html>";
     }
 
     /** Full browser page load (link click, address-bar navigation) — not HTMX (fragment swap) or API/JSON. */

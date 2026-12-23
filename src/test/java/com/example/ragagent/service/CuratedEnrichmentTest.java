@@ -207,7 +207,7 @@ class CuratedEnrichmentTest {
     @Test
     @DisplayName("항목을 내리면 벡터와 함께 FTS 행도 사라진다")
     void removal_takesTheFtsRowsDownToo() {
-        when(repository.findById(1L)).thenReturn(Optional.of(curated("요약", "키워드")));
+        when(repository.findById(1L)).thenReturn(Optional.of(curated("요약", "키워드")), Optional.empty());   // 내린 뒤에는 활성이 아니다
 
         service.forceRemove(1L);
 

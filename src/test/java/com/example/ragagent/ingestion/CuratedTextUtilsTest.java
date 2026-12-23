@@ -206,6 +206,13 @@ class CuratedTextUtilsTest {
     }
 
     @Test
+    @DisplayName("extractCoreSections — 굵은 글씨 안의 $·\\\\ 도 글자 그대로 남는다(치환 문법으로 읽어 실패하지 않는다)")
+    void extractCoreSections_keepsDollarAndBackslash() {
+        assertThat(CuratedTextUtils.extractCoreSections("## 상세 설명\n**$HOME** 과 **C:\\\\app** 을 씁니다."))
+                .contains("$HOME 과 C:\\\\app 을");
+    }
+
+    @Test
     @DisplayName("extractCoreSections — '## 상세 설명' 헤딩의 변형 문구도 인식한다 ('상세 설명 및 배경' 등)")
     void extractCoreSections_detailHeadingVariant() {
         String answer = "## 요약\n요약.\n\n## 상세 설명 및 배경\n자세한 설명입니다.";

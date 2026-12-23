@@ -27,6 +27,8 @@
 **조기 종료.** 같은 게이트로 **같은 청크 집합**을 보고 두 번 반려되면 `max-retry-count` 가 남아 있어도 멈춘다(`AgentState.repeatsLastRejection`).
 - `evalReason` 은 비교하지 않는다 — 평가 모델이 매번 다르게 쓰는 자유 문장이라 같은 이유여도 일치하지 않는다. 다음 시도에서 바뀔 수 있는 것은 재료(청크)뿐이므로 그것을 본다. 순서는 무시한다(순위만 바뀐 같은 집합은 같은 재료).
 - 게이트가 다르면 같은 청크여도 같은 반려가 아니다(불충분 뒤의 근거 이탈은 재시도한다).
+
+**재시도가 실패해도 앞 답변은 남는다.** 예전에는 재시도 도중의 예외(서버 차단·창 초과)가 턴 전체를 오류로 끝내, 화면에 이미 다 나온 답변이 사라지고 저장도 되지 않았다. 지금은 재시도 직전 상태(`answered`)로 되돌려 FINALIZE 로 간다. PROGRESSIVE 의 업그레이드도 같다(`AnswerService` — 실패하면 1차 답변과 그 판정). 업그레이드가 **성공하면** 1차의 판정은 버린다(`withoutVerdict`) — 남기면 새 답변에 옛 사유의 "미검증"이 붙고, CRITIC 이 그 판정으로 재시도를 걸어 상위 모델의 답변을 1차 모델의 것으로 되돌린다.
 - 비교 대상은 검색 결과(`retrievedDocs`)가 아니라 **모델이 실제로 본 문서**(`AgentState.lastSent`)다 — 축소 사다리가 문서를 줄인 턴에서는 재검색이 하위에 문서를 더 가져와도 사다리가 같은 문서를 싣는다.
 - PROGRESSIVE 는 멈추는 대신 **올린다.** 업그레이드는 "재시도를 다 썼다"일 때만 오는데 그래프가 상한 전에 멈추면 그 조건이 영영 참이 안 된다. 그래서 `AnswerService.checkSufficiencyAndMaybeUpgrade()` 도 같은 판정을 "소진"으로 읽는다 — 그래프와 서비스가 **같은 함수**를 읽어야 갈라지지 않는다.
 - 불충분에서 멈추면 소진처럼 CRITIC 을 거친다(근거 이탈은 다른 실패라 거기서 따로 재시도할 수 있다).
@@ -46,7 +48,7 @@
 
 ### `service/SettingsService.java`
 
-`providerRows()`/`setProviderEnabled()` 는 `app.llm.default-routing-mode=LOCAL_ONLY` 일 때 LOCAL 역할만 노출한다(NORMAL/PREMIUM 은 properties 에 남아 있어도 라우팅이 고르지 않는다). 숨긴 프로바이더는 토글 엔드포인트에서도 "모르는 프로바이더"로 거절한다.
+`providerRows()`/`setProviderEnabled()` 는 `app.llm.default-routing-mode=LOCAL_ONLY` 일 때 LOCAL 역할만 노출한다(NORMAL/PREMIUM 은 properties 에 남아 있어도 등록되지 않는다). **막는 자리는 둘이다** — `LlmConfig` 가 LOCAL 아닌 프로바이더를 만들지 않고, `LlmRouter.roleOrder()` 가 배포의 모드를 부르는 쪽의 모드보다 앞세운다. 예전에는 이 설정이 화면의 선택지만 숨겼고 호출 지점 대부분은 `COST_FIRST` 고정이라, 로컬 서버가 차단되는 순간 질문과 문서가 클라우드로 나갔다. 값은 `LlmConfig.localOnly()`/`routingModeOrDefault()` 로만 읽는다 — 문자열로 직접 비교하면 `local-only` 를 한쪽만 로컬 전용으로 안다. 숨긴 프로바이더는 토글 엔드포인트에서도 "모르는 프로바이더"로 거절한다.
 
 **상태 열은 "설정"과 "접속"을 합친 3단계다**(미설정 · 접속불가 · 정상, 묻는 중이면 "확인 중"). `buildView()` 는 설정이 갖춰진 프로바이더를 **늘 "확인 중"으로** 그린다 — 화면을 열 때마다 서버에 새로 물어야 하는데 묻는 동안 페이지가 막히면 안 되므로 `refreshProviderConnections()` 가 나중에 칸만 바꿔 끼운다. 반대로 `providerRows()`(토글·재탐지 뒤의 표 조각)는 **마지막 확인을 나이와 무관하게** 쓴다 — 클릭 한 번에 칸이 "확인 중"으로 되돌아가면 안 된다. 서킷 브레이커 차단은 3단계에 섞지 않고 "차단 중" 배지로 덧붙인다(접속과 별개의 사실이다). "재기동 필요" 배지는 고칠 수 있는데 재기동해야 반영되는 칸(프로바이더 편집)에만 단다 — 조회 전용 줄·그룹에는 달지 않는다(고칠 수 없는 값에는 뜻이 없다).
 
@@ -449,9 +451,17 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 
 `AgentGraph.runStreaming()` 에 주입되는 노드/토큰/생각/출처/업그레이드/재시도/검증 이벤트 훅. `onThinking()` 은 생각 델타마다 불리고 **본문이 없다**(생각은 답변이 아니고 검색 문서 텍스트가 섞여 있다). `SseGraphListener` 는 호출마다 유휴 워치독을 리셋하되 `thinking` 단계 이벤트는 첫 델타와 이후 초당 한 번(경과 초)만 보내고, `waitingFirstAnswerToken` 을 다시 세워 첫 답 토큰이 배지를 "답변 생성 중..."으로 되돌린다(Direct 에는 그걸 해 줄 `answer` 노드가 없다). `onImageAnalysisProgress(done, total)` = 질의 시점 이미지 설명 진행, `onRetry(reason, retryCount, detail)` = 어느 게이트(`answer`/`critic`)가 실패했는지와 `evalReason`.
 
+### `service/IndexingProgressService.java` — 구독과 시작의 순서
+
+- **구독**: 예전에는 기록을 먼저 보내고 그다음에 등록했다. 그 틈에 끝난 작업의 "완료"는 기록에도 이미 보낸 것에도 없어, 화면이 "진행 중"에 멈췄다. 지금은 화면마다 "기록의 어디까지 보냈는가"를 들고, 새 이벤트가 오든 막 구독했든 `drain()` 하나가 안 보낸 것부터 보낸다. 한 작업을 보는 화면은 여럿일 수 있다(재접속이 옛 연결보다 먼저 온다) — 하나만 두면 옛 연결이 닫히며 새 연결을 지운다.
+- **시작**: `startWorker()` 는 등록하고 나서 시작한다. 시작을 먼저 하면 곧바로 끝난 작업의 종결 이벤트가 등록보다 먼저 지나가 `activeWorkerCount()` 가 0 이 되지 않는다 — app-launcher 의 업데이트가 그 값이 0 이 되기를 기다린다.
+- 스트림이 닫힌 뒤에는 `onCompletion` 이 오지 않을 수 있다(핸들러가 붙기 전에 닫힌 경우) — 하트비트는 콜백이 아니라 `close()` 가 직접 멈춘다.
+
 ### `service/LazyVisionService.java`
 
 질의 시점 이미지 설명: `image_descriptions` 캐시를 보고 미스만 Vision 에 보낸다. `describeIfNeeded(paths, onProgress, skipRequested)` 는 진행 중 future 를 맹목적으로 join 하지 않고 `skipRequested` 를 150ms 마다 본다. 건너뛰기는 **기다리기만** 멈추고 이미 제출된 작업은 취소하지 않는다(try-with-resources 를 일부러 안 썼다 — `close()` 가 기다린다) — 결과는 다음 턴을 위해 캐시에 남는다.
+
+**실패는 캐시하지 않는다.** `VisionDescriptionService.describe()` 는 실패해도 예외 대신 안내 글(`[이미지 설명 생성 오류]`)을 돌려주므로, 그대로 저장하던 동안 Vision 서버가 잠깐 멈춘 사이에 검색된 그림은 그 글이 만료 없는 "설명"이 됐고 답변 프롬프트와 승인된 지식 본문에까지 실렸다. 저장된 옛 실패 글도 설명으로 치지 않는다. 대신 실패한 그림은 10분 동안 메모리에 적어 두고 다시 부르지 않는다 — 없으면 Vision 을 모르는 모델에서 질문마다 같은 그림을 다시 부른다.
 
 ### `service/CrossEncoderReranker.java`
 
@@ -792,6 +802,8 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 
 ### `service/CuratedQaService.java`
 
+**한 항목의 벡터 쓰기와 지우기는 잠금 하나를 지난다**(`vectorLock`). 둘 다 백그라운드 스레드이고 임베딩은 몇 초가 걸려서, 잠그지 않던 동안 임베딩하는 사이에 내린 항목의 벡터가 지운 뒤에 들어가 계속 검색됐다. 잠근 뒤에 행을 다시 읽으므로 마지막 상태가 이긴다.
+
 공유 큐레이션 Q&A 축(예약 네임스페이스 `"curated"` 에 임베딩, 문서 재인덱싱에 살아남음). 가중 RRF 의 **한 축**으로 `app.search-curated-qa-weight`(기본 1.0)를 받고, `app.search-curated-qa-enabled` 가 검색 전체를 켜고 끈다. `CURATED_ORIGIN`(`like`/`manual`)은 감사·통계용이지 검색 가중치가 아니다.
 
 - **검색 코퍼스로 들어가는 문은 하나다 — 쓰는 경로는 `createFromSubmission`/`createFromLikedTurn` 뿐이고 둘 다 `CuratedSubmissionService.approve` 에서만 닿는다.** 좋아요가 행을 바로 만들고 3초 뒤 임베딩하던 때는 문이 둘이었다(제안은 관리자 승인, 좋아요는 무심사 — 문서에 근거 없는 Direct 답변이 클릭 한 번으로 모두의 검색 지식이 될 수 있었다). 좋아요는 이제 제안 폼을 열 뿐이다. 디바운스·임베딩 전 재확인·보상 삭제는 "실수로 눌린 좋아요를 공개 전에 되돌리기" 장치였고, 승인은 명시적 일방향이라 경쟁할 것이 없어 사라졌다.
@@ -1013,10 +1025,13 @@ public class Deep {
 
 ### DocumentIndexer.index
 
-`index(IndexRequest)` 는 일괄 동기화(`IndexRequest.parallel(...)`)와 단일 업로드(`IndexRequest.single(...)`) 둘의 단일 진입점이다. 레지스트리는 `DocRegistry.put()` 이 곧바로 SQLite 에 쓴다 — JSON 파일 시절의 "끝에 한 번만 저장" 규칙은 없어졌고 `docRegistry.save()` 는 빈 메서드로 남은 흔적이다(불러도 아무 일도 없다).
+`index(IndexRequest)` 는 일괄 동기화(`IndexRequest.parallel(...)`)와 단일 업로드(`IndexRequest.single(...)`) 둘의 단일 진입점이다. 레지스트리는 `DocRegistry.put()` 이 곧바로 SQLite 에 쓴다 — JSON 파일 시절의 "끝에 한 번만 저장" 규칙은 없어졌고 `docRegistry.save()` 는 빈 메서드로 남은 흔적이다(불러도 아무 일도 없다). **저장하다 실패하면 두 경로 모두 그 세대의 새 청크를 걷는다**(`cleanupFailedGeneration`) — 벡터는 묶음마다 확정되므로 뒤쪽 묶음에서 임베딩이 끊기면 앞 묶음이 남는데, 레지스트리가 모르는 청크라 다음 재인덱싱이 성공해도 지워지지 않고 검색에 계속 나왔다(재인덱싱 쪽에만 이 정리가 없었다). 이미 남은 것이 있으면 `/admin` 의 청크 수 재계산을 누른 뒤 그 문서를 재인덱싱하면 없어진다.
 
 ### PPTX · 스캔본 아닌 PDF 의 마크다운 변환
 
+- **PDF 리더는 글자 없는 쪽을 결과에서 뺀다**(Spring AI `PagePdfDocumentReader`). 받은 순서를 쪽 번호로 쓰면 그 뒤가 전부 한 쪽씩 당겨져 출처의 쪽 번호와 그림이 어긋나고 마지막 쪽들의 그림은 버려졌다. 스캔 판정도 빠진 쪽을 세지 못해, 표지만 글자이고 나머지가 그림인 PDF 는 표지 한 쪽짜리 문서가 됐다. `DocumentLoaderService.extractPdfPages()` 가 리더의 `page_number` 로 제자리에 놓고 빈자리를 채운다 — **`pages.get(i)` 는 언제나 `i + 1` 쪽**이다. 스캔 경로는 읽지 못한 쪽이 빠지므로 쪽 번호를 `page_or_slide` 로 직접 싣는다(`injectImagePaths` 도 그것을 읽는다). OCR 이 꺼져 있으면 스캔처럼 보여도 MD 변환으로 보내 그림이라도 남긴다.
+- **DOCX 는 글자(`w:t`)만 이으면 안 된다**(`DocxToMarkdownConverter.runText()`). 줄바꿈(Shift+Enter)과 탭은 따로 있는 원소라, 빠뜨리면 "서버 주소⏎포트 번호"가 한 낱말로 붙고 콜아웃 표의 코드가 한 줄이 됐다. 줄바꿈은 자리마다 다르게 쓴다 — 문단·코드는 그대로, 목록은 이어지는 줄을 들여쓰고, 제목·표 칸은 한 칸 띄운다. 콘텐츠 컨트롤(`w:sdt`) 안은 POI 가 본문으로 돌려주지 않아 여는 순간 풀어서 다시 연다(자동 목차와 채우지 않은 안내 글은 버린다). POI 가 주는 DOM 은 XmlBeans 것이라 `getTextContent()` 가 없다.
+- **문서에 적힌 그림 주소로 파일을 여는 자리는 앱의 그림 폴더 안으로 가둔다**(`MarkdownCorrectionService.resolveLocalImagePath()`). 올린 MD 에 `![x](C:/…/memory.db)` 나 `../` 를 적으면 "이미지 설명 추가"가 그 파일을 읽어 Vision 서버로 보냈다. 이 변환의 작업 폴더와 `{DATA_DIR}/images` 밖이면 없는 그림으로 친다. 또 `![로고](a.png "제목")`·`a.png?v=2` 처럼 파일 이름이 될 수 없는 주소는 Windows 에서 `InvalidPathException` 이라 업로드 전체가 실패했다 — 다듬어 보고 안 되면 그 그림만 건너뛴다.
 - **섹션 경계는 `[페이지: N]` 마커이지 합성 헤딩(`## N번 슬라이드`)이 아니다.** `PptxToMarkdownConverter`/`PdfToMarkdownConverter` 는 합성 헤딩을 내지 않고, `DocumentLoaderService.splitMarkdownBySections()` 와 `MarkdownCorrectionService.splitBySections()`/`splitByPages()` 가 마커로 가른다(PPTX/PDF 만 마커를 낸다 — DOCX/TXT/MD 에서는 no-op). `MetaKey.CHAPTER_NO` 는 PPTX/PDF 에서 `"0"` 이다(`skipChapterNumbers=true`) — 계층 장 번호는 DOCX/MD/TXT 의 H2–H6 에서만 나온다.
 - **변환 시 버리는 슬라이드**(전부 기본 켬, 버려도 `page_or_slide` 번호는 밀리지 않는다 — `slideNum = i+1`): 이미지 없는 중복 + 아젠다/목차(`app.pptx-remove-duplicate-slides`), 제목만 있는 구분 슬라이드(`-drop-divider-slides`, 문장형 핵심 메시지 제목은 남긴다), 제목만 있고 바로 다음 슬라이드에 같은 제목이 나오는 "예고 제목" 슬라이드(`-drop-redundant-title-slides`, 마지막 슬라이드는 해당 없음), 이미지 없는 정규화 내용에 끝 표지(끝/END/The End/감사합니다/Thank you)가 있고 나머지가 10자 이하인 마지막 슬라이드(`-drop-ending-slide`).
 - **PPTX 여러 줄 도형 텍스트 → 코드 펜스 또는 블록 분리**, 두 경로 모두: 그룹/다이어그램 안의 `appendShapeTextBlock()` 과 독립 본문 텍스트 상자 `appendSlideBodyShape()`(코드는 독립 상자에 더 자주 있다). 한 줄 도형은 그대로다. **여러 줄** 도형은 `looksLikeCodeBlock()` 이 코드라 하면 ``` 로 감싸고 본문은 `rawParagraphText()`(`stripTrailing()`, `trim()` 이 아니라 — 들여쓰기 보존)로, 내부 빈 줄은 보존하고 강조 마커는 넣지 않는다. 변환기는 **언어 없는 펜스**를 내고 `MarkdownCorrectionService.correct()` 가 마무리한다: `normalizeCodeContent()` 가 내부 빈 줄을 지우되 여러 줄 주석·함수/클래스 시그니처 앞의 하나는 남기고(그래서 변환기가 빈 줄을 보존해야 한다), `postProcessMarkdown(md, isPptx=true)` 가 펜스 앞뒤 빈 줄을 보장하며, 같은 패스가 내용에서 언어 태그를 추론한다(`inferLanguage=true` — `addHeadingNumbers` 체크박스와 **분리**돼 있어 PPTX(항상 false)와 체크 해제 업로드도 태그를 받는다). 코드가 아닌 여러 줄 텍스트는 그룹 경로에서만 빈 줄로 나눈다. `appendSlideBodyShape()` 는 도형의 살아남는 `BodyLine` 을 먼저 모은 뒤 내보내되(도형 통째의 펜스는 줄 단위로 못 정한다) 헤딩 승격·연속 중복 건너뜀은 원래 문단 순서로 한다.
@@ -1029,6 +1044,7 @@ public class Deep {
 - 재인덱싱 경로(`DocumentIndexer.postProcessIfNeeded()`)는 `postProcess()` 만 돌려 이미 깨진 저장 파일을 **스스로 고치지 않는다** — 대신 `POST /admin/documents/{docId}/reindex` 가 읽기 전용 사전 점검(`RagService.checkReindexFenceHealth()` → `MarkdownCorrectionService.findFenceProblems()`)을 하고 **아무 작업도 시작하지 않은 채 409** (`{status:"fence_problems", problems:[{line,kind,message}]}`)를 돌려준다. 화면은 줄 번호를 보여 주고 무시하고 진행(`?force=true`)/중지를 고르게 한다. `findFenceProblems()` 는 `fixClosingFences()` 의 읽기 전용 짝이라 같은 줄 기반 스캔·같은 세 결함 종류를 유지해야 한다.
 - `postProcessMarkdown()` 의 Pass B 는 펜스 코드 블록·GFM 표 블록(`markTableRows()`)·H2–H7 헤딩(`looksLikeChapterHeadingNotComment()` — `### 주석 ###` 배너 주석과 펜스 안 `#` 줄 제외)의 **앞뒤 빈 줄**을 보장한다(전부 펜스 인지, 코드 블록 *내용*은 안 건드린다). 헤딩 규칙은 **원문 줄**에 맞춰(`stripLeading()` 없음) 목록 항목이나 들여쓴 코드 안의 들여쓴 `##` 를 건드리지 않고 H1(문서 제목)은 범위 밖이다. 같은 패스의 빈 줄 *압축*과 함께 돌아 삽입한 빈 줄이 겹치지 않는다. 재인덱싱과 내보내기(`DocumentExportService` → `postProcess()`)에서도 돌아 손으로 편집한 MD 도 같은 보장을 받는다.
 - `correctSection()` 은 **GFM 표 내용을 LLM 에 보내지 않는다** — `extractTables()` 가 표 블록을 `[TABLE_PLACEHOLDER_N]` 으로 바꿔 프롬프트를 만들고 `restoreTables()` 가 응답에 원문 표를 되돌린다(산문 "표는 변경 금지" 지시만으로는 로컬 모델이 셀 안의 `:` 를 `|` 로 바꾸는 일이 있었다). 자리표시자가 응답에서 빠지면(모델이 버리거나 망가뜨림) 표의 위치를 추측하지 않고 섹션 전체를 원문으로 폴백한다(`cutOverlap()` 의 `<<<SECTION_START/END>>>` 검사와 같은 규율).
+- **다시 쓴 답은 내용이 남아 있을 때만 받는다**(`RewriteGuard` — MD 교정과 TXT 구조화가 함께 쓴다). 빈 답, 출력 상한에서 잘린 답(`finish_reason=length`), 글자·숫자가 원문의 80% 아래로 줄어든 답(40자까지는 봐준다)이면 원문을 남기고 WARN 한 줄을 찍는다. 이것이 없던 동안에는 빈 답이 "교정 완료"로 통과해 **그 장이 문서에서 통째로 사라졌고**, 오류도 경고도 없었다. 형식 교정을 못 받는 것이 내용을 잃는 것보다 낫다.
 
 ### 응답 모드 (S / N / C)
 
@@ -1106,6 +1122,8 @@ public class Deep {
 ### 벡터 스토어 백엔드와 vec/FTS DataSource
 
 - 백엔드는 `app.vectorstore.type=chroma|sqlite-vec` 이고 `VectorStoreProviderConfig` 가 모드마다 `VectorStoreProvider` 빈 하나를 만든다. Chroma 전용 빈(`ChromaConfig`/`ChromaApi`, `VectorStoreRegistry`, `ChromaHealthChecker`, `VectorStoreWarmup`, `chromaVectorStoreProvider`)은 `@ConditionalOnProperty(havingValue="chroma", matchIfMissing=true)` 라 sqlite-vec 모드는 ChromaDB 없이 뜬다. sqlite-vec 은 운영자가 준비한 `vec0` 네이티브 바이너리(`SQLITE_VEC_EXTENSION_PATH`)와 `app.embedding.dimensions` 가 필요하다. `AdminService` 가 `Optional<ChromaApi>` 로 두 백엔드의 `/admin` 을 모두 서빙하며 sqlite-vec 에서 UI 의 "컬렉션"은 version 문자열이다. **백엔드를 바꾸면 전체 재인덱싱이 필요하다**(벡터를 공유하지 않는다).
+- **버전 이름은 어디서나 준 그대로 쓴다.** `VectorStoreFacade` 가 영문·숫자가 아닌 이름을 조용히 `latest` 로 바꾸던 동안, 레지스트리·키워드 색인·폴더는 원래 이름이고 **벡터만 `latest`** 였다 — `개발` 문서가 `latest` 질문의 근거로 나오고 관리 화면의 그 문서는 청크가 0개였다. 검사와 다듬기는 업로드·동기화가 들어오는 자리의 `DocumentVersion.of()` 한 곳에서만 하고(한 곳만 다른 이름을 쓰면 그곳만 섞인다), Chroma 컬렉션 이름처럼 글자를 바꿔야 하면 원래 이름의 해시를 붙여 겹치지 않게 한다. 예전에 잘못 들어간 벡터는 `VersionPartitionRepair` 가 기동 때 옮긴다(sqlite-vec 만 — vec0 의 파티션 키는 UPDATE 할 수 없어 읽어서 다시 넣는다. Chroma 는 재인덱싱해야 한다).
+- **Chroma 컬렉션 이름의 규칙은 `VectorStoreRegistry.nameOf()` 하나다.** 색인·검색은 `u_shared_<버전>` 을 쓰는데 관리 쪽(`AdminService.collectionFor()` 와 화면 스크립트)은 옛 이름 `manual_<버전>` 을 만들고 있어, Chroma 배포에서는 문서의 청크 보기·청크 편집·문서 편집·내보내기·신고 처리가 전부 없는 컬렉션을 읽었다(오류가 빈 목록으로 삼켜져 "청크 없음"으로 보였다). 화면은 이름을 만들지 않고 서버가 준 것만 쓴다.
 - **SQLite 파일은 하나다 — 예전의 "분리" 스위치(`SQLITE_VEC_DB_PATH`)는 한 번도 분리하지 않았다.** 벡터/FTS 를 별도 `vector.db` 로 옮겨 락을 나누려던 것인데, `DataSourceConfig` 가 `vectorJdbcTemplate` 빈을 정의하는 순간 Boot 의 `JdbcTemplateAutoConfiguration`(`@ConditionalOnMissingBean(JdbcOperations.class)`)이 **통째로 물러나** 그 빈이 유일한 템플릿이 됐고 `@Qualifier` 없이 받는 저장소 전부(`SqliteMemoryRepository`·`SqliteUserDetailsService`·`ThreadMetaRepository`·`CuratedQaRepository`·`DocRegistry`…)가 벡터 파일에 썼다. 결과는 비용뿐이었다 — 락 격리 0, `memory.db` 는 아무것도 안 쌓이는 파일(초기화 스크립트가 `memory.db` 만 지우는 **반쪽 초기화**), Flyway 이력과 실스키마가 다른 파일, 그리고 코드가 그 우연에 기댔다: **`QuestionReuseRepository.findSourcePreviewRows()` 가 `turn_source_ref`·`conversation_turns`(운영)를 `chunk_fts_key`·`chunk_fts`·`vec_document_chunks`(벡터)와 SQL 하나로 조인한다.** 그래서 "배선만 고치는" 수정은 두 번 깨진다(기존 배포는 재기동 즉시 대화·계정·설정이 사라진 것처럼 보이고, 분리 배포는 과거 대화의 출처 목록이 `no such table` 로 죽는다). 분리를 제대로 하려면 그 조인을 풀고 운영 테이블을 이전해야 하는데 얻는 것은 **측정된 적 없는** 락 분리라 파일을 하나로 합쳤다(I/O 는 이미 한 파일·한 커넥션이었으므로 성능 변화 없음).
 - **옛 스위치 값은 "유일한 DB 파일의 경로"로 읽는다**(sqlite-vec 한정, `DataSourceConfig.resolveDbPath()`) — "재기동 후 여는 파일 = 지금 데이터가 있는 파일"이 되도록 고른 규칙이다. chroma 에서는 무시한다(따르면 남은 설정 한 줄이 빈 파일을 연다). 값이 있으면 기동 시 `[DB]` WARN 두 줄(폐기 안내, 기본 위치 `memory.db` 가 이제 아무도 열지 않는 파일이라는 것). 그 파일을 "빈 파일"이라 **단정하지 않는다**(스위치를 도중에 켠 배포는 켜기 전 데이터가 거기 있다). 파일 이름 정리(`vector.db` → `memory.db`)는 운영자 절차로 남겼다(OPERATOR_MANUAL §6.2.1) — 기동 경로에서 파일을 옮기면 WAL 체크포인트·잠금·권한 실패가 기동 실패가 된다.
 - **Flyway 는 `baseline-version=3`** — 옛 벡터 파일은 (V4 이전) 저장소들의 런타임 DDL 로 만들어져 V1–V3 이 만드는 것이 전부 있고 **Flyway 이력은 없다.** `baseline-on-migrate` 가 baseline 하는데 값이 1 이면 V2 의 `CREATE TABLE users`(`IF NOT EXISTS` 없음)가 `already exists` 로 기동을 멈춘다. `FlywayBaselineTest` 가 application.properties 의 실제 값으로 적용 결과(baseline 한 줄 + V4, 데이터 무손상)를 고정한다. 빈 파일(새 설치)은 V1 부터 돈다.

@@ -125,6 +125,19 @@ class LlmRouterTest {
     }
 
     @Test
+    @DisplayName("배포가 LOCAL_ONLY 면 부르는 쪽의 모드와 상관없이 LOCAL 만 고른다 — 막혔을 때도 넘어가지 않는다")
+    void localOnlyDeploymentOverridesTheCallersMode() {
+        var r = router(RoutingMode.LOCAL_ONLY, p("lm", ProviderRole.LOCAL, TaskType.TEXT, 1), p("openai", ProviderRole.NORMAL, TaskType.TEXT, 2));
+
+        for (RoutingMode mode : RoutingMode.values()) assertThat(r.findProviderName(TaskType.TEXT, mode)).isEqualTo("lm");
+        breaker.block("lm", null);
+        for (RoutingMode mode : RoutingMode.values()) {
+            assertThat(r.findProviderName(TaskType.TEXT, mode)).isEqualTo("unknown");
+            assertThatThrownBy(() -> r.routeProvider(TaskType.TEXT, mode)).isInstanceOf(LlmProviderExhaustedException.class);
+        }
+    }
+
+    @Test
     @DisplayName("QUALITY_FIRST: PREMIUM > NORMAL > LOCAL 순으로 선택")
     void qualityFirstPrefersPremium() {
         var local   = p("lm",     ProviderRole.LOCAL,   TaskType.TEXT, 1);

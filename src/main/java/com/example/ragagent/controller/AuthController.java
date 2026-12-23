@@ -124,6 +124,7 @@ public class AuthController {
     @GetMapping("/login")
     public String loginPage(@RequestParam(required = false) String error,
                             @RequestParam(required = false) String logout,
+                            @RequestParam(required = false) String expired,
                             Model model) {
         // Plain no-auth mode disables CSRF entirely (SecurityConfig), but the template
         // unconditionally reads _csrf.token — reaching this page there would NPE. §6.17 B안
@@ -133,6 +134,7 @@ public class AuthController {
         if (!authCfg.enabled() && !authCfg.managementOnly()) return "redirect:/";
         if (error != null) model.addAttribute("error", true);
         if (logout != null) model.addAttribute("logout", true);
+        if (expired != null) model.addAttribute("expired", true);
         return "auth/login";
     }
 

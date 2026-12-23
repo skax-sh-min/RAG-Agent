@@ -479,6 +479,18 @@ class ConversationSummarizerServiceTest {
     }
 
     @Test
+    @DisplayName("같은 대화 id 라도 사용자가 다르면 요약을 나눠 쓰지 않는다 (thread_id 없는 REST 요청은 전부 'default')")
+    void summariesBelongToOneUser() {
+        when(memoryService.getRecentTurns("alice", "default")).thenReturn(List.of(turn(1L, "포트?", "## 요약\n앨리스의 답", null), turn(2L, "백업?", "## 요약\n앨리스의 답 2", null),
+                turn(3L, "로그?", "## 요약\n앨리스의 답 3", null)));
+
+        service.precompute("alice", "default", Locale.KOREAN);
+
+        assertThat(service.buildContext("alice", "default")).contains("앨리스의 답");
+        assertThat(service.buildContext("bob", "default")).isNull();
+    }
+
+    @Test
     @DisplayName("invalidate — 캐시 제거 후 buildContext() 는 다시 null")
     void invalidate_clearsCache() {
         when(memoryService.getRecentTurns(UID, TID)).thenReturn(threeTurns());
@@ -486,7 +498,7 @@ class ConversationSummarizerServiceTest {
         service.precompute(UID, TID, Locale.KOREAN);
         assertThat(service.buildContext(UID, TID)).isNotNull();
 
-        service.invalidate(TID);
+        service.invalidate(UID, TID);
 
         assertThat(service.buildContext(UID, TID)).isNull();
     }
@@ -502,7 +514,7 @@ class ConversationSummarizerServiceTest {
         when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("요약");
 
         service.precompute(UID, TID, Locale.KOREAN);
-        service.invalidate(TID);
+        service.invalidate(UID, TID);
         service.precompute(UID, TID, Locale.KOREAN);
 
         verify(llmRouter, times(2)).executeWithTracking(any(), any(), any(), any());

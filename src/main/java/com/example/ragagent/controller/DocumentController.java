@@ -1,7 +1,6 @@
 package com.example.ragagent.controller;
 
 import com.example.ragagent.audit.AuditLogger;
-import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.model.*;
 import com.example.ragagent.exception.DocumentIndexingException;
@@ -134,7 +133,9 @@ public class DocumentController {
         String filename;
         Path tmp;
         final List<String> tagList;
+        final String ver;
         try {
+            ver = DocumentVersion.of(version);
             filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
             UploadValidator.checkExtension(filename);
             // Tags are validated BEFORE staging: they don't depend on the file, and when this threw
@@ -162,7 +163,7 @@ public class DocumentController {
         }
         Path dest;
         try {
-            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, version));
+            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, ver));
         } catch (IllegalArgumentException e) {
             cleanStagedUpload(tmp);
             log.warn("Rejected upload: {}", e.getMessage());
@@ -174,9 +175,8 @@ public class DocumentController {
 
         String taskId = progressService.newTaskId();
         final String fname = dest.getFileName().toString();
-        final String ver = version;
 
-        Thread worker = Thread.ofVirtual().name("idx-upload-" + taskId).unstarted(MdcPropagation.wrap(() -> {
+        progressService.startWorker(taskId, "idx-upload-", () -> {
             try {
                 DocumentInfo info = ragService.indexUpload(userId, tmp, dest, ver, tagList,
                     addImageDescriptions, addHeadingNumbers, skipLlm,
@@ -197,9 +197,7 @@ public class DocumentController {
             } finally {
                 cleanStagedUpload(tmp);
             }
-        }));
-        progressService.registerWorker(taskId, worker);
-        worker.start();
+        });
 
         return ResponseEntity.accepted().body(Map.of("taskId", taskId));
     }
@@ -470,7 +468,7 @@ public class DocumentController {
     public ResponseEntity<?> uploadDocumentApi(
             ThreadContext ctx,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "version", defaultValue = "latest") String version,
+            @RequestParam(name = "version", defaultValue = "latest") String rawVersion,
             @RequestParam(value = "tags", required = false) String tags,
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
@@ -484,6 +482,7 @@ public class DocumentController {
         // Same order as the HTMX path, for the same reason: tag validation can't leak a staged copy
         // if nothing is staged yet. Both exceptions reach GlobalExceptionHandler as a ProblemDetail
         // (422 RAG-UP-001 / 400) — a REST client gets the reason instead of an empty body.
+        String version = DocumentVersion.of(rawVersion);
         String filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
         UploadValidator.checkExtension(filename);
         final List<String> tagList = TagUtils.parseCsv(tags);
@@ -514,7 +513,7 @@ public class DocumentController {
     public ResponseEntity<SyncResult> syncDocumentsApi(
             ThreadContext ctx,
             @RequestParam(value = "version", defaultValue = "latest") String version) throws IOException {
-        SyncResult result = ragService.syncDirectory(ctx.userId(), version);
+        SyncResult result = ragService.syncDirectory(ctx.userId(), DocumentVersion.of(version));
         auditLogger.log("document.sync", null,
                 Map.of("indexed", result.indexed().size(),
                        "updated", result.updated().size(),

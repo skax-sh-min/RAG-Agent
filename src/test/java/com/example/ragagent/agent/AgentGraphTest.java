@@ -251,6 +251,31 @@ class AgentGraphTest {
     }
 
     @Test
+    @DisplayName("재시도가 실패하면 이미 완성된 앞 답변을 내보낸다 — 단, 사용자가 멈춘 것이면 그대로 중단한다")
+    void aFailedRetryKeepsThePreviousAnswer() {
+        when(classifierService.execute(any()))
+                .thenAnswer(inv -> ((AgentState) inv.getArgument(0)).toBuilder().questionType("manual").build());
+        int[] calls = {0};
+        RuntimeException[] failure = {new com.example.ragagent.exception.LlmProviderExhaustedException("차단 중")};
+        when(answerService.execute(any())).thenAnswer(inv -> {
+            if (calls[0]++ % 2 == 1) throw failure[0];
+            return ((AgentState) inv.getArgument(0)).toBuilder().answer("첫 답변").grounded(false).evalReason("부족").needsRetry(true).build();
+        });
+
+        AgentState result = graph.run(newState(RoutingMode.COST_FIRST));
+
+        assertThat(result.answer()).isEqualTo("첫 답변");
+        assertThat(result.grounded()).isFalse();
+        assertThat(result.evalReason()).isEqualTo("부족");
+        assertThat(result.needsRetry()).isFalse();
+        verify(finalizeService, times(1)).execute(any());
+
+        failure[0] = new RuntimeException(new InterruptedException());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> graph.run(newState(RoutingMode.COST_FIRST)))
+                .hasCauseInstanceOf(InterruptedException.class);
+    }
+
+    @Test
     @DisplayName("CRITIC 가 needsRetry=true → 재검색 없이 ANSWER 만 다시 (근거는 이미 손에 있다)")
     void critic_needsRetry_regeneratesWithoutRetrieval() {
         when(classifierService.execute(any()))

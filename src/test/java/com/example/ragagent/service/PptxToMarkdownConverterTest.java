@@ -783,6 +783,18 @@ class PptxToMarkdownConverterTest {
     }
 
     @Test
+    @DisplayName("종료 슬라이드 제거 — 낱말 안의 end·끝(Backend, End-to-End, 끝점)은 종료 표시가 아니다")
+    void endingSlide_wordsThatOnlyContainTheMarkerAreKept() throws IOException {
+        for (String title : List.of("Backend 구성", "Calendar", "End-to-End 테스트", "끝점 목록")) {
+            writePptx(pptx -> {
+                addContentSlide(pptx, "본문", "내용");
+                addTitleOnlySlide(pptx, title);
+            });
+            assertThat(endingSlideRemovingConverter().convert(pptxPath, "doc1", imagesDir)).as(title).contains("[페이지: 2]");
+        }
+    }
+
+    @Test
     @DisplayName("종료 슬라이드 제거 — 마지막이 아닌 슬라이드의 '끝'은 제거되지 않는다")
     void endingMarkerNotAppliedToNonLastSlide() throws IOException {
         PptxToMarkdownConverter conv = endingSlideRemovingConverter();

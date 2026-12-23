@@ -251,6 +251,7 @@
         imagesLoading:   /*[[#{doc.images.loading}]]*/ 'Loading...',
         exportSubmit:    /*[[#{doc.export.submit}]]*/ 'Export',
         exportFailed:    /*[[#{doc.export.failed}]]*/ 'Export failed.',
+        uploadBusy:      /*[[#{doc.upload.busy}]]*/ 'Choose more files after this upload has finished.',
         fenceTitle:      /*[[#{doc.upload.fence.title}]]*/ 'Please check before indexing: {name}',
         fenceFound:      /*[[#{doc.upload.fence.found}]]*/ '[MD file] {count} code-block (```) problem(s) found.',
         fenceMore:       /*[[#{doc.upload.fence.more}]]*/ '... and {count} more',
@@ -264,6 +265,8 @@
     const dropZone  = document.getElementById('drop-zone');
     const fileInput = document.getElementById('file-input');
     let selectedFiles = [];
+    /* 올리는 중이면 그사이 ✕ 로 뺀 행 번호들, 아니면 null. 올리는 동안에는 목록을 다시 그리지 않는다 — 행 번호가 진행 표시의 주소다. */
+    let uploadSkips = null;
 
     dropZone.addEventListener('click', () => fileInput.click());
     dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
@@ -276,6 +279,10 @@
     fileInput.addEventListener('change', () => handleFiles(Array.from(fileInput.files)));
 
     function handleFiles(files) {
+        if (uploadSkips) {
+            showToast(PAGE_I18N.uploadBusy, 'warning');
+            return;
+        }
         const limit = 200 * 1024 * 1024;
         files.filter(f => f.size > limit).forEach(f =>
             showToast(`${f.name}: ${I18N.fileTooBig}`, 'warning'));
@@ -435,6 +442,12 @@
     }
 
     function removeFile(i) {
+        if (uploadSkips) {          // 아직 차례가 오지 않은 파일 — 이 업로드에서 뺀다
+            uploadSkips.add(i);
+            setFileActionButton(i, null);
+            setFileStatus(i, 'cancelled');
+            return;
+        }
         selectedFiles.splice(i, 1);
         if (selectedFiles.length === 0) {
             document.getElementById('file-list').classList.add('d-none');
@@ -602,10 +615,12 @@
 
         let doneCount = 0;
         const total = files.length;
+        const skips = uploadSkips = new Set();
 
         for (let i = 0; i < total; i++) {
-            setFileStatus(i, 'uploading');
-            try {
+            if (!skips.has(i)) try {
+                setFileActionButton(i, null);       // 이 행의 ✕ 는 이제 '빼기'가 아니라 '취소'다 — 아래 콜백이 채운다
+                setFileStatus(i, 'uploading');
                 const result = await uploadWithProgress(files[i], version, tags, options,
                     pct => {                                    // XHR upload progress
                         setUploadBar(i, pct);
@@ -638,6 +653,7 @@
             overallLabel.textContent = `${doneCount} / ${total}`;
             overallBar.style.width = `${(doneCount / total) * 100}%`;
         }
+        uploadSkips = null;
 
         htmx.ajax('GET', '/ui/documents/list', {target: '#doc-table-body', swap: 'outerHTML'});
         loadTagSuggestions();   // 새 태그가 추가됐을 수 있으니 제안 목록 갱신

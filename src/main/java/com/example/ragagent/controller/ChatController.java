@@ -5,6 +5,7 @@ import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.service.LlmOutageMessages;
+import com.example.ragagent.exception.LlmBackpressureException;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.exception.LlmProviderExhaustedException;
 import com.example.ragagent.llm.LlmRouter;
@@ -203,12 +204,12 @@ public class ChatController {
             return emitter;
         }
         String userId = ctx.userId();
-        final boolean admin = ctx.admin();   // 요청 스레드에서 구한 값 — 아래 워커에는 SecurityContext 가 없다
-        threadMetaService.getOrCreate(userId, normalizedForm.threadId(), normalizedForm.version());
-        threadMetaService.updateTags(userId, normalizedForm.threadId(), normalizedForm.selectedTags());
+        final boolean admin = ctx.admin();   // 요청 스레드에서 구한 값 — 아래 워커에는 SecurityContext 도 언어도 없다
+        final Locale locale = ctx.locale();
+        rememberThread(userId, normalizedForm);
         // MdcPropagation — 워커(와 그 안의 future·검색·Vision)가 이 요청의 traceId 로 로그를 남긴다.
         Thread worker = Thread.ofVirtual().start(
-                MdcPropagation.wrap(() -> streamingAgentService.run(userId, admin, normalizedForm, emitter)));
+                MdcPropagation.wrap(() -> streamingAgentService.run(userId, admin, locale, normalizedForm, emitter)));
         emitter.onTimeout(() -> {
             log.warn("[TIMEOUT:SSE] thread={} timeoutMs={} (app.sse-timeout-seconds={}s)",
                     normalizedForm.threadId(), props.sseTimeoutMs(), props.sseTimeoutMs() / 1000);
@@ -252,13 +253,8 @@ public class ChatController {
         }
         String userId = ctx.userId();
         try {
-            threadMetaService.getOrCreate(userId, form.threadId(), form.version());
-            threadMetaService.updateTags(userId, form.threadId(), form.selectedTags());
-
-            RoutingMode rm = null;
-            if (form.routingMode() != null && !form.routingMode().isBlank()) {
-                try { rm = RoutingMode.valueOf(form.routingMode()); } catch (IllegalArgumentException ignored) {}
-            }
+            rememberThread(userId, form);
+            RoutingMode rm = RoutingMode.valueOf(form.routingMode());   // normalizeResponseMode 가 이미 있는 값으로 맞췄다
             log.debug("[postChat] threadId={} directMode={} routingMode={} question={}",
                     form.threadId(), form.isDirectMode(), rm, form.question());
             ChatRequest req = new ChatRequest(form.question(), form.version(), form.threadId(), rm,
@@ -296,9 +292,10 @@ public class ChatController {
             model.addAttribute("usedProvider", resp.usedProvider());
             // 좋아요가 이 모드에서 실제로 동작하는가 — 서버가 성질로 계산한다
             // (SSE done 의 "proposable", 대화 기록의 Turn.proposable() 과 같은 값).
-            model.addAttribute("proposable", form.responseModeOrDefault().allowsSubmission());
-            model.addAttribute("curationBlockedKey",
-                    form.responseModeOrDefault().submissionBlockedMessageKey());
+            // 요청이 아니라 실제로 답한 모드로 본다: 검색 결과가 없으면 S 로 답하고 S 로 저장된다.
+            ResponseMode answeredAs = ResponseMode.parse(resp.responseMode());
+            model.addAttribute("proposable", answeredAs.allowsSubmission());
+            model.addAttribute("curationBlockedKey", answeredAs.submissionBlockedMessageKey());
         } catch (LlmContextOverflowException e) {
             // 하위 타입이라 반드시 소진 catch 보다 앞에 와야 한다(자바 규칙이자 이 구분의 전부다).
             log.warn("LLM context window exceeded: {}", e.getMessage());
@@ -309,6 +306,11 @@ public class ChatController {
             log.warn("LLM providers exhausted: {}", e.getMessage());
             model.addAttribute("errorMessage",
                     LlmOutageMessages.resolve(messageSource, e, LocaleContextHolder.getLocale()));
+            return "fragments/message-error :: message";
+        } catch (LlmBackpressureException e) {
+            log.warn("LLM backpressure: {}", e.getMessage());       // 고장이 아니라 잠시 꽉 찬 것 — 기다리면 된다고 말한다
+            model.addAttribute("errorMessage", messageSource.getMessage(
+                    "error.llm.backpressure", null, LocaleContextHolder.getLocale()));
             return "fragments/message-error :: message";
         } catch (Exception e) {
             log.error("Chat error", e);
@@ -351,11 +353,29 @@ public class ChatController {
                 form.question(),
                 form.threadId(),
                 form.version(),
-                form.routingMode(),
+                routingModeOf(form.routingMode()).name(),
                 form.directMode(),
                 form.tags(),
                 selected.name(),
                 form.excludeHistory());
+    }
+
+    /** 이름이 맞으면 그 전략, 비었거나 모르는 이름이면 배포의 기본값({@code LLM_ROUTING_MODE}). */
+    private RoutingMode routingModeOf(String name) {
+        for (RoutingMode m : RoutingMode.values()) if (m.name().equals(name)) return m;
+        return defaultRoutingMode();
+    }
+
+    private RoutingMode defaultRoutingMode() {
+        RoutingMode m = llmRouter.getDefaultMode();
+        return m == null ? RoutingMode.COST_FIRST : m;
+    }
+
+    /** 대화 행을 만들고(있으면 그대로) 이번 전송의 태그와 전략을 남긴다 — 다시 열었을 때 마지막으로 쓴 그대로 보이게. */
+    private void rememberThread(String userId, ChatForm form) {
+        threadMetaService.getOrCreate(userId, form.threadId(), form.version());
+        threadMetaService.updateTags(userId, form.threadId(), form.selectedTags());
+        threadMetaService.rememberRoutingMode(userId, form.threadId(), RoutingMode.valueOf(form.routingMode()));
     }
 
     /**
@@ -368,7 +388,7 @@ public class ChatController {
                 request.question(),
                 request.version(),
                 request.threadId(),
-                request.routingMode(),
+                request.routingMode() == null ? defaultRoutingMode() : request.routingMode(),
                 request.directMode(),
                 request.selectedTags(),
                 settingsService.effectiveResponseMode(request.responseMode()),
@@ -500,7 +520,7 @@ public class ChatController {
         model.addAttribute("activeThreadId", threadId);
         model.addAttribute("hasLocalProvider", llmRouter.hasLocalProvider());
         model.addAttribute("localOnlyDeployment", llmRouter.getDefaultMode() == RoutingMode.LOCAL_ONLY);
-        model.addAttribute("routingMode", meta != null ? meta.routingMode() : "COST_FIRST");
+        model.addAttribute("routingMode", meta != null ? meta.routingMode() : defaultRoutingMode().name());
         model.addAttribute("creativeModeEnabled", settingsService.creativeModeEnabled());
         model.addAttribute("sourcePreviewEnabled", settingsService.sourcePreviewEnabled());
         model.addAttribute("retrievalMetricsEnabled", settingsService.retrievalMetricsEnabled());

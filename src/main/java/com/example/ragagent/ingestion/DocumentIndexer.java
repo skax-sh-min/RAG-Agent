@@ -4,6 +4,7 @@ import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
+import com.example.ragagent.exception.UnsupportedFileTypeException;
 import com.example.ragagent.image.ImageLocation;
 import com.example.ragagent.image.ImageRef;
 import com.example.ragagent.image.ImageStorage;
@@ -222,7 +223,7 @@ public class DocumentIndexer {
             // then run it through the same MD pipeline DOCX uses (format correction → section split).
             // Graceful: convert()/correct() keep the original text if the LLM is unavailable.
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "TXT → Markdown 구조화 중..."));
-            String plainText = Files.readString(req.path());
+            String plainText = TextFiles.read(req.path());
             String structuredMd = textToMarkdownService.convert(plainText, docId,
                     (done, total) -> req.onProgress().accept(
                             IndexingProgressEvent.of("structuring", done, total, req.filename(),
@@ -238,7 +239,7 @@ public class DocumentIndexer {
             rawDocs = loaderService.loadFromMarkdown(sourceMd);
         } else if (lower.endsWith(".md")) {
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "Markdown 로드 중..."));
-            String rawMd = Files.readString(req.path());
+            String rawMd = TextFiles.read(req.path());
             Files.createDirectories(rawMdPath.getParent());
             Files.writeString(rawMdPath, rawMd);
             if (req.skipLlmCorrection()) {
@@ -394,12 +395,7 @@ public class DocumentIndexer {
             publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath);
             if (publication != null) publication.publishSource();
         } catch (IOException | RuntimeException e) {
-            boolean interrupted = Thread.interrupted();
-            try {
-                cleanupFailedGeneration(req.version(), docIds, e);
-            } finally {
-                if (interrupted) Thread.currentThread().interrupt();
-            }
+            cleanupFailedGeneration(req.version(), docIds, e);
             throw e;
         }
 
@@ -466,8 +462,8 @@ public class DocumentIndexer {
      */
     public List<MarkdownCorrectionService.FenceProblem> checkFenceHealth(Path mdFile) {
         try {
-            return MarkdownCorrectionService.findFenceProblems(Files.readString(mdFile));
-        } catch (IOException e) {
+            return MarkdownCorrectionService.findFenceProblems(TextFiles.read(mdFile));
+        } catch (IOException | UnsupportedFileTypeException e) {
             log.warn("[INDEX] 펜스 사전 점검용 MD 읽기 실패: {}, {}", mdFile.getFileName(), e.getMessage());
             return List.of();
         }
@@ -632,10 +628,17 @@ public class DocumentIndexer {
         enriched = enriched.stream().map(SearchTextBuilder::precompute).toList(); // §10.8.5
 
         log.debug("[REINDEX] 벡터 스토어 저장 중: {}개 청크", enriched.size());
-        vectorStore.add(DocRegistry.SHARED, version, enriched, (done, total) ->
-                onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
-                        done + "/" + total + " 벡터 저장 완료")));
-        keywordRepo.indexChunks(enriched);   // populate FTS keyword index
+        List<String> springIds = enriched.stream().map(Document::getId).toList();
+        try {
+            vectorStore.add(DocRegistry.SHARED, version, enriched, (done, total) ->
+                    onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
+                            done + "/" + total + " 벡터 저장 완료")));
+            keywordRepo.indexChunks(enriched);   // populate FTS keyword index
+        } catch (RuntimeException e) {
+            // 묶음으로 저장하므로 앞 묶음은 이미 들어가 있다. 레지스트리가 모르는 청크라 여기서 지우지 않으면 다음 재인덱싱도 지우지 못한다.
+            cleanupFailedGeneration(version, springIds, e);
+            throw e;
+        }
 
         // Only now remove the old chunks — by their captured spring_doc_ids, not by doc_id (both
         // old and new rows share the same doc_id string; a doc_id-based delete would also wipe
@@ -646,7 +649,6 @@ public class DocumentIndexer {
             if (questionReuseService != null) questionReuseService.markChunksDeleted(oldSpringDocIds);
         }
 
-        List<String> springIds = enriched.stream().map(Document::getId).toList();
         docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                 sha256, version, Instant.now().toString(), tagged.size(), springIds, List.of(),
                 usedOverlap, existing.displayName()));
@@ -973,7 +975,17 @@ public class DocumentIndexer {
         }
     }
 
+    /** 저장하다 실패한 새 청크를 걷는다. 취소로 실패했으면(인터럽트) 그 표시가 정리까지 막지 않게 잠시 내려 둔다. */
     private void cleanupFailedGeneration(String version, List<String> ids, Exception failure) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            deleteFailedGeneration(version, ids, failure);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private void deleteFailedGeneration(String version, List<String> ids, Exception failure) {
         try {
             vectorStore.deleteByDocIds(DocRegistry.SHARED, version, ids);
         } catch (RuntimeException e) {
@@ -1052,9 +1064,10 @@ public class DocumentIndexer {
     private List<Document> injectImagePaths(List<Document> docs, Map<Integer, List<String>> imageMap) {
         if (imageMap.isEmpty()) return docs;
         List<Document> result = new ArrayList<>(docs.size());
-        for (int i = 0; i < docs.size(); i++) {
-            Document doc = docs.get(i);
-            List<String> imgs = imageMap.getOrDefault(i + 1, List.of());
+        for (Document doc : docs) {
+            // 쪽 번호는 문서가 들고 있다 — 글자를 못 읽은 쪽은 목록에 없어 순서로 세면 그 뒤가 한 쪽씩 당겨진다
+            List<String> imgs = doc.getMetadata().get(MetaKey.PAGE_OR_SLIDE) instanceof Integer page
+                    ? imageMap.getOrDefault(page, List.of()) : List.of();
             if (imgs.isEmpty()) {
                 result.add(doc);
             } else {

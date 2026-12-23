@@ -119,6 +119,12 @@
             <artifactId>poi-ooxml</artifactId>
             <version>5.5.1</version>
         </dependency>
+        <!-- EMF pictures in DOCX (HemfPicture) -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-scratchpad</artifactId>
+            <version>5.5.1</version>
+        </dependency>
 
         <!-- Tess4j for OCR — scanned PDF support -->
         <dependency>
@@ -127,7 +133,7 @@
             <version>5.21.0</version>
         </dependency>
 
-        <!-- Batik for EMF/WMF → PNG conversion -->
+        <!-- Batik — POI uses it to draw SVG pictures when PPTX shapes are rasterized -->
         <dependency>
             <groupId>org.apache.xmlgraphics</groupId>
             <artifactId>batik-transcoder</artifactId>

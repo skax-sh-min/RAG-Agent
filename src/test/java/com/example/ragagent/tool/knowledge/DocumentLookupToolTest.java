@@ -122,6 +122,21 @@ class DocumentLookupToolTest {
     }
 
     @Test
+    @DisplayName("앞쪽 청크가 여럿 지워져 순번에 구멍이 있어도 앞뒤 이웃을 찾는다")
+    void findsNeighborsAfterDeletedChunks() {
+        List<AdminService.ChunkRow> all = List.of(row("c0", 0, "0", Map.of()), row("c8", 8, "8", Map.of()),
+                row("c9", 9, "9", Map.of()), row("c10", 10, "10", Map.of()));
+        when(admin.getChunk(eq("latest"), eq("c9"))).thenReturn(all.get(2));
+        when(admin.getChunks(eq("latest"), eq("d1"), anyInt(), anyInt())).thenAnswer(inv -> {
+            int off = Math.min(inv.<Integer>getArgument(2), all.size());
+            return all.subList(off, Math.min(all.size(), off + inv.<Integer>getArgument(3)));
+        });
+
+        assertThat(tool.getChunkContext("c9", 1, 1, GUEST.toContext()).chunks())
+                .extracting(DocumentLookupTool.ContextChunk::chunkId).containsExactly("c8", "c9", "c10");
+    }
+
+    @Test
     @DisplayName("이웃을 못 찾아도(구멍·삭제) 요청한 청크 하나는 돌려준다")
     void fallsBackToTheRequestedChunk() {
         when(admin.getChunk(eq("latest"), eq("c9"))).thenReturn(row("c9", 9, "혼자", Map.of()));

@@ -130,7 +130,12 @@ public class ToolPlanService {
      */
     public Planned planFor(boolean directMode, ResponseMode mode, String question, String userId, boolean admin,
                            String threadId, Locale locale) {
-        if (!appliesTo(directMode, mode)) return Planned.none();
+        if (!appliesTo(directMode, mode)) {
+            // Direct·S·C 로 다른 말을 했어도 되묻기의 대기는 끝난다 — 남겨 두면 그 뒤의 "네" 가 이미 지나간 물음에 대한 확정이 된다.
+            // 이 모드들에서 한 "네" 는 확정이 아닐 뿐 다른 말도 아니라 그대로 둔다(모드를 되돌려 다시 답할 수 있다).
+            if (admin && pending != null && !PendingChangeConfirmations.isAffirmative(question)) pending.resolveReply(userId, threadId, question);
+            return Planned.none();
+        }
         if (admin && pending != null) {
             // 되묻기에 대한 답이면(바로 다음 메시지가 긍정 표현과 정확히 같을 때) 모델을 부르지 않고 확정 계획으로 간다. 어떤 말이든 대기는 지워진다.
             PendingChangeConfirmations.Resolution reply = pending.resolveReply(userId, threadId, question);

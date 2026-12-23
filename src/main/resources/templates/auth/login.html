@@ -28,6 +28,10 @@
             <div th:if="${error}" class="alert alert-danger py-2 small" role="alert"
                  th:text="#{auth.login.error}">이메일 또는 비밀번호가 올바르지 않습니다.</div>
 
+            <!-- 동시 로그인 수를 넘겨 밀려난 브라우저 -->
+            <div th:if="${expired}" class="alert alert-warning py-2 small" role="alert"
+                 th:text="#{auth.login.expired}">다른 곳에서 로그인해 이 로그인이 끝났습니다.</div>
+
             <!-- Logout success alert -->
             <div th:if="${logout}" class="alert alert-success py-2 small" role="alert"
                  th:text="#{auth.logout.success}">로그아웃되었습니다.</div>

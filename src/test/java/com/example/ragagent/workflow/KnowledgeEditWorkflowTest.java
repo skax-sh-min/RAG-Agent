@@ -234,6 +234,25 @@ class KnowledgeEditWorkflowTest {
     }
 
     @Test
+    @DisplayName("모델이 답하지 못한 후보는 '무관'이 아니라 '판정하지 못함'으로 세고, 하나도 판정하지 못했으면 작업을 실패로 끝낸다")
+    void unreadJudgementsAreNotCountedAsUnrelated() {
+        String b1 = "# B 기능\n\nB 는 init() 뒤에 호출한다.\n\n다른 문단.";
+        mentions("c1", b1, "c2", "B 는 응답을 캐시한다.");
+        chunk("c1", b1, "B 기능", 0);
+        EditIntent intent = new EditIntent("add_note", "B", "호출 전에 init() 이 끝났는지 확인해야 한다", null, null, null);
+        llm("{\"role\":\"describes\",\"quote\":\"B 는 init() 뒤에 호출한다.\"}", "모르겠습니다",
+                "뒤: B 는 init() 뒤에 호출한다.\n글: B 를 호출하기 전에 init() 이 끝났는지 확인해야 합니다.");
+
+        KnowledgeEditWorkflow.Report r = workflow.propose(jobId, "B 에 주의 사항을 추가해", intent, Locale.KOREAN);
+
+        assertThat(r.judged()).isEqualTo(1);
+        assertThat(r.unjudged()).isEqualTo(1);
+
+        llm("모르겠습니다", "");
+        assertThatThrownBy(() -> workflow.propose(jobId, "B 에 주의 사항을 추가해", intent, Locale.KOREAN)).hasMessageContaining("하나도 판정하지 못했습니다");
+    }
+
+    @Test
     @DisplayName("주의 사항 — 1위 청크에 다듬은 문장을 모델이 고른 자리 뒤에 넣고, 나머지 설명함 청크는 추가 적용 후보로")
     void addNoteGoesToTheTopChunkAndListsTheRest() {
         String b1 = "# B 기능\n\nB 는 init() 뒤에 호출한다.\n\n다른 문단.";

@@ -150,4 +150,50 @@ class IndexingProgressServiceTest {
                 .as("a late reconnect must still learn the real outcome, not hang")
                 .isInstanceOf(IllegalStateException.class);
     }
+
+    @Test
+    @DisplayName("구독하는 사이에 끝난 작업도 화면에는 '완료'가 간다 — 기록을 보내는 틈의 이벤트를 잃지 않는다")
+    void subscribe_racingWithTheEnd_alwaysCompletes() throws Exception {
+        for (int i = 0; i < 300; i++) {
+            String taskId = service.newTaskId();
+            service.registerWorker(taskId, new Thread(() -> {}));
+            service.publish(taskId, IndexingProgressEvent.of("saving", 1, 2, "f.md", "저장 중"));
+            Thread worker = Thread.ofVirtual().start(() -> service.publish(taskId, IndexingProgressEvent.of("done", 2, 2, "f.md", "완료")));
+
+            SseEmitter emitter = service.subscribe(taskId);
+            worker.join();
+
+            assertThatCode(() -> emitter.send(SseEmitter.event().data("x"))).as("%d 번째", i).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    @DisplayName("같은 작업을 보는 화면이 둘이면 둘 다 끝까지 받는다 — 옛 연결이 닫혀도 새 연결은 남는다")
+    void twoSubscribersBothSeeTheEnd() {
+        String taskId = service.newTaskId();
+        service.registerWorker(taskId, new Thread(() -> {}));
+        SseEmitter first = service.subscribe(taskId);
+        SseEmitter second = service.subscribe(taskId);
+
+        service.publish(taskId, IndexingProgressEvent.of("done", 1, 1, "f.md", "완료"));
+
+        for (SseEmitter e : java.util.List.of(first, second)) {
+            assertThatCode(() -> e.send(SseEmitter.event().data("x"))).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    @DisplayName("startWorker — 곧바로 끝나는 작업도 '돌고 있음'으로 남지 않는다(남으면 앱 업데이트가 끝없이 기다린다)")
+    void startWorker_neverLeavesAFinishedTaskBehind() throws Exception {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(200);
+        for (int i = 0; i < 200; i++) {
+            String taskId = service.newTaskId();
+            service.startWorker(taskId, "t-", () -> {
+                service.publish(taskId, IndexingProgressEvent.of("done", 0, 0, "f.md", "완료"));
+                done.countDown();
+            });
+        }
+        assertThat(done.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(service.activeWorkerCount()).isZero();
+    }
 }

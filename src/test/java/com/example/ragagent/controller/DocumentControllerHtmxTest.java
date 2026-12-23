@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -89,6 +90,7 @@ class DocumentControllerHtmxTest {
     void setUpImageDir() {
         when(ragService.userDocumentsDir(any())).thenReturn(tempDir.resolve("documents"));
         when(ragService.userDocumentsDir(any(), any())).thenReturn(tempDir.resolve("documents"));
+        doAnswer(inv -> { Thread.startVirtualThread(inv.getArgument(2)); return null; }).when(indexingProgressService).startWorker(any(), any(), any());
     }
 
     private Path writeImage(String docId, String filename, byte[] content) throws Exception {
@@ -244,6 +246,18 @@ class DocumentControllerHtmxTest {
                         .param("version", "latest")
                         .with(csrf()))
                 .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    @DisplayName("POST /ui/documents/upload — 쓸 수 없는 버전 이름(앱이 쓰는 이름·따옴표)은 400 과 이유. 아무것도 저장하지 않는다")
+    void uploadDocument_badVersionName_returnsTheReason() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "ok.pdf", "application/pdf", "%PDF-1.4 body".getBytes());
+
+        for (String version : java.util.List.of("curated", "1\"0")) {
+            mvc.perform(multipart("/ui/documents/upload").file(file).param("version", version).with(csrf()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("버전")));
+        }
     }
 
     @Test

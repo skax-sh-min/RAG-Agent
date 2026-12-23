@@ -142,6 +142,6 @@ public final class CuratedTextUtils {
     }
 
     private static String stripEmphasis(String text) {
-        return EMPHASIS.matcher(text).replaceAll(mr -> mr.group(1) != null ? mr.group(1) : mr.group(2));
+        return EMPHASIS.matcher(text).replaceAll(mr -> Matcher.quoteReplacement(mr.group(1) != null ? mr.group(1) : mr.group(2)));
     }
 }

@@ -18,7 +18,6 @@ import com.example.ragagent.service.AdminService;
 import com.example.ragagent.service.DatabaseBackupService;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.QuestionReuseService;
-import com.example.ragagent.web.MdcPropagation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSource;
@@ -269,7 +268,7 @@ public class DocumentSaveService {
             if (work == null) return null;
             String taskId = progress.newTaskId();
             Locale locale = LocaleContextHolder.getLocale();
-            Thread worker = Thread.ofVirtual().name("doc-edit-" + taskId).unstarted(MdcPropagation.wrap(() -> {
+            progress.startWorker(taskId, "doc-edit-", () -> {
                 try {
                     work.run(taskId);
                 } catch (Exception e) {
@@ -278,9 +277,7 @@ public class DocumentSaveService {
                 } finally {
                     lease.close();
                 }
-            }));
-            progress.registerWorker(taskId, worker);
-            worker.start();
+            });
             handed = true;
             return taskId;
         } finally {

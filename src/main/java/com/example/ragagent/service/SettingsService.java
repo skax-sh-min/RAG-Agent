@@ -333,6 +333,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             throw new IllegalArgumentException("수정할 수 없는 설정 키입니다: " + key);
         }
         String canonical = validateAndCanonicalize(spec, rawValue);
+        rejectOverlapBeyondHalf(key, canonical);
         String before = effectiveValue(key);
         repo.upsert(key, canonical);
         cache.put(key, canonical);
@@ -364,6 +365,18 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             audit.log("settings.reset", key, Map.of("from", before, "to", after));
             log.info("[SETTINGS] override cleared: {} → {} (property default)", key, after);
         }
+    }
+
+    /** 두 칸이 서로의 상한을 정한다. {@code chunkOverlapSafe()} 가 어차피 눌러 쓰지만, 저장한 값과 쓰는 값이 다르면 화면이 거짓말을 한다. */
+    private void rejectOverlapBeyondHalf(String key, String value) {
+        boolean size = SettingsKeys.CHUNK_SIZE.equals(key);
+        if (!size && !SettingsKeys.CHUNK_OVERLAP.equals(key)) return;
+        int chunkSize = size ? Integer.parseInt(value) : props.chunkSizeSafe();
+        int overlap = size ? props.chunkOverlapSafe() : Integer.parseInt(value);
+        if (overlap <= chunkSize / 2) return;
+        throw new IllegalArgumentException(size
+                ? "청크 크기는 청크 오버랩(%d자)의 두 배 이상이어야 합니다 — 오버랩을 먼저 줄이세요: %d".formatted(overlap, chunkSize)
+                : "청크 오버랩은 청크 크기(%d자)의 절반 이하여야 합니다: %d".formatted(chunkSize, overlap));
     }
 
     private String validateAndCanonicalize(Spec spec, String raw) {
@@ -740,7 +753,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     /** {@code app.llm.default-routing-mode} pinned to {@code LOCAL_ONLY} for this whole deployment. */
     private boolean isLocalOnlyDeployment() {
-        return "LOCAL_ONLY".equals(props.llmSafe().defaultRoutingMode());
+        return props.llmSafe().localOnly();
     }
 
     /**
@@ -773,7 +786,9 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             throw new IllegalArgumentException("알 수 없는 프로바이더입니다: " + name);
         }
         if (!enabled) {
+            // 서버를 만들지 못한 줄(주소·키 없음, 표의 "미설정")은 켜져 있어도 아무 요청도 받지 못한다 — 남은 것으로 세지 않는다.
             long remaining = providers.stream()
+                    .filter(AppProperties.ProviderConfig::isEnabled)
                     .map(AppProperties.ProviderConfig::name)
                     .distinct()
                     .filter(n -> !n.equals(name) && providerToggle.isEnabled(n))

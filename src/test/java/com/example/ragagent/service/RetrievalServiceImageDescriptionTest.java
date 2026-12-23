@@ -175,6 +175,21 @@ class RetrievalServiceImageDescriptionTest {
 
             verify(lazyVision).describeIfNeeded(eqList("images/a/1.png"), any(BiConsumer.class), any());
             assertThat(result.retrievedDocs().get(0).getText()).contains("새로 생성된 설명");
+            assertThat(result.retrievedDocs().get(0).getId()).isEqualTo(d.getId());     // 참여도·출처가 id 로 짝짓는다
+        }
+
+        @Test
+        @DisplayName("OCR 문서 경고는 재시도로 이 단계를 다시 지나도 한 번만")
+        void ocrWarningIsNotRepeated() {
+            Document d = docWithImage("d1", "images/a/1.png", true);
+            d.getMetadata().put(MetaKey.SOURCE_TYPE, "ocr");
+            when(rag.searchBatch(any(), any(), any(), anyInt())).thenReturn(List.of(List.of(d)));
+
+            AgentState once = svc.execute(state());
+            AgentState twice = svc.execute(once);
+
+            assertThat(once.retrievalWarnings()).filteredOn(w -> w.contains("OCR")).hasSize(1);
+            assertThat(twice.retrievalWarnings()).filteredOn(w -> w.contains("OCR")).hasSize(1);
         }
 
         @Test

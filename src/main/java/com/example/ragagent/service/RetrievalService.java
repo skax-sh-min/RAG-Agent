@@ -362,7 +362,8 @@ public class RetrievalService {
             }
         }
 
-        List<String> warnings = new ArrayList<>(state.retrievalWarnings());
+        // 재시도마다 이 단계를 다시 지나므로, 이미 있는 경고는 다시 넣지 않는다.
+        Set<String> warnings = new LinkedHashSet<>(state.retrievalWarnings());
         boolean hasOcr = unique.stream()
                 .anyMatch(d -> "ocr".equals(d.getMetadata().get(MetaKey.SOURCE_TYPE)));
         if (hasOcr) {
@@ -383,7 +384,7 @@ public class RetrievalService {
         AgentState.Builder out = state.toBuilder()
                 .retrievedDocs(contextDocs)
                 .sources(sources)
-                .retrievalWarnings(warnings)
+                .retrievalWarnings(List.copyOf(warnings))
                 .imageRefs(imageRefs)
                 .needsRetry(false)
                 .historyBoost(appliedHistoryBoost);
@@ -595,7 +596,8 @@ public class RetrievalService {
                 if (!appendix.isEmpty()) augmented = augmented + appendix;
             }
 
-            return augmented.equals(text) ? doc : new Document(augmented, doc.getMetadata());
+            // id 는 그대로 — 참여도(AnswerAttribution)와 "이 문서를 실었는가"가 id 로 출처와 짝짓는다. 새로 만들면 임의의 id 가 붙는다.
+            return augmented.equals(text) ? doc : doc.mutate().text(augmented).build();
         }).toList();
     }
 

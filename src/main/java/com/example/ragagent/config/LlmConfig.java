@@ -98,8 +98,16 @@ public class LlmConfig {
                     verifiedModels, startedUnreachable);
         }
 
+        // 로컬 전용 배포는 외부 프로바이더를 아예 만들지 않는다 — 라우터도 고르지 않지만(LlmRouter.roleOrder), 클라이언트가 없으면
+        // 라우터를 거치지 않는 경로(성능 측정 등)로도 나갈 수 없다.
+        boolean localOnly = llmCfg.localOnly();
+        if (localOnly) {
+            llmCfg.providers().stream().filter(cfg -> cfg.isEnabled() && !cfg.isLocal()).forEach(cfg -> log.info(
+                    "Provider [{}] not registered — LLM_ROUTING_MODE=LOCAL_ONLY allows LOCAL providers only", cfg.name()));
+        }
         List<LlmProvider> providers = llmCfg.providers().stream()
                 .filter(AppProperties.ProviderConfig::isEnabled) // G1+G2 combined — see its javadoc
+                .filter(cfg -> !localOnly || cfg.isLocal())
                 .map(cfg -> {
                     String roleStr = cfg.role() != null ? cfg.role().toUpperCase() : "NORMAL";
                     String typeStr = cfg.type() != null ? cfg.type().toUpperCase() : "BOTH";
@@ -228,15 +236,12 @@ public class LlmConfig {
                 .sorted(Comparator.comparingInt(LlmProvider::priority))
                 .toList();
 
-        RoutingMode defaultMode;
-        try {
-            defaultMode = llmCfg.defaultRoutingMode() != null
-                    ? RoutingMode.valueOf(llmCfg.defaultRoutingMode().toUpperCase())
-                    : RoutingMode.COST_FIRST;
-        } catch (IllegalArgumentException e) {
-            defaultMode = RoutingMode.COST_FIRST;
+        RoutingMode defaultMode = llmCfg.routingModeOrDefault();
+        if (llmCfg.defaultRoutingMode() != null && !llmCfg.defaultRoutingMode().isBlank()
+                && AppProperties.LlmConfig.parseRoutingMode(llmCfg.defaultRoutingMode()).isEmpty()) {
+            log.error("[LLM CONFIG] app.llm.default-routing-mode(LLM_ROUTING_MODE)='{}' 은(는) 모르는 값이라 COST_FIRST 로 동작합니다 — "
+                    + "외부 프로바이더도 쓰입니다. 쓸 수 있는 값: {}", llmCfg.defaultRoutingMode(), List.of(RoutingMode.values()));
         }
-
 
         // Per-provider concurrency gate: falls back to defaultProviderConcurrency
         // when a provider config omits its own `concurrency`.

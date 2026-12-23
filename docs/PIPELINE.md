@@ -286,8 +286,11 @@ CRITIC grounded=false     AND retryCount < max  →  retryCount 만 증가 후 A
 responseMode=S            →  ANSWER 통과 시 CRITIC 생략 후 FINALIZE
 
 PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
-  →  PREMIUM 모델(⑦)로 단발 업그레이드 후 CRITIC 진행
+  →  PREMIUM 모델(⑦)로 단발 업그레이드 후 CRITIC 진행 (판정 없음 — 1차 답변의 판정을 물려받지 않는다)
 ```
+
+**재시도나 업그레이드가 실패하면**(서버가 막힘·창 초과 등) 오류로 끝내지 않고, 이미 완성된 앞 답변을 그 판정(미검증)과 함께
+내보냅니다. 사용자가 멈춘 경우는 예외입니다.
 
 **두 게이트는 다른 실패라 대응이 다릅니다** (§6.27). `sufficient=false`는 "질문에 답하지 못했다"이므로
 재료를 바꿔야 하고, `grounded=false`는 "문서 밖으로 나갔다"이므로 재료는 그대로 두고 답변만 다시 써야
@@ -376,7 +379,7 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
   │    변환이 새로 만드는 이미지/MD 파일을 바로 뒤에서 지워 버리지 않기 위함
   │
   ├─ 파일 타입별 파싱  (DOCX·TXT·PPTX·PDF[비스캔] 는 모두 Markdown 으로 정규화 후 처리)
-  │    PDF   → 스캔 감지(50자 미만인 페이지가 과반(50% 초과)) 시 페이지 단위 + OCR 자동 적용 (MD 변환 없음)
+  │    PDF   → 스캔 감지(50자 미만인 페이지가 과반(50% 초과)) 시 페이지 단위 + OCR 자동 적용 (MD 변환 없음, 글자 없는 쪽도 센다. OCR 이 꺼져 있으면 비스캔과 같은 길)
   │            비스캔 시 PdfToMarkdownConverter 로 페이지별 [페이지: N] 마커(합성 헤딩 없음 — 마커가
   │            섹션 경계 겸함) + [이미지: ...] 인라인 마커 삽입 → LLM 포맷 교정 → 섹션 분할
   │    PPTX  → PptxToMarkdownConverter 로 슬라이드별 [페이지: N] 마커 + 제목 헤딩(##, 제목 없는 슬라이드는

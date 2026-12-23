@@ -52,7 +52,9 @@ public record ChatResponse(
          * <b>검색·분류만 이 값을 썼고 답변 프롬프트의 [현재 질문] 은 원문 그대로다.</b>
          * 진단값이라 화면에는 {@code ui.retrieval-metrics-enabled} 가 켜진 경우에만 나온다.
          */
-        @JsonProperty("condensed_question") String condensedQuestion
+        @JsonProperty("condensed_question") String condensedQuestion,
+        /** <b>실제로 답한</b> 응답 모드({@code S}/{@code N}/{@code C}) — 요청과 다를 수 있다(검색 0건이면 {@code S}). 저장된 턴의 모드와 같다. */
+        @JsonProperty("response_mode") String responseMode
 ) {
     public ChatResponse {
         inventedSymbols = inventedSymbols == null ? List.of() : List.copyOf(inventedSymbols);

@@ -1048,6 +1048,9 @@
                 onError(bubbleId, `서버 오류 (HTTP ${response.status})`);
                 return;
             }
+            // 이제 대화가 서버에 있다 — 뒤에 전략을 바꾸면 그 자리에서 저장된다(chat.html 의 전략 선택)
+            const routing = document.getElementById('routing-mode-select');
+            if (routing) routing.dataset.hasThread = 'true';
 
             const reader  = response.body.getReader();
             const decoder = new TextDecoder();
@@ -1153,9 +1156,11 @@
             e.preventDefault();
             e.stopImmediatePropagation(); // prevent HTMX from also handling it
 
-            // Send button doubles as a stop button while a stream is active.
+            // 답변 중에는 전송 버튼이 중지 버튼이다. 버튼을 누르지 않은 제출(Enter)은 다음 질문을 보내려는 것이라 답변을 끊지 않고,
+            // 쓴 글을 입력창에 둔 채 기다리라고만 말한다.
             if (currentAbort) {
-                currentAbort.abort();
+                if (e.submitter) currentAbort.abort();
+                else showToast(document.getElementById('send-btn').dataset.busyLabel, 'info');
                 return;
             }
 
