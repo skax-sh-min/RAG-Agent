@@ -321,7 +321,7 @@
              th:if="${#lists.size(submissions) > 0 or offset > 0}">
             <a class="btn btn-sm btn-outline-secondary py-0 px-2"
                th:classappend="${offset == 0} ? ' disabled'"
-               th:href="@{/curated/submissions(offset=${offset - pageSize})}">‹ 이전</a>
+               th:href="@{/curated/submissions(offset=${offset - pageSize}, status=${submissionStatus})}">‹ 이전</a>
             <a class="btn btn-sm btn-outline-secondary py-0 px-2"
                th:classappend="${#lists.size(submissions) < pageSize} ? ' disabled'"
                th:href="@{/curated/submissions(offset=${offset + pageSize}, status=${submissionStatus})}">다음 ›</a>
