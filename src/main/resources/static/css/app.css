@@ -796,7 +796,10 @@
     --ed-follow: #e3a94a; --ed-follow-bg: #35280f;
     --ed-desk: #080b0f;
 }
-.doc-editor { display: flex; flex-direction: column; height: calc(100dvh - 56px); min-height: 420px; font-size: 15px; line-height: 1.6; background: var(--ed-desk); }
+/* 메뉴 줄 아래를 꽉 채운다 — 메뉴는 폭과 상태 글에 따라 두세 줄이 되므로 그 높이를 어림하지 않는다 */
+body:has(> main > .doc-editor) { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+body:has(> main > .doc-editor) > main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.doc-editor { display: flex; flex-direction: column; flex: 1; min-height: 420px; font-size: 15px; line-height: 1.6; background: var(--ed-desk); }
 .doc-editor *, .doc-editor { min-width: 0; }
 .ed-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 14px; background: var(--bg-page); border-bottom: 1px solid var(--border-default); }
 .ed-bar h1 { font-size: 17px; margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
@@ -929,7 +932,6 @@
 .doc-editor.busy .ed-mid { opacity: .6; }
 .ed-only-narrow { display: none; }
 @media (max-width: 1000px) {
-    .doc-editor { height: calc(100dvh - 52px); }
     .ed-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
     .ed-left { position: fixed; inset: 0 auto 0 0; width: min(310px, 86vw); z-index: 1050; transform: translateX(-102%); visibility: hidden; box-shadow: 0 0 24px #0005; }
     .ed-left.open { transform: none; visibility: visible; }
