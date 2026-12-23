@@ -40,6 +40,9 @@ public class SecurityConfig {
         this.props = props;
     }
 
+    /** 한 계정이 동시에 유지할 수 있는 로그인 수. */
+    static final int MAX_SESSIONS = 3;
+
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http,
                                     @Autowired(required = false) @Nullable RateLimitFilter rateLimitFilter,
@@ -75,7 +78,8 @@ public class SecurityConfig {
                 .sessionManagement(s -> s
                     .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                     .sessionFixation().migrateSession()
-                    .maximumSessions(3)
+                    // 넘으면 가장 오래된 로그인이 끝난다. 그 브라우저의 다음 요청은 로그인 화면으로 간다.
+                    .maximumSessions(MAX_SESSIONS).expiredUrl("/login?expired")
                 )
                 .authorizeHttpRequests(auth -> { auth
                     .requestMatchers("/login", "/error").permitAll()
@@ -171,7 +175,8 @@ public class SecurityConfig {
                 )
                 .sessionManagement(session -> session
                     .sessionFixation().migrateSession()
-                    .maximumSessions(3)
+                    // 넘으면 가장 오래된 로그인이 끝난다. 그 브라우저의 다음 요청은 로그인 화면으로 간다.
+                    .maximumSessions(MAX_SESSIONS).expiredUrl("/login?expired")
                 );
         }
 
