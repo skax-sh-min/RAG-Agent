@@ -1,5 +1,7 @@
 package com.example.ragagent.security;
 
+import java.util.regex.Pattern;
+
 /** Input validation and sanitization for user-supplied questions. */
 public final class PromptInjectionGuard {
 
@@ -36,6 +38,8 @@ public final class PromptInjectionGuard {
         return question;
     }
 
+    private static final Pattern DELIMITER = Pattern.compile("\\[\\s*/?\\s*USER_QUESTION\\s*]", Pattern.CASE_INSENSITIVE);
+
     /**
      * Wraps user input in a delimiter block to isolate it from system prompt instructions.
      * Strips any attempt to inject the closing tag.
@@ -44,7 +48,8 @@ public final class PromptInjectionGuard {
      * QuestionCondenser, RetrievalService's expansion call).
      */
     public static String wrap(String userQuestion) {
-        String safe = userQuestion.replace("[/USER_QUESTION]", "");
+        // 지우지 않고 빈칸으로 바꾼다 — 지우면 "[/USER_[/USER_QUESTION]QUESTION]" 의 앞뒤가 붙어 닫는 표지가 다시 생긴다.
+        String safe = DELIMITER.matcher(userQuestion).replaceAll(" ");
         return "[USER_QUESTION]\n" + safe + "\n[/USER_QUESTION]";
     }
 
