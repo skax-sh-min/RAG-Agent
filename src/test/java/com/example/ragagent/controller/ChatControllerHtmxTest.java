@@ -117,7 +117,8 @@ class ChatControllerHtmxTest {
                 null, "gemini-flash", 1L,
                 true, null, null, null,    // 검증 통과 → 사유·환경 안내·축소 안내 모두 없음
                 false, java.util.List.of(), // 생성 모드 아님 → 발명된 심볼도 없음
-                null);                      // 짧은 후속 질문이 아니었다 → 검색어 재작성 없음
+                null,                       // 짧은 후속 질문이 아니었다 → 검색어 재작성 없음
+                "N");
     }
 
     @Test
@@ -294,6 +295,30 @@ class ChatControllerHtmxTest {
         // 조용히 예전 문구("모든 AI 프로바이더를 사용할 수 없는 상태")로 되돌아간다.
         assertThat(html).contains("search-top-k");
         assertThat(html).doesNotContain("프로바이더를 사용할 수 없는");
+    }
+
+    @Test
+    @DisplayName("POST /ui/chat — 서버가 잠시 꽉 찬 것은 오류가 아니라 '몰려 있다'고 안내한다")
+    void postChat_backpressureGetsItsOwnMessage() throws Exception {
+        when(agentService.chat(any(), any())).thenThrow(new com.example.ragagent.exception.LlmBackpressureException("full", 1));
+
+        String html = mvc.perform(post("/ui/chat").param("question", "질문").param("threadId", "t1").param("version", "latest").with(csrf()))
+                .andExpect(view().name("fragments/message-error :: message")).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("몰려");
+    }
+
+    @Test
+    @DisplayName("POST /ui/chat — 제안할 수 있는지는 요청이 아니라 실제로 답한 모드로 정한다(검색 0건이면 S)")
+    void postChat_proposableFollowsTheAnsweredMode() throws Exception {
+        when(agentService.chat(any(), any())).thenReturn(new ChatResponse(
+                "문서를 찾지 못했습니다", "manual", List.of(), List.of(),
+                0, 0, 0, 0.1, null, null, 1L,
+                false, null, null, null,
+                false, List.of(), null, "S"));
+
+        mvc.perform(post("/ui/chat").param("question", "질문").param("threadId", "t1").param("version", "latest").param("responseMode", "N").with(csrf()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.model().attribute("proposable", false));
     }
 
     @Test
@@ -511,7 +536,7 @@ class ChatControllerHtmxTest {
                 120, 80, 2, 0.42,
                 null, "local", 1L,
                 true, null, "포트는 환경마다 다릅니다", null,
-                true, List.of("parseDateEx"), null);
+                true, List.of("parseDateEx"), null, "C");
     }
 
     @Test
@@ -525,7 +550,7 @@ class ChatControllerHtmxTest {
                 "## 요약\n답변", "manual", List.of(), List.of(),
                 120, 80, 2, 0.42, null, "local", 1L,
                 true, null, null, note,
-                false, List.of(), null));
+                false, List.of(), null, "N"));
         String justSent = mvc.perform(post("/ui/chat")
                         .param("question", "질문")
                         .param("threadId", "thread-01")
@@ -561,7 +586,7 @@ class ChatControllerHtmxTest {
                 "## 요약\n답변", "usage", List.of(), List.of(),
                 120, 80, 2, 0.42, null, "local", 1L,
                 true, null, null, null,
-                false, List.of(), condensed));
+                false, List.of(), condensed, "N"));
         String justSent = mvc.perform(post("/ui/chat")
                         .param("question", "그거 어디야?")
                         .param("threadId", "thread-01")

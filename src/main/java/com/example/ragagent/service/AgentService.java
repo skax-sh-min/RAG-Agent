@@ -214,7 +214,8 @@ public class AgentService {
                 result.budgetNote(),
                 result.responseMode().generative(),
                 result.inventedSymbols(),
-                result.wasCondensed() ? result.searchQuestion() : null
+                result.wasCondensed() ? result.searchQuestion() : null,
+                result.responseMode().name()
         );
     }
 

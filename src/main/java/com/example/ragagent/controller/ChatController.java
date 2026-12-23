@@ -5,6 +5,7 @@ import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.service.LlmOutageMessages;
+import com.example.ragagent.exception.LlmBackpressureException;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.exception.LlmProviderExhaustedException;
 import com.example.ragagent.llm.LlmRouter;
@@ -291,9 +292,10 @@ public class ChatController {
             model.addAttribute("usedProvider", resp.usedProvider());
             // 좋아요가 이 모드에서 실제로 동작하는가 — 서버가 성질로 계산한다
             // (SSE done 의 "proposable", 대화 기록의 Turn.proposable() 과 같은 값).
-            model.addAttribute("proposable", form.responseModeOrDefault().allowsSubmission());
-            model.addAttribute("curationBlockedKey",
-                    form.responseModeOrDefault().submissionBlockedMessageKey());
+            // 요청이 아니라 실제로 답한 모드로 본다: 검색 결과가 없으면 S 로 답하고 S 로 저장된다.
+            ResponseMode answeredAs = ResponseMode.parse(resp.responseMode());
+            model.addAttribute("proposable", answeredAs.allowsSubmission());
+            model.addAttribute("curationBlockedKey", answeredAs.submissionBlockedMessageKey());
         } catch (LlmContextOverflowException e) {
             // 하위 타입이라 반드시 소진 catch 보다 앞에 와야 한다(자바 규칙이자 이 구분의 전부다).
             log.warn("LLM context window exceeded: {}", e.getMessage());
@@ -304,6 +306,11 @@ public class ChatController {
             log.warn("LLM providers exhausted: {}", e.getMessage());
             model.addAttribute("errorMessage",
                     LlmOutageMessages.resolve(messageSource, e, LocaleContextHolder.getLocale()));
+            return "fragments/message-error :: message";
+        } catch (LlmBackpressureException e) {
+            log.warn("LLM backpressure: {}", e.getMessage());       // 고장이 아니라 잠시 꽉 찬 것 — 기다리면 된다고 말한다
+            model.addAttribute("errorMessage", messageSource.getMessage(
+                    "error.llm.backpressure", null, LocaleContextHolder.getLocale()));
             return "fragments/message-error :: message";
         } catch (Exception e) {
             log.error("Chat error", e);
