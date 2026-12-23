@@ -355,6 +355,7 @@ curl -X POST http://localhost:8080/api/v1/chat \
   -d '{"question": "...", "version": "1.0"}'
 ```
 
+- **버전 이름**은 50자까지, 한글과 공백도 됩니다(글자·숫자·공백과 `. _ - ( ) + , # @ :`). 앞뒤 공백은 떼고 저장합니다. `curated` 는 앱이 큐레이션 Q&A 에 쓰는 이름이라 거절합니다
 - 버전별로 격리 저장 — chroma: `u_{owner}_{version}` 컬렉션 분리(`VectorStoreRegistry.collectionName()` — 문서 저장소가 공유라 owner 는 항상 `shared`, 예: `u_shared_latest`, `u_shared_1.0`; 버전의 `.`·`_`·`-` 는 그대로 두고 그 외 문자는 `_` 로 치환) / sqlite-vec: `version` 파티션 키
 - Web UI에서는 채팅 사이드바 상단의 **version** 입력창에 버전 입력
 

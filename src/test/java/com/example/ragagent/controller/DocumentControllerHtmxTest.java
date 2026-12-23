@@ -247,6 +247,18 @@ class DocumentControllerHtmxTest {
     }
 
     @Test
+    @DisplayName("POST /ui/documents/upload — 쓸 수 없는 버전 이름(앱이 쓰는 이름·따옴표)은 400 과 이유. 아무것도 저장하지 않는다")
+    void uploadDocument_badVersionName_returnsTheReason() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "ok.pdf", "application/pdf", "%PDF-1.4 body".getBytes());
+
+        for (String version : java.util.List.of("curated", "1\"0")) {
+            mvc.perform(multipart("/ui/documents/upload").file(file).param("version", version).with(csrf()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("버전")));
+        }
+    }
+
+    @Test
     @DisplayName("POST /ui/documents/upload — 거부 사유가 본문에 담긴다 (태그 위반이 '파일이 비어 있습니다'로 보이던 문제)")
     void uploadDocument_invalidTag_returnsTheActualReason() throws Exception {
         MockMultipartFile file = new MockMultipartFile(

@@ -1,0 +1,34 @@
+package com.example.ragagent.model;
+
+import java.text.Normalizer;
+import java.util.regex.Pattern;
+
+/**
+ * 업로드할 때 붙이는 문서 버전의 이름. 이름은 어디서나 <b>준 그대로</b> 쓰인다(레지스트리·벡터 저장소의 파티션·키워드 색인·폴더 이름의
+ * 재료) — 한 곳이라도 다른 이름으로 바꿔 쓰면 그곳만 다른 버전과 섞인다. 그래서 다듬기와 검사는 들어올 때 여기서 한 번만 한다.
+ */
+public final class DocumentVersion {
+
+    public static final String LATEST = "latest";
+    /** 큐레이션 Q&A 의 자리({@code CuratedQaService.CURATED_VERSION}) — 문서가 이 이름을 쓰면 그 축에 섞이고 기동 청소가 색인을 지운다. */
+    static final String RESERVED = "curated";
+    static final int MAX_LENGTH = 50;
+    private static final Pattern ALLOWED = Pattern.compile("[\\p{L}\\p{M}\\p{N} ._\\-()+,#@:]+");
+
+    private DocumentVersion() {}
+
+    /**
+     * @return 앞뒤 공백을 떼고 유니코드 표기를 맞춘 이름(비었으면 {@link #LATEST}) — 같아 보이는 두 이름이 두 버전이 되지 않게
+     * @throws IllegalArgumentException 쓸 수 없는 이름
+     */
+    public static String of(String raw) {
+        String v = raw == null ? "" : Normalizer.normalize(raw, Normalizer.Form.NFC).strip();
+        if (v.isEmpty()) return LATEST;
+        if (v.length() > MAX_LENGTH) throw new IllegalArgumentException("버전 이름은 " + MAX_LENGTH + "자까지 쓸 수 있습니다.");
+        if (!ALLOWED.matcher(v).matches()) {
+            throw new IllegalArgumentException("버전 이름에는 글자·숫자·공백과 . _ - ( ) + , # @ : 만 쓸 수 있습니다: " + v);
+        }
+        if (RESERVED.equalsIgnoreCase(v)) throw new IllegalArgumentException("'" + v + "' 은(는) 앱이 쓰는 이름이라 버전으로 쓸 수 없습니다.");
+        return v;
+    }
+}
