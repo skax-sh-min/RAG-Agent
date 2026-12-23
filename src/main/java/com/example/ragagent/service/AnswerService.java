@@ -1,5 +1,6 @@
 package com.example.ragagent.service;
 
+import com.example.ragagent.agent.AgentGraph;
 import com.example.ragagent.agent.AgentState;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.ingestion.MarkdownNoiseNormalizer;
@@ -551,7 +552,13 @@ public class AnswerService {
                 && resultState.needsRetry()
                 && (state.retryCount() >= maxRetryCount
                     || state.repeatsLastRejection(AgentState.RetryGate.INSUFFICIENT))) {
-            return progressiveUpgrade(state, resultState, listener);
+            try {
+                return progressiveUpgrade(state, resultState, listener);
+            } catch (RuntimeException e) {
+                if (AgentGraph.cancelled(e)) throw e;
+                // 1차 답변은 이미 완성돼 있다 — 상위 모델이 없거나 막혔다고 그것까지 버리지 않고, 그 답변의 판정과 함께 내보낸다.
+                log.warn("[PROGRESSIVE] 업그레이드 실패 — 1차 답변을 그대로 쓴다 thread={}: {}", state.threadId(), e.getMessage());
+            }
         }
         return resultState;
     }
@@ -599,13 +606,14 @@ public class AnswerService {
         }
         // 화면에 남는 것은 이 마지막 답변이다 — 안내·출처 표시·보낸 집합을 그 프롬프트 기준으로 다시 세운다. 업그레이드는
         // 창이 더 큰 프로바이더로 가는 일이 많아, 1차의 축소 안내가 그대로 남으면 화면이 실제보다 적게 봤다고 말한다.
-        resultState = withSent(resultState, premiumFitted);
+        // 판정은 1차 답변의 것이라 함께 버린다 — 남기면 이 답변에 "미검증 — (1차의 사유)" 가 붙고, CRITIC 이 그 판정으로 재시도를 걸어
+        // 상위 모델의 답변을 다시 1차 모델의 것으로 바꾼다.
+        resultState = withoutVerdict(withSent(resultState, premiumFitted));
         return resultState.toBuilder()
                           .answer(truncate(premiumAnswer))
                           .usedProvider(premiumName)
                           .premiumUpgraded(premiumName)
                           .accumulateTokens(inputTokens, outputTokens)
-                          .needsRetry(false)
                           .build();
     }
 

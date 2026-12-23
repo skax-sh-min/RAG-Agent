@@ -286,8 +286,11 @@ CRITIC grounded=false     AND retryCount < max  →  retryCount 만 증가 후 A
 responseMode=S            →  ANSWER 통과 시 CRITIC 생략 후 FINALIZE
 
 PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
-  →  PREMIUM 모델(⑦)로 단발 업그레이드 후 CRITIC 진행
+  →  PREMIUM 모델(⑦)로 단발 업그레이드 후 CRITIC 진행 (판정 없음 — 1차 답변의 판정을 물려받지 않는다)
 ```
+
+**재시도나 업그레이드가 실패하면**(서버가 막힘·창 초과 등) 오류로 끝내지 않고, 이미 완성된 앞 답변을 그 판정(미검증)과 함께
+내보냅니다. 사용자가 멈춘 경우는 예외입니다.
 
 **두 게이트는 다른 실패라 대응이 다릅니다** (§6.27). `sufficient=false`는 "질문에 답하지 못했다"이므로
 재료를 바꿔야 하고, `grounded=false`는 "문서 밖으로 나갔다"이므로 재료는 그대로 두고 답변만 다시 써야

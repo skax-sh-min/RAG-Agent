@@ -358,7 +358,7 @@ public class StreamingAgentService {
             }
             // persist whatever answer was streamed so subsequent turns have context
             if (listener != null) {
-                String partial = listener.getAccumulatedAnswer();
+                String partial = listener.partialAnswer();
                 if (!partial.isBlank()) {
                     try {
                         long partialId = memoryService.addTurn(userId, form.threadId(), form.question(),
@@ -395,6 +395,8 @@ public class StreamingAgentService {
         private final SseEmitter emitter;
         private final AtomicLong lastActivityNanos;
         private final StringBuilder accumulated = new StringBuilder();
+        /** 재시도·업그레이드에 밀려난 직전 답변 — 새 시도가 글자를 내기 전에 끊기면 이것이 남길 답변이다. */
+        private String superseded = "";
         private boolean waitingFirstAnswerToken;
         /**
          * 지금 생각 중인가 — 답 토큰·단계 전환이 끝낸다. 시각에 음수 같은 표지값을 쓰지 않는 이유는
@@ -415,7 +417,16 @@ public class StreamingAgentService {
         @Override
         public String imageSkipToken() { return imageSkipToken; }
 
+        /** 화면에 지금 보이는 답변 — 최종본과 다르면 {@code done} 이 최종본을 싣는다. */
         String getAccumulatedAnswer() { return accumulated.toString(); }
+
+        /** 중간에 끊겼을 때 대화에 남길 답변. */
+        String partialAnswer() { return accumulated.toString().isBlank() ? superseded : accumulated.toString(); }
+
+        private void supersede() {
+            if (!accumulated.toString().isBlank()) superseded = accumulated.toString();
+            accumulated.setLength(0);
+        }
 
         @Override
         public void onNodeEnter(String nodeName) {
@@ -506,6 +517,7 @@ public class StreamingAgentService {
                     "id", "upgrade",
                     "text", "고추론 재분석 중: " + provider);
             sendEvent(emitter, "stage", payload);
+            supersede();    // 화면도 이 이벤트에서 본문을 비운다 — 같이 비워야 최종본과의 비교가 맞는다
         }
 
         @Override
@@ -528,7 +540,7 @@ public class StreamingAgentService {
             sendEvent(emitter, "retry", payload);
             // Superseded attempts are never persisted (only the final answer is), so drop the
             // accumulated buffer here — an error mid-retry then persists only the latest attempt.
-            accumulated.setLength(0);
+            supersede();
         }
 
         private String stageText(String nodeId) {
