@@ -1,5 +1,6 @@
 package com.example.ragagent.export;
 
+import com.example.ragagent.editor.Escapes;
 import org.apache.poi.util.Units;
 import org.apache.poi.xwpf.usermodel.Document;
 import org.apache.poi.xwpf.usermodel.ParagraphAlignment;
@@ -107,7 +108,7 @@ public final class DocxRenderer {
                 r.setFontSize(20);
             }
 
-            List<String> lines = List.of(markdown.split("\n", -1));
+            List<String> lines = List.of(Escapes.shield(markdown).split("\n", -1));
             for (int i = 0; i < lines.size(); i++) {
                 String line = lines.get(i);
                 String t = line.strip();
@@ -154,7 +155,7 @@ public final class DocxRenderer {
     private static void writeHeading(XWPFDocument doc, int level, String text) {
         XWPFParagraph p = doc.createParagraph();
         p.setStyle(headingStyleId(level));
-        p.createRun().setText(text);
+        p.createRun().setText(Escapes.reveal(text));
     }
 
     static String headingStyleId(int level) {
@@ -273,7 +274,7 @@ public final class DocxRenderer {
                                boolean quote, boolean mono) {
         if (text == null || text.isEmpty()) return;
         XWPFRun r = p.createRun();
-        r.setText(text);
+        r.setText(Escapes.reveal(text));
         r.setBold(bold);
         r.setItalic(italic || quote);
         if (mono) r.setFontFamily(CODE_FONT);

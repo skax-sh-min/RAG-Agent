@@ -1,5 +1,7 @@
 package com.example.ragagent.export;
 
+import com.example.ragagent.editor.Escapes;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,7 +18,7 @@ public final class PlainTextRenderer {
         if (markdown == null || markdown.isBlank()) return "";
 
         List<String> out = new ArrayList<>();
-        for (String line : markdown.split("\n", -1)) {
+        for (String line : Escapes.shield(markdown).split("\n", -1)) {
             String t = line.strip();
             if (t.startsWith("```")) continue;                   // drop the fence, keep the code
 
@@ -32,6 +34,6 @@ public final class PlainTextRenderer {
             t = t.replaceAll("!?\\[([^\\]]*)]\\([^)]*\\)", "$1"); // links/images → their label
             out.add(t);
         }
-        return String.join("\n", out).replaceAll("\n{3,}", "\n\n").strip();
+        return Escapes.reveal(String.join("\n", out).replaceAll("\n{3,}", "\n\n").strip());
     }
 }

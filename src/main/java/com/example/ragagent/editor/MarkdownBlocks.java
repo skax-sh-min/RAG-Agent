@@ -111,7 +111,7 @@ public final class MarkdownBlocks {
             return new Block(start, end, Type.TABLE, 0, rows != null, raw, null, null, rows, null, null, null);
         } else if (first.strip().startsWith(">")) {
             boolean simple = lines.subList(start, end).stream().allMatch(l -> l.startsWith("> ") && l.length() > 2 && plainStart(l.substring(2)));
-            InlineText.Parsed p = simple ? InlineText.parse(String.join("\n", lines.subList(start, end).stream().map(l -> l.substring(2)).toList())) : null;
+            InlineText.Parsed p = simple ? InlineText.parse(String.join("\n", lines.subList(start, end).stream().map(l -> opened(l.substring(2))).toList())) : null;
             b = new Block(start, end, Type.QUOTE, 0, simple && p.exact(), raw, simple ? p.spans() : null, null, null, null, null, null);
         } else if (ITEM_START.matcher(first).matches()) {
             // 글머리 없는 줄은 앞 항목에 이어지는 줄이다 — 항목 안의 줄바꿈으로 다룬다
@@ -131,7 +131,7 @@ public final class MarkdownBlocks {
             }
             b = new Block(start, end, Type.LIST, 0, ok, raw, null, ok ? items : null, null, null, null, null);
         } else {
-            InlineText.Parsed p = InlineText.parse(raw);
+            InlineText.Parsed p = InlineText.parse(String.join("\n", lines.subList(start, end).stream().map(MarkdownBlocks::opened).toList()));
             b = new Block(start, end, Type.PARAGRAPH, 0, p.exact(), raw, p.spans(), null, null, null, null, null);
         }
         if (!b.rich()) return b;
@@ -143,6 +143,31 @@ public final class MarkdownBlocks {
         }
         if (lines.subList(start, end).equals(back)) return b;
         return new Block(start, end, b.type(), b.level(), false, raw, b.spans(), null, null, null, null, null);
+    }
+
+    /**
+     * {@link #paragraph} 가 줄머리에 붙인 {@code \} 중 글자 모양 읽기({@link InlineText#ESCAPABLE})가 모르는 둘 — {@code 1\)} 과 {@code \~~~} — 을 벗긴 줄. 줄머리에서만
+     * 본다: 글 가운데의 {@code \)} 는 원본의 경로({@code (예: C:\temp\)})일 수 있다.
+     */
+    private static String opened(String line) {
+        int at = headEscape(line);
+        return at < 0 ? line : line.substring(0, at) + line.substring(at + 1);
+    }
+
+    /** 줄머리의 {@code 1\)}·{@code \~~~} 에서 {@code \} 의 자리, 없으면 -1. */
+    private static int headEscape(String line) {
+        if (line.startsWith("\\~~~")) return 0;
+        int d = 0;
+        while (d < line.length() && d < 9 && Character.isDigit(line.charAt(d))) d++;
+        return d > 0 && line.startsWith("\\)", d) ? d : -1;
+    }
+
+    /** {@code text} 의 {@code at} 자리가 줄머리의 {@code 1\)}·{@code \~~~} 에 있는 {@code \} 인가. */
+    static boolean headEscape(String text, int at) {
+        int line = text.lastIndexOf('\n', at) + 1;
+        if (text.startsWith("> ", line)) line += 2;
+        int end = text.indexOf('\n', at);
+        return line <= at && headEscape(text.substring(line, end < 0 ? text.length() : end)) == at - line;
     }
 
     /** 글 첫머리가 다른 블록으로 읽히지 않는가. */
@@ -176,7 +201,7 @@ public final class MarkdownBlocks {
                     String[] text = InlineText.write(nullSafe(it.spans())).stripLeading().split("\n", -1);
                     if (text[0].isBlank()) continue;
                     String prefix = it.prefix() != null && ITEM.matcher(it.prefix() + "x").matches() ? it.prefix() : "- ";
-                    out.add(prefix + text[0]);
+                    out.add(MdLines.rule(prefix + text[0]) ? prefix + "\\" + text[0] : prefix + text[0]);        // "- --" 는 구분선이다
                     for (int k = 1; k < text.length; k++) {
                         if (text[k].isBlank()) continue;
                         if (plainStart(text[k])) out.add(text[k]);
@@ -208,6 +233,8 @@ public final class MarkdownBlocks {
                 String t = line.stripLeading();
                 Matcher number = Pattern.compile("^(\\d{1,9})([.)].*)$").matcher(t);
                 line = number.matches() ? number.group(1) + "\\" + number.group(2) : "\\" + t;
+            } else if (headEscape(line) >= 0) {
+                line = line.substring(0, headEscape(line)) + "\\" + line.substring(headEscape(line));      // 글이 정말 "1\)" 로 시작한다
             }
             out.add(line);
         }
