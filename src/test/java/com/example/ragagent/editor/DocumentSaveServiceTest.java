@@ -87,6 +87,7 @@ class DocumentSaveServiceTest {
     private DocumentEditService edits;
     private DocumentSaveService saves;
     private ChunkScreenService screen;
+    private AdminService admin;
 
     @BeforeEach
     void open() throws Exception {
@@ -128,7 +129,7 @@ class DocumentSaveServiceTest {
         registry = new DocRegistry(jdbc);
         reuse = mock(QuestionReuseService.class);
         keywords = mock(KeywordExtractor.class);
-        AdminService admin = new AdminService(Optional.empty(), jdbc, props, json, store, fts, keywords);
+        admin = new AdminService(Optional.empty(), jdbc, props, json, store, fts, keywords);
         backups = mock(DatabaseBackupService.class);
         when(backups.run(anyString())).thenAnswer(i -> {
             String name = "memory-" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "-000000.db";
@@ -460,6 +461,28 @@ class DocumentSaveServiceTest {
         assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNotNull();
         assertThat(meta("chunk-1", MetaKey.TAGS)).as("화면에서 고칠 수 없는 값은 받지 않는다").isEqualTo("운영");
         assertThat(fts.search("latest", "손으로 쓴", 5)).as("검색 글에도 들어간다").extracting(Document::getId).contains("chunk-1");
+    }
+
+    @Test
+    @DisplayName("청크 하나를 재인덱싱하는 사이에 저장한 글은 덮이지 않는다 — 새 글로 다시 재인덱싱한다")
+    void reindexDoesNotOverwriteASaveMadeMeanwhile() throws Exception {
+        List<String> seen = new ArrayList<>();
+        when(keywords.enrichSingle(any())).thenAnswer(i -> {
+            Document in = i.getArgument(0);
+            // 요약을 다시 만드는 LLM 을 기다리는 사이에 같은 청크를 고쳐 저장한다
+            if (seen.isEmpty()) finish(screen.save("latest", "chunk-1", text(DAILY), "root").taskId());
+            seen.add(in.getText());
+            return new Document(in.getText(), Map.of(MetaKey.EXCERPT_KEYWORDS, "새 낱말", MetaKey.CHUNK_CONTEXT, "guide.md > 점검\n새 요약"));
+        });
+
+        assertThat(admin.reindexChunk("latest", "chunk-1", true)).isTrue();
+
+        assertThat(seen).hasSize(2);        // 고친 글로 요약도 다시 만들었다
+        EditorDocument d = edits.open(DOC);
+        assertThat(d.chunks().get(1).fullText()).isEqualTo(DAILY);
+        assertThat(d.map().regions()).isEmpty();
+        assertThat(meta("chunk-1", MetaKey.EXCERPT_KEYWORDS)).isEqualTo("새 낱말");
+        assertThat(jdbc.queryForObject("SELECT content FROM chunk_fts WHERE spring_doc_id = 'chunk-1'", String.class)).contains("두 번").contains("새 요약");
     }
 
     @Test

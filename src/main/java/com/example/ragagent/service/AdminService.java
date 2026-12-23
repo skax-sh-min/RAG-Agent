@@ -25,7 +25,9 @@ import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.*;
@@ -687,13 +689,29 @@ public class AdminService {
      *        same TF-timeout-fallback as indexing) to regenerate {@code excerpt_keywords}/
      *        {@code chunk_context} from the current text, THEN re-embed + re-index with that result
      *        — mirrors document-level {@code ↺ 재인덱싱} quality for a single chunk.
+     *
+     * <p>LLM·임베딩을 기다리는 사이 그 청크가 바뀌면(저장·유지보수 적용) 새 글을 읽어 처음부터 다시 한다({@link #rewrite}).
+     *
      * @return false if the chunk doesn't exist or the vector-store/FTS write failed.
      */
     public boolean reindexChunk(String collectionName, String chunkId, boolean regenerateKeywords) {
+        for (int attempt = 1; attempt <= MAX_REINDEX_ATTEMPTS; attempt++) {
+            Rewrite r = reindexOnce(collectionName, chunkId, regenerateKeywords);
+            if (r != Rewrite.CHANGED) return r == Rewrite.WRITTEN;
+            log.info("[ADMIN] 재인덱싱하는 사이 청크가 바뀌어 새 글로 다시 합니다 id={} attempt={}", chunkId, attempt);
+        }
+        log.warn("reindexChunk — 청크가 계속 바뀌어 그만둡니다 id={}", chunkId);
+        return false;
+    }
+
+    /** 재인덱싱하는 동안 청크가 바뀌었을 때 처음부터 다시 하는 횟수의 상한. */
+    private static final int MAX_REINDEX_ATTEMPTS = 3;
+
+    private Rewrite reindexOnce(String collectionName, String chunkId, boolean regenerateKeywords) {
         ChunkRow row = getChunk(collectionName, chunkId);
         if (row == null) {
             log.warn("reindexChunk — chunk not found id={}", chunkId);
-            return false;
+            return Rewrite.FAILED;
         }
         // 큐레이션 청크는 여기로 들어오면 안 된다. 아래 SearchTextBuilder.precompute() 는 문서
         // 청크의 규칙(chunk_context + 본문)으로 검색 텍스트를 다시 만드는데, 그 축의 검색
@@ -702,37 +720,76 @@ public class AdminService {
         // AdminController 가 하고(→ CuratedQaService.reembedRow), 여기서는 마지막 방어선이다.
         if (row.isCurated()) {
             log.warn("reindexChunk — 큐레이션 청크는 이 경로로 재인덱싱하지 않는다 id={} (CuratedQaService.reembedRow)", chunkId);
-            return false;
+            return Rewrite.FAILED;
         }
-        String previousHash = questionReuseService == null ? "" : questionReuseService.currentChunkHash(chunkId);
 
-        Map<String, Object> meta = new HashMap<>(row.metadata());
+        Map<String, Object> changes = new HashMap<>();
         // 이 청크가 마지막으로 색인된 시각. 목록의 수정일시는 이 값과 edited_at 중 최신을 보여준다.
         // edited_at 은 건드리지 않는다 — "손으로 고친 청크"의 표식이고 재인덱싱 사전 경고가 그 존재로 센다.
-        // (저장은 위의 embed 가 성공해야 일어나므로 실패한 재인덱싱은 시각을 바꾸지 않는다.)
-        meta.put(MetaKey.COLLECTED_AT, Instant.now().toString());
+        // (임베딩이 성공해야 쓰므로 실패한 재인덱싱은 시각을 바꾸지 않는다.)
+        changes.put(MetaKey.COLLECTED_AT, Instant.now().toString());
         if (regenerateKeywords) {
-            Document reEnriched = keywordExtractor.enrichSingle(new Document(row.fullText(), meta));
-            meta.put(MetaKey.EXCERPT_KEYWORDS, reEnriched.getMetadata().get(MetaKey.EXCERPT_KEYWORDS));
-            meta.put(MetaKey.CHUNK_CONTEXT, reEnriched.getMetadata().get(MetaKey.CHUNK_CONTEXT));
+            Document reEnriched = keywordExtractor.enrichSingle(new Document(row.fullText(), new HashMap<>(row.metadata())));
+            changes.put(MetaKey.EXCERPT_KEYWORDS, reEnriched.getMetadata().get(MetaKey.EXCERPT_KEYWORDS));
+            changes.put(MetaKey.CHUNK_CONTEXT, reEnriched.getMetadata().get(MetaKey.CHUNK_CONTEXT));
         }
+        Rewrite r = rewrite(collectionName, row, row.fullText(), changes);
+        if (r == Rewrite.WRITTEN) log.info("[ADMIN] chunk reindexed id={} regenerateKeywords={}", chunkId, regenerateKeywords);
+        return r;
+    }
 
-        // §10.8.5 — precompute once so vectorStore.add()/keywordRepo.indexChunks() below both reuse
-        // the same derived (context+normalized) text instead of each recomputing it independently.
-        Document doc = SearchTextBuilder.precompute(new Document(chunkId, row.fullText(), meta));
+    /** {@link #rewrite} 의 결과 — {@code WRITTEN} 외에는 아무것도 바뀌지 않았다. */
+    private enum Rewrite { WRITTEN, CHANGED, FAILED }
+
+    /**
+     * 청크 하나를 같은 id 로 다시 쓴다(벡터·본문·FTS·재사용 표시). 임베딩을 먼저 하고, 쓰기 직전에 청크를 다시 읽어 <b>처음 읽은 것과 같을 때만</b> 쓴다 —
+     * LLM·임베딩 서버를 기다리는 몇 초 사이에 누가 저장한 글을 옛 글로 덮지 않기 위해서다. 견주는 것은 본문·맥락·키워드(검색 텍스트와 손으로 고치는
+     * 값)이고, 그 밖의 메타데이터(태그·순번)는 지금 저장된 값을 따른다. sqlite-vec 에서는 다시 읽기와 쓰기가 한 트랜잭션이라 그 사이에 끼어들 수 없다.
+     *
+     * @param read    일을 시작할 때 읽은 청크
+     * @param changes 바꿀 메타데이터 — 값이 {@code null} 이면 그 키를 지운다
+     */
+    private Rewrite rewrite(String collectionName, ChunkRow read, String text, Map<String, Object> changes) {
+        String chunkId = read.id();
         try {
-            vectorStore.add(DocRegistry.SHARED, row.metadata().get(MetaKey.VERSION), List.of(doc));
+            List<float[]> vector = vectorStore.embed(List.of(rewritten(read, text, changes)));
+            return inTransaction(() -> {
+                ChunkRow now = getChunk(collectionName, chunkId);
+                if (now == null || !sameContent(now, read)) return Rewrite.CHANGED;
+                String previousHash = questionReuseService == null ? "" : questionReuseService.currentChunkHash(chunkId);
+                Document doc = rewritten(now, text, changes);
+                vectorStore.write(now.metadata().get(MetaKey.VERSION), List.of(doc), vector);
+                keywordRepo.deleteBySpringDocIds(List.of(chunkId));
+                keywordRepo.indexChunks(List.of(doc));
+                if (questionReuseService != null) questionReuseService.invalidateChunkIfHashChanged(chunkId, previousHash);
+                return Rewrite.WRITTEN;
+            });
         } catch (Exception e) {
-            log.error("reindexChunk embed failed id={}: {}", chunkId, e.getMessage());
-            return false;
+            log.error("chunk rewrite failed id={}: {}", chunkId, e.getMessage());
+            return Rewrite.FAILED;
         }
-        keywordRepo.deleteBySpringDocIds(List.of(chunkId));
-        keywordRepo.indexChunks(List.of(doc));
-        if (questionReuseService != null) {
-            questionReuseService.invalidateChunkIfHashChanged(chunkId, previousHash);
-        }
-        log.info("[ADMIN] chunk reindexed id={} regenerateKeywords={}", chunkId, regenerateKeywords);
-        return true;
+    }
+
+    /** §10.8.5 — 검색 텍스트(맥락 + 정규화한 본문)를 한 번만 만들어 임베딩과 FTS 색인이 같은 것을 쓴다. */
+    private static Document rewritten(ChunkRow row, String text, Map<String, Object> changes) {
+        Map<String, Object> meta = new HashMap<>(row.metadata());
+        changes.forEach((k, v) -> {
+            if (v == null) meta.remove(k);
+            else meta.put(k, v);
+        });
+        return SearchTextBuilder.precompute(new Document(row.id(), text, meta));
+    }
+
+    private static boolean sameContent(ChunkRow a, ChunkRow b) {
+        return Objects.equals(a.fullText(), b.fullText())
+                && EDITABLE_CHUNK_META_KEYS.stream().allMatch(k -> Objects.equals(a.metadata().get(k), b.metadata().get(k)));
+    }
+
+    /** sqlite-vec 의 쓰기를 한 트랜잭션으로 묶는다. Chroma 는 트랜잭션이 없어 그대로 부른다. */
+    private <T> T inTransaction(java.util.function.Supplier<T> work) {
+        javax.sql.DataSource ds = isSqliteVec() ? jdbc.getDataSource() : null;
+        return ds == null ? work.get()
+                : new TransactionTemplate(new DataSourceTransactionManager(ds)).execute(s -> work.get());
     }
 
     /**
@@ -759,8 +816,8 @@ public class AdminService {
      * "수정됨"이 된다. {@link #updateChunk} 는 임베딩을 그대로 두고({@code void}, 실패를 삼킨다) 본문만 바꿔 벡터와 본문이 어긋나므로 쓰지 않는다.
      *
      * <p>순서가 안전의 전부다: ① 현재 본문 해시가 {@code expectedHash} 와 같은지 확인(다르면 {@code STALE} — 수정안을 만든 뒤 누가 고쳤다) → ② 새
-     * 본문 + 바뀐 맥락/키워드로 검색 텍스트를 만들어 {@code vectorStore.add} (임베딩이 먼저고 삭제·삽입이 그 뒤 한 트랜잭션이라 실패하면 옛 행이 그대로다)
-     * → ③ FTS 색인 갈이. ②가 실패하면 {@code EMBED_FAILED} 이고 청크는 바뀌지 않았다.
+     * 본문 + 바뀐 맥락/키워드로 임베딩 → ③ 그사이에도 그대로인지 다시 보고 벡터·본문·FTS 를 한 번에 쓰기({@link #rewrite}). ②가 실패하면
+     * {@code EMBED_FAILED} 이고 청크는 바뀌지 않았다.
      *
      * @param metaChanges {@link #EDITABLE_CHUNK_META_KEYS}({@code chunk_context}·{@code excerpt_keywords}) 와 {@link #APPLY_ONLY_META_KEYS}
      *                    ({@code heading} — 섹션 제목) 중 바꿀 값 — 그 밖의 키는 무시한다. 키가 없거나 값이 {@code null} 이면 그 메타데이터는 그대로다
@@ -772,43 +829,33 @@ public class AdminService {
         if (row.isCurated()) return ApplyOutcome.CURATED;
         if (!com.example.ragagent.model.TextHash.sha256(row.fullText()).equals(expectedHash)) return ApplyOutcome.STALE;
 
-        String previousHash = questionReuseService == null ? "" : questionReuseService.currentChunkHash(chunkId);
-        Map<String, Object> meta = new HashMap<>(row.metadata());
+        Map<String, Object> changes = new HashMap<>();
         if (metaChanges != null) {
             for (String key : EDITABLE_CHUNK_META_KEYS) {
                 String v = metaChanges.get(key);
-                if (v != null) meta.put(key, v);
+                if (v != null) changes.put(key, v);
             }
             for (String key : APPLY_ONLY_META_KEYS) {
                 String v = metaChanges.get(key);
-                if (v != null) meta.put(key, v);
+                if (v != null) changes.put(key, v);
             }
         }
         // 본문의 그림 마커가 바뀌었으면 image_paths 도 따라간다 — 그대로 두면 지운 그림이 답변 썸네일에 계속 붙고 새 그림은 붙지 않는다
         // (화면 편집 updateChunk 와 같은 규칙, AGENT_MCP_DESIGN §10.8).
         String newBody = newText == null ? "" : newText;
-        Object storedPaths = meta.get(MetaKey.IMAGE_PATHS);
-        String syncedPaths = syncImagePaths(storedPaths == null ? null : storedPaths.toString(), row.fullText(), newBody);
-        if (syncedPaths == null) meta.remove(MetaKey.IMAGE_PATHS);
-        else meta.put(MetaKey.IMAGE_PATHS, syncedPaths);
+        changes.put(MetaKey.IMAGE_PATHS, syncImagePaths(row.metadata().get(MetaKey.IMAGE_PATHS), row.fullText(), newBody));
         // 손으로 고친 것과 같은 표식 — 문서 단위 재인덱싱은 저장된 MD 에서 청크를 다시 만들어 이 편집을 버릴 수 있다(MD 되쓰기가 성공하면 그렇지 않지만
         // 그 판단은 이 메서드가 아니라 호출자의 몫이므로 경고 쪽으로 기운다).
-        meta.put(MetaKey.EDITED_AT, Instant.now().toString());
+        changes.put(MetaKey.EDITED_AT, Instant.now().toString());
 
-        Document doc = SearchTextBuilder.precompute(new Document(chunkId, newText == null ? "" : newText, meta));
-        try {
-            vectorStore.add(DocRegistry.SHARED, row.metadata().get(MetaKey.VERSION), List.of(doc));
-        } catch (Exception e) {
-            log.error("applyChunkEdit embed/store failed id={}: {}", chunkId, e.getMessage());
-            return ApplyOutcome.EMBED_FAILED;
-        }
-        keywordRepo.deleteBySpringDocIds(List.of(chunkId));
-        keywordRepo.indexChunks(List.of(doc));
-        if (questionReuseService != null) {
-            questionReuseService.invalidateChunkIfHashChanged(chunkId, previousHash);
-        }
-        log.info("[ADMIN] chunk edit applied id={}", chunkId);
-        return ApplyOutcome.APPLIED;
+        return switch (rewrite(collectionName, row, newBody, changes)) {
+            case WRITTEN -> {
+                log.info("[ADMIN] chunk edit applied id={}", chunkId);
+                yield ApplyOutcome.APPLIED;
+            }
+            case CHANGED -> ApplyOutcome.STALE;
+            case FAILED -> ApplyOutcome.EMBED_FAILED;
+        };
     }
 
     /**
