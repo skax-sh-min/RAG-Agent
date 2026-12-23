@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
  * Document title → # ... (core-properties title or filename fallback)
  * Heading styles → ##/###/####  |  bold/italic runs → ** / _
  * Tables → pipe-table  |  image runs → [이미지: relPath] markers
- * EMF: EmfToPngConverter (Batik) when docx-emf-convert=true, else [이미지(변환불가): ...]
+ * EMF: EmfToPngConverter (POI HEMF) when docx-emf-convert=true, else [이미지(변환불가): ...]
  * WMF: LibreOfficeConverter when docx-wmf-convert=true, else [이미지(변환불가): ...]
  *
  * Thread-safe: opens a new XWPFDocument per call (no shared state).

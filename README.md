@@ -207,7 +207,7 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `IMAGE_DESCRIPTION_ENABLED` | `true` | `LazyVisionService` on/off (`app.image-description.enabled`). A `@ConditionalOnProperty` bean gate — **restart required**; `false` stores image markers without ever calling Vision at query time. Also gates the approval-time description of 지식 제안 body images — with it off, those images still display but contribute nothing to search |
 | `IMAGE_OCR_ENABLED` | `true` | Tesseract OCR for scanned PDF pages (`OcrService`, same structural bean gate) |
 | `IMAGE_OCR_TESSDATA_PATH` | (blank) | Absolute path to the Tesseract `tessdata` directory. Blank → falls back to `TESSDATA_PREFIX` or the system default path |
-| `DOCX_EMF_CONVERT` | `true` | Rasterize DOCX EMF vector images to PNG via Batik (no extra install) |
+| `DOCX_EMF_CONVERT` | `true` | Rasterize DOCX EMF vector images to PNG with Apache POI (no extra install) |
 | `DOCX_WMF_CONVERT` | `false` | Rasterize DOCX WMF images via LibreOffice headless (needs `soffice` on PATH — hence off by default). When off, the image is kept as a `[이미지(변환불가): …]` marker |
 | `RATE_LIMIT_ENABLED` | `true` | Master switch for the per-user token bucket (`app.rate-limit.*`) |
 | `RATE_LIMIT_CHAT_PER_MINUTE` | `60` | `/chat` requests per minute per user |
@@ -380,7 +380,7 @@ rag_java/
     │       ├── VisionDescriptionService.java  # Image → Korean description via LLM (Vision task)
     │       ├── LazyVisionService.java         # On-demand Vision description + SQLite cache
     │       ├── OcrService.java                # Tesseract OCR for scanned PDFs (kor+eng)
-    │       ├── EmfToPngConverter.java         # Batik WMFTranscoder→SVG→PNGTranscoder pipeline
+    │       ├── EmfToPngConverter.java         # EMF → PNG (Apache POI HEMF)
     │       ├── LibreOfficeConverter.java      # LibreOffice headless WMF→PNG (20s timeout)
     │       ├── ThreadMetaService.java         # Conversation thread metadata management
     │       └── VectorStoreRegistry.java       # Per-version ChromaVectorStore management (chroma backend)
@@ -493,7 +493,7 @@ User question
 - **Chat-time image analysis progress + skip** — when a search result includes an image whose description isn't already embedded in the chunk text, Lazy Vision analyzes it before the answer is generated; the header badge shows "이미지 분석 중 (2/5)" and counts up as each analysis completes, with a **건너뛰기** (skip) link that stops the *wait* only — the analysis keeps running in the background and lands in the SQLite cache for the next turn that needs it, so nothing is wasted. A chunk indexed with "이미지 설명 추가" (its `[이미지 설명: ...]` already embedded) is never re-analyzed at query time
 - **Image captions** — one concise caption prompt for every image: `format: one or two sentences` (table, diagram, flowchart, IDE screen, source code, log, photo …) with only what is actually readable in the picture — no generic "this image shows …" filler. The answer/verification prompt shows `[이미지]` instead of the file path (embeddings are unchanged)
 - **Scanned PDF OCR** — Tesseract OCR (kor+eng) for pages with insufficient text; activated via `app.image-description.ocr-enabled=true`
-- **EMF/WMF conversion** — DOCX Windows Metafile images converted to PNG via Batik (EMF) or LibreOffice headless (WMF)
+- **EMF/WMF conversion** — DOCX Windows Metafile images converted to PNG via Apache POI (EMF) or LibreOffice headless (WMF)
 - **Multi-turn conversation** — thread-based history persistence (SQLite WAL, survives restarts)
 - **Message bubble restore** — re-entering `/chat/{threadId}` server-renders all previous turn bubbles
 - **Source hover preview** — `SourceRef` record with Bootstrap Popover shows a 600-char chunk text preview on hover. This is rendered consistently for new streaming answers, reused answers (`db-reuse`), and restored history when reopening `/chat/{threadId}`; on non-mobile screens the popover is roughly 2x wider with a slightly smaller font so the excerpt reads with less wrapping. Its font size follows the chat text size setting
