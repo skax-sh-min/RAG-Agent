@@ -1156,9 +1156,11 @@
             e.preventDefault();
             e.stopImmediatePropagation(); // prevent HTMX from also handling it
 
-            // Send button doubles as a stop button while a stream is active.
+            // 답변 중에는 전송 버튼이 중지 버튼이다. 버튼을 누르지 않은 제출(Enter)은 다음 질문을 보내려는 것이라 답변을 끊지 않고,
+            // 쓴 글을 입력창에 둔 채 기다리라고만 말한다.
             if (currentAbort) {
-                currentAbort.abort();
+                if (e.submitter) currentAbort.abort();
+                else showToast(document.getElementById('send-btn').dataset.busyLabel, 'info');
                 return;
             }
 
