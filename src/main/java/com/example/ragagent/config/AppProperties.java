@@ -786,11 +786,14 @@ public record AppProperties(
         return v > 0 ? v : 800;
     }
 
-    /** Chunk overlap (chars). Hot-editable at indexing time, same lifecycle as {@link #chunkSizeSafe()}. */
+    /**
+     * Chunk overlap (chars). Hot-editable at indexing time, same lifecycle as {@link #chunkSizeSafe()}.
+     * 청크 크기의 절반을 넘지 못한다 — 크기에 가까워지면 창이 한 글자씩만 나아가 문서 하나가 수천 청크가 된다.
+     */
     public int chunkOverlapSafe() {
         Integer o = overrideInt(SettingsKeys.CHUNK_OVERLAP);
         int v = (o != null) ? o : chunkOverlap;
-        return Math.max(0, v);
+        return Math.clamp(v, 0, chunkSizeSafe() / 2);
     }
 
     /**

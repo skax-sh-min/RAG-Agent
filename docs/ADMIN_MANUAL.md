@@ -134,7 +134,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 항목 | 키 | 범위 |
 |------|----|------|
 | 청크 크기(자) | `app.chunk-size` | 100 ~ 8000 |
-| 청크 오버랩(자) | `app.chunk-overlap` | 0 ~ 2000 |
+| 청크 오버랩(자) | `app.chunk-overlap` | 0 ~ 2000, 청크 크기의 절반 이하 |
 | 최소 청크 크기(자) | `app.min-chunk-size` | 0 ~ 4000 |
 | 소제목 분할 | `app.chunk-split-granular` (`CHUNK_SPLIT_GRANULAR`) | true/false — [운영자 매뉴얼 §6.5](OPERATOR_MANUAL.md#65-청크-분할-전략-크기-기준-병합--소제목-최대-분할) |
 | 동시 파일 수 | `app.indexing.max-concurrent-files` | 1 ~ 4 |

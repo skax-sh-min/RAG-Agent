@@ -187,6 +187,24 @@ class SettingsServiceTest {
     }
 
     @Test
+    @DisplayName("청크 오버랩은 청크 크기의 절반까지 — 어느 칸을 고치든 저장 전에 막고, 설정 파일의 값이 넘치면 눌러 쓴다")
+    void chunkOverlapStaysWithinHalfOfTheChunkSize() {
+        assertThatThrownBy(() -> service.update(SettingsKeys.CHUNK_OVERLAP, "800")).hasMessageContaining("절반 이하");
+        assertThatThrownBy(() -> service.update(SettingsKeys.CHUNK_SIZE, "150")).hasMessageContaining("오버랩을 먼저");
+        assertThat(props.chunkSizeSafe()).isEqualTo(800);
+        assertThat(props.chunkOverlapSafe()).isEqualTo(100);
+
+        assertThat(service.update(SettingsKeys.CHUNK_OVERLAP, "400")).isEqualTo("400");
+        AppProperties file = new AppProperties(
+                "target/x", 2, 500, 900, 100, 7, 0.0, true, 5, false,
+                true, false, 3, null,
+                null, null, null, null, null, null, null, null, null, null, null, 2,
+                null, 1.0, 60, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        service.reset(SettingsKeys.CHUNK_OVERLAP);      // 오버라이드는 전역이라 지우고 본다
+        assertThat(file.chunkOverlapSafe()).isEqualTo(250);
+    }
+
+    @Test
     @DisplayName("reset — 오버라이드 삭제 시 프로퍼티 기본값으로 정확히 복귀")
     void reset_revertsToPropertyDefault() {
         service.update(SettingsKeys.SEARCH_RRF_K, "80");

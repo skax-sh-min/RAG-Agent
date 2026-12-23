@@ -379,8 +379,14 @@ const I18N = {
         document.getElementById('network-banner').classList.remove('d-none');
     });
     document.body.addEventListener('htmx:responseError', function (e) {
-        const status = e.detail.xhr ? e.detail.xhr.status : '';
-        showToast(I18N.requestFailed + (status ? ' (' + status + ')' : ''), 'danger');
+        const xhr = e.detail.xhr;
+        const status = xhr ? xhr.status : '';
+        /* 고칠 수 있는 잘못(4xx)이면 서버가 말한 까닭을 보인다 — 설정 값이 왜 안 받아졌는지 등 */
+        let why = '';
+        if (status >= 400 && status < 500) {
+            try { why = JSON.parse(xhr.responseText).detail || ''; } catch (ignored) { /* 본문이 JSON 이 아니다 */ }
+        }
+        showToast(I18N.requestFailed + (why ? ': ' + why : status ? ' (' + status + ')' : ''), 'danger');
     });
 
     /* Auto-initialize Bootstrap toasts injected by HTMX fragments */
