@@ -1726,10 +1726,7 @@
         const text = ((e.clipboardData && e.clipboardData.getData('text/plain')) || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
         if (!text) return;
         if (b.type === 'TABLE' && !e.target.closest('[data-ed]')) return;
-        if (b.type !== 'CODE' && b.type !== 'TABLE' && /\n\s*\n/.test(text.trim())) {       // 여러 문단 — MD 로 읽을 새 블록으로 넣는다
-            change([b], () => ({ block: put(segOf(b), b, fresh('PARAGRAPH', { rich: false, raw: text.trim(), touched: true })) }));
-            return;
-        }
+        if (b.type !== 'CODE' && b.type !== 'TABLE' && /\n\s*\n/.test(text.trim())) return pasteParagraphs(b, text.trim());
         begin(b);
         const flat = b.type === 'HEADING' || b.type === 'LIST' ? text.replace(/\s*\n\s*/g, ' ').trim()
             : b.type === 'TABLE' ? text.replace(/\t/g, ' ').replace(/\s*\n\s*/g, '\n').trim() : text.replace(/\n+$/, '');
@@ -1739,6 +1736,27 @@
             if (l) document.execCommand('insertText', false, l);
         });
     });
+
+    /** 줄 첫머리의 제목·목록·인용·코드·표 표시 — MD 로 읽으면 글이 아니라 문서의 구조가 된다. */
+    const MD_MARKS = /^ {0,3}(?:#{1,6}\s|[-*+]\s|\d{1,9}[.)]\s|>|```|~~~|\|.*\|\s*$)/m;
+
+    /**
+     * 여러 문단을 이 블록 뒤에 넣는다. 글자 그대로가 기본이다 — 스크립트의 "# 설명" 을 제목으로 읽으면 그 뒤의 절들이 그 아래로 들어간다. MD 표시가 있을 때만
+     * 어느 쪽인지 묻는다.
+     */
+    function pasteParagraphs(b, text) {
+        const asMd = MD_MARKS.test(text) && confirm(T.pasteMd);
+        const s = segOf(b);
+        change([b], () => {
+            let at = b;
+            if (asMd) at = put(s, at, fresh('PARAGRAPH', { rich: false, raw: text, touched: true }));
+            else text.split(/\n[ \t]*(?:\n[ \t]*)+/).forEach(p => {
+                at = put(s, at, fresh('PARAGRAPH', { spans: [{ text: p, b: false, i: false, u: false, c: false, href: null, mark: null }], touched: true }));
+            });
+            if (isText(b) && !plainOf(b.spans).trim()) drop(s, b);      // 빈 문단에 붙였다
+            return { block: at, at: 'end' };
+        });
+    }
 
     // ── 도구 ────────────────────────────────────────────────────────────────
 
