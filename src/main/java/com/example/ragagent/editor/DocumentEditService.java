@@ -307,7 +307,7 @@ public class DocumentEditService {
                 : map.mostlyDiverged() ? EditorDocument.State.DIVERGED : EditorDocument.State.OK;
         StringBuilder all = new StringBuilder(text);
         for (AdminService.ChunkRow c : chunks) all.append('\u0000').append(c.id()).append('\u0000').append(c.fullText());
-        EditorDocument d = new EditorDocument(docId, filename, entry.displayName(), entry.version(), md, text.contains("\r\n"), lines,
+        EditorDocument d = new EditorDocument(docId, filename, entry.displayName(), entry.version(), md, MdLines.crlf(text), lines,
                 MarkdownBlocks.parse(lines), chunks, map, TextHash.sha256(all.toString()), state);
         opened.put(key(docId, d.token()), d);
         return d;

@@ -114,8 +114,9 @@ public class DocumentSaveService {
      *
      * @param meta    본문이 안 바뀐 청크에서 바꾼 키의 옛 값
      * @param written 이 저장이 쓴 맥락·키워드의 해시(청크 id 별) — 그 뒤에 손질했는지 견준다
+     * @param markdown 저장 전 MD 전체 — 줄로 나눴다가 이으면 원래 파일이 되지 않을 때만(CRLF 와 LF 가 섞인 파일). 보통은 바뀐 줄만 남긴다({@link Patch})
      */
-    record Before(List<String> order, List<SavedChunk> chunks, Map<String, Map<String, String>> meta, List<String> added, Map<String, String> written) {}
+    record Before(List<String> order, List<SavedChunk> chunks, Map<String, Map<String, String>> meta, List<String> added, Map<String, String> written, String markdown) {}
 
     /** 새 MD 의 {@code at} 줄부터 {@code length} 줄이 원래는 {@code lines} 였다. */
     record Patch(int at, int length, List<String> lines) {}
@@ -376,9 +377,10 @@ public class DocumentSaveService {
         Summary summary = summary(plan);
         Map<String, String> written = new LinkedHashMap<>();
         ready.forEach(x -> written.put(x.getId(), notes(x.getMetadata())));
-        Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added, written);
-        String text = String.join(d.crlf() ? "\r\n" : "\n", plan.lines());
-        long id = history.insert(d.docId(), who.actor().user(), d.mdPath().getFileName().toString(), TextHash.sha256(read(d.mdPath())), TextHash.sha256(text), backup,
+        String old = read(d.mdPath());
+        Before before = new Before(d.chunks().stream().map(AdminService.ChunkRow::id).toList(), saved, metaBefore, added, written, joined(d, d.lines()).equals(old) ? null : old);
+        String text = joined(d, plan.lines());
+        long id = history.insert(d.docId(), who.actor().user(), d.mdPath().getFileName().toString(), TextHash.sha256(old), TextHash.sha256(text), backup,
                 json.writeValueAsString(summary), json.writeValueAsString(before), json.writeValueAsString(hunksOf(planned)));
         write(taskId, d, id, text, new Change(ready, vectors, removed, meta, positions, order), before);
         audit("document.edit", d.docId(), who.actor(), id, summary);
@@ -667,7 +669,7 @@ public class DocumentSaveService {
             lines.subList(patches[i].at(), patches[i].at() + patches[i].length()).clear();
             lines.addAll(patches[i].at(), patches[i].lines());
         }
-        String text = String.join(d.crlf() ? "\r\n" : "\n", lines);
+        String text = before.markdown() != null ? before.markdown() : joined(d, lines);
         if (!TextHash.sha256(text).equals(e.mdHashBefore())) throw new FailedException("editor.fail.md-restore");
 
         List<Document> docs = before.chunks().stream().map(c -> SearchTextBuilder.precompute(new Document(c.id(), c.text(), new HashMap<>(c.meta())))).toList();
@@ -757,6 +759,10 @@ public class DocumentSaveService {
         } catch (Exception e) {
             log.warn("[EDITOR] 끝나지 않은 저장을 확인하지 못했다: {}", e.toString());
         }
+    }
+
+    private static String joined(EditorDocument d, List<String> lines) {
+        return String.join(d.crlf() ? "\r\n" : "\n", lines);
     }
 
     private static Path temp(Path md, long editId) {

@@ -20,6 +20,16 @@ final class MdLines {
         return WS.matcher(line.strip()).replaceAll(" ");
     }
 
+    /** 줄 끝이 CRLF 인가 — 섞여 있으면 많은 쪽. */
+    static boolean crlf(String text) {
+        int all = 0, cr = 0;
+        for (int i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+            all++;
+            if (i > 0 && text.charAt(i - 1) == '\r') cr++;
+        }
+        return cr * 2 > all;
+    }
+
     /** ATX 제목 수준(1~6), 제목이 아니면 0. 펜스 안인지는 부르는 쪽이 본다. */
     static int headingLevel(String line) {
         int i = 0;

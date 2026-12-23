@@ -479,6 +479,24 @@ class DocumentSaveServiceTest {
     }
 
     @Test
+    @DisplayName("줄 끝이 섞인 MD — 많은 쪽으로 저장하고, 취소하면 섞인 원래 파일이 글자까지 돌아온다")
+    void mixedLineEndings() throws Exception {
+        String mixed = EditorFixture.MD.replaceFirst("\n", "\r\n");
+        Files.writeString(md(), mixed);
+        assertThat(save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false).stage()).isEqualTo("done");
+        assertThat(Files.readString(md())).contains("매일 두 번 확인합니다.").doesNotContain("\r");
+
+        assertThat(finish(saves.undo(DOC, edits.open(DOC).token(), "root")).stage()).isEqualTo("done");
+        assertThat(Files.readString(md())).isEqualTo(mixed);
+
+        // 한 가지로 쓴 파일은 바뀐 줄만 남긴다
+        Files.writeString(md(), EditorFixture.MD.replace("\n", "\r\n"));
+        save(draft(new Touch(8, "set", raw("매일 세 번 확인합니다."), null)), false);
+        assertThat(Files.readString(md())).contains("세 번 확인합니다.\r\n");
+        assertThat(jdbc.queryForObject("SELECT before_json FROM document_edit ORDER BY id DESC LIMIT 1", String.class)).doesNotContain("첫 문단입니다");
+    }
+
+    @Test
     @DisplayName("저장이 실패한 까닭은 부탁한 사람의 언어로 온다 — 저장은 워커 스레드가 하지만 언어는 요청에서 떠 둔다")
     void failuresSpeakTheAskersLanguage() throws Exception {
         org.springframework.context.support.ReloadableResourceBundleMessageSource bundles = new org.springframework.context.support.ReloadableResourceBundleMessageSource();
