@@ -770,7 +770,7 @@ class AdminServiceTest {
         boolean result = svc.reindexChunk("col", "missing-id", false);
 
         assertThat(result).isFalse();
-        verify(vectorStore, never()).add(any(), any(), any());
+        verify(vectorStore, never()).write(any(), any(), any());
         verify(keywordRepo, never()).indexChunks(any());
         verify(keywordExtractor, never()).enrichSingle(any());
     }
@@ -795,7 +795,7 @@ class AdminServiceTest {
         assertThat(result).isTrue();
         verify(keywordExtractor, never()).enrichSingle(any());
         ArgumentCaptor<List<Document>> captor = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(eq(DocRegistry.SHARED), eq("v1"), captor.capture());
+        verify(vectorStore).write(eq("v1"), captor.capture(), any());
         Document sent = captor.getValue().get(0);
         assertThat(sent.getId()).isEqualTo("c1"); // 같은 id로 upsert — 새 청크가 아니라 원본을 덮어씀
         assertThat(sent.getText()).isEqualTo("본문 텍스트");
@@ -829,7 +829,7 @@ class AdminServiceTest {
         assertThat(result).isTrue();
         verify(keywordExtractor).enrichSingle(any());
         ArgumentCaptor<List<Document>> captor = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(eq(DocRegistry.SHARED), eq("v1"), captor.capture());
+        verify(vectorStore).write(eq("v1"), captor.capture(), any());
         Document sent = captor.getValue().get(0);
         assertThat(sent.getId()).isEqualTo("c1"); // enrichSingle()의 새 id가 아니라 원래 청크 id 유지
         assertThat(sent.getMetadata().get(MetaKey.EXCERPT_KEYWORDS)).isEqualTo("새키워드");
@@ -854,7 +854,7 @@ class AdminServiceTest {
         assertThat(svc.reindexChunk("col", "c1", false)).isTrue();
 
         ArgumentCaptor<List<Document>> captor = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(eq(DocRegistry.SHARED), eq("v1"), captor.capture());
+        verify(vectorStore).write(eq("v1"), captor.capture(), any());
         Map<String, Object> sent = captor.getValue().get(0).getMetadata();
         assertThat(java.time.Instant.parse((String) sent.get(MetaKey.COLLECTED_AT))).isAfterOrEqualTo(before);
         assertThat(sent.get(MetaKey.EDITED_AT)).isEqualTo("2020-02-02T00:00:00Z");
@@ -866,7 +866,7 @@ class AdminServiceTest {
         ChromaApi api = mock(ChromaApi.class);
         stubExistingChunk(api, "c1", "본문 텍스트", Map.of(MetaKey.VERSION, "v1"));
         VectorStoreFacade vectorStore = mock(VectorStoreFacade.class);
-        doThrow(new RuntimeException("embed down")).when(vectorStore).add(any(), any(), any());
+        when(vectorStore.embed(any())).thenThrow(new RuntimeException("embed down"));
         KeywordSearchRepository keywordRepo = mock(KeywordSearchRepository.class);
         AdminService svc = new AdminService(Optional.of(api), mock(JdbcTemplate.class), mock(AppProperties.class),
                 OM, vectorStore, keywordRepo, mock(KeywordExtractor.class));
@@ -876,5 +876,48 @@ class AdminServiceTest {
         assertThat(result).isFalse();
         verify(keywordRepo, never()).deleteBySpringDocIds(any());
         verify(keywordRepo, never()).indexChunks(any());
+    }
+
+    @Test
+    @DisplayName("reindexChunk — LLM·임베딩을 기다리는 사이 청크가 바뀌면 옛 글로 덮지 않고 새 글로 다시 한다")
+    @SuppressWarnings("unchecked")
+    void reindexChunk_changedMeanwhile_startsOverWithTheNewText() {
+        ChromaApi api = mock(ChromaApi.class);
+        var old = new ChromaApi.GetEmbeddingResponse(List.of("c1"), List.of(), List.of("옛 글"), List.of(Map.of(MetaKey.VERSION, "v1", MetaKey.TAGS, "옛 태그")));
+        var now = new ChromaApi.GetEmbeddingResponse(List.of("c1"), List.of(), List.of("새 글"), List.of(Map.of(MetaKey.VERSION, "v1", MetaKey.TAGS, "새 태그")));
+        when(api.getEmbeddings(anyString(), anyString(), anyString(), any())).thenReturn(old, now);
+        VectorStoreFacade vectorStore = mock(VectorStoreFacade.class);
+        KeywordExtractor extractor = mock(KeywordExtractor.class);
+        when(extractor.enrichSingle(any())).thenAnswer(i -> new Document(((Document) i.getArgument(0)).getText(),
+                Map.of(MetaKey.EXCERPT_KEYWORDS, "낱말: " + ((Document) i.getArgument(0)).getText(), MetaKey.CHUNK_CONTEXT, "맥락")));
+        AdminService svc = new AdminService(Optional.of(api), mock(JdbcTemplate.class), mock(AppProperties.class),
+                OM, vectorStore, mock(KeywordSearchRepository.class), extractor);
+
+        assertThat(svc.reindexChunk("col", "c1", true)).isTrue();
+
+        ArgumentCaptor<List<Document>> written = ArgumentCaptor.forClass(List.class);
+        verify(vectorStore).write(eq("v1"), written.capture(), any());       // 옛 글은 한 번도 쓰지 않았다
+        Document d = written.getValue().get(0);
+        assertThat(d.getText()).isEqualTo("새 글");
+        assertThat(d.getMetadata()).containsEntry(MetaKey.EXCERPT_KEYWORDS, "낱말: 새 글").containsEntry(MetaKey.TAGS, "새 태그");
+    }
+
+    @Test
+    @DisplayName("reindexChunk — 쓰는 메타데이터는 쓰기 직전의 것 위에 얹는다(그사이 바뀐 태그를 되돌리지 않는다)")
+    @SuppressWarnings("unchecked")
+    void reindexChunk_keepsTagsChangedMeanwhile() {
+        ChromaApi api = mock(ChromaApi.class);
+        when(api.getEmbeddings(anyString(), anyString(), anyString(), any())).thenReturn(
+                new ChromaApi.GetEmbeddingResponse(List.of("c1"), List.of(), List.of("본문"), List.of(Map.of(MetaKey.VERSION, "v1", MetaKey.TAGS, "옛 태그"))),
+                new ChromaApi.GetEmbeddingResponse(List.of("c1"), List.of(), List.of("본문"), List.of(Map.of(MetaKey.VERSION, "v1", MetaKey.TAGS, "새 태그"))));
+        VectorStoreFacade vectorStore = mock(VectorStoreFacade.class);
+        AdminService svc = new AdminService(Optional.of(api), mock(JdbcTemplate.class), mock(AppProperties.class),
+                OM, vectorStore, mock(KeywordSearchRepository.class), mock(KeywordExtractor.class));
+
+        assertThat(svc.reindexChunk("col", "c1", false)).isTrue();
+
+        ArgumentCaptor<List<Document>> written = ArgumentCaptor.forClass(List.class);
+        verify(vectorStore).write(eq("v1"), written.capture(), any());
+        assertThat(written.getValue().get(0).getMetadata()).containsEntry(MetaKey.TAGS, "새 태그");
     }
 }

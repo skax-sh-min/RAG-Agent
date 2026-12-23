@@ -65,8 +65,8 @@ public final class BlockEdits {
         for (MarkdownBlocks.Block b : blocks) byStart.put(b.start(), b);
         Map<Integer, Touch> sorted = new TreeMap<>();
         for (Touch t : touches == null ? List.<Touch>of() : touches) {
-            if (t.block() != TOP && !byStart.containsKey(t.block())) throw new IllegalArgumentException("문서에 없는 자리입니다: " + t.block());
-            if (sorted.put(t.block(), t) != null) throw new IllegalArgumentException("같은 자리를 두 번 고쳤습니다: " + t.block());
+            if (t.block() != TOP && !byStart.containsKey(t.block())) throw new RefusedException("editor.why.no-place", t.block());
+            if (sorted.put(t.block(), t) != null) throw new RefusedException("editor.why.twice", t.block());
         }
         List<EditPlanner.Hunk> out = new ArrayList<>();
         List<Placed> placed = new ArrayList<>();
@@ -99,7 +99,7 @@ public final class BlockEdits {
                 // 뒤에 넣은 글은 따로 둔다 — 한 구간으로 묶으면 청크 경계에 넣은 글인데도 앞 청크의 수정으로 보여 자리를 고를 수 없다
                 if (!added.isEmpty()) put(out, placed, b.end(), b.end(), t.block(), added, true, tight);
             } else if (DELETE.equals(action)) {
-                if (b.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 지울 수 없습니다");
+                if (b.type() == MarkdownBlocks.Type.PAGE) throw new RefusedException("editor.why.page-delete");
                 if (added.isEmpty()) {
                     // 앞이 빈 줄이면 뒤따르는 빈 줄도 함께 지운다 — 빈 줄이 두 겹으로 남지 않게
                     int end = b.end();
@@ -109,7 +109,7 @@ public final class BlockEdits {
                     put(out, placed, b.start(), b.end(), t.block(), added, false, tight);
                 }
             } else {
-                throw new IllegalArgumentException("알 수 없는 작업입니다: " + action);
+                throw new RefusedException("editor.why.unknown-action", action);
             }
         }
         return new Resolved(List.copyOf(out), List.copyOf(placed));
@@ -139,25 +139,25 @@ public final class BlockEdits {
     public static String markdown(List<String> md, List<MarkdownBlocks.Block> blocks, Integer block, Content content) {
         Map<Integer, MarkdownBlocks.Block> byStart = new HashMap<>();
         for (MarkdownBlocks.Block b : blocks) byStart.put(b.start(), b);
-        if (block != null && !byStart.containsKey(block)) throw new IllegalArgumentException("문서에 없는 자리입니다: " + block);
+        if (block != null && !byStart.containsKey(block)) throw new RefusedException("editor.why.no-place", block);
         return String.join("\n", render(content, block == null ? null : byStart.get(block), md, byStart));
     }
 
     /** 블록 하나의 새 줄들. 비었으면 빈 목록(부르는 쪽이 지우기로 본다). */
     private static List<String> render(Content c, MarkdownBlocks.Block old, List<String> md, Map<Integer, MarkdownBlocks.Block> byStart) {
-        if (c == null) throw new IllegalArgumentException("내용이 없습니다");
-        if (old != null && old.type() == MarkdownBlocks.Type.PAGE) throw new IllegalArgumentException("쪽 구분선은 고칠 수 없습니다");
+        if (c == null) throw new RefusedException("editor.why.no-content");
+        if (old != null && old.type() == MarkdownBlocks.Type.PAGE) throw new RefusedException("editor.why.page-edit");
         List<String> was = old == null ? List.of() : md.subList(old.start(), old.end());
         if (c.raw() != null) return raw(c.raw());
         MarkdownBlocks.Type type;
         try {
             type = MarkdownBlocks.Type.valueOf(c.type() == null ? "" : c.type());
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("알 수 없는 블록입니다: " + c.type());
+            throw new RefusedException("editor.why.unknown-block", String.valueOf(c.type()));
         }
         boolean same = old != null && old.type() == type;
         switch (type) {
-            case PAGE -> throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
+            case PAGE -> throw new RefusedException("editor.why.page-insert");
             case TABLE -> {
                 MarkdownBlocks.Block src = same ? old : moved(c, type, byStart);
                 if (src != null) return TableEdit.write(md.subList(src.start(), src.end()), c.rows(), c.cols());
@@ -191,7 +191,7 @@ public final class BlockEdits {
     private static MarkdownBlocks.Block moved(Content c, MarkdownBlocks.Type type, Map<Integer, MarkdownBlocks.Block> byStart) {
         if (c.from() == null) return null;
         MarkdownBlocks.Block src = byStart.get(c.from());
-        if (src == null || src.type() != type) throw new IllegalArgumentException("옮긴 블록의 원래 자리를 찾을 수 없습니다: " + c.from());
+        if (src == null || src.type() != type) throw new RefusedException("editor.why.moved-from", String.valueOf(c.from()));
         return src;
     }
 
@@ -199,7 +199,7 @@ public final class BlockEdits {
     static String caption(String description) {
         String d = ChunkImageEditor.cleanDescription(description);
         if (d.length() > VisionDescriptionService.MAX_CAPTION_CHARS) {
-            throw new IllegalArgumentException("그림 설명은 " + VisionDescriptionService.MAX_CAPTION_CHARS + "자까지 쓸 수 있습니다(지금 " + d.length() + "자)");
+            throw new RefusedException("editor.why.caption-long", VisionDescriptionService.MAX_CAPTION_CHARS, d.length());
         }
         return d;
     }
@@ -221,17 +221,17 @@ public final class BlockEdits {
         List<String> l = new ArrayList<>(MdLines.split(raw));
         while (!l.isEmpty() && l.get(0).isBlank()) l.remove(0);
         while (!l.isEmpty() && l.get(l.size() - 1).isBlank()) l.remove(l.size() - 1);
-        if (l.stream().filter(MdLines::fence).count() % 2 != 0) throw new IllegalArgumentException("코드 블록이 닫히지 않았습니다 — ``` 의 짝을 맞춰 주세요");
+        if (l.stream().filter(MdLines::fence).count() % 2 != 0) throw new RefusedException("editor.why.fence-open");
         boolean code = false;
         for (String line : l) {
             if (MdLines.fence(line)) code = !code;
-            else if (!code && MdLines.marker(line)) throw new IllegalArgumentException("쪽 구분선은 넣을 수 없습니다");
+            else if (!code && MdLines.marker(line)) throw new RefusedException("editor.why.page-insert");
         }
         return l;
     }
 
     private static String requirePath(String path) {
-        if (path == null || path.isBlank()) throw new IllegalArgumentException("그림 파일이 없습니다");
+        if (path == null || path.isBlank()) throw new RefusedException("editor.why.no-image");
         return path.strip();
     }
 }

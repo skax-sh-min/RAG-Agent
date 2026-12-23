@@ -117,6 +117,23 @@ class RateLimitFilterTest {
     }
 
     @Test
+    @DisplayName("policyFor — 문서 이름이 정책을 고르지 못한다: sync·chat·images 로 시작하는 문서의 편집도 default")
+    void policyFor_ignoresNamesInsideThePath() {
+        for (String doc : java.util.List.of("sync-job.md_ab12cd34", "chatbot-guide.docx_ab12cd34", "images_ab12cd34", "sync", "chat", "images")) {
+            assertThat(filter.policyFor(reqFor("POST", "/admin/documents/" + doc + "/edit/plan"))).as(doc).isEqualTo("default");
+            assertThat(filter.policyFor(reqFor("GET", "/admin/documents/" + doc + "/edit/blocks"))).as(doc).isEqualTo("default");
+            assertThat(filter.policyFor(reqFor("PATCH", "/ui/documents/" + doc + "/tags"))).as(doc).isEqualTo("default");
+        }
+        assertThat(filter.policyFor(reqFor("POST", "/ui/documents/doc_a/images/move"))).isEqualTo("default");
+        assertThat(filter.policyFor(reqFor("GET", "/chat/thread-1"))).isEqualTo("chat");
+        assertThat(filter.policyFor(reqFor("GET", "/ui/chatter"))).isEqualTo("default");
+        // 앱을 하위 경로에 올려도 같다
+        MockHttpServletRequest sub = reqFor("POST", "/rag/ui/chat/stream");
+        sub.setContextPath("/rag");
+        assertThat(filter.policyFor(sub)).isEqualTo("chat");
+    }
+
+    @Test
     @DisplayName("한도 초과 시 429 + Retry-After 헤더")
     void blocks_after_limit_with_429_and_retry_after() throws Exception {
         int limit = 3;

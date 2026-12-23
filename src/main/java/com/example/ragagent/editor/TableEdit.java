@@ -34,6 +34,10 @@ public final class TableEdit {
     private static final Pattern SEPARATOR = Pattern.compile("^\\s*:?-+:?\\s*$");
     private static final Pattern BR = Pattern.compile("<br\\s*/?>", Pattern.CASE_INSENSITIVE);
 
+    /** 글자로 친 {@code <br>} — 칸 안에서는 {@code \<br>} 도 줄바꿈으로 읽히므로({@code C:\temp\<br>D:\} 같은 원본이 있다) {@code &lt;br>} 로 적는다. */
+    private static final Pattern TYPED_BR = Pattern.compile("\\\\<(?=br\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern KEPT_BR = Pattern.compile("&lt;(?=br\\b)", Pattern.CASE_INSENSITIVE);
+
     private static final Pattern LEADING_BR = Pattern.compile("^(?:<br\\s*/?>\\s*)+", Pattern.CASE_INSENSITIVE);
 
     private TableEdit() {}
@@ -92,11 +96,11 @@ public final class TableEdit {
 
     /** 칸의 원문을 글로 — {@code <br>} 는 줄바꿈, {@code \|} 는 {@code |}. */
     private static String decode(String raw) {
-        return BR.matcher(raw.strip()).replaceAll("\n").replace("\\|", "|");
+        return KEPT_BR.matcher(BR.matcher(raw.strip()).replaceAll("\n").replace("\\|", "|")).replaceAll("\\\\<");
     }
 
     static String encode(List<InlineText.Span> spans) {
-        return InlineText.write(spans == null ? List.of() : spans).strip().replace("|", "\\|").replaceAll("\\s*\n\\s*", "<br>");
+        return TYPED_BR.matcher(InlineText.write(spans == null ? List.of() : spans).strip()).replaceAll("&lt;").replace("|", "\\|").replaceAll("\\s*\n\\s*", "<br>");
     }
 
     /**
@@ -107,7 +111,7 @@ public final class TableEdit {
      * @param cols 새 열마다 원래 열 번호, 새 열이면 -1 — 구분선의 정렬 표시를 옮긴다
      */
     static List<String> write(List<String> old, List<List<NewCell>> rows, List<Integer> cols) {
-        if (rows == null || rows.isEmpty() || cols == null || cols.isEmpty()) throw new IllegalArgumentException("표가 비었습니다");
+        if (rows == null || rows.isEmpty() || cols == null || cols.isEmpty()) throw new RefusedException("editor.why.table-empty");
         List<List<String>> was = new ArrayList<>();
         for (int i = 0; i < old.size(); i++) if (i != 1) was.add(cells(old.get(i)));
         List<String> sep = old.size() > 1 ? cells(old.get(1)) : List.of();
@@ -117,7 +121,7 @@ public final class TableEdit {
         List<String> out = new ArrayList<>();
         for (int r = 0; r < rows.size(); r++) {
             List<NewCell> row = rows.get(r);
-            if (row.size() != cols.size()) throw new IllegalArgumentException("표의 열 수가 줄마다 다릅니다");
+            if (row.size() != cols.size()) throw new RefusedException("editor.why.table-width");
             boolean untouched = sameCols;
             for (int c = 0; c < row.size() && untouched; c++) {
                 NewCell x = row.get(c);

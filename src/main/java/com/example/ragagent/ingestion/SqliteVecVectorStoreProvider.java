@@ -337,7 +337,7 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     public List<float[]> embed(List<Document> docs) {
         Map<String, float[]> byId = new HashMap<>();
         List<Document> inputs = docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList();
-        for (List<Document> batch : batchingStrategy.batch(inputs)) {
+        for (List<Document> batch : VectorStoreProvider.batches(batchingStrategy, inputs)) {
             List<float[]> v = embedBatchWithFallback(indexingEmbeddingModel, batch.stream().map(Document::getText).toList());
             for (int i = 0; i < batch.size(); i++) byId.put(batch.get(i).getId(), v.get(i));
         }
@@ -374,6 +374,13 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     @Override
     public void updateTags(String userId, String version, List<String> springDocIds, String tagsCsv) {
         if (springDocIds == null || springDocIds.isEmpty()) return;
+        // 읽어서 고쳐 쓰는 사이에 끝난 저장이 바꾼 순번·맥락을 옛 값으로 덮지 않게 한 트랜잭션으로 한다
+        TransactionTemplate tx = transactionTemplate();
+        if (tx == null) retag(springDocIds, tagsCsv);
+        else tx.executeWithoutResult(s -> retag(springDocIds, tagsCsv));
+    }
+
+    private void retag(List<String> springDocIds, String tagsCsv) {
         String placeholders = springDocIds.stream().map(id -> "?").collect(Collectors.joining(","));
         List<Object[]> rows = jdbc.query(
                 "SELECT spring_doc_id, metadata FROM vec_document_chunks WHERE spring_doc_id IN (" + placeholders + ")",

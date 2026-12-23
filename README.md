@@ -8,7 +8,7 @@ A self-hosted Q&A assistant that answers from your own documents. Upload manuals
 - **Local first** — any OpenAI-compatible server (LM Studio, llama.cpp) or cloud providers, with routing, failover and concurrency limits; a fully offline setup needs no Docker (SQLite + sqlite-vec).
 - **Knowledge that grows** — users report wrong passages and propose new knowledge; admins review them into the search corpus.
 
-Built on Spring Boot 4.1 + Spring AI 2.0 and Java 21, with a Thymeleaf + HTMX web UI (Korean/English) and a REST API.
+Built on Spring Boot 4.2 + Spring AI 2.1 and Java 21, with a Thymeleaf + HTMX web UI (Korean/English) and a REST API.
 
 ## Supported platforms
 
@@ -17,8 +17,8 @@ The app runs on any 64-bit OS with a Java 21 JDK/JRE; the native pieces (sqlite-
 | OS / architecture | App (jar) | sqlite-vec bundled in the jar | Scripts in `scripts/` |
 |---|---|---|---|
 | Windows 10+ x64 | supported | yes | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` |
-| macOS arm64 (Apple Silicon) · x64 (Intel) | supported | yes | `run_by_jar.sh`, `run_by_mvn.sh`; `macos_*` for Apple Container on Apple Silicon |
-| Linux x64 · arm64 on glibc (Ubuntu, Debian, RHEL family …) | supported | yes | `run_by_jar.sh`, `run_by_mvn.sh`, `ubuntu_*` (Docker) |
+| macOS arm64 (Apple Silicon) · x64 (Intel) | supported | yes | `run_by_jar.sh`, `run_by_mvn.sh`; `*_by_apple_container.sh` for Apple Container on Apple Silicon |
+| Linux x64 · arm64 on glibc (Ubuntu, Debian, RHEL family …) | supported | yes | `run_by_jar.sh`, `run_by_mvn.sh`, `*_by_docker.sh` (Docker) |
 | Docker image (Alpine / musl) | supported | **no** — mount your own `vec0` | `docker-compose.yml` |
 | Anything else (Windows ARM, 32-bit OS/JVM, BSD …) | needs a JVM; untested | no — use the Chroma backend or your own `vec0` | — |
 
@@ -32,6 +32,8 @@ There is no CI matrix (GitHub Actions is not used): the tests (`mvn test -Pall-t
 cp .env.example .env   # configure environment variables
 docker-compose up --build
 ```
+
+> **First start — the administrator account.** Set `AUTH_SETUP_TOKEN` in `.env` to a random value of **32 characters or more** before the first start (for example the output of `openssl rand -hex 24`), then open `/setup` and enter that token with the new account's email and password. Without the token `/setup` only shows a notice and no administrator can be created — and with `AUTH_ENABLED=false` every page leads to `/setup` until one exists. The token is not needed afterwards. Applies to every way of running the app below.
 
 ### Local Build
 
@@ -73,7 +75,7 @@ The built JAR is generated at `target/rag-agent-*.jar`.
 
 > **Vector store backend** — defaults to ChromaDB. Set `VECTORSTORE_TYPE=sqlite-vec` to store vectors in the SQLite file instead and **skip the "Start Chroma" step** below (the `vec0` native extension is bundled in the jar — Windows x64, macOS arm64/x64, Linux x64/arm64 on glibc; other platforms, Docker/Alpine: provide your own, see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md)). For a fully offline, no-Docker setup (sqlite-vec + local llama-server), see [OPERATOR_MANUAL.md §4.5](docs/OPERATOR_MANUAL.md#45-폐쇄망air-gapped--노-도커-실행).
 
-> **Chroma version — v2 API required.** Spring AI 2.0.2's `ChromaApi` calls only `/api/v2/tenants/{tenant}/databases/{database}/…`, and tenants/databases don't exist in Chroma's v1 API, so a v1-era server (0.5.x and earlier) is **not** compatible. The commands below and `docker-compose.yml` pin `chromadb/chroma:1.0.21` rather than `:latest`, since Chroma has changed its HTTP API across major versions before. Bump the pin deliberately, not implicitly.
+> **Chroma version — v2 API required.** Spring AI 2.1's `ChromaApi` calls only `/api/v2/tenants/{tenant}/databases/{database}/…`, and tenants/databases don't exist in Chroma's v1 API, so a v1-era server (0.5.x and earlier) is **not** compatible. The commands below and `docker-compose.yml` pin `chromadb/chroma:1.0.21` rather than `:latest`, since Chroma has changed its HTTP API across major versions before. Bump the pin deliberately, not implicitly.
 
 #### Development mode (run from source)
 
@@ -153,6 +155,7 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 |----------|----------|---------|-------------|
 | `SERVER_PORT` | — | `8080` | Port the application listens on. Change only on conflict with another local service |
 | `AUTH_ENABLED` | — | `true` | Spring Security form login on/off (`app.auth.enabled`). `false` = no-login deployment: CSRF off, stateless sessions, `NoAuthAutoLoginFilter` injects a guest/admin identity and redirects to `/setup` until an admin exists — see [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) |
+| `AUTH_SETUP_TOKEN` | for the first start ✅ | none | One-time token for creating the first administrator at `/setup` (`app.auth.setup-token`, **32+ characters**). Unset or shorter: `/setup` shows a notice instead of the form and no administrator can be created, in any auth mode. Can be removed once an administrator exists |
 | `AUTH_MANAGEMENT_ONLY` | — | `false` | Only meaningful with `AUTH_ENABLED=false` (`app.auth.management-only`). Chat and browsing stay guest-open while `/admin/**` and the document-write routes require a real login (gated `hasRole("ADMIN")`, not merely authenticated) |
 | `AUTH_GUEST_IDENTITY` | — | `shared` | How a no-auth visitor gets a `userId` (`app.auth.guest-identity`): `shared` (one guest for everyone, the pre-existing behavior) / `ip` / `cookie` / `hybrid` (recommended — long-lived `rag_visitor` cookie, IP otherwise). An unknown or blank value normalizes back to `shared` |
 | `LOCAL_LLM_URL` | to use this provider ✅ | none | `providers[1]` (`local`) endpoint (also used as embedding fallback, which is not gated by G3 below). **If unset or blank, this provider is disabled entirely** — no longer silently falls back to `http://localhost:1234/v1`. If set, startup calls `GET {URL}/models` to confirm it's reachable and the configured model is in the response — **the app refuses to start** if that check fails (G3, see [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성)) |
@@ -287,7 +290,7 @@ See [OPERATOR_MANUAL.md §5](docs/OPERATOR_MANUAL.md#5-llm-프로바이더-설�
 
 ```
 rag_java/
-├── pom.xml                            # Spring Boot 4.1.2 + Spring AI 2.0.2
+├── pom.xml                            # Spring Boot 4.2.0 + Spring AI 2.1.0
 ├── Dockerfile / docker-compose.yml
 ├── .env.example
 ├── scripts/
@@ -529,7 +532,7 @@ User question
 | `POST` | `/ui/chunk-reports` | Report a chunk as wrong/outdated from the source-text popup (§10.14, guest-open; admins get a "청크 수정" shortcut into `/admin` instead) |
 | `GET/POST` | `/login` | Login page (auth mode, or no-auth management-only submode) |
 | `GET/POST` | `/signup` | Sign-up page (auth mode only) |
-| `GET/POST` | `/setup` | First-run admin setup — open in **every** auth mode, since this is the only path that creates a `ROLE_ADMIN` account (`/signup` only ever makes `ROLE_USER`) and the admin-gated surface is unreachable without one. Closes itself: redirects once an admin exists |
+| `GET/POST` | `/setup` | First-run admin setup — open in **every** auth mode, since this is the only path that creates a `ROLE_ADMIN` account (`/signup` only ever makes `ROLE_USER`) and the admin-gated surface is unreachable without one. Needs `AUTH_SETUP_TOKEN` (32+ characters). Closes itself: redirects once an admin exists |
 
 ### REST API
 

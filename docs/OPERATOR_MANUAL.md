@@ -61,7 +61,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
 
 ## 1. 시스템 개요
 
-**기술 스택**: Spring Boot 4.1.2 + Spring AI 2.0.2, Java 21 Virtual Threads  
+**기술 스택**: Spring Boot 4.2.0 + Spring AI 2.1.0, Java 21 Virtual Threads  
 **벡터 DB**: ChromaDB(기본) 또는 sqlite-vec — `VECTORSTORE_TYPE`으로 선택 (§3.1 참조)  
 **대화 저장**: SQLite WAL  
 **프론트엔드**: Thymeleaf + HTMX (SSE 스트리밍)
@@ -89,7 +89,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
 
 ```
 rag_java/
-├── pom.xml                     # Spring Boot 4.1.2 + Spring AI 2.0.2
+├── pom.xml                     # Spring Boot 4.2.0 + Spring AI 2.1.0
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .env.example
@@ -147,9 +147,9 @@ rag_java/
 
 | OS / 아키텍처 | 앱(jar) | sqlite-vec — jar 에 번들 | 제공 스크립트(`scripts/`) | 비고 |
 |---|---|---|---|---|
-| Windows 10 이상, x64 | 지원 | 번들(Windows x64) | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` | 테스트·런처 업데이트 확인이 이뤄진 환경. 릴리즈 스크립트는 Git for Windows(Git Bash) 필요 |
-| Linux x64 · arm64, **glibc**(Ubuntu · Debian · RHEL 계열 등) | 지원 | 번들(Linux x64 / arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`ubuntu_run_by_docker.sh`·`ubuntu_stop_by_docker.sh`·`ubuntu_reset_data_by_docker.sh` | arm64(라즈베리 파이 포함)는 **64비트 OS + 64비트 JDK** 여야 합니다 |
-| macOS Apple Silicon(arm64) | 지원 | 번들(macOS arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`macos_run_by_apple_container.sh`·`macos_stop_by_apple_container.sh`·`macos_reset_data_by_apple_container.sh` | Docker Desktop 또는 Apple Container(위 표) |
+| Windows 10 이상, x64 | 지원 | 번들(Windows x64) | `run_by_jar.cmd`, `run_by_mvn.cmd`, `release.cmd` | 테스트·런처 업데이트 확인이 이뤄진 환경. 릴리즈 스크립트는 Git for Windows(Git Bash) 필요. 스크립트 없이 띄울 때는 JVM 옵션이 하나 필요합니다([§8](#windows-에서-앱이-로그-없이-꺼짐-0xc0000005)) |
+| Linux x64 · arm64, **glibc**(Ubuntu · Debian · RHEL 계열 등) | 지원 | 번들(Linux x64 / arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`run_by_docker.sh`·`stop_by_docker.sh`·`reset_data_by_docker.sh` | arm64(라즈베리 파이 포함)는 **64비트 OS + 64비트 JDK** 여야 합니다 |
+| macOS Apple Silicon(arm64) | 지원 | 번들(macOS arm64) | `run_by_jar.sh`·`run_by_mvn.sh`·`run_by_apple_container.sh`·`stop_by_apple_container.sh`·`reset_data_by_apple_container.sh` | Docker Desktop 또는 Apple Container(위 표) |
 | macOS Intel(x64) | 지원 | 번들(macOS x64) | `run_by_jar.sh`·`run_by_mvn.sh` | Apple Container 는 Apple Silicon 대안이라 Docker Desktop 사용 |
 | Docker 이미지(Alpine = **musl**) | 지원 — 이미지가 Alpine 기반(`eclipse-temurin:21-jre-alpine`) | **번들 사용 불가** | `docker-compose.yml` | sqlite-vec 모드는 musl 용 `vec0` 를 마운트해 `SQLITE_VEC_EXTENSION_PATH` 지정(아래) |
 | 그 밖(Windows ARM · 32비트 OS/JVM · BSD 등) | JVM 이 있으면 실행은 되나 미검증 | 번들 없음 | — | chroma 백엔드를 쓰거나 `vec0` 를 직접 받아 `SQLITE_VEC_EXTENSION_PATH` 지정 |
@@ -240,6 +240,7 @@ copy .env.example .env
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함, 예: `2026-10-14 13:52:03.905+09:00`)·감사 로그 파일 회전·정기 백업 시각(`DB_BACKUP_CRON`)·백업 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 입니다. `TZ`/`-Duser.timezone`(JVM 시간대)과도 무관해서, TZ 설정 없는 컨테이너(UTC)에서도 이 시계로 찍고 돕니다. 틀린 값이면 기동이 멈춥니다. 재기동 필요 |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. 재기동 필요 — 상세는 아래 "업로드 크기 제한" |
 | `AUTH_ENABLED` | — | `true` | `false`로 설정하면 로그인 없이 실행 (no-auth 모드). 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
+| `AUTH_SETUP_TOKEN` | 첫 실행 때 ✅ | — | `/setup` 에서 **첫 관리자**를 만들 때 한 번 쓰는 토큰(`app.auth.setup-token`, **32자 이상** — 예: `openssl rand -hex 24` 의 출력). 없거나 짧으면 `/setup` 에 폼 대신 안내만 보이고 **어느 인증 모드에서도 관리자를 만들 수 없습니다**. no-auth 모드는 관리자가 생길 때까지 모든 화면이 `/setup` 으로 가므로 앱을 쓸 수 없습니다. 관리자를 만든 뒤에는 지워도 됩니다 ([§9.4](#94-인증-토글-no-auth-모드)) |
 | `DOMAIN` | — | `localhost` | Docker Compose의 `caddy` 컨테이너가 사용하는 도메인명. `localhost`이면 Caddy 로컬 CA 인증서 자동 생성. 운영 시 실제 도메인(예: `myrag.duckdns.org`)으로 변경 |
 | `USE_CADDY_REVERSE_PROXY_HTTPS` | — | `true` | 세션 쿠키 `Secure` 플래그 제어 (`server.servlet.session.cookie.secure`). Caddy HTTPS 환경에서는 `true`(기본값). **HTTP 로컬 단독 실행 시 반드시 `false`로 변경** — `true` 상태에서 HTTP로 접근하면 쿠키가 전송되지 않아 로그인 불가 |
 
@@ -251,6 +252,7 @@ copy .env.example .env
 | `CHUNK_OVERLAP` | `0` | 0 ~ CHUNK_SIZE × 0.25 | 청크 간 중복 (문자 수). 청크 경계 문맥 보완 전용. **기본값 0**은 관리자 매뉴얼 §3.3 문서 내보내기의 유일한 휴리스틱 단계(overlap 제거)를 애초에 불필요하게 만들고, 섹션 인식 분할이 이미 소제목·부모 헤딩 컨텍스트를 청크에 붙여 주므로 문자 단위 중복의 실익이 크지 않다는 판단 |
 | `MIN_CHUNK_SIZE` | `500` | 50 ~ CHUNK_SIZE × 0.25 | 청크/섹션 병합 최소 길이 기준. DOCX·TXT·MD는 이 값 미만인 챕터(헤딩) 섹션을 다음 섹션과 병합하고(단 상위=부모 헤딩 방향은 금지), 슬라이딩 분할 뒤에도 이보다 작은 청크는 직전 청크로 뒤로 병합한다(§청킹 상세는 PIPELINE.md §6.4) |
 | `CHUNK_SPLIT_GRANULAR` | `false` | true/false | 청크 분할 전략 (hot). `false`=크기 기준 병합(기본, 위 `MIN_CHUNK_SIZE` 적용). `true`=소제목 최대 분할 — `MIN_CHUNK_SIZE`를 무시하고 헤딩마다 분할하되 "제목+2문장 이내" 도입부만 하위 챕터와 통합, 표·코드 블록은 경계를 옮겨 보존, PPTX/PDF는 1슬라이드=1청크. **이미 인덱싱된 문서는 ↺ 재인덱싱해야 전환됨** — [§6.5](#65-청크-분할-전략-크기-기준-병합--소제목-최대-분할) |
+| `IMAGE_STORAGE` | `local` | local / db | 새로 인덱싱하는 문서에서 뽑은 **그림을 둘 곳** (hot — `/settings` 인덱싱 카드의 「그림 저장 위치」, 다음 업로드부터). `local`=`{DATA_DIR}/images/`, `db`=`memory.db` 의 `document_image` 테이블(DB 백업에 그림이 함께 실려 백업 파일이 그만큼 커집니다). 이미 인덱싱된 문서의 그림은 지금 있는 곳에 남습니다 |
 | `SEARCH_TOP_K` | `10` | 2 ~ 15 | 벡터 검색 반환 문서 수. 높을수록 재현율↑, 토큰↑. **검증 호출에 실리는 발췌량(`topK × CHUNK_SIZE`)도 이 값이 정한다** — 그 호출이 이 앱 최대의 단일 요청이므로, n_ctx 가 좁으면 여기부터 낮춘다([§8 n_ctx 산정](#8-문제-해결)) |
 | `SEARCH_SIMILARITY_THRESHOLD` | `0.3` | 0.0 ~ 0.75 | 청크 유지 최소 코사인 유사도. `0.0`=전체 수용. 기본 `0.3`은 **관련 있는 청크는 걸리지 않으면서 `topK`가 그만큼 요구했다는 이유만으로 딸려 오는 꼬리를 잘라내는** 수준의 바닥값이다. `VectorStoreProvider` 내부에 걸리므로 **벡터 축에만** 적용된다(큐레이션 축의 벡터 쪽도 함께 걸러지지만, BM25 축은 — 문서든 큐레이션이든 — 걸러지지 않는다) — 즉 이 값을 올리면 키워드 축의 상대 비중이 자동으로 올라간다. `SEARCH_RRF_KEYWORD_WEIGHT`와 **같은 단계에 함께 올리지 말 것**. 더 올릴 때(0.5~0.75)는 골든셋 recall 확인 후 적용. **통과한 청크가 `SEARCH_TOP_K` 의 70% 보다 적으면** 그 질의에서만 임계값을 **0.05 낮춰 한 번 더** 거른다(더 내려가지 않는다 · 이미 가져온 후보를 다시 거르므로 추가 조회 없음 · 큐레이션 축은 제외 — `LOGGING_LEVEL=DEBUG` 의 `[SEARCH] 유사도 임계값 … 로 낮춰` 줄) |
 | `SEARCH_MULTIQUERY_ENABLED` | `true` | true/false | 검색 전 질의 다중 확장(LLM) 여부. `false`면 임계 경로 첫 LLM 콜 제거 |
@@ -440,7 +442,7 @@ app.embedding.max-concurrent-batches=4
 
 | 변수 | 기본값 | 설명 |
 |------|--------|------|
-| `LOGGING_LEVEL` | `INFO` | 앱 전체 로그 레벨을 일괄 설정합니다. `com.example.ragagent`(앱 코드), `org.springframework.ai.openai`(Spring AI 내부), `reactor.netty.http.client`(HTTP 와이어 로그) 세 로거가 이 값을 공유합니다.<br>• `INFO` — 인덱싱 시작/완료, 동기화 결과, 프로바이더 등록 이벤트만 출력 (운영 환경 기본값)<br>• `DEBUG` — 에이전트 흐름(Classifier→Retrieval→Answer→Critic), 프로바이더 라우팅 결정, LLM 요청 curl 재현 명령 출력. 질문 1건마다 `[PROMPT]` 두 줄(**답변**·**검증**)이 구성 요소별 토큰·바이트로 찍혀 무엇이 창을 채웠는지 바로 보입니다 — 문서가 크면 `SEARCH_TOP_K`/`CHUNK_SIZE`, 이력이 크면 `SUMMARY_RECENT_RAW_TURNS`/`MEMORY_FETCH_LIMIT_TURNS` 를 조절합니다(검증 줄이 답변 줄보다 큰 것이 정상입니다 — 답변 전문과 응답 스키마가 더 얹히므로). **프롬프트 원문·검색 문서·대화 이력이 포함**되므로 운영 환경에서는 사용 금지<br>• `TRACE` — HTTP body 바이트 전체 출력 (SSE 청크 포함, 매우 방대). 짧은 디버깅 후 즉시 해제 권장<br>재시작 없이 레벨을 바꾸려면 `/settings` 의 **운영** 카드 「로그 수준」(관리자, 세 로거에 함께 · 재기동 뒤에도 유지 · [기본값]으로 이 환경변수 값에 복귀) 또는 Actuator → [§8 런타임 레벨 변경](#8-문제-해결) 참조 |
+| `LOGGING_LEVEL` | `INFO` | 앱 전체 로그 레벨을 일괄 설정합니다. `com.example.ragagent`(앱 코드), `org.springframework.ai.openai`(Spring AI 내부), `reactor.netty.http.client` 세 로거가 이 값을 공유합니다(LLM 요청은 앱 코드 로거에만 찍힙니다 — 뒤의 둘은 지금 남기는 줄이 거의 없습니다).<br>• `INFO` — 인덱싱 시작/완료, 동기화 결과, 프로바이더 등록 이벤트만 출력 (운영 환경 기본값)<br>• `DEBUG` — 에이전트 흐름(Classifier→Retrieval→Answer→Critic), 프로바이더 라우팅 결정, LLM 요청의 주소와 본문(JSON) 출력. 질문 1건마다 `[PROMPT]` 두 줄(**답변**·**검증**)이 구성 요소별 토큰·바이트로 찍혀 무엇이 창을 채웠는지 바로 보입니다 — 문서가 크면 `SEARCH_TOP_K`/`CHUNK_SIZE`, 이력이 크면 `SUMMARY_RECENT_RAW_TURNS`/`MEMORY_FETCH_LIMIT_TURNS` 를 조절합니다(검증 줄이 답변 줄보다 큰 것이 정상입니다 — 답변 전문과 응답 스키마가 더 얹히므로). **프롬프트 원문·검색 문서·대화 이력이 포함**되므로 운영 환경에서는 사용 금지<br>• `TRACE` — 같은 LLM 요청을 그대로 다시 보낼 수 있는 **curl 명령** 모양으로 출력(API 키는 가립니다). 짧은 디버깅 후 즉시 해제 권장<br>재시작 없이 레벨을 바꾸려면 `/settings` 의 **운영** 카드 「로그 수준」(관리자, 세 로거에 함께 · 재기동 뒤에도 유지 · [기본값]으로 이 환경변수 값에 복귀) 또는 Actuator → [§8 런타임 레벨 변경](#8-문제-해결) 참조 |
 | `SPRING_SECURITY_LOGGING_LEVEL` | `WARN` | Spring Security 로그 레벨 (`logging.level.org.springframework.security`). `DEBUG`로 변경하면 인증 필터·세션 생성·권한 결정 과정이 상세하게 출력됨. 인증 이슈 디버깅 시에만 임시 사용 권장 |
 
 #### 설정 예시
@@ -660,6 +662,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | 액션 | 언제 |
 |---|---|
 | `document.upload` / `.delete` / `.sync` / `.export` / `.tags_update` / `.display_name_update` | 문서 관리 |
+| `document.edit` / `document.edit.undo` / `chunk.edit` / `chunk.delete` | 문서 편집 화면과 청크 화면의 저장·저장 취소(고친·새·지운·따라 바뀐 청크 수) · 변환 MD 는 두고 청크만 바꾼 저장(본문인지 요약·키워드인지)과 삭제 |
 | `thread.delete` / `thread.routing-mode` | 사용자가 자기 대화를 삭제·라우팅 모드 변경 (삭제 시 회수된 큐레이션 수 포함) |
 | `turn.delete` / `turn.feedback` / `turn.image.exclude` / `turn.source.exclude` | 턴 단위 조작 |
 | `curated.submission.create` / `.update` / `.withdraw` / `.approve` / `.reject` | 지식 제안 — 작성자의 등록·수정·철회(승인본 회수 건수 포함), 관리자의 승인·거부. §10.11 이전의 `curated.edit`(채팅 버블의 좋아요 편집)는 그 경로와 함께 사라졌다 |
@@ -1349,7 +1352,7 @@ Compress-Archive -Path data -DestinationPath ("backup-before-tag-scope-" + $ts +
 
 공통 삭제 대상:
 - `data/memory.db` (+`-wal`/`-shm`)
-- **옛 `SQLITE_VEC_DB_PATH` 를 설정한 배포라면 그 파일도 함께** — 예: `data/vector.db`(+`-wal`/`-shm`). ⚠️ 그 배포에서는 **대화·계정·설정·레지스트리·벡터가 전부 그 파일에 있으므로**, `memory.db` 만 지우면 아무것도 초기화되지 않습니다([§6.2.1](#621-sqlite-파일별-테이블-구성)). `scripts/ubuntu_reset_data_by_docker.sh` 와 `scripts/macos_reset_data_by_apple_container.sh` 는 `data/memory.db` 와 `data/vector.db` 를 지웁니다
+- **옛 `SQLITE_VEC_DB_PATH` 를 설정한 배포라면 그 파일도 함께** — 예: `data/vector.db`(+`-wal`/`-shm`). ⚠️ 그 배포에서는 **대화·계정·설정·레지스트리·벡터가 전부 그 파일에 있으므로**, `memory.db` 만 지우면 아무것도 초기화되지 않습니다([§6.2.1](#621-sqlite-파일별-테이블-구성)). `scripts/reset_data_by_docker.sh` 와 `scripts/reset_data_by_apple_container.sh` 는 `data/memory.db` 와 `data/vector.db` 를 지웁니다
 - `data/documents/`
 - `data/converted/`
 - `data/images/`
@@ -1392,7 +1395,7 @@ docker compose --profile chroma up --build -d
 docker compose up --build -d
 ```
 
-- no-auth 모드(`AUTH_ENABLED=false`)면 `/setup`에서 관리자 계정을 다시 생성합니다.
+- `/setup`에서 관리자 계정을 다시 생성합니다 — `AUTH_SETUP_TOKEN`(32자 이상)을 지웠다면 띄우기 전에 다시 넣으세요([§9.4](#94-인증-토글-no-auth-모드)).
 - 문서를 재업로드하거나 `POST /api/v1/documents/sync`로 폴더를 재동기화해 전체 재인덱싱합니다.
 
 #### 5) 태그 기반 검색 기능 검증 체크리스트
@@ -1991,7 +1994,7 @@ app.llm.providers[8].concurrency=4
 | 벡터 임베딩 | chroma: Chroma 서버(로컬 `data/chroma/`, Docker Compose `chroma_data` 볼륨) / sqlite-vec: 같은 SQLite 파일 `DATA_DIR/memory.db` | 백엔드 전환 시 벡터 공유 안 됨(§3.1) |
 | 대화 이력 + LLM 사용량 | 같은 SQLite 파일 `DATA_DIR/memory.db` | WAL 모드; 메시지 메타데이터(토큰·시간·프로바이더) 포함. 파일별 테이블 구성은 아래 [§6.2.1](#621-sqlite-파일별-테이블-구성) |
 | 감사 로그 | `DATA_DIR/audit/audit.log` | JSON Lines; 롤링 압축본 `audit.YYYY-MM-DD.N.log.gz` 포함(날짜는 `APP_TIME_ZONE` 기준, 각 줄의 `ts` 는 UTC) |
-| DB 백업 | `DATA_DIR/db-backups/memory-yyyyMMdd-HHmmss.db` (`DB_BACKUP_DIR` 로 변경) | `memory.db` 의 검사를 통과한 사본, 매일 03:30(`APP_TIME_ZONE`)·최근 7개 — [§6.2.2](#622-db-백업과-복구) |
+| DB 백업 | `DATA_DIR/db-backups/memory-yyyyMMdd-HHmmss.db` (`DB_BACKUP_DIR` 로 변경) | `memory.db` 의 검사를 통과한 사본, 매일 03:30(`APP_TIME_ZONE`)·최근 7개 + 최근 7일은 하루에 하나씩 — [§6.2.2](#622-db-백업과-복구) |
 
 > Docker Compose 사용 시 `./data` 디렉터리를 컨테이너에 바인드 마운트합니다.  
 > 데이터 백업 시 `data/` 디렉터리와 Chroma 볼륨을 함께 보존하세요.
@@ -2076,7 +2079,7 @@ Rename-Item data/vector.db memory.db
 
 #### 6.2.2 DB 백업과 복구
 
-앱이 `memory.db` 의 사본을 **매일 03:30**(`app.time-zone`, 기본 KST) 에 떠서 `DATA_DIR/db-backups/` 에 **최근 7개**를 남깁니다. `/admin` 의 **"DB 백업"** 카드에서 설정·마지막 실행 결과·남아 있는 사본을 보고, **[지금 백업]** 으로 바로 뜰 수 있습니다(감사 로그 `admin.db-backup.run`).
+앱이 `memory.db` 의 사본을 **매일 03:30**(`app.time-zone`, 기본 KST) 에 떠서 `DATA_DIR/db-backups/` 에 **최근 7개**를 남깁니다. 문서 편집과 유지보수도 고치기 직전에 사본을 뜨므로, 그런 날이 이어져도 되돌아갈 수 있는 기간이 줄지 않게 **최근 7일은 하루에 하나씩**(그날의 마지막 사본) 더 남깁니다. 그래서 사본은 많아야 14개입니다. `/admin` 의 **"DB 백업"** 카드에서 설정·마지막 실행 결과·남아 있는 사본을 보고, **[지금 백업]** 으로 바로 뜰 수 있습니다(감사 로그 `admin.db-backup.run`).
 
 **바뀐 것이 없는 날은 정기 백업이 사본을 남기지 않습니다.** 뜬 사본이 가장 최근 사본과 바이트 단위로 같으면 지우고, 카드에 "변화 없음 — 건너뜀"(로그 `[DB-BACKUP] scheduled 건너뜀`)으로 보입니다. 보관이 **개수**라 쓰지 않는 날마다 같은 사본을 쌓으면 오래된 시점이 그만큼 일찍 지워지기 때문입니다 — 그래서 "최근 7개"는 "최근 7일"이 아니라 **"내용이 다른 최근 7개 시점"** 입니다. [지금 백업]·유지보수 적용 직전·업데이트 직전 사본은 바뀐 것이 없어도 늘 남깁니다(같은 7개 안에서 셉니다).
 
@@ -2084,7 +2087,7 @@ Rename-Item data/vector.db memory.db
 |---|---|---|---|
 | `app.backup.enabled` | `DB_BACKUP_ENABLED` | `true` | 정기 백업. `false` 여도 `/admin` 의 수동 백업은 됩니다 |
 | `app.backup.cron` | `DB_BACKUP_CRON` | `0 30 3 * * *` | Spring cron(초 분 시 일 월 요일). **`app.time-zone`(`APP_TIME_ZONE`, 기본 `Asia/Seoul`)의 시각**이고, 백업 파일 이름의 시각도 같은 시계입니다 — JVM·컨테이너의 시간대와 무관합니다. `/admin` 카드가 cron 옆에 시간대를 함께 보여 줍니다 |
-| `app.backup.keep` | `DB_BACKUP_KEEP` | `7` | 남길 사본 수(최소 1). 넘으면 오래된 것부터 지움 |
+| `app.backup.keep` | `DB_BACKUP_KEEP` | `7` | 남길 최근 사본 수(최소 1). 이 수만큼의 최근 날짜는 하루에 하나씩 더 남깁니다(많아야 두 배). 디스크는 DB 크기 × 두 배 수로 잡으세요 |
 | `app.backup.dir` | `DB_BACKUP_DIR` | (빈 값 = `DATA_DIR/db-backups`) | 사본 위치 |
 
 `app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron·폴더는 **재기동 필요**입니다.
@@ -2126,7 +2129,7 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 
 - **`memory.db-wal` · `-shm` 을 반드시 지웁니다.** 남아 있으면 SQLite 가 그 WAL 을 새 파일 위에 재생하려 해 DB 가 깨질 수 있습니다.
 - 옛 `SQLITE_VEC_DB_PATH` 를 쓰는 배포는 `memory.db` 대신 **그 경로의 파일**이 대상입니다([§6.2.1](#621-sqlite-파일별-테이블-구성)).
-- 사본 시점 이후에 올린 문서는 레지스트리에 없으므로 **디렉터리 동기화**(`/documents` 의 동기화)를 한 번 돌리면 다시 인덱싱됩니다. 사본 이후에 지운 문서는 반대로 목록에 남아 있다가 같은 동기화에서 정리됩니다.
+- 사본 시점 이후에 올린 문서는 레지스트리에 없으므로 **디렉터리 동기화**(`POST /api/v1/documents/sync` — 화면에는 버튼이 없습니다)를 한 번 돌리면 다시 인덱싱됩니다. 사본 이후에 지운 문서는 반대로 목록에 남아 있다가 같은 동기화에서 정리됩니다.
 
 #### 6.2.3 새 버전과 업데이트 (app-launcher)
 
@@ -2165,7 +2168,7 @@ health.url=http://127.0.0.1:8080/api/v1/health
 ```
 
 `memory.db` 하나에 대화·설정·문서 레지스트리·키워드 색인·(sqlite-vec 이면) 벡터가 다 있고, `converted/` 는 재인덱싱이 읽는 변환 MD 라 DB 와 같은
-시점으로 되돌려야 합니다. 업로드 원본(`docs/`)·이미지는 크고 업데이트가 바꾸지 않으므로 넣지 않습니다. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
+시점으로 되돌려야 합니다. 업로드 원본(`documents/`)·이미지는 크고 업데이트가 바꾸지 않으므로 넣지 않습니다. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
 데이터 크기만큼 늘어납니다. 이 백업은 롤백용이고, 정기 백업(§6.2.2)은 그대로 둡니다.
 
 ##### 자동 등록 — 런처 밖에서 `java -jar` 로 띄웠을 때
@@ -2615,6 +2618,34 @@ curl http://localhost:8001/api/v2/heartbeat   # v1 경로는 1.x 서버에서 40
 
 ---
 
+### Windows 에서 앱이 로그 없이 꺼짐 (`0xC0000005`)
+
+앱이 갑자기 사라졌는데 앱 로그에도 `hs_err_pid*.log` 에도 남은 것이 없으면, Windows 용 JDK 21 의 결함일 수 있습니다. 이 앱의 요청은 가상 스레드에서 도는데, 깊이 들어간 가상 스레드가 잠시 기다렸다가 다른 스레드에서 이어질 때 JVM 이 통째로 죽는 일이 있습니다.
+
+**확인** — Windows 이벤트 로그에 남습니다. `mvn` 으로 띄웠으면 콘솔에 `Process terminated with exit code: -1073741819` 도 나옵니다.
+
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} | Where-Object Message -match 'java.exe' | Select-Object -First 3 | Format-List TimeCreated, Message
+```
+
+예외 코드가 `0xc0000005`, 오류 모듈이 `unknown`, 오류 오프셋의 끝이 `6d12`(Microsoft OpenJDK 21.0.13.1) 또는 `6d18`(21.0.11)이면 이 결함입니다. 끝자리는 JDK 빌드마다 다를 수 있습니다.
+
+**대책** — JVM 옵션 `-XX:StackShadowPages=38` 을 넣습니다. 이어질 때 쓸 수 있는 스택 여유가 32KB(기본값 8)에서 152KB 로 늘어납니다. 이 앱에서 DB 연결을 기다리는 요청은 약 44KB 를 씁니다. 가능성을 크게 줄이는 것이지 결함을 고치는 것은 아닙니다.
+
+| 띄우는 방법 | 할 일 |
+|------|------|
+| `run_by_jar.cmd` · `run_by_mvn.cmd` | 없습니다. 스크립트에 들어 있습니다 |
+| `java -jar` 로 직접 | `java -XX:StackShadowPages=38 -jar …` 처럼 `-jar` **앞에** 적습니다 |
+| app-launcher | 런처의 `apps/rag-agent.properties` 에서 `java.opts` 에 더합니다(예: `java.opts=-Xmx2g -XX:StackShadowPages=38`). 다음 기동부터 쓰입니다. `run_by_jar.cmd` 로 띄운 앱이 새로 [등록](#자동-등록--런처-밖에서-java--jar-로-띄웠을-때)될 때는 옵션도 함께 넘어갑니다 |
+| IDE | 실행 설정의 VM 옵션에 적습니다 |
+
+- 38 은 Windows x64 용 JDK 21 이 받는 가장 큰 값입니다. 더 크게 적으면 앱이 뜨지 않습니다.
+- Windows 에서만 확인한 문제입니다. Linux · macOS · Docker 는 시험하지 않았고, 그쪽 스크립트에는 이 옵션이 없습니다.
+
+원인을 찾은 과정과 재현 프로그램은 [PITFALLS](PITFALLS.md#windows-실행-스크립트의--xxstackshadowpages38)에 있습니다.
+
+---
+
 ### LLM 호출 오류 (500)
 
 ```bash
@@ -2982,12 +3013,12 @@ srv send_error: ... error: input (706 tokens) is too large to process. increase 
 | 로거 | 레벨 | 출력 내용 |
 |------|------|----------|
 | `com.example.ragagent` | `INFO` | 인덱싱 시작/완료, 동기화 결과, 프로바이더 등록 목록 |
-| `com.example.ragagent` | `DEBUG` | ↑ + 에이전트 노드 흐름, 프로바이더 라우팅 결정, **curl 재현 명령** (시스템 프롬프트·검색 문서·사용자 질문 전체 포함) |
-| `org.springframework.ai.openai` | `DEBUG` | Spring AI가 직렬화한 `ChatCompletionRequest` JSON (모델명·메시지 배열·temperature 등) 및 응답 메타데이터 |
-| `reactor.netty.http.client` | `DEBUG` | HTTP 연결 이벤트(CONNECT/DISCONNECT), **요청·응답 헤더** (URI·상태코드 포함) — body 내용은 포함되지 않음 |
-| `reactor.netty.http.client` | `TRACE` | ↑ + **실제 HTTP body 바이트** (요청 JSON, SSE 응답 청크 전체) — 스트리밍 중 매우 방대 |
+| `com.example.ragagent` | `DEBUG` | ↑ + 에이전트 노드 흐름, 프로바이더 라우팅 결정, **LLM 요청의 주소와 본문 JSON** (모델명·시스템 프롬프트·검색 문서·사용자 질문·temperature 등 전체 포함) |
+| `com.example.ragagent` | `TRACE` | ↑ 의 LLM 요청을 **그대로 다시 보낼 수 있는 curl 명령** 모양으로 (API 키는 앞 4글자만 남기고 가림) |
+| `org.springframework.ai.openai` | `DEBUG` | 거의 없음 — Spring AI 2.x 는 요청·응답 본문을 로그로 남기지 않습니다(도구 스키마 해석 실패 같은 경고뿐) |
+| `reactor.netty.http.client` | `DEBUG`·`TRACE` | 없음 — LLM·임베딩 호출은 OpenAI Java SDK(OkHttp), Chroma·상태 확인은 JDK 의 HTTP 클라이언트를 써서 이 로거를 지나지 않습니다 |
 
-> `com.example.ragagent=DEBUG` 활성화 시 `LoggingChatModel`이 LLM에 전송한 프롬프트 전체(RAG 검색 문서 원문·대화 이력 포함)를 curl 명령 형식으로 출력합니다. 민감 정보가 포함될 수 있으므로 운영 로그 취급에 주의하세요.
+> `com.example.ragagent=DEBUG`(또는 `TRACE`) 활성화 시 `LoggingChatModel`·`LlmCurlLogger`가 LLM에 전송한 프롬프트 전체(RAG 검색 문서 원문·대화 이력 포함)를 출력합니다. 민감 정보가 포함될 수 있으므로 운영 로그 취급에 주의하세요.
 
 ---
 
@@ -3004,7 +3035,7 @@ srv send_error: ... error: input (706 tokens) is too large to process. increase 
 #   null = 부모 로거에서 상속 (설정 해제)
 #   성공 응답: HTTP 204 No Content (응답 바디 없음)
 
-# ── 시나리오 1: 프로바이더 라우팅 + curl 재현 로그 ──────────────────────
+# ── 시나리오 1: 프로바이더 라우팅 + LLM 요청 본문(JSON) ─────────────────
 curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.llm \
   -H "Content-Type: application/json" \
   -d '{"configuredLevel":"DEBUG"}'
@@ -3019,13 +3050,12 @@ curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.agent \
   -H "Content-Type: application/json" \
   -d '{"configuredLevel":"DEBUG"}'
 
-# ── 시나리오 4: HTTP 요청/응답 헤더 확인 (URI·상태코드, body 제외) ────────
-curl -X POST http://localhost:8080/actuator/loggers/reactor.netty.http.client \
+# ── 시나리오 4: LLM 요청을 curl 명령으로 (복사해서 다시 보내 볼 때) ───────
+curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.llm \
   -H "Content-Type: application/json" \
-  -d '{"configuredLevel":"DEBUG"}'
-
-# ── 시나리오 5: HTTP body까지 확인 (SSE 청크 포함, 매우 방대) ────────────
-curl -X POST http://localhost:8080/actuator/loggers/reactor.netty.http.client \
+  -d '{"configuredLevel":"TRACE"}'
+# 채팅 답변 요청은 답변 서비스의 로거로 찍힌다([Answer]/[DirectAnswer])
+curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.service.AnswerService \
   -H "Content-Type: application/json" \
   -d '{"configuredLevel":"TRACE"}'
 
@@ -3034,7 +3064,7 @@ curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.llm \
   -H "Content-Type: application/json" \
   -d '{"configuredLevel":"INFO"}'
 
-curl -X POST http://localhost:8080/actuator/loggers/reactor.netty.http.client \
+curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.service.AnswerService \
   -H "Content-Type: application/json" \
   -d '{"configuredLevel":"INFO"}'
 
@@ -3055,14 +3085,11 @@ curl -X POST http://localhost:8080/actuator/loggers/com.example.ragagent.llm -H 
 
 ```properties
 # 앱 네임스페이스 — INFO: 인덱싱·프로바이더 등록 이벤트만 출력
-# curl 재현 로그(프롬프트 전체 포함) 비활성화
+# LLM 요청 로그(프롬프트 전체 포함) 비활성화
 logging.level.com.example.ragagent=INFO
 
 # Spring AI 내부 — WARN: 정상 동작 시 출력 없음
 logging.level.org.springframework.ai.openai=WARN
-
-# Reactor Netty 와이어 로그 — 기본 off; 필요 시 Actuator로 활성화
-# logging.level.reactor.netty.http.client=DEBUG
 ```
 
 개발·디버깅 중에는 필요한 로거만 Actuator로 선택적으로 활성화하는 방식을 권장합니다.
@@ -3139,7 +3166,7 @@ LLM 응답이 20,000자를 초과하면 자동으로 잘리고 말줄임 메시�
 | CSRF 보호 | 비활성화 |
 | 세션 관리 | STATELESS (세션 불필요) |
 | 첫 접속 (admin DB 없음) | `/setup` 페이지로 리다이렉트 |
-| `/setup` | 관리자 이메일·비밀번호 입력 → DB에 `ROLE_ADMIN` 계정 생성 |
+| `/setup` | 초기화 토큰(`AUTH_SETUP_TOKEN`)과 관리자 이메일·비밀번호 입력 → DB에 `ROLE_ADMIN` 계정 생성 |
 | `/admin/**` 접근 | DB 첫 번째 `ROLE_ADMIN` 계정으로 자동 인증 |
 | `/actuator/**` | 인증 없이 열림 — 폐쇄망 단일 운영자 전제라 `/admin`이 자동 인증되는 것과 같은 선상입니다. **외부에 노출되는 배포라면 이 모드를 쓰지 말고 §9.4.2를 사용하세요** |
 | 그 외 모든 경로 | 고정 guest 계정 자동 인증 (userId = `00000000-0000-0000-0000-000000000001`, `ROLE_USER`) |
@@ -3175,7 +3202,7 @@ AUTH_MANAGEMENT_ONLY=true
 | CSRF 보호 | **활성화**(`CookieCsrfTokenRepository`) — 평문 no-auth와 달리 로그인 세션을 지켜야 하므로 `formLogin()`을 쓸 수 있게 CSRF도 함께 켠다 |
 | 세션 관리 | `IF_REQUIRED` — 실제 로그인이 발생할 때만 세션 생성(게스트 트래픽은 세션 비용 없음) |
 | 첫 접속 (admin DB 없음) | `/setup` 페이지로 리다이렉트 (평문 no-auth와 동일) |
-| `/setup` | 관리자 이메일·비밀번호 입력 → DB에 `ROLE_ADMIN` 계정 생성. **생성 직후 자동 로그인은 되지 않음** — `/login`으로 별도 로그인 필요 |
+| `/setup` | 초기화 토큰(`AUTH_SETUP_TOKEN`)과 관리자 이메일·비밀번호 입력 → DB에 `ROLE_ADMIN` 계정 생성. **생성 직후 자동 로그인은 되지 않음** — `/login`으로 별도 로그인 필요 |
 | 채팅(`/`, `/chat/**`) | 로그인 없이 게스트 자동 인증 (평문 no-auth와 동일) |
 | `GET /documents`, `GET /ui/documents/list`, `GET /api/v1/documents` | 로그인 없이 조회 가능 |
 | 문서 관리 쓰기(업로드, 업로드취소, 삭제, 태그 수정·편집, **내보내기**, **그림 위치**(조회·옮기기)) | **로그인 필요** — 비로그인 시 `/login` 리다이렉트, `ROLE_ADMIN` 아닌 로그인은 403. 내보내기는 읽기 동작이지만 문서 전체 내용을 한 번에 반출하는 벌크 기능이라 이 그룹에 포함(관리자 매뉴얼 §3.3) |
@@ -3187,7 +3214,7 @@ AUTH_MANAGEMENT_ONLY=true
 | 로그아웃 버튼 | 관리자로 로그인했을 때만 노출 |
 
 **로그인 → 관리 흐름**:
-1. `/setup`에서 관리자 계정 생성 (최초 1회, 평문 no-auth와 동일)
+1. `/setup`에서 관리자 계정 생성 (최초 1회, `AUTH_SETUP_TOKEN` 필요 — 평문 no-auth와 동일)
 2. `/login`에서 방금 만든 이메일·비밀번호로 로그인
 3. 로그인 세션이 유지되는 동안 `/documents`에서 업로드·삭제, `/admin`에서 청크 관리 가능
 4. 다른 탭/시크릿 창은 여전히 게스트 — 관리 기능은 로그인한 브라우저 세션에서만 보임
@@ -3255,7 +3282,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 > 누구나"로 두면 가입만 하면 문서를 올리고 지우고 통째로 내보낼 수 있습니다 — 관리 전용 모드와
 > **같은 목록**(`SecurityConfig.gateDocumentManagement`)을 씁니다. 그 짝으로 `/setup`은 이 모드에서도
 > 열립니다: 관리자 계정을 만드는 유일한 경로이고(`/signup`은 `ROLE_USER`만 만듭니다), 관리자가 하나라도
-> 생기면 스스로 닫힙니다. 배포 직후 가장 먼저 `/setup`으로 관리자를 만드세요.
+> 생기면 스스로 닫힙니다. 배포 직후 가장 먼저 `/setup`으로 관리자를 만드세요(`AUTH_SETUP_TOKEN` 이 있어야 합니다).
 
 **인증 재활성화 (전체 인증 모드로 전환)**:
 1. `app.auth.enabled=true`로 변경 후 재시작 (`app.auth.management-only`는 자동으로 무시됨)
@@ -3270,13 +3297,15 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 **초기 설정**:
 - [ ] `sh scripts/install-hooks.sh` — pre-commit 훅 설치 (팀원 각자 1회)
+- [ ] (Windows) `run_by_*.cmd` 없이 띄운다면(`java -jar` · app-launcher · IDE) JVM 옵션 `-XX:StackShadowPages=38` 확인 (§8)
 - [ ] 인증 모드 설정 확인 — `.env`의 `AUTH_ENABLED` 또는 `application.properties`의 `app.auth.enabled` (기본 `true` = 로그인 필요 / `false` = no-auth 모드)
+- [ ] `AUTH_SETUP_TOKEN` 설정(32자 이상) — 첫 관리자를 만드는 데 필요합니다(모든 인증 모드, §9.4). 만든 뒤에는 지워도 됩니다
 - [ ] (no-auth 모드) 문서 관리·`/admin`도 로그인 없이 열어둘지, 관리 전용으로 잠글지 결정 — 잠그려면 `AUTH_MANAGEMENT_ONLY=true` (§9.4.2)
 - [ ] (no-auth 모드) 여러 사람이 접속한다면 채팅을 방문자별로 나눌지 결정 — 나누려면 `AUTH_GUEST_IDENTITY=hybrid` (§9.4.3)
 - [ ] 리버스 프록시(Caddy) 뒤라면 `TRUST_FORWARDED_FOR=true`, 직접 노출이면 `false` 확인 (§9.4.3) — 잘못 설정하면 속도 제한·방문자 식별이 모두 어긋남
 - [ ] (no-auth 모드) 첫 접속 시 `/setup` 페이지에서 admin 계정 생성 완료 확인
 - [ ] (관리 전용 인증 모드) `/setup` 계정 생성 후 `/login`으로 별도 로그인 확인(자동 로그인되지 않음)
-- [ ] (auth 모드) `/signup`에서 첫 계정 생성 후 `/login` 접속 확인
+- [ ] (auth 모드) `/setup`에서 관리자 계정을 먼저 만든 뒤, `/signup`으로 일반 계정 생성 → `/login` 접속 확인(`/signup`은 `ROLE_USER`만 만듭니다)
 
 **HTTPS (인터넷 공개 배포 시)**:
 - [ ] HTTPS 방식 선택: DuckDNS(공인 IP 보유) / Cloudflare Tunnel(IP 없음) / HTTP 로컬 전용

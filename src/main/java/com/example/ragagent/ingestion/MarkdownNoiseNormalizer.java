@@ -1,5 +1,7 @@
 package com.example.ragagent.ingestion;
 
+import com.example.ragagent.editor.Escapes;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -52,7 +54,9 @@ public final class MarkdownNoiseNormalizer {
 
     private static String normalize(String text, boolean forPrompt) {
         if (text == null) return "";
-        String[] lines = text.split("\n", -1);
+        // 문서 편집 화면이 글자를 지키려고 붙인 \ 를 벗긴다 — 두면 List\<String> 이 되어 검색이 못 찾는다. 원본에 있던 \ 는 그대로다(Escapes).
+        String shielded = Escapes.shield(text);
+        String[] lines = shielded.split("\n", -1);
         StringBuilder out = new StringBuilder(text.length());
         boolean insideFence = false;
         for (String line : lines) {
@@ -80,7 +84,7 @@ public final class MarkdownNoiseNormalizer {
                 out.append(processed);
             }
         }
-        return BLANK_RUN.matcher(out).replaceAll("\n\n").strip();
+        return Escapes.reveal(BLANK_RUN.matcher(out).replaceAll("\n\n").strip());
     }
 
     private static String stripImagePath(String line) {

@@ -368,7 +368,7 @@ app.indexing.keyword-batch-size=${INDEXING_KEYWORD_BATCH_SIZE:2}
     해결은 프롬프트 크기 조정이다(`search-top-k` → `max-tokens` → 서버 `--ctx-size` 순, WARN 로그가
     그 순서를 안내한다). 판정은 메시지 부분 일치이며 서버마다 문구가 달라
     `CONTEXT_OVERFLOW_MARKERS` 에 모아 두었다 — LM Studio 의 `Context size has been exceeded.` 는
-    HTTP 400 **본문 안에** 실려 오고 Spring AI 가 `NonTransientAiException` 으로 감싸므로
+    HTTP 400 **본문 안에** 실려 오고 OpenAI Java SDK 가 `OpenAIServiceException` 으로 올리므로
     `HttpStatusCodeException` catch 가 아니라 일반 catch 로 떨어진다. `too many tokens` 류는
     일부러 제외했다 — 레이트리밋 문구(`Too many tokens per minute`)와 겹쳐, 진짜 429 를 여기로
     잘못 읽으면 `Retry-After` 처리를 건너뛰게 된다.

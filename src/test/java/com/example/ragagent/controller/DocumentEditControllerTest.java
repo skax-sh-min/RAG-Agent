@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -80,11 +81,15 @@ class DocumentEditControllerTest {
     @Test
     @DisplayName("화면에는 본문이 없고(JSON 으로 따로 받는다) 문구가 들어 있다")
     void page() throws Exception {
+        when(currentUser.userId()).thenReturn("root");
         mvc.perform(get("/admin/documents/{id}/edit", DOC).param("chunk", "c0").with(user(ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("data-start=\"0\"")))
                 .andExpect(content().string(containsString("data-chunk=\"c0\"")))
                 .andExpect(content().string(containsString("data-max-caption=\"300\"")))
+                // 브라우저에 남기는 초안은 사용자별로 갈리고, 로그아웃 단추가 같은 이름으로 그것을 지운다
+                .andExpect(content().string(matchesPattern("(?s).*id=\"doc-editor\"[^>]*data-user=\"root\".*")))
+                .andExpect(content().string(matchesPattern("(?s).*id=\"logout-form\"[^>]*data-user=\"root\"[^>]*data-drafts=\"[^\"?]+.*")))
                 .andExpect(content().string(containsString("/js/document-editor")))
                 .andExpect(content().string(not(containsString("editor.status.loading??"))))
                 .andExpect(content().string(not(containsString("??editor."))))
@@ -120,6 +125,17 @@ class DocumentEditControllerTest {
         mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "0").with(user(ADMIN)))
                 .andExpect(status().isUnprocessableEntity()).andExpect(content().string(containsString("구간")));
         mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "0").with(user(USER)).accept("text/html")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("거절한 까닭은 보는 사람의 언어로 나간다")
+    void reasonsFollowTheLanguage() throws Exception {
+        mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "7").param("lang", "en").with(user(ADMIN)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(content().string("There is no such part: 7"));
+        mvc.perform(get("/admin/documents/{id}/edit/blocks", DOC).param("token", "old").param("from", "0").param("to", "9").param("lang", "en").with(user(ADMIN)))
+                .andExpect(status().isConflict()).andExpect(content().string("The document has changed since — reload it"));
+        mvc.perform(get("/admin/documents/{id}/edit/region", DOC).param("token", "tok").param("index", "7").param("lang", "ko").with(user(ADMIN)))
+                .andExpect(content().string("없는 구간입니다: 7"));
     }
 
     @Test

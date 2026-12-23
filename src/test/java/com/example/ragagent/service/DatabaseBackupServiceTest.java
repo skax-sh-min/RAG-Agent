@@ -182,6 +182,20 @@ class DatabaseBackupServiceTest {
     }
 
     @Test
+    @DisplayName("prune — 하루에 여러 번 백업돼도 최근 keep 일은 하루에 하나씩 남는다(문서를 고친 날이 이어져도 되돌아갈 수 있는 기간이 줄지 않는다)")
+    void prune_keepsOneCopyPerDay() throws Exception {
+        Files.createDirectories(backupDir);
+        for (int day = 1; day <= 6; day++) {
+            for (String time : List.of("033000", "101500", "154500")) Files.writeString(backupDir.resolve("memory-2026120" + day + "-" + time + ".db"), "x");
+        }
+        assertThat(service(true, 4).prune()).isEqualTo(18 - 6);
+
+        // 가장 최근 4개(6일 셋 + 5일 하나)와 최근 4일(6·5·4·3일)의 마지막 것
+        assertThat(names(backupDir)).containsExactlyInAnyOrder("memory-20261206-154500.db", "memory-20261206-101500.db", "memory-20261206-033000.db",
+                "memory-20261205-154500.db", "memory-20261204-154500.db", "memory-20261203-154500.db");
+    }
+
+    @Test
     @DisplayName("변환 MD 사본 — 백업 옆 폴더에 복사하고(이미 있는 이름은 덮지 않는다), 그 백업이 정리될 때 함께 지운다")
     void convertedCopiesFollowTheirBackup() throws Exception {
         Files.createDirectories(backupDir);

@@ -235,7 +235,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 |---|---|
 | `run_by_mvn.sh` / `.cmd` | `.env` 로드 → `mvn spring-boot:run` (소스 실행) |
 | `run_by_jar.sh` / `.cmd` | `.env` 로드 → (옵션) 빌드 → 최신 jar 를 `data/<app>.jar` 로 **복사한 뒤 그것을** 실행 |
-| `ubuntu_run_by_docker.sh` · `macos_run_by_apple_container.sh` (+ `_stop_`, `_reset_data_`) | 컨테이너 의존 서비스 기동·정지·데이터 초기화 |
+| `run_by_docker.sh` · `run_by_apple_container.sh` (+ `stop_by_…`, `reset_data_by_…`) | 컨테이너 의존 서비스 기동·정지·데이터 초기화 |
 | `release.sh` / `release.cmd` | §10 |
 | `install-hooks.sh` | git 훅 연결 |
 

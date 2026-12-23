@@ -322,14 +322,14 @@ public class RagService {
      */
     public DocumentInfo updateDocumentTags(String userId, String docId, List<String> rawTags) {
         List<String> tags = TagUtils.normalize(rawTags);
+        String tagsCsv = TagUtils.toMetaValue(tags);
+        // 레지스트리가 목록·제안 UI 가 읽는 권위 있는 출처이고 벡터 메타데이터와 chunk_fts 는 검색이 쓰는 사본이다 — 셋이 함께 갱신돼야 화면과 검색
+        // 필터가 어긋나지 않는다. 출처를 먼저 쓰고 그 뒤에 청크 목록을 읽는다: 같은 때 끝나는 문서 편집 저장은 새 청크에 레지스트리의 태그를 적으므로
+        // (DocumentSaveService), 이 순서면 그 저장이 앞서든 뒤서든 새 태그가 남는다.
+        docRegistry.updateTags(docId, DocRegistry.SHARED, tagsCsv);
         DocRegistry.DocRegistryEntry entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
                 .orElseThrow(() -> new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId));
-
-        String tagsCsv = TagUtils.toMetaValue(tags);
         vectorStore.updateTags(DocRegistry.SHARED, entry.version(), entry.springDocIds(), tagsCsv);
-        // 목록·제안 UI 가 읽는 권위 있는 출처. 아래 chunk_fts 쓰기는 검색 결과에 태그를 동행시키는
-        // 사본이며, 셋이 함께 갱신돼야 화면과 검색 필터가 어긋나지 않는다.
-        docRegistry.updateTags(docId, DocRegistry.SHARED, tagsCsv);
         int updatedRows = keywordRepo.updateDocTags(docId, tagsCsv);
         if (updatedRows == 0) {
             throw new DocumentIndexingException(

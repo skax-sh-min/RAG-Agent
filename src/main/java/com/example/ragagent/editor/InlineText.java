@@ -39,7 +39,8 @@ public final class InlineText {
 
     private static final Pattern PUNCT = Pattern.compile("[\\p{P}$+<=>`^|~]");
     private static final Pattern HTML = Pattern.compile("</?[a-zA-Z][^>\\n]*>|<!--");
-    private static final String ESCAPABLE = "\\`*_<[]#|>-+.!";
+    /** {@code \} 를 붙여 글자로 쓰는 것들. */
+    static final String ESCAPABLE = "\\`*_<[]#|>-+.!";
 
     private InlineText() {}
 

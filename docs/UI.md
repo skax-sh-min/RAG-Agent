@@ -91,6 +91,7 @@ src/main/resources/
 | DELETE | `/ui/threads/{threadId}/turns/{turnId}` | `204` | 턴 하나(질문+답변) 삭제 — 싫어요 직후 확인 대화상자에서만 호출된다(§ 피드백). 소유권은 피드백 엔드포인트와 같은 `getFeedback(userId, threadId, turnId)` 스코핑이라 남의 턴·없는 턴 모두 `404` |
 | PATCH | `/ui/threads/{threadId}/turns/{turnId}/images/exclude` | `204` | 썸네일 확대 모달의 **대화에서 제외** — 그 턴의 그 이미지만 숨김(`turn_image_ref.status`, 파일·색인은 그대로) |
 | PATCH | `/ui/threads/{threadId}/turns/{turnId}/sources/exclude` | `204` | 출처 원문 팝업의 **현재 대화에서 이 청크 제거** — 표시 전용(`turn_source_ref` 숨김). 재사용 검증은 계속 그 청크를 본다 |
+| POST | `/api/v1/chat` | JSON `ChatResponse` | REST 채팅(블로킹) — 요청·응답 필드는 [USER_MANUAL.md §3](USER_MANUAL.md) |
 | GET | `/ui/threads` | `fragments/thread-list` | 대화 목록 새로고침 |
 
 ### 3.2 문서 관리 (DocumentController)
@@ -107,8 +108,10 @@ src/main/resources/
 | GET / PATCH | `/ui/documents/{docId}/tags/edit`·`/tags/view`·`/tags` | 프래그먼트 | 문서 태그 인라인 편집(편집 폼 / 보기 / 저장 — `doc_registry.tags`·벡터 메타·`chunk_fts.doc_tags` 세 곳을 함께 갱신). 편집·저장은 관리자 게이트, 보기는 게스트 개방 |
 | GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 표시 이름(별칭) 인라인 편집 — 파일명은 그대로 두고 화면 라벨만 바꾼다(`DocumentInfo.displayLabel()`) |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
+| GET / POST | `/ui/documents/{docId}/images` · `/ui/documents/{docId}/images/move?target=db\|local` | `fragments/doc-images :: panel` | 행의 **그림** 버튼이 여는 「그림 위치」 다이얼로그 — 이 문서 그림의 위치(디스크/DB)와 개수를 보여 주고 전부 옮긴다(동기 실행). 관리자 전용 |
 | GET | `/api/v1/tags` | JSON 배열 | 태그 목록 — `?version`, `?excludeCommon=true`(채팅 칩: 스코프 내 모든 문서에 공통인 태그 제외), `?includeCurated=true`(지식 제안 폼: 큐레이션 태그 합집합) — §4 |
 | GET | `/api/v1/versions` | JSON 배열 | 색인된 문서 버전 목록 — 채팅 사이드바의 version 셀렉터가 채운다 |
+| GET | `/api/v1/images/{dir}/{file}` · `/api/v1/images/db/{dir}/{file}` | 이미지 / 404 | 답변·출처·편집 화면이 쓰는 그림 — 앞은 디스크, 뒤는 DB 에 둔 문서 그림. 래스터 형식이 아니면 첨부 파일로 내려보낸다 |
 
 > **관리 전용 인증 모드**(`app.auth.management-only=true`, §6.17 B안)에서는 `POST /ui/documents/upload`, `POST /ui/documents/progress/*/cancel`, `DELETE /ui/documents/{docId}`, `PATCH /ui/documents/{id}/tags`, `GET /ui/documents/{id}/tags/edit`, `PATCH /ui/documents/{id}/display-name`, `GET /ui/documents/{id}/display-name/edit`, `GET /ui/documents/{id}/export`, 그리고 REST 쓰기 3종(`POST /api/v1/documents`, `POST /api/v1/documents/sync`, `DELETE /api/v1/documents/{id}`)이 `hasRole("ADMIN")`로 게이트된다(`SecurityConfig.gateDocumentManagement()` — 전체 인증 모드도 같은 목록) — 비로그인은 `/login` 리다이렉트, 관리자 아닌 로그인은 403. `GET /documents`·`GET /ui/documents/list`·태그 조회는 게스트에게 그대로 열려 있다. 자세한 내용은 [OPERATOR_MANUAL.md §9.4.2](OPERATOR_MANUAL.md#942-관리-전용-인증-management-only) 참고. 내보내기는 읽기 동작이지만 문서 전체를 한 번에 반출하는 벌크 기능이라 이 그룹에 포함됐다.
 >
@@ -177,14 +180,19 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | POST | `/admin/chunks/{chunkId}/reindex` | `200` / `404` | **이 청크만 재인덱싱** — body `{"regenerateKeywords": true\|false}`. id 보존 upsert + FTS 재색인; 큐레이션 청크는 서버가 `doc_type`으로 갈라 `CuratedQaService.reembedRow()`(행 단위)로 보낸다(ADMIN_MANUAL §4.5) |
 | DELETE | `/admin/chunks/{chunkId}?collection=&chunkOnly=&confirmed=` | 위와 같음 | 청크 삭제 — 변환 MD 와 이어진 청크면 MD 에서도 지운다. **`confirmed` 가 없으면 지우지 않고** 무엇이 바뀌는지만 돌려준다(`CONFIRM`) |
 | POST | `/admin/chunk-images` (multipart `file`) · `/admin/chunk-images/markers` · `/admin/chunk-images/edit` | JSON `{"path","url"}` · `[{"index","path","url","exists","unconvertible","described","description"}]` · `{"text","markers","warning"}` | 청크 편집 패널의 **「이미지」 패널**(그림 추가·교체·삭제·설명 생성, `AdminChunkImageController` → `ChunkImageService`/`ChunkImageEditor`). 업로드는 `images/chunks/{해시}.ext` 에 저장하고 경로만 돌려준다; `markers`·`edit`(`action` = `insert`/`replace`/`remove`/`describe`)은 **본문 텍스트를 받아 바뀐 본문을 돌려줄 뿐 저장하지 않는다** — 저장은 청크의 「저장」 하나(규칙을 JS 가 아니라 서버에 둔 이유: JS 테스트 하네스가 없다). 전부 `/admin/**` 라 `ROLE_ADMIN` 전용 |
+| GET / POST | `/admin/chunk-images/overwrite-info?path=` · `/admin/chunk-images/overwrite`(multipart `path`·`file`) | JSON `{path, format, documents, answerRefs, hasOriginal}` · `{path, bytes, version}` | 그림 행의 📋 **붙여넣기로 내용 바꾸기** — 문서에서 뽑은 그림(png·jpg·gif)의 이름은 두고 내용만 바꾼다. 먼저 이 그림을 쓰는 문서·과거 답변 수를 보여 주고, 바꾸면 **즉시 저장**된다(재색인 없음). 감사 `chunk.image_overwrite` |
 | GET | `/admin/embedding-rebuild` | JSON `Status` | **임베딩 재생성 카드**(sqlite-vec 전용 — `EmbeddingRebuildController`, 백엔드가 chroma 면 빈이 없다) 상태 — `tableDimension`·`configuredDimension`·`dimensionMismatch`·`totalChunks`·`vectorCount`·`missingVectors`(청크 수 − 벡터 수, 불일치면 청크 전부)·`running`·`job`(`state` RUNNING/DONE/CANCELLED/FAILED, `mode`, `phase`, `total`·`done`·`skipped`·`failed`, `failures`(최대 20개 예시)). 페이지를 열 때 한 번, 작업이 도는 동안만 2초마다 호출된다 |
 | POST | `/admin/embedding-rebuild/start?mode=rebuild\|resume` | JSON `Status` / 400 / 409 | `rebuild` = 벡터 테이블을 지우고 설정 차원으로 다시 만든 뒤 전체 재임베딩, `resume` = 벡터 없는 청크만(테이블 차원이 설정과 다르면 400). 알 수 없는 mode 는 400, 이미 도는 작업이 있으면 409. 감사 로그 `admin.embedding-rebuild.start` |
 | POST | `/admin/embedding-rebuild/cancel` | JSON `Status` | 중단 요청 — 지금 청크 하나까지 끝내고 멈춘다(스레드를 끊지 않는다). 감사 로그 `admin.embedding-rebuild.cancel` |
-| GET | `/admin/update` | JSON `Status` | **새 버전 카드** — 설정(`enabled`·`cron`·`zone`·`repo`·`configError`) · 현재 버전(`currentVersion`, 개발 빌드면 null + `devBuild`) · 마지막 확인(`last`) · 마지막으로 성공한 최신 릴리즈(`latest` — 태그·버전·이름·노트(4,000자)·링크(https 만)·게시 시각·`jar`(첨부된 앱 jar 의 이름·크기·주소, 없으면 null)) · `updateAvailable`(더 높은 버전 **이고 jar 첨부**) · `releaseWithoutJar`(더 높은 버전이지만 jar 가 없어 알리지 않음). `UpdateController`, 관리자 전용 |
-| POST | `/admin/update/check` | JSON `Status` / 409 | 지금 확인(수동 — 10초 간격 안이면 직전 결과). **꺼져 있거나 설정이 틀리면 409 이고 GitHub 로 요청이 나가지 않는다.** 감사 `admin.update.check` |
-| GET | `/admin/update/available` | JSON `{available, version}` | 관리 메뉴 `NEW` 배지가 60초마다 읽는 최소 응답(노트 없음). 서버가 둔 결과만 돌려주고 GitHub 를 부르지 않는다 |
-| GET | `/admin/update/apply` | JSON `View` | **업데이트 적용 상태**(`UpdateApplyController`, 관리자 전용) — `supervised`(런처 아래인가) · `canApply`/`reason`(새 버전이 있는데 못 올리면 사유: 런처 아님·체크섬 파일 없음·인덱싱/임베딩 재생성 진행 중·처리 안 된 요청·이미 진행 중) · `job`(`phase` DOWNLOADING/VERIFYING/BACKING_UP/RESTARTING/FAILED · `bytesDone`/`bytesTotal` · `message`) · `lastResult`(런처가 남긴 `result.properties` — `status` ok/rolled-back/rejected · `reason` · `dbRestored` · 풀어 쓴 `message`; ok 는 지금 실행 중인 버전과 같을 때만) |
-| POST | `/admin/update/apply?version=X` | JSON `View` / 400 / 409 | 업데이트 시작 — `version` 은 화면에서 본 최신 버전이어야 한다(없으면 400, 그사이 바뀌었으면 409). 받기·검증·DB 백업은 백그라운드로 이어지고(진행은 위 GET 을 폴링), 끝나면 종료 코드 42 로 앱이 끝나 런처가 교체한다. 조건이 안 맞으면 409 + 사유. 감사 `admin.update.apply` |
+| GET | `/admin/update` | JSON `Status` | **새 버전 카드**와 `/settings` 「앱 관리」 카드가 읽는 상태(`UpdateController`, 관리자 전용). 확인·받기·설치는 앱이 아니라 **app-launcher** 가 하고 앱은 그 답을 옮긴다(30초 캐시) — `mode`(`OK` · `OFF` 연동 꺼짐 · `UNMANAGED` 런처가 띄운 앱이 아님 · `CONFIG_ERROR` · `UNREACHABLE`) · `message` · `appId` · `launcherUrl` · `fetchedAt` · `update`(`current`·`latest`·`available`·`notes`·`checkedAt`·`checkError` · `job`(`version`·`stage`·`waitingSince`·`waitReason`·`waitDeadline`) · `lastResult` · `canCheck`·`canApply`·`canRestart`) |
+| POST | `/admin/update/check` | JSON `Status` / 409 · 429 · 503 | 런처에게 지금 새 버전을 확인하게 한다. 런처의 400·409·429 는 그대로, 401·403·404 는 409, 그 밖은 503 이고 사유가 `detail` 에 실린다(적용·취소·재시작도 같다). 감사 `admin.update.check` |
+| GET | `/admin/update/available` | JSON `{available, version}` | 관리 메뉴 `NEW` 배지가 60초마다 읽는 최소 응답 |
+| POST | `/admin/update/apply?version=X` | JSON `Status` / 400 / 409 | 런처에 업데이트를 요청한다 — `version` 은 화면이 본 최신 버전 그대로(없으면 400). 인덱싱·임베딩 재생성이 돌고 있으면 런처가 끝나기를 기다린다(`job.waitReason`). 감사 `admin.update.apply` |
+| POST | `/admin/update/cancel` | JSON `Status` | 기다리는 중인 업데이트를 취소한다. 감사 `admin.update.cancel` |
+| POST | `/admin/update/restart` | JSON `{restarting, delaySeconds}` | 이 앱만 다시 띄워 달라고 요청한다(런처 설정 `app-api.allow-restart` 필요, 약 5초 뒤). 감사 `admin.app.restart` |
+| GET / POST | `/admin/update/connection` · `/admin/update/connect` | JSON `{state, canConnect, message, code, launcherUrl, nextAttemptAt}` | 런처 자동 등록의 상태와, 지금 한 번 더 묻기(「런처 접속」 버튼, 최대 10초 기다림). 감사 `admin.launcher.connect` |
+| GET / POST | `/admin/db-backup` · `/admin/db-backup/run` | JSON `Status` | **DB 백업 카드** — `enabled`·`cron`·`zone`·`keep`·`dir`·`running`·`last`·`backups`(이름·크기·시각). `run` 은 지금 한 번 뜬다. 감사 `admin.db-backup.run` |
+| GET | `/admin/agent-tools?days=14` | `fragments/admin-agent-tools :: panel` | **Tool 호출 추적 카드**(처음 펼칠 때 로딩) — 기간은 1·7·14·30·90일 중 가까운 값으로 맞춘다. 읽기 전용 |
 | POST | `/admin/registry/reconcile-chunks` | JSON `{"checked","fixed"}` | 문서 레지스트리의 청크 수를 벡터 스토어 실측으로 다시 세어 맞춘다(문서 레지스트리 카드의 **청크 수 재계산** 버튼, 완료 후 `location.reload()`) |
 | POST | `/admin/documents/{docId}/reindex[?force=true]` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","docId","editedChunks","problems":[{line,kind,message}]}` | 저장된 MD로 재인덱싱 (DOCX/TXT/MD/PPTX/PDF 전용, 스캔 PDF 제외 — 스캔 PDF는 MD 변환 없이 OCR로 바로 인덱싱되어 재사용할 MD 파일이 없다). 진행률은 업로드와 **같은** `GET /ui/documents/progress/{taskId}` SSE를 그대로 쓴다(위 §3.2 재접속 처리도 동일 적용) — `admin.html`의 `subscribeReindexProgress()`는 연결 오류 시 즉시 포기하지 않고 최대 5회까지 재시도하며, `unknown` 종결 이벤트를 받으면 "새로고침하여 확인" 경고로 표시한다 |
 | GET | `/admin/curated` | `fragments/admin-curated :: panel` | §10.10 — 큐레이션 Q&A 패널 지연 로딩 프래그먼트. `offset`(기본 0)·`limit`(기본 20, 20/50/100) 쿼리 파라미터로 페이지네이션. `/admin` 페이지 자체는 이 데이터를 조회하지 않고, 카드를 처음 펼칠 때만(`<details>` `toggle` 이벤트) HTMX로 호출되며, 이후 페이지 이동·페이지당 건수 변경은 `loadCurated()`(페이지 레벨 JS, plain fetch)가 같은 엔드포인트를 다시 호출함 |
@@ -209,10 +217,11 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET | `/admin/chunk-reports/chunks/{chunkId}` | `fragments/admin-chunk-reports :: detail` | 그 청크의 신고 전부 + 신고 시점 원문 스냅샷 ↔ 현재 내용(줄·낱말 단위 차이, `ChunkDiff`) + 수정/삭제 여부. 편집기는 없고 **청크 편집 열기**가 기존 오프캔버스를, **문서에서 고치기**가 문서 편집 화면을 신고된 자리에서 연다 |
 | POST | `/admin/chunk-reports/chunks/{chunkId}/resolve` | `200 {"closed":N}` / `409`(열린 신고 없음) | 「처리 완료」 — 그 청크의 열린 신고를 전부 닫는다(청크 자체는 건드리지 않음). 감사 `chunk.report.resolve` |
 | POST | `/admin/chunk-reports/chunks/{chunkId}/reject` | `200 {"closed":N}` / `409` | 「반려」 — body `{"reason"}` 필수. 감사 `chunk.report.reject` |
+| POST | `/admin/chunk-reports/chunks/{chunkId}/propose` | 리다이렉트 `/admin/change-jobs/{id}` | 신고 상세의 **수정안 만들기** 폼 — 대상이 그 청크 하나인 유지보수 작업을 시작한다(§3.5-ter). 이미 도는 작업이 있으면 `?error=busy`, 입력이 틀리면 `?error=invalid` |
 
 > 상태 카드는 `AdminService.vectorStoreView()` → `VectorStoreAdminView`. 백엔드별 표시 차이는 [OPERATOR_MANUAL.md §7.1](OPERATOR_MANUAL.md) 참고.
 >
-> **큐레이션 Q&A 카드**(`/admin` 하단, §10.10): 기본적으로 접힌 `<details>` 카드이며, 처음 펼칠 때만(`hx-trigger="toggle once"` → `GET /admin/curated`) 승인된 큐레이션 항목을 최신순으로 조회해 표시한다 — `AdminController.adminPage()`는 더 이상 `curatedQaService.listActive()`를 즉시 호출하지 않으므로 `/admin` 페이지 로드 자체는 이 조회를 하지 않는다. 페이지당 건수는 20/50/100 중 선택(기본 20 — `AdminController.curatedPanel()`의 `limit` 기본값), 이전/다음 버튼으로 페이지 이동한다(`CuratedQaRepository.findAllActive(offset, limit)`) — 이전의 고정 상한 50건·페이지네이션 없음 방식에서, 큐레이션 항목이 계속 쌓여도 패널이 무거워지지 않도록 청크 목록과 동일한 페이지네이션 UI로 전환됐다. 편집(연필 아이콘)은 저장 시 자동 재임베딩되는 점이 위 청크 편집과 다르다 — 청크 편집은 원본 벡터를 그대로 유지하지만, 큐레이션 Q&A 편집은 검색 정확도가 목적이라 항상 재임베딩된다. **편집 오프캔버스는 청크 편집과 동일한 조건·동일한 렌더러로 좌측 미리보기 컬럼을 띄운다**(`window.innerWidth >= EDIT_BASE_WIDTH * 2`일 때만, `renderChunkPreview()` → `renderMarkdownWithImageMarkers()`, 입력 200ms 디바운스) — 큐레이션 답변은 표·코드블록·이미지 마커를 포함한 마크다운이 그대로 검색 근거가 되므로 원문만 보고 고치면 서식이 깨진 것을 알아채기 어렵다. 좁은 화면은 기존 단일 컬럼 그대로다. 질문 앞에 노란 ⚠ 배지가 보이면 `embed_status='failed'`(전체+핵심 섹션 재시도 모두 실패, `CuratedQaService.tryEmbedWithFallback()`) — 해당 항목은 검색에 전혀 반영되지 않고 있다는 뜻이며, 답변을 편집해 저장하면 재시도된다. 저자에게는 같은 사실이 `/curated/submissions`의 자기 제안 옆 경고로 뜬다(백그라운드 임베딩이 몇 초 뒤 실패하는 구조라 실시간 토스트는 없고, 다음 페이지 로드 시 표시) — §10.11 이 채팅 쪽 배지를 없앤 뒤로 그 자리가 여기다. 상세는 [ADMIN_MANUAL.md §5.2](ADMIN_MANUAL.md#52-큐레이션-qa-관리-1010) 참고.
+> **큐레이션 Q&A 카드**(`/admin` 하단, §10.10): 기본적으로 접힌 `<details>` 카드이며, 처음 펼칠 때만(`hx-trigger="toggle once"` → `GET /admin/curated`) 승인된 큐레이션 항목을 최신순으로 조회해 표시한다 — `AdminController.adminPage()`는 더 이상 `curatedQaService.listActive()`를 즉시 호출하지 않으므로 `/admin` 페이지 로드 자체는 이 조회를 하지 않는다. 페이지당 건수는 20/50/100 중 선택(기본 20 — `AdminController.curatedPanel()`의 `limit` 기본값), 이전/다음 버튼으로 페이지 이동한다(`CuratedQaRepository.findAllActive(offset, limit)`) — 이전의 고정 상한 50건·페이지네이션 없음 방식에서, 큐레이션 항목이 계속 쌓여도 패널이 무거워지지 않도록 청크 목록과 동일한 페이지네이션 UI로 전환됐다. 편집(연필 아이콘)은 저장 시 자동 재임베딩되는 점이 위 청크 편집과 다르다 — 청크 편집은 원본 벡터를 그대로 유지하지만, 큐레이션 Q&A 편집은 검색 정확도가 목적이라 항상 재임베딩된다. **편집 오프캔버스는 청크 편집과 동일한 조건·동일한 렌더러로 좌측 미리보기 컬럼을 띄운다**(화면 폭이 `MD_PREVIEW_2COL_MIN_WIDTH`(`layout/base.html`) 이상일 때만, `renderChunkPreview()` → `renderMarkdownWithImageMarkers()`, 입력 200ms 디바운스) — 큐레이션 답변은 표·코드블록·이미지 마커를 포함한 마크다운이 그대로 검색 근거가 되므로 원문만 보고 고치면 서식이 깨진 것을 알아채기 어렵다. 좁은 화면은 기존 단일 컬럼 그대로다. 질문 앞에 노란 ⚠ 배지가 보이면 `embed_status='failed'`(전체+핵심 섹션 재시도 모두 실패, `CuratedQaService.tryEmbedWithFallback()`) — 해당 항목은 검색에 전혀 반영되지 않고 있다는 뜻이며, 답변을 편집해 저장하면 재시도된다. 저자에게는 같은 사실이 `/curated/submissions`의 자기 제안 옆 경고로 뜬다(백그라운드 임베딩이 몇 초 뒤 실패하는 구조라 실시간 토스트는 없고, 다음 페이지 로드 시 표시) — §10.11 이 채팅 쪽 배지를 없앤 뒤로 그 자리가 여기다. 상세는 [ADMIN_MANUAL.md §5.2](ADMIN_MANUAL.md#52-큐레이션-qa-관리-1010) 참고.
 
 > **검색 진단 수치 카드**(`/admin` 최하단, 3단계): 같은 `<details>` 지연 로딩 구조(`hx-trigger="toggle once"` → `GET /admin/retrieval-metrics`). 턴 한 줄에 **시각·질문·대화·사용자·응답모드·최고 유사도·사용/검색 개수**를 보여주고, **상세**를 누르면 그 턴의 출처별 4개 수치(유사도·검색기여·축별 순위·응답참여)가 펼쳐진다 — 그 표는 대화 목록 패널과 공유하는 `fragments/admin-source-table`이다. 채팅의 배지는 그 순간만 보이므로, `SEARCH_RRF_KEYWORD_WEIGHT`·`SEARCH_SIMILARITY_THRESHOLD` 같은 값을 조정하려면 **여러 턴에 걸친 경향**을 봐야 한다는 것이 이 패널의 존재 이유다.
 > - **사용/검색** 열(`3/8`)이 이 패널에서 가장 볼 만한 수치다 — 검색된 출처의 절반 이상이 답변에 반영되지 않으면 ⚠가 붙는다(topK 과다 또는 프롬프트 문제 의심).
@@ -263,7 +272,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 >
 > **큐레이션 청크에서 요약·키워드는 읽기 전용이다.** 두 값의 단일 출처는 `curated_qa.summary`/`.keywords` 이고 청크 메타데이터의 값은 `CuratedQaService.buildDocument()` 가 재임베딩마다 거기서 다시 쓰는 사본이다 — 편집을 받아 주면 "저장되었습니다" 뒤에 다음 재임베딩이 조용히 되돌린다. 잠그는 자리는 화면(읽기 전용 배지 + 안내)과 **`AdminService.mergeEditableMeta()`** 둘이며, 후자가 규칙이다(순수 함수 하나라 sqlite-vec·Chroma 두 경로가 함께 막히고 REST 직접 호출 구멍도 없다). 고치는 자리는 `/admin` 큐레이션 Q&A 패널의 요약·키워드 칸이고, 그 저장은 `POST /admin/curated/{id}` 가 질문·답변과 함께 실어 **재임베딩 한 번**으로 반영한다.
 >
-> **큐레이션 청크의 '요약(맥락)'에는 빵부스러기가 없다.** 문서 청크의 `chunk_context` 는 `{파일명} > {헤딩}` 한 줄 + LLM 문장이라 편집 패널이 첫 줄을 읽기 전용 위치 표시로 떼어 낸다. 큐레이션 청크(지식 제안 승인본)의 `chunk_context` 는 **작성자가 쓴 요약 그 자체**이고 파일 위치라는 개념이 없다 — 그래서 줄바꿈이 없고, 문서 규칙을 그대로 적용하면 요약 <b>전체</b>가 읽기 전용 칸으로 들어가 편집란은 비고 그 상태로 저장하면 요약이 사라진다. `chunkHasBreadcrumb(metadata)`(= `doc_type !== 'curated_qa'`)가 두 규칙을 가르고, 큐레이션 쪽 위치 표시는 `(지식 제안 — 파일 위치 없음)` 으로 뜬다. 재생성 응답 핸들러도 **같은 함수**를 써야 한다 — 한쪽만 고치면 재생성 한 번이 요약을 읽기 전용 칸으로 옮겨 놓는다.
+> **큐레이션 청크의 '요약(맥락)'에는 빵부스러기가 없다.** 문서 청크의 `chunk_context` 는 `{파일명} > {헤딩}` 한 줄 + LLM 문장이라 편집 패널이 첫 줄을 읽기 전용 위치 표시로 떼어 낸다. 큐레이션 청크(지식 제안 승인본)의 `chunk_context` 는 **작성자가 쓴 요약 그 자체**이고 파일 위치라는 개념이 없다 — 그래서 줄바꿈이 없고, 문서 규칙을 그대로 적용하면 요약 <b>전체</b>가 읽기 전용 칸으로 들어가 편집란은 비고 그 상태로 저장하면 요약이 사라진다. 서버의 `AdminService.ChunkRow.hasBreadcrumb()`(= `doc_type` 이 `curated_qa` 가 아님)가 두 규칙을 가르고(`/detail` 응답의 `enrichmentEditable`·`contextBreadcrumb`·`contextSummary`), 큐레이션 쪽 위치 표시는 `(지식 제안 — 파일 위치 없음)` 으로 뜬다. 재생성 뒤에도 **같은 `/detail` 응답**을 다시 읽어 그대로 채운다 — 화면이 따로 판정하면 재생성 한 번이 요약을 읽기 전용 칸으로 옮겨 놓는다.
 >
 > **청크 편집의 메타데이터(JSON)는 읽기 전용이다** — 접힌 `<details>` 안에서 조회만 된다. 여기 있는 키는 전부 인덱싱 시점에 파생되는 값이고, 손으로 고칠 의도가 있는 둘(키워드·요약)은 전용 필드로 빠져 있다. 편집을 없앤 이유는 [PITFALLS](PITFALLS.md#청크-편집의-메타데이터json-는-읽기-전용이다) 참고 — 저장이 조용히 무효가 되거나, 바로 아래 '이 청크만 재인덱싱'과 짝지으면 청크가 고아가 된다.
 >
@@ -278,7 +287,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | 메서드 · 경로 | 하는 일 |
 |---|---|
 | `GET /admin/documents/{docId}/edit?chunk=` | 화면(그 청크 자리에서 열기) |
-| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장 · 번호가 어긋난 제목 수(`misnumbered`) · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
+| `GET …/edit/outline` | 제목 · 청크 경계 · 어긋난 구간 · 마지막 저장(`lastSave` — 다른 사람이 했으면 이름 `by`, 그 뒤에 맥락·키워드를 손질한 청크 수 `retouched`) · 번호가 어긋난 제목 수(`misnumbered`) · 열린 신고(`reports` — 보일 블록과 사유·코멘트. 닫는 것은 `/admin/chunk-reports/chunks/{id}/resolve`·`reject`). `token` 은 이 시점 문서의 해시 |
 | `GET …/edit/blocks?token=&from=&to=` | 블록 묶음(화면은 120개씩, 가까워질 때 받는다) |
 | `GET …/edit/find?token=&q=` | 문서 전체에서 찾기 |
 | `GET …/edit/region?token=&index=` | 청크와 MD 가 다른 구간의 차이(두 칸, 숨은 줄은 뺀다) |
@@ -289,7 +298,9 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 
 그림 올리기는 청크 화면의 `POST /admin/chunk-images` 를 함께 쓴다.
 
-거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용(사유 평문).
+거절: 409 문서가 바뀜 · 423 다른 쓰기 작업 중이거나 계획이 달라짐 · 422 저장할 수 없는 내용. 사유는 평문이고 보는 사람의 언어다(`editor.why.*`).
+
+화면 쪽: 저장 진행과 로그인 만료는 `js/admin-task.js`(`followTask` · `sessionEnded`)를 청크 편집과 함께 쓴다. 저장하지 않은 수정은 `localStorage` 의 `doc-edit:<사용자>:<화면>:<문서>` 에 남고, 로그아웃 폼(`layout/base.html`)이 그 사용자의 것을 지운다.
 
 ### 3.5 설정 관리 (SettingsController)
 
@@ -318,6 +329,8 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | POST | `/admin/settings/provider/save` | `…:: providers` / 실패 시 `…:: editor` | 저장(`name`·`baseUrl`·`model`·`type`·`role`·`priority`·`contextSize`·`create`) — 컨텍스트는 즉시, 나머지는 재기동 뒤. 검증 실패는 400 이 아니라 사유와 입력값을 담은 폼을 `HX-Retarget: #provider-editor` 로 돌려준다. 컨텍스트가 바뀌면 `HX-Trigger: thinking-preview-stale`. 감사 `settings.provider.save` |
 | POST | `/admin/settings/provider/delete` | `…:: providers` / 실패 시 `…:: editor-error` | 삭제(`name`) — properties 정의는 재기동 뒤 숨김, 아직 돌지 않는 추가분은 바로 지움. 감사 `settings.provider.delete` |
 | POST | `/admin/settings/provider/revert` | `…:: providers` / 실패 시 `…:: editor-error` | 화면 편집 되돌리기(`name`) — 컨텍스트는 즉시, 나머지는 재기동 뒤 properties 값으로. 감사 `settings.provider.revert` |
+| GET | `/admin/settings/thinking` | `fragments/settings-thinking :: card` | **생각(추론) 수준 카드** — 관리자 전용이라 `/settings` 는 자리만 그리고 이 조각을 따로 불러온다. 창 재탐지·컨텍스트 저장 뒤 `thinking-preview-stale` 이벤트로 다시 불러온다 |
+| GET / POST | `/admin/settings/benchmark` · `/run` · `/jobs/{id}` · `/jobs/{id}/cancel` | 페이지 `model-benchmark` · 이하 `model-benchmark :: job` | 「성능 측정」 팝업(`ModelBenchmarkController`) — 고른 LLM·임베딩·리랭커에 정해진 입력을 보내 시간과 TPS 를 잰다. 앱 전체에서 하나만 돌고 화면이 2초마다 `/jobs/{id}` 를 다시 읽는다 |
 
 - 핫 수정 가능 항목만 `key`를 받아 수정할 수 있다:
   - **검색 튜닝**(다음 검색부터 반영) — 유사도 임계값·RRF 가중치/k·후보 배수·태그 후보 배수·질의 확장 최소 길이·재시도 후보 확대·검색 문서 수(topK)·질의 확장 · 독립화·하이브리드 검색·**큐레이션 검색·큐레이션 가중치·큐레이션 최소 유사도**
@@ -393,10 +406,15 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET | `/admin/change-jobs` | 페이지 | 유지보수 요청 폼(지시문 · 바꿀 말 · 새 말 · 옵션 둘 — 「대소문자만 다른 표기도 함께」·「AI 도 함께 제안」) + 최근 작업 목록. `?from=&to=` 로 두 칸이 미리 채워진다(채팅 되묻기가 주는 링크 — 값은 이스케이프) |
 | POST | `/admin/change-requests` | 리다이렉트 | 작업 시작(CSRF). 사용자당 동시 1건 |
 | GET | `/admin/change-jobs/{id}` · `/admin/change-jobs/{id}/body` | 페이지 · HTMX 조각 | 리포트(언급 M곳 중 수정안 N곳 · 큐레이션 수동 처리 필요 수 · 버려진 수정안과 사유 · **대소문자 변형 경고**)와 문서별 청크 Diff(`ChunkDiff` + `UnifiedDiffFormatter`, 의미 변경은 「검토 필요」 배지). 적용 중에는 승인된 수정안이 남아 있는 동안 3초 폴링 |
-| POST | `/admin/change-jobs/{id}/docs/approve` · `/reject` | 조각 | **문서 단위** 승인(곧바로 적용 시작)·거절(되살릴 수 없음). 적용 결과는 수정안별 `applied`/`stale`/`failed` + 문서별 변환 MD 상태(반영됨 · 글자 치환만 · 바뀌지 않음 · 없음)와 "원본 파일은 바뀌지 않는다" 경고 |
+| POST | `/admin/change-jobs/{id}/docs/approve` · `/reject` | 리다이렉트 | **문서 단위** 승인·거절(되살릴 수 없음). 승인은 원문에 넣기만 하는 자연어 수정(사용 중단 표시·주의 사항 추가)에서만 되고 곧바로 적용이 시작된다 — 그 밖의 작업은 `?notice=review-only` 로 돌아와 검토 화면에서 하나씩 확인한다. 적용 결과는 수정안별 `applied`/`stale`/`failed` + 문서별 변환 MD 상태(반영됨 · 글자 치환만 · 바뀌지 않음 · 없음)와 "원본 파일은 바뀌지 않는다" 경고 |
+| POST | `/admin/change-jobs/{id}/proposals/{pid}/edit` · `/regenerate-context` · `/withdraw` | `fragments/change-proposal-card :: card` · 같음 · `204` + `HX-Refresh` | 작업 화면에서 수정안 하나를 고치기 · 맥락과 키워드 다시 만들기 · 빼기(검토 대기 중일 때만) |
+| POST | `/admin/change-jobs/{id}/chunks/propose` | 리다이렉트 | 자연어 작업의 리포트에서 고른 청크(`chunkIds`)에도 수정안을 만든다 |
+| GET | `/admin/change-jobs/{id}/review?p=&status=&doc=` · `/review/list` · `/review/{pid}` | 페이지 `admin-change-review` · 목록 조각 · 항목 조각 | **수정안 검토 화면**(`AdminChangeReviewController`) — 목록 1 : 수정 전 3 : 수정 후 3. `status` = `open`(기본)·`applying`·`applied`·`withdrawn`·`problems`·`all` |
+| POST | `/admin/change-jobs/{id}/review/{pid}/diff` · `/draft` · `/confirm` · `/withdraw` · `/restore` · `/reapply` | 조각 · `204`/`422` · 다음 항목 조각 · 같음 · 항목 조각 · 같음 | 강조만 다시 계산(저장 안 함) · 고친 글 저장 · **확인하고 적용** · 빼기 · 처음 수정안으로 · 실패한 것 다시 적용. 그사이 다른 관리자가 고쳤으면 409(평문 사유) |
+| POST | `/admin/change-jobs/{id}/review/batch` · `/review/retry` | 목록 조각 / 409 | 넣기만 하는 수정안 한꺼번에 적용(위 승인과 같은 규칙) · 미뤄진 적용 다시 시도 |
 
 - 전부 `/admin/**` 는 ADMIN 전용(보안 체인), 리포트 `/ui/impact-jobs/**` 는 로그인한 요청자·관리자. 폴링 조각은 HTMX 가 끝난 작업에서 `hx-trigger` 를 내려 스스로 멈춘다.
-- 채팅 쪽 표시: TOOL 노드 진입은 SSE `stage`(`id=tool`, "도구로 조회 중...", `chat-stream.js` 의 `STAGE_TEXT`), 재검색은 `stage`(`id=search_retry`). 영향도·유지보수 시작·되묻기는 **정형 답**(응답 모드 S, 출처·검증 배지 없음)이고 작업 링크를 담는다.
+- 채팅 쪽 표시: TOOL 노드 진입은 SSE `stage`(`id=tool`, "도구로 조회 중...", `chat-stream.js` 의 `STAGE_LABELS`), 재검색은 `stage`(`id=search_retry`). 영향도·유지보수 시작·되묻기는 **정형 답**(응답 모드 S, 출처·검증 배지 없음)이고 작업 링크를 담는다.
 
 ### 3.6 인증 (AuthController)
 
@@ -405,8 +423,8 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET | `/login` | `auth/login.html` | 로그인 페이지 — `app.auth.enabled=true`(전체 인증) 또는 `app.auth.management-only=true`(관리 전용 인증, §6.17 B안)일 때 활성. 그 외(평문 no-auth)는 `redirect:/` |
 | GET | `/signup` | `auth/signup.html` | 회원가입 페이지 |
 | POST | `/signup` | redirect `/` 또는 오류 | 회원가입 처리 (성공 시 자동 로그인) |
-| GET | `/setup` | `auth/setup.html` | 관리자 계정 초기 생성 페이지 (`app.auth.enabled=false` + DB에 admin 없을 때만 — management-only 서브모드 포함) |
-| POST | `/setup` | redirect `/` 또는 오류 | 관리자 계정 생성 처리. management-only 모드에서는 생성 후 자동 로그인되지 않음 — `/login`에서 별도 로그인 필요 |
+| GET | `/setup` | `auth/setup.html` | 관리자 계정 초기 생성 페이지 — **모든 인증 모드**에서 DB에 관리자가 없을 때만(있으면 `redirect:/`). `AUTH_SETUP_TOKEN`(32자 이상)이 설정돼 있지 않으면 폼 대신 안내만 보인다 |
+| POST | `/setup` | redirect `/` 또는 오류 | 관리자 계정 생성 처리 — 폼의 초기화 토큰이 `AUTH_SETUP_TOKEN` 과 다르면 403. management-only 모드에서는 생성 후 자동 로그인되지 않음 — `/login`에서 별도 로그인 필요 |
 
 ---
 
@@ -613,7 +631,7 @@ PROGRESSIVE 업그레이드 시 `🔝 고추론 재분석 → {premiumProvider}`
 🔍 검색에 사용된 질문: SSE 타임아웃 설정은 어디에 있어?
 ```
 
-**질문 버블에는 원문(`그거 어디야?`)이 그대로 남는다** — 답변 프롬프트의 `[현재 질문]` 도 원문이고, 재작성은 검색 축과 분류기만 쓰기 때문이다. 그래서 재작성이 빗나가면 사용자에게는 "나쁜 검색어"가 아니라 **"엉뚱한 답변"** 으로만 보이고, 이 줄이 없으면 원인을 짚을 방법이 없다.
+**질문 버블에는 원문(`그거 어디야?`)이 그대로 남는다** — 답변 프롬프트의 질문도 원문이고, 재작성은 검색 축과 분류기만 쓰기 때문이다. 그래서 재작성이 빗나가면 사용자에게는 "나쁜 검색어"가 아니라 **"엉뚱한 답변"** 으로만 보이고, 이 줄이 없으면 원인을 짚을 방법이 없다.
 
 - 렌더러는 여기서도 **셋**이다(`message-assistant.html` · `chat.html` 의 기록 루프 · `chat-stream.js`). 서버 렌더 둘과 스트리밍(SSE `done.condensedQuestion`) 모두 숨김 없이 그린다. 출처 수치(`source-metrics`)만 여전히 `ui.retrieval-metrics-enabled` 를 따른다.
 - **새로고침 후에도 남는다** — `VerificationSnapshot.condensedQuestion` 으로 `conversation_turns.verification` 에 함께 저장한다(`budgetNote` 와 같은 이유: 화면에 남은 것만으로는 판단할 수 없는 값이라 기록이 사라지면 진단이 끊긴다).

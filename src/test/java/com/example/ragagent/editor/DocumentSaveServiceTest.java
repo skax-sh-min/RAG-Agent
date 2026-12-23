@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
@@ -54,6 +55,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -87,6 +89,8 @@ class DocumentSaveServiceTest {
     private DocumentEditService edits;
     private DocumentSaveService saves;
     private ChunkScreenService screen;
+    private AdminService admin;
+    private VectorStoreFacade store;
 
     @BeforeEach
     void open() throws Exception {
@@ -122,13 +126,13 @@ class DocumentSaveServiceTest {
         embedding = mock(EmbeddingModel.class);
         when(embedding.embed(anyList())).thenAnswer(i -> ((List<?>) i.getArgument(0)).stream().map(t -> new float[] {t.toString().length(), 1, 2, 3}).toList());
         ObjectMapper json = new ObjectMapper();
-        VectorStoreFacade store = new VectorStoreFacade(new SqliteVecVectorStoreProvider(jdbc, embedding, json, props));
+        store = new VectorStoreFacade(new SqliteVecVectorStoreProvider(jdbc, embedding, json, props));
         fts = spy(new KeywordSearchRepository(jdbc));
         ReflectionTestUtils.invokeMethod(fts, "init");
         registry = new DocRegistry(jdbc);
         reuse = mock(QuestionReuseService.class);
         keywords = mock(KeywordExtractor.class);
-        AdminService admin = new AdminService(Optional.empty(), jdbc, props, json, store, fts, keywords);
+        admin = new AdminService(Optional.empty(), jdbc, props, json, store, fts, keywords);
         backups = mock(DatabaseBackupService.class);
         when(backups.run(anyString())).thenAnswer(i -> {
             String name = "memory-" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "-000000.db";
@@ -207,6 +211,20 @@ class DocumentSaveServiceTest {
         out.addAll(jdbc.queryForList("SELECT spring_doc_id || chunk_index || chapter || content || keywords FROM chunk_fts ORDER BY spring_doc_id", String.class));
         out.add(registry.findByDocId(DOC).orElseThrow().springDocIds().toString());
         return out;
+    }
+
+    /** 문서 태그 바꾸기 — 진짜 경로와 같은 세 곳을 쓴다. */
+    private void retag(String tags) {
+        registry.updateTags(DOC, "shared", tags);
+        store.updateTags("shared", "latest", registry.findByDocId(DOC).orElseThrow().springDocIds(), tags);
+        fts.updateDocTags(DOC, tags);
+    }
+
+    /** 청크마다의 태그 — 벡터 메타데이터와 FTS 를 이어 붙인다. 한 문서의 것은 모두 같아야 한다. */
+    private List<String> tags() {
+        List<String> out = new ArrayList<>(jdbc.queryForList("SELECT json_extract(metadata, '$.tags') FROM vec_document_chunks", String.class));
+        out.addAll(jdbc.queryForList("SELECT doc_tags FROM chunk_fts", String.class));
+        return out.stream().distinct().toList();
     }
 
     private String meta(String id, String key) {
@@ -460,6 +478,205 @@ class DocumentSaveServiceTest {
         assertThat(meta("chunk-1", MetaKey.EDITED_AT)).isNotNull();
         assertThat(meta("chunk-1", MetaKey.TAGS)).as("화면에서 고칠 수 없는 값은 받지 않는다").isEqualTo("운영");
         assertThat(fts.search("latest", "손으로 쓴", 5)).as("검색 글에도 들어간다").extracting(Document::getId).contains("chunk-1");
+    }
+
+    @Test
+    @DisplayName("줄 끝이 섞인 MD — 많은 쪽으로 저장하고, 취소하면 섞인 원래 파일이 글자까지 돌아온다")
+    void mixedLineEndings() throws Exception {
+        String mixed = EditorFixture.MD.replaceFirst("\n", "\r\n");
+        Files.writeString(md(), mixed);
+        assertThat(save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false).stage()).isEqualTo("done");
+        assertThat(Files.readString(md())).contains("매일 두 번 확인합니다.").doesNotContain("\r");
+
+        assertThat(finish(saves.undo(DOC, edits.open(DOC).token(), "root")).stage()).isEqualTo("done");
+        assertThat(Files.readString(md())).isEqualTo(mixed);
+
+        // 한 가지로 쓴 파일은 바뀐 줄만 남긴다
+        Files.writeString(md(), EditorFixture.MD.replace("\n", "\r\n"));
+        save(draft(new Touch(8, "set", raw("매일 세 번 확인합니다."), null)), false);
+        assertThat(Files.readString(md())).contains("세 번 확인합니다.\r\n");
+        assertThat(jdbc.queryForObject("SELECT before_json FROM document_edit ORDER BY id DESC LIMIT 1", String.class)).doesNotContain("첫 문단입니다");
+    }
+
+    @Test
+    @DisplayName("저장이 실패한 까닭은 부탁한 사람의 언어로 온다 — 저장은 워커 스레드가 하지만 언어는 요청에서 떠 둔다")
+    void failuresSpeakTheAskersLanguage() throws Exception {
+        org.springframework.context.support.ReloadableResourceBundleMessageSource bundles = new org.springframework.context.support.ReloadableResourceBundleMessageSource();
+        bundles.setBasename("classpath:messages");
+        bundles.setDefaultEncoding("UTF-8");
+        bundles.setFallbackToSystemLocale(false);
+        saves.setMessages(bundles);
+        when(embedding.embed(anyList())).thenThrow(new IllegalStateException("connection refused"));
+        DocumentEditService.Draft draft = draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null));
+        try {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.ENGLISH);
+            assertThat(save(draft, false).message()).isEqualTo("Not saved: the embedding server did not answer. The document was not changed");
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.KOREAN);
+            assertThat(save(draft, false).message()).startsWith("임베딩 서버에서 답을 받지 못해");
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+        }
+    }
+
+    @Test
+    @DisplayName("마지막 저장을 다른 사람이 했으면 이름을 알려 준다 — 내 것이면 비어 있다")
+    void namesWhoMadeTheLastSave() throws Exception {
+        jdbc.update("INSERT INTO users (id, email, password_hash, display_name, role, created_at, updated_at) VALUES ('root', 'root@example.com', 'x', '첫 관리자', 'ADMIN', '2026-12-23 00:00:00', '2026-12-23 00:00:00')");
+        save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false);
+        assertThat(saves.lastSave(edits.open(DOC), "root").by()).isNull();
+        assertThat(saves.lastSave(edits.open(DOC), "other").by()).isEqualTo("첫 관리자");
+        jdbc.update("UPDATE users SET display_name = NULL");
+        assertThat(saves.lastSave(edits.open(DOC), "other").by()).isEqualTo("root@example.com");
+        jdbc.update("DELETE FROM users");
+        assertThat(saves.lastSave(edits.open(DOC), "other").by()).isEqualTo("?");
+    }
+
+    @Test
+    @DisplayName("너무 긴 청크 — 서버 탓이 아니라 길이 탓이라고 말한다(다시 해도 같다)")
+    void saysTheChunkIsTooLong() throws Exception {
+        String longText = "## 점검\n\n### 매일\n\n" + "설정을 바꾸면 다음 요청부터 바로 반영되고 재시작은 필요하지 않습니다. ".repeat(700);
+        IndexingProgressEvent e = finish(screen.save("latest", "chunk-1", text(longText), "root").taskId());
+        assertThat(e.stage()).isEqualTo("error");
+        assertThat(e.message()).contains("너무 길어").contains("28,0").doesNotContain("답을 받지 못해");
+        assertThat(Files.readString(md())).isEqualTo(EditorFixture.MD);
+
+        when(embedding.embed(anyList())).thenThrow(new IllegalStateException("connection refused"));
+        assertThat(save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false).message()).contains("답을 받지 못해");
+    }
+
+    @Test
+    @DisplayName("감사 기록 — 저장·취소는 부탁한 사람과 IP 로, 청크만 바꾼 저장과 삭제도 남는다")
+    void auditsWhoDidIt() throws Exception {
+        com.example.ragagent.audit.AuditLogger audit = mock(com.example.ragagent.audit.AuditLogger.class);
+        var root = new com.example.ragagent.audit.AuditLogger.Actor("root", "10.0.0.7");
+        when(audit.actorOf("root")).thenReturn(root);
+        saves.setAudit(audit);
+        screen.setAudit(audit);
+
+        save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false);
+        verify(audit).log(eq(root), eq("document.edit"), eq(DOC), any());
+        finish(saves.undo(DOC, edits.open(DOC).token(), "root"));
+        verify(audit).log(eq(root), eq("document.edit.undo"), eq(DOC), any());
+
+        screen.save("latest", "chunk-1", new ChunkScreenService.Request(null, Map.of(MetaKey.EXCERPT_KEYWORDS, "손으로"), null, false, false), "root");
+        verify(audit).log("chunk.edit", "chunk-1", Map.of("doc", DOC, "changed", "context"));
+        screen.delete("latest", "chunk-2", true, false, "root");
+        verify(audit, never()).log(eq("chunk.delete"), any(), any());        // 아직 묻는 중이다
+        screen.delete("latest", "chunk-2", true, true, "root");
+        verify(audit).log("chunk.delete", "chunk-2", Map.of("doc", DOC, "changed", "text"));
+    }
+
+    @Test
+    @DisplayName("태그는 문서의 것이다 — 저장하는 사이에 바꿔도, 저장한 뒤에 바꾸고 저장을 취소해도 그대로 남는다")
+    void tagsSurviveSaveAndUndo() throws Exception {
+        when(embedding.embed(anyList())).thenAnswer(i -> {
+            retag("배포");       // 임베딩을 기다리는 사이에 다른 관리자가 태그를 바꾼다
+            return ((List<?>) i.getArgument(0)).stream().map(t -> new float[] {1, 9, 9, 9}).toList();
+        });
+        assertThat(save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false).stage()).isEqualTo("done");
+        assertThat(tags()).containsExactly("배포");
+
+        when(embedding.embed(anyList())).thenAnswer(i -> ((List<?>) i.getArgument(0)).stream().map(t -> new float[] {1, 2, 2, 2}).toList());
+        retag("점검,주간");
+        assertThat(finish(saves.undo(DOC, edits.open(DOC).token(), "root")).stage()).isEqualTo("done");
+        assertThat(tags()).containsExactly("점검,주간");
+        assertThat(edits.open(DOC).chunks().get(1).fullText()).isEqualTo(EditorFixture.CHUNKS.get(1));
+
+        retag("");
+        save(draft(new Touch(8, "set", raw("매일 세 번 확인합니다."), null)), false);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM vec_document_chunks WHERE json_extract(metadata, '$.tags') IS NOT NULL", Integer.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("저장하는 사이에 쓰려던 청크가 바뀌면 덮지 않는다 — 아무것도 저장하지 않고 까닭을 말하며, 다시 저장하면 된다")
+    void doesNotOverwriteAChunkChangedMeanwhile() throws Exception {
+        List<String> once = new ArrayList<>();
+        when(embedding.embed(anyList())).thenAnswer(i -> {
+            if (once.isEmpty()) admin.updateChunk("latest", "chunk-1", null, Map.of(MetaKey.CHUNK_CONTEXT, "guide.md > 점검\n그사이 손으로 쓴 요약"));
+            once.add("");
+            return ((List<?>) i.getArgument(0)).stream().map(t -> new float[] {1, 9, 9, 9}).toList();
+        });
+        DocumentEditService.Draft draft = draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null));
+
+        IndexingProgressEvent e = save(draft, false);
+
+        assertThat(e.stage()).isEqualTo("error");
+        assertThat(e.message()).contains("청크가 바뀌어");
+        assertThat(Files.readString(md())).isEqualTo(EditorFixture.MD);
+        assertThat(edits.open(DOC).chunks().get(1).fullText()).isEqualTo(EditorFixture.CHUNKS.get(1));
+        assertThat(meta("chunk-1", MetaKey.CHUNK_CONTEXT)).contains("그사이 손으로 쓴 요약");
+
+        assertThat(save(draft, false).stage()).isEqualTo("done");
+        assertThat(meta("chunk-1", MetaKey.CHUNK_CONTEXT)).contains("그사이 손으로 쓴 요약");
+    }
+
+    @Test
+    @DisplayName("태그 바꾸기와 청크만 고치기는 읽어서 고쳐 쓰는 일을 한 트랜잭션에서 한다 — 그 사이에 끝난 저장의 순번·맥락을 옛 값으로 덮지 않는다")
+    void changesMetadataInOneTransaction() {
+        int[] borrowed = new int[1];
+        JdbcTemplate counted = new JdbcTemplate(new DelegatingDataSource(jdbc.getDataSource()) {
+            @Override
+            public Connection getConnection() throws java.sql.SQLException {
+                borrowed[0]++;
+                return super.getConnection();
+            }
+        });
+        new SqliteVecVectorStoreProvider(counted, embedding, new ObjectMapper(), props).updateTags("shared", "latest", List.of("chunk-0", "chunk-1", "chunk-2"), "배포");
+        assertThat(borrowed[0]).isEqualTo(1);
+        assertThat(meta("chunk-1", MetaKey.TAGS)).isEqualTo("배포");
+
+        new AdminService(Optional.empty(), counted, props, new ObjectMapper(), store, fts, keywords).updateChunk("latest", "chunk-1", "손으로 고친 글", Map.of(MetaKey.EXCERPT_KEYWORDS, "새 낱말"));
+        assertThat(borrowed[0]).isEqualTo(2);
+        assertThat(meta("chunk-1", MetaKey.EXCERPT_KEYWORDS)).isEqualTo("새 낱말");
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-1'", String.class)).isEqualTo("손으로 고친 글");
+    }
+
+    @Test
+    @DisplayName("청크만 저장할 때도, 문서를 여는 사이에 바뀐 본문은 덮지 않는다")
+    void chunkOnlySaveDoesNotOverwriteAChangeMadeMeanwhile() {
+        DocumentEditService slow = spy(edits);
+        doAnswer(i -> {
+            jdbc.update("UPDATE vec_document_chunks SET content = '그사이 저장한 글' WHERE spring_doc_id = 'chunk-1'");
+            return i.callRealMethod();
+        }).when(slow).open(DOC);
+        ChunkScreenService late = new ChunkScreenService(admin, slow, saves);
+        assertThatThrownBy(() -> late.save("latest", "chunk-1", new ChunkScreenService.Request("내가 고친 글", null, null, true, true), "root"))
+                .isInstanceOf(DocumentEditService.ChangedException.class);
+        assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-1'", String.class)).isEqualTo("그사이 저장한 글");
+    }
+
+    @Test
+    @DisplayName("저장한 뒤에 맥락·키워드를 손질한 청크의 수를 알려 준다 — 취소하면 그것도 돌아가므로 먼저 묻는다")
+    void countsChunksRetouchedAfterTheSave() throws Exception {
+        save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false);
+        assertThat(saves.lastSave(edits.open(DOC), "root").retouched()).isZero();
+
+        admin.updateChunk("latest", "chunk-2", null, Map.of(MetaKey.CHUNK_CONTEXT, "이 저장이 건드리지 않은 청크"));
+        assertThat(saves.lastSave(edits.open(DOC), "root").retouched()).isZero();
+        admin.updateChunk("latest", "chunk-1", null, Map.of(MetaKey.EXCERPT_KEYWORDS, "손으로 고친 낱말"));
+        assertThat(saves.lastSave(edits.open(DOC), "root").retouched()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("청크 하나를 재인덱싱하는 사이에 저장한 글은 덮이지 않는다 — 새 글로 다시 재인덱싱한다")
+    void reindexDoesNotOverwriteASaveMadeMeanwhile() throws Exception {
+        List<String> seen = new ArrayList<>();
+        when(keywords.enrichSingle(any())).thenAnswer(i -> {
+            Document in = i.getArgument(0);
+            // 요약을 다시 만드는 LLM 을 기다리는 사이에 같은 청크를 고쳐 저장한다
+            if (seen.isEmpty()) finish(screen.save("latest", "chunk-1", text(DAILY), "root").taskId());
+            seen.add(in.getText());
+            return new Document(in.getText(), Map.of(MetaKey.EXCERPT_KEYWORDS, "새 낱말", MetaKey.CHUNK_CONTEXT, "guide.md > 점검\n새 요약"));
+        });
+
+        assertThat(admin.reindexChunk("latest", "chunk-1", true)).isTrue();
+
+        assertThat(seen).hasSize(2);        // 고친 글로 요약도 다시 만들었다
+        EditorDocument d = edits.open(DOC);
+        assertThat(d.chunks().get(1).fullText()).isEqualTo(DAILY);
+        assertThat(d.map().regions()).isEmpty();
+        assertThat(meta("chunk-1", MetaKey.EXCERPT_KEYWORDS)).isEqualTo("새 낱말");
+        assertThat(jdbc.queryForObject("SELECT content FROM chunk_fts WHERE spring_doc_id = 'chunk-1'", String.class)).contains("두 번").contains("새 요약");
     }
 
     @Test

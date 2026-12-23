@@ -285,7 +285,7 @@ public class ChromaVectorStoreProvider implements VectorStoreProvider {
     @Override
     public List<float[]> embed(List<Document> docs) {
         Map<String, float[]> byId = new HashMap<>();
-        for (List<Document> batch : batchingStrategy.batch(docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList())) {
+        for (List<Document> batch : VectorStoreProvider.batches(batchingStrategy, docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList())) {
             embedInto(batch, byId);
         }
         return docs.stream().map(d -> byId.get(d.getId())).toList();

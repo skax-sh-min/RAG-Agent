@@ -1,6 +1,7 @@
 package com.example.ragagent.ingestion;
 
 import org.springframework.ai.document.Document;
+import org.springframework.ai.embedding.BatchingStrategy;
 
 import java.util.List;
 import java.util.Map;
@@ -47,8 +48,21 @@ public interface VectorStoreProvider {
     // add() 는 임베딩하면서 묶음마다 쓴다. 편집 저장은 여러 청크의 고침·추가·지움이 한 번에 바뀌거나 전혀 바뀌지 않아야 하므로, 임베딩을 전부
     // 끝낸 뒤 쓰기만 따로 한다(sqlite-vec 에서는 호출자의 트랜잭션 하나에 들어간다 — 그 안에서 임베딩을 부르면 유일한 커넥션이 서버를 기다린다).
 
-    /** 청크들의 임베딩을 순서대로 만든다. 아무것도 쓰지 않는다. */
+    /**
+     * 청크들의 임베딩을 순서대로 만든다. 아무것도 쓰지 않는다.
+     *
+     * @throws InputTooLongException 모델이 받는 길이를 넘는 글이 있다 — 다시 해도 같다
+     */
     List<float[]> embed(List<Document> docs);
+
+    /** 묶음으로 나눈다. 너무 긴 글은 서버를 부르기도 전에 여기서 막히는데, 그대로 던지면 서버에 닿지 못한 것과 구별되지 않는다. */
+    static List<List<Document>> batches(BatchingStrategy strategy, List<Document> docs) {
+        try {
+            return strategy.batch(docs);
+        } catch (IllegalArgumentException e) {
+            throw new InputTooLongException(e);
+        }
+    }
 
     /** 이미 만든 임베딩으로 청크를 쓴다(같은 id 는 갈아 끼운다). 임베딩 서버를 부르지 않는다. */
     void write(String version, List<Document> docs, List<float[]> embeddings);

@@ -45,8 +45,15 @@
         s.className = 'ed-status' + (cls ? ' ' + cls : '');
     }
 
+    /** 로그인이 끝났으면 그것을 알리고, 화면을 떠날 때처럼 조용히 멈춘다(부르는 쪽은 AbortError 를 흘려보낸다). */
+    function guard(r) {
+        if (!sessionEnded(r)) return r;
+        signedOut();
+        throw Object.assign(new Error(T.signedOut), { name: 'AbortError' });
+    }
+
     function request(path, options) {
-        return fetch(BASE + path, options).then(r => {
+        return fetch(BASE + path, options).then(guard).then(r => {
             if (r.ok) return r.status === 204 ? null : r.json();
             return r.text().then(t => {
                 const e = new Error(t && t.length < 400 && t.charAt(0) !== '<' && t.charAt(0) !== '{' ? t : T.failed + ' (' + r.status + ')');
@@ -121,7 +128,7 @@
                 return el('hr');
             case 'IMAGE': {
                 const f = figure(b.image);
-                f.tabIndex = 0;
+                f.tabIndex = -1;
                 f.setAttribute('role', 'group');
                 f.setAttribute('aria-label', T.image);
                 return f;
@@ -169,7 +176,7 @@
                 putSpans(x, c.spans);
                 c.images.forEach(i => { if (!i.gone) x.appendChild(figure(i)); });
                 x.dataset.cell = '1';
-                if (!c.rich) x.tabIndex = -1;       // 글자로 고치지 않는 칸도 Tab 으로 지나가며 고를 수 있게
+                if (!c.rich) x.tabIndex = -1;       // 글자로 고치지 않는 칸도 고를 수 있게
                 tr.appendChild(x);
             });
             t.appendChild(tr);
@@ -228,7 +235,7 @@
             const box = el('div', 'ed-lock', e.message + ' ');
             const b = el('button', 'btn btn-sm btn-outline-secondary', e.status === 409 ? T.reload : T.retry);
             b.type = 'button';
-            b.onclick = () => e.status === 409 ? start(currentBlock()) : load(s);
+            b.onclick = () => e.status === 409 ? reopen(Math.floor(currentBlock()), setAside()) : load(s);
             box.appendChild(b);
             s.el.appendChild(box);
             throw e;
@@ -515,14 +522,15 @@
             method: 'POST',
             headers: Object.assign({ 'Content-Type': 'application/json' }, getCsrfHeaders()),
             body: JSON.stringify(reason ? { reason: reason } : {})
-        }).then(x => {
+        }).then(guard).then(x => {
             if (!x.ok && x.status !== 409) throw new Error(T.report.failed);
             reports = reports.filter(y => y !== r);
             r.box.remove();
             drawReports();
             drawToc();
             showToast(x.status === 409 ? T.report.already : reason ? T.report.rejected : T.report.resolved, x.status === 409 ? 'info' : 'success');
-        }).catch(() => {
+        }).catch(e => {
+            if (e.name === 'AbortError') return;
             buttons.forEach(b => { b.disabled = false; });
             showToast(T.report.failed, 'danger');
         });
@@ -766,7 +774,6 @@
     let blocked = false;        // 문서가 그사이 바뀌어 더 진행할 수 없다
     let newSeq = 0;
     let dirty = false;
-    const DRAFT = 'doc-edit:' + root.dataset.docId;
 
     const canEdit = () => !!outline && outline.state === 'OK' && !busy && !blocked && !uploading;
     const live = s => s.blocks.filter(b => !b.gone);
@@ -908,6 +915,7 @@
 
     function ready(x, plain) {
         x.dataset.ed = '1';
+        x.tabIndex = -1;        // Tab 은 문서를 한 번에 지나간다 — 블록 사이는 화살표로 오간다
         x.spellcheck = false;
         x.contentEditable = 'true';
         if (plain) { try { x.contentEditable = 'plaintext-only'; } catch (ignored) { /* 옛 브라우저 — 그냥 편집 */ } }
@@ -1098,14 +1106,16 @@
         status(T.uploading);
         tools();
         fetch('/admin/chunk-images', { method: 'POST', headers: getCsrfHeaders(), body: body })
+            .then(guard)
             .then(r => r.json().catch(() => ({})).then(d => { if (!r.ok) throw new Error(d.message || d.detail || T.uploadFailed); return d; }))
             .then(d => { uploading = false; $('ed-status').textContent = before; $('ed-status').className = cls; then(d); })
             .catch(x => {
                 uploading = false;
+                tools();
+                if (x.name === 'AbortError') return;
                 $('ed-status').textContent = before;
                 $('ed-status').className = cls;
-                tools();
-                if (x.name !== 'AbortError') showToast(x.message || T.uploadFailed, 'danger');
+                showToast(x.message || T.uploadFailed, 'danger');
             });
     });
 
@@ -1227,7 +1237,7 @@
         md.setAttribute('aria-pressed', !!cur && !!cur.md);
         $('ed-hint').textContent = !cur ? T.hintNone : cur.locked ? T.hintLocked : cur.type === 'PAGE' ? T.hintPage : cur.md ? T.hintMd
             : at && !letters ? T.hintCell : cur.rich || cur.type === 'RULE' ? '' : T.hintRaw;
-        root.querySelectorAll('[data-choice], [data-fix], [data-all]').forEach(x => { x.disabled = !canEdit(); });
+        root.querySelectorAll('[data-choice], [data-fix], [data-all], [data-edits]').forEach(x => { x.disabled = !canEdit(); });
         $('ed-undo').disabled = !canEdit() || !undoStack.length && !typing;
         $('ed-redo').disabled = !canEdit() || !redoStack.length;
         $('ed-save').disabled = !canEdit() || !plan || !!plan.problem || planned === null;
@@ -1289,7 +1299,7 @@
         planned = null;
         choices = {};
         dirty = false;
-        localStorage.removeItem(DRAFT);
+        dropDraft(MINE);
         status(T.saved);
         drawPlan();
     }
@@ -1300,7 +1310,7 @@
         const got = collect();
         const seq = ++planSeq;
         if (!got.moved.length && !resolving()) return clean();
-        try { localStorage.setItem(DRAFT, JSON.stringify({ token: outline.token, moved: got.moved, choices: choices })); } catch (ignored) { /* 저장 공간이 없으면 초안만 못 남긴다 */ }
+        keepDraft(MINE, nowDraft(got.moved));
         const draft = { token: outline.token, touches: got.moved.map(m => m.touch), choices: Object.assign({}, choices) };
         post('/plan', draft).then(p => {
             if (seq !== planSeq) return;
@@ -1504,9 +1514,11 @@
         const b = blockOf(e.target);
         if (!b || !canEdit() || e.isComposing || e.keyCode === 229 || b.md) return;
         if (isTable(b)) return tableKey(e, b);
+        const arrow = (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey;
         if (b.type === 'IMAGE') {
             if (e.key === 'Enter') { e.preventDefault(); openCaption(); }
             if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); op('del'); }
+            if (arrow && step(e.target, e.key === 'ArrowUp')) e.preventDefault();
             return;
         }
         const ed = e.target.closest('[data-ed]');
@@ -1561,16 +1573,22 @@
                 b.touched = true;
                 return { block: b, at: 'end', item: k };
             });
-        } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+        } else if (arrow) {
             const up = e.key === 'ArrowUp';
-            if (!atEdge(ed, up)) return;
-            const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
-            const next = eds[eds.indexOf(ed) + (up ? -1 : 1)];
-            if (!next) return;
-            e.preventDefault();
-            leaveTo(next, up);
+            if (atEdge(ed, up) && step(ed, up)) e.preventDefault();
         }
     });
+
+    /** 화살표로 오가는 자리들 — 글 칸, MD 로 고치는 칸, 그림 블록. */
+    const stops = () => [...doc.querySelectorAll('[data-ed], .ed-md, .ed-b > .ed-fig')];
+
+    /** 바로 위아래 자리로 옮긴다. 옮겼으면 true. */
+    function step(from, up) {
+        const all = stops();
+        const next = all[all.indexOf(from) + (up ? -1 : 1)];
+        if (next) leaveTo(next, up);
+        return !!next;
+    }
 
     /** 커서가 이 편집 칸의 첫 줄(위로)이나 마지막 줄(아래로)에 있는가. */
     function atEdge(ed, up) {
@@ -1611,10 +1629,8 @@
             e.preventDefault();
             const to = r + (up ? -1 : 1);
             if (to >= 0 && to < b.rows.length) return focusCell(b, to, c, up ? 'end' : 'start');
-            const eds = [...doc.querySelectorAll('[data-ed], .ed-md')];
-            const own = eds.filter(y => b.el.contains(y));
-            const next = own.length ? eds[up ? eds.indexOf(own[0]) - 1 : eds.indexOf(own[own.length - 1]) + 1] : null;
-            if (next) leaveTo(next, up);
+            const own = stops().filter(y => b.el.contains(y));
+            if (own.length) step(up ? own[0] : own[own.length - 1], up);
         }
     }
 
@@ -1710,10 +1726,7 @@
         const text = ((e.clipboardData && e.clipboardData.getData('text/plain')) || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
         if (!text) return;
         if (b.type === 'TABLE' && !e.target.closest('[data-ed]')) return;
-        if (b.type !== 'CODE' && b.type !== 'TABLE' && /\n\s*\n/.test(text.trim())) {       // 여러 문단 — MD 로 읽을 새 블록으로 넣는다
-            change([b], () => ({ block: put(segOf(b), b, fresh('PARAGRAPH', { rich: false, raw: text.trim(), touched: true })) }));
-            return;
-        }
+        if (b.type !== 'CODE' && b.type !== 'TABLE' && /\n\s*\n/.test(text.trim())) return pasteParagraphs(b, text.trim());
         begin(b);
         const flat = b.type === 'HEADING' || b.type === 'LIST' ? text.replace(/\s*\n\s*/g, ' ').trim()
             : b.type === 'TABLE' ? text.replace(/\t/g, ' ').replace(/\s*\n\s*/g, '\n').trim() : text.replace(/\n+$/, '');
@@ -1723,6 +1736,27 @@
             if (l) document.execCommand('insertText', false, l);
         });
     });
+
+    /** 줄 첫머리의 제목·목록·인용·코드·표 표시 — MD 로 읽으면 글이 아니라 문서의 구조가 된다. */
+    const MD_MARKS = /^ {0,3}(?:#{1,6}\s|[-*+]\s|\d{1,9}[.)]\s|>|```|~~~|\|.*\|\s*$)/m;
+
+    /**
+     * 여러 문단을 이 블록 뒤에 넣는다. 글자 그대로가 기본이다 — 스크립트의 "# 설명" 을 제목으로 읽으면 그 뒤의 절들이 그 아래로 들어간다. MD 표시가 있을 때만
+     * 어느 쪽인지 묻는다.
+     */
+    function pasteParagraphs(b, text) {
+        const asMd = MD_MARKS.test(text) && confirm(T.pasteMd);
+        const s = segOf(b);
+        change([b], () => {
+            let at = b;
+            if (asMd) at = put(s, at, fresh('PARAGRAPH', { rich: false, raw: text, touched: true }));
+            else text.split(/\n[ \t]*(?:\n[ \t]*)+/).forEach(p => {
+                at = put(s, at, fresh('PARAGRAPH', { spans: [{ text: p, b: false, i: false, u: false, c: false, href: null, mark: null }], touched: true }));
+            });
+            if (isText(b) && !plainOf(b.spans).trim()) drop(s, b);      // 빈 문단에 붙였다
+            return { block: at, at: 'end' };
+        });
+    }
 
     // ── 도구 ────────────────────────────────────────────────────────────────
 
@@ -1837,6 +1871,32 @@
         });
     }
 
+    // ── 글자판으로 다니기 ─────────────────────────────────────────────────────
+    //
+    // 문서는 Tab 하나로 지나간다(#ed-mid). 거기서 Enter 를 누르면 보이는 블록에 커서가 들어가고, 블록 사이는 화살표로 오간다. 목록과 표는 Tab 을 들여쓰기와
+    // 다음 칸에 쓰므로, 어디서든 도구로 가는 길(Alt+F10)과 돌아오는 길(Esc)을 따로 둔다.
+
+    function toTools() {
+        const first = [...$('ed-right').querySelectorAll('button, input, textarea, select')].find(x => !x.disabled && x.offsetParent);
+        (first || $('ed-right')).focus();
+    }
+
+    function toDocument() {
+        if (cur && !cur.gone && cur.el) return focusBlock(cur, 'end', cell && cell.uid === cur.uid ? cell : undefined);
+        const top = mid.getBoundingClientRect().top;
+        const seen = stops().find(x => x.getBoundingClientRect().bottom > top + 10);
+        if (seen) leaveTo(seen, false); else mid.focus();
+    }
+
+    mid.addEventListener('keydown', e => { if (e.target === mid && e.key === 'Enter') { e.preventDefault(); toDocument(); } });
+    root.querySelectorAll('[data-skip]').forEach(x => x.addEventListener('click', () => x.dataset.skip === 'tools' ? toTools() : mid.focus()));
+    document.addEventListener('keydown', e => {
+        if (e.key === 'F10' && e.altKey) { e.preventDefault(); toTools(); }
+    });
+    $('ed-right').addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); toDocument(); }
+    });
+
     const undo = () => { leaveCaption(); sync(); hop(undoStack, redoStack); };
     const redo = () => { leaveCaption(); hop(redoStack, undoStack); };
 
@@ -1889,7 +1949,7 @@
         }
         if (k === 's') { e.preventDefault(); save(); return; }
         if (document.activeElement.closest('.ed-report')) return;       // 반려 사유를 치는 중 — 되돌리기는 그 칸의 것이다
-        const inDoc = doc.contains(document.activeElement) || document.activeElement === document.body;
+        const inDoc = mid.contains(document.activeElement) || document.activeElement === document.body;
         if (!inDoc) return;
         if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
         if (k === 'y') { e.preventDefault(); redo(); }
@@ -1900,8 +1960,9 @@
     function setBusy(on) {
         busy = on;
         root.classList.toggle('busy', on);
-        doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = on ? 'false' : 'true'; });
-        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = on; });
+        const locked = on || blocked;
+        doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = locked ? 'false' : 'true'; });
+        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = locked; });
         $('ed-progress').hidden = !on;
         if (on) $('ed-stages').textContent = '';
         tools();
@@ -1918,15 +1979,7 @@
             list.textContent = '';
             seen.forEach((s, i) => list.appendChild(el('li', i < seen.length - 1 ? 'done' : '', T.stage[s] + (i < seen.length - 1 ? ' ✓' : e.total ? ' ' + e.done + '/' + e.total : '…'))));
         };
-        return new Promise((ok, fail) => {
-            const es = new EventSource('/ui/documents/progress/' + taskId);
-            es.addEventListener('progress', m => {
-                const e = JSON.parse(m.data);
-                if (e.stage === 'done') { es.close(); ok(e.message); }
-                else if (['error', 'cancelled', 'unknown'].includes(e.stage)) { es.close(); fail(new Error(e.message)); }
-                else show(e);
-            });
-        });
+        return followTask(taskId, show);
     }
 
     function save() {
@@ -1949,13 +2002,15 @@
         setBusy(true);
         status(label);
         call().then(r => follow(r.taskId)).then(message => {
-            localStorage.removeItem(DRAFT);
-            setBusy(false);
+            dropDraft(MINE);
             showToast(message || doneText, message ? 'warning' : 'success');
-            return start(at, true);
+            // 새 문서를 받을 때까지 잠근 채로 둔다 — 그 사이에 친 글은 앞의 화면과 함께 사라진다
+            return reopen(at).then(() => setBusy(false));
         }).catch(e => {
             setBusy(false);
             if (e.name === 'AbortError') return;
+            if (e.signedOut) return signedOut();
+            if (e.lost) return lostTrack(at);
             if (e.status === 409) return conflict(e.message);
             showToast(e.message, 'danger');
             status(e.message, 'bad');
@@ -1966,16 +2021,75 @@
     $('ed-save').addEventListener('click', save);
     $('ed-undo-save').addEventListener('click', () => {
         if (!canEdit() || dirty) { showToast(T.undoSaveDirty, 'info'); return; }
-        if (confirm(T.undoSaveConfirm)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
+        const last = outline.lastSave;
+        const ask = [last.by && fmt(T.undoSaveOther, last.by), last.retouched ? fmt(T.undoSaveRetouched, last.retouched) : T.undoSaveConfirm].filter(Boolean).join('\n\n');
+        if (confirm(ask)) run(T.undoing, () => post('/undo?token=' + outline.token), T.undone);
     });
 
     // ── 초안·충돌 ─────────────────────────────────────────────────────────────
+    //
+    // 저장하지 않은 수정은 이 브라우저에 남긴다 — 열린 화면마다 따로. 문서마다 하나만 두면 남아 있던 초안을 새로 친 글이 덮어쓰고, 다른 탭의 저장이 지운다.
+    // 이름에 사용자가 들어가 다른 관리자의 초안은 묻지 않는다. 로그아웃하면 그 사용자의 것을 지우고(layout/base.html), 오래된 것은 아무 문서나 열 때 지운다.
+
+    const DRAFTS = 'doc-edit:' + root.dataset.user + ':';
+    const DRAFT_DAYS = 30;
+    const newPage = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const draftKey = page => DRAFTS + page + ':' + root.dataset.docId;
+    const PAGE = newPage();
+    const MINE = draftKey(PAGE);
 
     const hasDraft = d => !!d && ((d.moved || []).length > 0 || Object.keys(d.choices || {}).some(acts));
-    const readDraft = () => {
-        try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (ignored) { return null; }
+    const nowDraft = moved => ({ token: outline.token, moved: moved, choices: Object.assign({}, choices), at: Date.now() });
+
+    function keepDraft(key, d) {
+        if (window.loggingOut || !hasDraft(d)) return;
+        try { localStorage.setItem(key, JSON.stringify(d)); } catch (ignored) { /* 저장 공간이 없으면 초안만 못 남긴다 */ }
+    }
+
+    function dropDraft(key) {
+        try { localStorage.removeItem(key); } catch (ignored) { /* 저장 공간을 막아 둔 브라우저 — 남긴 것도 없다 */ }
+    }
+
+    // 같은 문서를 연 다른 탭이 지금 고치는 초안은 "남은 것"이 아니다 — 물으면 대답한다
+    const openTabs = new Set();
+    const tabs = 'BroadcastChannel' in window ? new BroadcastChannel(DRAFTS + root.dataset.docId) : null;
+    if (tabs) tabs.onmessage = e => {
+        if (e.data.ask) tabs.postMessage({ here: PAGE });
+        else openTabs.add(e.data.here);
     };
 
+    /** 이 문서에 남은 초안들, 새것부터. */
+    function leftovers() {
+        const found = [];
+        let keys = [];
+        try { keys = Object.keys(localStorage).filter(k => k.startsWith('doc-edit:')); } catch (ignored) { /* 위와 같다 */ }
+        keys.forEach(k => {
+            let d = null;
+            try { d = JSON.parse(localStorage.getItem(k)); } catch (ignored) { /* 읽을 수 없는 것은 아래에서 지운다 */ }
+            if (!d || !(d.at > Date.now() - DRAFT_DAYS * 86400000)) return dropDraft(k);
+            if (k === MINE || !k.startsWith(DRAFTS) || !hasDraft(d)) return;
+            const [page, ...id] = k.slice(DRAFTS.length).split(':');
+            if (id.join(':') === root.dataset.docId && !openTabs.has(page)) found.push(Object.assign(d, { key: k }));
+        });
+        return found.sort((a, b) => b.at - a.at);
+    }
+
+    /** 다른 탭이 대답할 틈을 준 뒤, 남은 초안이 있으면 알린다. */
+    function lookForDrafts() {
+        openTabs.clear();
+        if (tabs) tabs.postMessage({ ask: true });
+        setTimeout(() => { if ($('ed-notice').hidden) offer(leftovers()[0]); }, 300);
+    }
+
+    /** 고르기 전에는 지우지 않는다 — 그 사이에 친 글은 이 화면의 초안으로 따로 남는다. */
+    function offer(d) {
+        if (!d || !outline || outline.state !== 'OK') return;
+        notice(fmt(T.draft, formatLocalTime(new Date(d.at), 'minute')), [
+            { text: T.draftUse, main: true, edits: true, run: () => restore(d) },
+            { text: T.draftDrop, edits: true, run: () => { dropDraft(d.key); notice(''); lookForDrafts(); } }]);
+    }
+
+    /** @param buttons 글·할 일. {@code edits} 는 문서를 고칠 수 있을 때만 눌리는 단추 */
     function notice(text, buttons) {
         const n = $('ed-notice');
         n.textContent = '';
@@ -1986,45 +2100,104 @@
             const x = el('button', 'btn btn-sm me-1 ' + (b.main ? 'btn-primary' : 'btn-outline-secondary'), b.text);
             x.type = 'button';
             x.onclick = b.run;
+            if (b.edits) { x.dataset.edits = ''; x.disabled = !canEdit(); }
             n.appendChild(x);
         });
         return n;
     }
 
-    /** 다른 사람이 먼저 저장했거나 재인덱싱했다 — 고친 것은 초안으로 남아 있다. */
-    function conflict(message) {
+    function freeze() {
         blocked = true;
         doc.querySelectorAll('[data-ed]').forEach(x => { x.contentEditable = 'false'; });
-        status(T.conflict, 'bad');
-        notice(message + ' ' + T.conflictHelp, [{ text: T.conflictReload, main: true, run: () => start(Math.floor(currentBlock()), true).then(restore) }]);
+        doc.querySelectorAll('.ed-md').forEach(x => { x.readOnly = true; });
         tools();
     }
 
-    /** 이 브라우저에 남은 초안을 지금 문서에 얹는다. */
-    function restore() {
-        const d = readDraft();
+    /** 화면에 있는 수정을 남은 초안으로 옮겨 둔다. 없으면 null. */
+    function setAside() {
+        sync();
+        const kept = Object.assign(nowDraft(collect().moved), { key: draftKey(newPage()) });
+        keepDraft(kept.key, kept);
+        dropDraft(MINE);
+        return hasDraft(kept) ? kept : null;
+    }
+
+    /** 다른 사람이 먼저 저장했거나 재인덱싱했다. 문서를 다시 받아, 고치던 것을 그 위에 얹는다. */
+    function conflict(message) {
+        const kept = setAside();
+        freeze();
+        status(T.conflict, 'bad');
+        notice(message + ' ' + T.conflictHelp, [{ text: T.conflictReload, main: true, run: () => reopen(Math.floor(currentBlock()), kept) }]);
+    }
+
+    /** 문서를 다시 받고, 고치던 것이 있으면 얹는다. */
+    function reopen(at, kept) {
+        return start(at, true).then(ok => {
+            if (ok === false) return stuck(() => reopen(at, kept));
+            if (ok) return kept ? restore(kept) : lookForDrafts();
+        });
+    }
+
+    /** 문서를 받지 못했다 — 화면에 남은 옛 문서를 고치면 이미 저장한 글이 두 번 들어가므로, 고치지 못하게 두고 다시 시도하게 한다. */
+    function stuck(again) {
+        freeze();
+        notice($('ed-status').textContent, [{ text: T.retry, main: true, run: again }]);
+    }
+
+    /** 서버와 끊겨 저장이 끝났는지 알 수 없다. 이미 저장됐을 수도 있으므로 고치던 것을 저절로 얹지 않고, 다시 받은 문서를 보고 고르게 한다. */
+    function lostTrack(at) {
+        setAside();
+        freeze();
+        status(T.lostTrack, 'bad');
+        notice(T.lostTrackHelp, [{ text: T.reload, main: true, run: () => reopen(at) }]);
+    }
+
+    /** 로그인이 끝났다. 이 화면의 토큰도 함께 낡아, 다시 로그인한 뒤 새로 고쳐야 한다 — 고치던 것은 초안으로 남겨 그때 이어 간다. */
+    function signedOut() {
+        if (outline) {
+            sync();
+            keepDraft(MINE, nowDraft(collect().moved));
+        }
+        freeze();
+        status(T.signedOut, 'bad');
+        notice(T.signedOutHelp, [{ text: T.signIn, main: true, run: () => window.open('/login', '_blank') }, { text: T.refresh, run: () => location.reload() }]);
+    }
+
+    /** 초안을 지금 문서에 얹는다. 이 화면에서 이미 다시 고친 블록은 덮지 않고, 자리를 찾지 못한 것과 함께 글로 보여 준다. */
+    function restore(d) {
+        sync();
         notice('');
-        if (!hasDraft(d)) return;
         const same = d.token === outline.token;
-        const at = same ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
-        at.then(r => {
-            const where = r.placed.map(m => m.touch.block === -1 ? 0 : outline.ids.indexOf(m.touch.block));
-            const sources = r.placed.flatMap(m => (m.touch.after || []).filter(c => c.from !== null && c.from !== undefined).map(c => outline.ids.indexOf(c.from)));
+        const found = same ? Promise.resolve({ placed: d.moved, lost: [] }) : post('/rebase?token=' + outline.token, d.moved);
+        return found.then(r => {
+            const mine = new Set(collect().moved.map(m => m.touch.block));
+            const placed = r.placed.filter(m => !mine.has(m.touch.block));
+            const lost = r.lost.concat(r.placed.filter(m => mine.has(m.touch.block)));
+            const where = placed.map(m => m.touch.block === -1 ? 0 : outline.ids.indexOf(m.touch.block));
+            const sources = placed.flatMap(m => (m.touch.after || []).filter(c => c.from !== null && c.from !== undefined).map(c => outline.ids.indexOf(c.from)));
             return Promise.all([...new Set(where.concat(sources).map(i => Math.floor(i / SEGMENT)))].map(k => load(segments[k]))).then(() => {
                 if (where.length) undoStack.push(copy([...new Set(where.map(i => segmentOf(i)))]));
-                r.placed.forEach((m, k) => apply(m.touch, blockAt(where[k])));
+                placed.forEach((m, k) => apply(m.touch, blockAt(where[k])));
                 new Set(where.map(i => segmentOf(i))).forEach(draw);
                 if (where.length) go(where[0], true);
                 // 처리 방법은 그때의 줄·청크 번호에 달려 있어, 문서가 바뀌었으면 다시 고르게 한다
-                if (same) choices = d.choices || {};
+                if (same) choices = Object.assign({}, d.choices, choices);
                 else {
                     if (NUMBERS in (d.choices || {})) choices[NUMBERS] = 'fix';         // 번호 매기기는 자리에 매이지 않는다
                     if (Object.keys(d.choices || {}).some(k => k !== NUMBERS)) showToast(T.choiceLost, 'info');
                 }
                 changed();
-                if (r.lost.length) lostList(r.lost);
+                keepDraft(MINE, nowDraft(collect().moved));     // 이 화면의 것이 된 뒤에 지운다
+                dropDraft(d.key);
+                if (lost.length) lostList(lost);
+                else lookForDrafts();
             });
-        }).catch(e => { if (e.name !== 'AbortError') showToast(e.message, 'danger'); });
+        }).catch(e => {
+            if (e.name === 'AbortError') return;
+            if (e.status === 409) return conflict(e.message);
+            showToast(e.message, 'danger');
+            offer(d);
+        });
     }
 
     function apply(t, b) {
@@ -2076,7 +2249,7 @@
     }
 
     function lostList(lost) {
-        const n = notice(fmt(T.lost, lost.length), [{ text: T.lostClose, run: () => notice('') }]);
+        const n = notice(fmt(T.lost, lost.length), [{ text: T.lostClose, run: () => { notice(''); lookForDrafts(); } }]);
         lost.forEach(m => {
             const c = m.touch.content;
             const mine = [c].concat(m.touch.after || []).filter(Boolean).map(x => x.raw || x.code || x.description || x.path || plainOf(x.spans) || (x.rows || []).map(r => r.map(y => y.spans ? plainOf(y.spans) : '…').join(' | ')).join('\n') || (x.items || []).map(i => i.prefix + plainOf(i.spans)).join('\n')).join('\n\n');
@@ -2086,29 +2259,31 @@
     }
 
     window.addEventListener('beforeunload', e => {
-        if (busy || uploading || (dirty || captionDirty()) && !blocked) e.preventDefault();
+        if (!window.loggingOut && (busy || uploading || (dirty || captionDirty()) && !blocked)) e.preventDefault();
     });
 
     // ── 시작 ────────────────────────────────────────────────────────────────
 
+    /** 문서를 받아 처음부터 그린다. 받았으면 true, 받지 못했으면 false(화면과 잠금은 앞의 것 그대로), 화면을 떠나는 중이면 null. */
     function start(at, keepPlace) {
         status(T.loading);
-        plan = null;
-        planned = null;
-        choices = {};
-        regionOpen = new Set();
-        regionData = {};
-        regionAt = null;
-        cur = null;
-        cell = null;
-        caption = null;
-        typing = null;
-        blocked = false;
-        dirty = false;
-        undoStack = [];
-        redoStack = [];
+        clearTimeout(planTimer);
         planSeq++;
         return request('/outline').then(o => {
+            plan = null;
+            planned = null;
+            choices = {};
+            regionOpen = new Set();
+            regionData = {};
+            regionAt = null;
+            cur = null;
+            cell = null;
+            caption = null;
+            typing = null;
+            blocked = false;
+            dirty = false;
+            undoStack = [];
+            redoStack = [];
             outline = o;
             reports = o.reports;
             status(o.state === 'OK' ? T.saved : T.readonly);
@@ -2119,7 +2294,8 @@
             $('ed-last').hidden = !last;
             if (last) {
                 const n = last.summary, mdOnly = !(n.edited || n.added || n.removed || n.followed);
-                $('ed-last-text').textContent = fmt(mdOnly ? T.lastSaveMd : T.lastSave, formatLocalTime(last.at, 'minute'), n.edited, n.added, n.removed, n.followed);
+                const when = formatLocalTime(last.at, 'minute') + (last.by ? ' · ' + fmt(T.lastSaveBy, last.by) : '');
+                $('ed-last-text').textContent = fmt(mdOnly ? T.lastSaveMd : T.lastSave, when, n.edited, n.added, n.removed, n.followed);
             }
             if (!tocEl.childNodes.length) setLevel(o.headings.length > MANY_HEADINGS ? 2 : 6);
             buildSegments();
@@ -2127,17 +2303,20 @@
             drawPlan();
             if (at) go(at, !keepPlace);
             if (!o.blocks) doc.appendChild(el('p', 'ed-note', T.state[o.state] || ''));
+            return true;
         }).catch(e => {
-            if (e.name !== 'AbortError') status(e.message, 'bad');
+            if (e.name === 'AbortError') return null;
+            status(e.message, 'bad');
+            return false;
         });
     }
 
-    start(+root.dataset.start || 0).then(() => {
+    start(+root.dataset.start || 0).then(ok => {
+        if (ok === false) return stuck(() => reopen(+root.dataset.start || 0));
+        if (!ok) return;
         // 신고된 청크로 열었으면 신고가 보이는 자리에서 시작한다 — 재인덱싱으로 없어진 청크면 서버가 찾은 비슷한 자리다
         const reported = root.dataset.chunk && reports.find(r => r.chunkId === root.dataset.chunk && r.block >= 0);
         if (reported) goReport(reported);
-        const d = readDraft();
-        if (!outline || outline.state !== 'OK' || !hasDraft(d)) return;
-        notice(T.draft, [{ text: T.draftUse, main: true, run: restore }, { text: T.draftDrop, run: () => { localStorage.removeItem(DRAFT); notice(''); } }]);
+        lookForDrafts();
     });
 })();

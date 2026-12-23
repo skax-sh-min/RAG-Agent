@@ -84,7 +84,7 @@ class AdminServiceApplyChunkEditTest {
         assertThat(out).isEqualTo(AdminService.ApplyOutcome.APPLIED);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<Document>> docs = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(anyString(), eq("latest"), docs.capture());
+        verify(vectorStore).write(eq("latest"), docs.capture(), any());
         // 지운 마커의 그림만 빠지고, 본문에 마커가 없던 그림(스캔 PDF 처럼 메타데이터에만 있는 것)은 남는다.
         assertThat(docs.getValue().get(0).getMetadata().get(MetaKey.IMAGE_PATHS)).isEqualTo("images/a/1.png,images/scan/9.png");
     }
@@ -123,7 +123,7 @@ class AdminServiceApplyChunkEditTest {
 
         assertThat(out).isEqualTo(AdminService.ApplyOutcome.APPLIED);
         ArgumentCaptor<List<Document>> added = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(eq("shared"), eq("latest"), added.capture());
+        verify(vectorStore).write(eq("latest"), added.capture(), any());
         Document d = added.getValue().get(0);
         assertThat(d.getId()).isEqualTo("c1");                                    // 청크 id 유지
         assertThat(d.getText()).isEqualTo("Oracle 에 접속한다.");
@@ -145,16 +145,31 @@ class AdminServiceApplyChunkEditTest {
                 TextHash.sha256("PostgreSQL 에 접속한다."));
 
         assertThat(out).isEqualTo(AdminService.ApplyOutcome.STALE);
-        verify(vectorStore, never()).add(anyString(), anyString(), anyList());
+        verify(vectorStore, never()).write(any(), any(), any());
         verify(keywordRepo, never()).indexChunks(anyList());
         verify(reuse, never()).invalidateChunkIfHashChanged(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("임베딩을 기다리는 사이 누가 고쳤으면 stale — 그 글을 덮지 않는다")
+    void changedWhileEmbeddingIsStale() {
+        chunk("PostgreSQL 에 접속한다.", null);
+        when(vectorStore.embed(anyList())).thenAnswer(i -> {
+            chunk("그사이 고친 글", null);
+            return List.of(new float[] {1});
+        });
+
+        assertThat(svc.applyChunkEdit("latest", "c1", "Oracle 에 접속한다.", Map.of(), TextHash.sha256("PostgreSQL 에 접속한다.")))
+                .isEqualTo(AdminService.ApplyOutcome.STALE);
+        verify(vectorStore, never()).write(any(), any(), any());
+        verify(keywordRepo, never()).indexChunks(anyList());
     }
 
     @Test
     @DisplayName("임베딩·저장이 실패하면 EMBED_FAILED — FTS 도 재사용 표시도 바뀌지 않는다(본문만 새것이 되는 일이 없다)")
     void embedFailureChangesNothing() {
         chunk("PostgreSQL 에 접속한다.", null);
-        doThrow(new RuntimeException("embedding server down")).when(vectorStore).add(anyString(), anyString(), anyList());
+        when(vectorStore.embed(anyList())).thenThrow(new RuntimeException("embedding server down"));
 
         AdminService.ApplyOutcome out = svc.applyChunkEdit("latest", "c1", "Oracle 에 접속한다.", Map.of(),
                 TextHash.sha256("PostgreSQL 에 접속한다."));
@@ -173,7 +188,7 @@ class AdminServiceApplyChunkEditTest {
 
         chunk("Q&A", "curated_qa");
         assertThat(svc.applyChunkEdit("latest", "c1", "x", Map.of(), TextHash.sha256("Q&A"))).isEqualTo(AdminService.ApplyOutcome.CURATED);
-        verify(vectorStore, never()).add(anyString(), anyString(), anyList());
+        verify(vectorStore, never()).write(any(), any(), any());
     }
 
     @Test
@@ -184,7 +199,7 @@ class AdminServiceApplyChunkEditTest {
         svc.applyChunkEdit("latest", "c1", "Oracle", Map.of(MetaKey.HEADING, "10. Oracle — 접속"), TextHash.sha256("PostgreSQL 에 접속한다."));
 
         ArgumentCaptor<List<Document>> added = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(anyString(), anyString(), added.capture());
+        verify(vectorStore).write(anyString(), added.capture(), any());
         assertThat(added.getValue().get(0).getMetadata()).containsEntry(MetaKey.HEADING, "10. Oracle — 접속");
     }
 
@@ -197,7 +212,7 @@ class AdminServiceApplyChunkEditTest {
                 TextHash.sha256("PostgreSQL 에 접속한다."));
 
         ArgumentCaptor<List<Document>> added = ArgumentCaptor.forClass(List.class);
-        verify(vectorStore).add(anyString(), anyString(), added.capture());
+        verify(vectorStore).write(anyString(), added.capture(), any());
         assertThat(added.getValue().get(0).getMetadata()).containsEntry(MetaKey.DOC_ID, "d1")
                 .containsEntry(MetaKey.FILENAME, "guide.pdf").doesNotContainKey("tags");
     }

@@ -10,7 +10,7 @@ import java.util.List;
  *
  * @param token MD 와 모든 청크 본문의 해시. 화면이 이 값을 들고 있다가 저장할 때 함께 보내고, 그사이 무엇이든 바뀌었으면 달라진다
  * @param state 편집할 수 있는가 — {@link State#OK} 가 아니면 읽기만 한다
- * @param crlf  MD 파일의 줄 끝이 CRLF 였는가(저장할 때 같은 모양으로 쓴다)
+ * @param crlf  MD 파일의 줄 끝이 CRLF 인가(저장할 때 같은 모양으로 쓴다) — 섞여 있으면 많은 쪽
  */
 public record EditorDocument(String docId, String filename, String displayName, String version, Path mdPath, boolean crlf, List<String> lines,
                              List<MarkdownBlocks.Block> blocks, List<AdminService.ChunkRow> chunks, DocumentLineMap map, String token, State state) {

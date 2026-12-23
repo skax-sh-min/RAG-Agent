@@ -25,8 +25,13 @@ public final class EditorView {
     /** 어긋난 구간. {@code block} 은 구간이 시작하는 블록 번호. */
     public record Diverged(int index, int block, int blocks, int firstChunk, int chunks) {}
 
-    /** 취소할 수 있는 마지막 저장 — {@code at} 은 UTC ISO. */
-    public record LastSave(String at, String editor, DocumentSaveService.Summary summary) {}
+    /**
+     * 취소할 수 있는 마지막 저장 — {@code at} 은 UTC ISO.
+     *
+     * @param by        다른 사람이 저장했으면 그 이름, 내가 저장했으면 {@code null}
+     * @param retouched 그 뒤에 맥락·키워드를 손질한 청크의 수(취소하면 함께 돌아간다)
+     */
+    public record LastSave(String at, String by, DocumentSaveService.Summary summary, int retouched) {}
 
     /** 신고 1건 — {@code at} 은 UTC ISO, {@code changed} 는 신고한 뒤 청크가 바뀌었다는 뜻. */
     public record ReportItem(String reason, String comment, String question, String at, boolean changed) {}
@@ -184,7 +189,7 @@ public final class EditorView {
     }
 
     public static RegionView region(EditorDocument d, int index) {
-        if (index < 0 || index >= d.map().regions().size()) throw new IllegalArgumentException("없는 구간입니다: " + index);
+        if (index < 0 || index >= d.map().regions().size()) throw new RefusedException("editor.why.no-region", index);
         RegionMerge m = new RegionMerge(d.lines(), d.map().regions().get(index), d.chunkTexts(), !SectionSplitter.pageStructured(d.filename()));
         ReviewDiff.Panes panes = ReviewDiff.of(m.mdText(), m.chunkText());
         return new RegionView(index, panes.before(), panes.after());

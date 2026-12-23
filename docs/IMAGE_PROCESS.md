@@ -869,8 +869,8 @@ if (!imagePaths.isEmpty() && lazyVision != null) {
 | 완화책 | (a) 가상 스레드로 병렬 호출, (b) Critic 재검색 시 동일 이미지면 캐시 hit → 0 비용 재호출 |
 | 임베딩 미보강 | 설명은 프롬프트 합성 시점에만 추가됨 — 벡터 검색의 recall에는 기여하지 않음 |
 | recall 개선 옵션 | 후속 작업으로 캐시된 설명을 다음 인덱싱 사이클에 청크 임베딩에 포함시키는 "warm-up reindex" 스케줄 잡 |
-| 빈 설명 캐싱 | 실패한 호출도 빈 문자열로 캐시 — 무한 재시도 폭주 방지. 일정 기간 후 재시도하려면 `created_at` 기반 TTL |
-| Circuit Breaker 연계 | `LlmRouter`가 모든 Vision 프로바이더를 차단한 상태면 `describeIfNeeded`는 실패만 캐시 — 차단 해제 후 새 검색에서 자연 복구 |
+| 실패한 설명 | 실패한 호출도 캐시된다 — 빈 값이 아니라 **실패 안내 글**(`[이미지 설명 생성 오류]`·`[이미지 설명 불가…]`)이 그대로 저장되고, 그 그림은 다시 부르지 않는다. 만료(TTL)는 없다 |
+| 다시 만들기 | Vision 서버가 일시적으로 멈췄거나 차단된 동안 저장된 실패 글도 **저절로 고쳐지지 않는다** — `image_descriptions` 에서 그 행을 지우면(`DELETE FROM image_descriptions WHERE description LIKE '[이미지 설명%'`) 다음 검색 때 다시 부른다 |
 | 설정 | `app.image-description.enabled=true`로 항상 활성화; 인덱싱 시 즉시 임베딩에 포함시키려면 업로드 화면 체크박스(5절) 사용 |
 
 ---

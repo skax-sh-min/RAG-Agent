@@ -62,6 +62,7 @@ public class DocumentEditController extends EditorErrors {
         model.addAttribute("docTitle", d.title());
         model.addAttribute("filename", d.filename());
         model.addAttribute("maxCaption", VisionDescriptionService.MAX_CAPTION_CHARS);
+        model.addAttribute("userId", currentUser.userId());     // 이 브라우저에 남기는 초안을 사용자별로 가른다
         model.addAttribute("startChunk", chunk);
         model.addAttribute("startBlock", chunk == null ? 0 : EditorView.blockOfChunk(d, chunk));
         return "document-editor";
@@ -71,7 +72,7 @@ public class DocumentEditController extends EditorErrors {
     @ResponseBody
     public EditorView.Outline outline(@PathVariable String docId, Locale locale) {
         EditorDocument d = service.open(docId);
-        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d), EditorView.reports(d, reports.openForDocument(docId), messages, locale),
+        return EditorView.outline(d, saves.pendingProposals(docId), saves.lastSave(d, currentUser.userId()), EditorView.reports(d, reports.openForDocument(docId), messages, locale),
                 service.misnumbered(d, d.lines()));
     }
 

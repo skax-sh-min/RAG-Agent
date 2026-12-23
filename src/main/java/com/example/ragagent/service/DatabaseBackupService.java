@@ -26,7 +26,9 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -41,7 +43,7 @@ import java.util.stream.Stream;
  * 테이블까지 일반 테이블로 담으므로 확장을 싣지 않은 연결로도 뜬다.
  *
  * <p>순서: {@code .partial} 이름으로 쓰고 → 그 파일을 열어 {@code PRAGMA quick_check} 가 {@code ok} 인지 보고 → 이름을 바꾼다.
- * 그래서 {@code memory-*.db} 라는 이름의 파일은 언제나 검사를 통과한 완성본이다. 그 뒤 가장 최근 {@code keep} 개만 남긴다.
+ * 그래서 {@code memory-*.db} 라는 이름의 파일은 언제나 검사를 통과한 완성본이다. 그 뒤 오래된 것을 지운다({@link #prune}).
  *
  * <p><b>담지 않는 것</b>: Chroma 백엔드의 벡터(Chroma 서버에 있다) · 문서 원본·변환본·이미지({@code documents/} · {@code converted/} ·
  * {@code images/} — 파일이다). 복구 절차와 함께 OPERATOR_MANUAL 에 적혀 있다.
@@ -250,12 +252,20 @@ public class DatabaseBackupService {
         }
     }
 
-    /** 가장 최근 {@link #keep()} 개만 남긴다. 이름이 시각 순이라 이름으로 정렬한다(파일 시각은 복사로 바뀔 수 있다). */
+    /**
+     * 가장 최근 {@link #keep()} 개와, 백업이 있는 가장 최근 {@code keep} 일의 그날 마지막 것을 남긴다. 개수로만 세면 문서 편집·유지보수 직전 사본이 매일 뜨는
+     * 사본을 밀어내, 문서를 고친 날이 이어지는 동안 되돌아갈 수 있는 기간이 절반으로 줄었다. 남는 것은 많아야 {@code keep} 의 두 배다. 이름이 시각 순이라
+     * 이름으로 가른다(파일 시각은 복사로 바뀔 수 있다).
+     */
     int prune() {
         List<BackupFile> all = listBackups();
         int keep = keep();
         int removed = 0;
-        for (BackupFile f : all.subList(Math.min(keep, all.size()), all.size())) {
+        Set<String> days = new HashSet<>();
+        for (int i = 0; i < all.size(); i++) {
+            BackupFile f = all.get(i);
+            boolean lastOfDay = days.add(f.name().substring(PREFIX.length(), PREFIX.length() + 8));
+            if (i < keep || lastOfDay && days.size() <= keep) continue;
             try {
                 Files.deleteIfExists(dir.resolve(f.name()));
                 deleteTree(convertedCopyDir(f.name()));

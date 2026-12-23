@@ -369,13 +369,14 @@ SQLite FTS5 `chunk_fts`(하이브리드 검색의 BM25 축), `tokenize='trigram'
 
 ### `service/DatabaseBackupService.java`
 
-SQLite DB 의 정기 백업. 결정 넷:
+SQLite DB 의 정기 백업. 결정 다섯:
 
 - **앱 풀의 연결을 쓰지 않는다.** 풀이 1개라 그 연결로 백업하면 백업 동안 모든 요청이 기다린다. 원본과 같은 JDBC URL 로 **새 연결**을 연다 — vec0 확장은 싣지 않는다(`VACUUM INTO` 는 가상 테이블을 스키마 행으로, 데이터는 그림자 테이블로 옮기므로 모듈이 필요 없다; 사본의 `vec_*`·`chunk_fts*` 행 수와 FTS 검색이 원본과 같다 — 실측).
 - **파일 복사가 아니라 `VACUUM INTO` 다.** WAL 모드에서는 최근 커밋이 체크포인트 전까지 `-wal` 에만 있어 `memory.db` 복사가 그것을 놓치고, 쓰는 도중 복사는 찢어진 파일이다. `VACUUM INTO` 는 원본에 읽기 트랜잭션 하나만 쥐고 일관된 사본을 쓰므로 다른 연결의 쓰기를 막지 않는다(57 MB 백업 0.5초 동안 쓰기 383건, 최악 13 ms). Online Backup API 는 쓰기를 만나면 처음부터 다시 시작할 수 있어 쓰지 않았다.
-- **이름이 완성의 표시다.** `.partial` 로 쓰고 사본을 열어 `PRAGMA quick_check` 가 `ok` 일 때만 `memory-yyyyMMdd-HHmmss.db` 로 바꾼다. 보관 개수 정리와 `/admin` 목록은 **그 이름 패턴만** 본다. 실패는 예외가 아니라 결과(`RunResult.error`)로 남는다(정기 실행은 스케줄러 스레드, `CuratedImageStore.sweepOrphans()` 와 공유).
+- **이름이 완성의 표시다.** `.partial` 로 쓰고 사본을 열어 `PRAGMA quick_check` 가 `ok` 일 때만 `memory-yyyyMMdd-HHmmss.db` 로 바꾼다. 보관 정리와 `/admin` 목록은 **그 이름 패턴만** 본다. 실패는 예외가 아니라 결과(`RunResult.error`)로 남는다(정기 실행은 스케줄러 스레드, `CuratedImageStore.sweepOrphans()` 와 공유).
 
 - **정기 실행은 바뀐 것이 없으면 사본을 남기지 않는다**(2026-11-23). 보존이 **개수**(`keep`)라, 쓰지 않는 날마다 같은 사본을 쌓으면 그보다 오래된 서로 다른 시점과 유지보수·업데이트 직전 사본(`pre-change-*`·`pre-update-*` — 같은 개수 안에서 센다)이 그만큼 일찍 밀려났다. 판정은 **"뜬 사본 = 가장 최근 완성본"**(크기 → SHA-256, `sameAsNewest`)이다 — 같은 내용이면 `VACUUM INTO` 가 같은 바이트를 낸다(테스트 + 실제 58MB DB·앱 실행 중 실측). DB 파일의 수정 시각으로 가르지 않는 이유는 기동 때의 정리 같은 쓰기·체크포인트가 내용과 무관하게 시각을 바꾸기 때문이다. 같으면 새 사본을 지우고 `RunResult.unchangedFrom` 에 그 최근 사본 이름을 남긴다(카드: "변화 없음 — 건너뜀"). **정기 실행(`scheduled`)만** 건너뛴다 — 수동·`pre-change-*`·`pre-update-*` 는 그 시점의 사본 자체가 목적이라 늘 남긴다(작업이 이름을 기록한다). 대가는 사본을 한 번 뜨는 비용(약 1초)이 그대로라는 것뿐이다.
+- **보관은 개수와 날짜를 함께 본다**(`prune()`). 최근 `keep` 개에 더해, 백업이 있는 최근 `keep` 일의 그날 마지막 것을 남긴다(많아야 두 배). 개수로만 세던 동안 문서 편집·유지보수 직전 사본이 정기 사본을 밀어내, 문서를 고친 날이 이어지면 되돌아갈 수 있는 기간이 절반으로 줄었다.
 
 ### `service/DocumentBackupCleaner.java`
 
@@ -664,7 +665,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 - **공유 빈 하나.** 두 곳이 같은 `DocumentWriteLocks` 를 쓴다(`ChangeApplyService` 는 생성자 주입, `DocumentIndexer` 는 세터 — 생성자가 여럿이다). **기다리지 않고 거절**한다: 적용은 `approved` 로 남아 다시 시도할 수 있고(`DocResult.error` "다른 쓰기 작업이 진행 중"), 재인덱싱은 `IllegalStateException` → 컨트롤러 워커의 오류 이벤트로 사용자에게 간다(아무것도 읽거나 쓰기 전에).
 - **비재진입이다 — 처음 구현이 틀렸다.** `ReentrantLock` 으로 만들었더니 같은 스레드가 다시 잡으면 통과해, 잠금을 쥔 채 같은 스레드에서 부르는 테스트가 거절 대신 정상 진행했다(2건 실패). "이 문서가 쓰이는 중"은 부르는 스레드가 누구든 같으므로 `ConcurrentHashMap.newKeySet()` 의 `add` 로 바꿨다. 증표는 두 번 닫아도 한 번만 풀린다 — 이미 닫은 증표가 그 사이 다른 작업이 잡은 잠금을 풀면 안 된다.
 - **끝나면(실패·조기 반환 포함) 풀린다**(`try-with-resources`/`finally`). 거절이 잠금을 남기지 않는다.
-- **범위.** 문서 삭제·태그 편집·청크 단건 편집(`updateChunk`/`reindexChunk`)·큐레이션 재임베딩은 이 잠금을 **잡지 않는다** — 새로 같은 문서의 청크·벡터·변환 MD 를 쓰는 경로를 만들 때 잡을 것. 같은 JVM 안의 잠금이다(앱은 한 프로세스 · SQLite 단일 파일 전제).
+- **범위.** 문서 삭제·태그 편집·청크 단건 편집(`updateChunk`/`reindexChunk`)·큐레이션 재임베딩은 이 잠금을 **잡지 않는다** — 새로 같은 문서의 청크·벡터·변환 MD 를 쓰는 경로를 만들 때 잡을 것. 그래서 LLM·임베딩을 기다렸다가 쓰는 쪽(`AdminService.rewrite`, `DocumentSaveService.requireUnchanged`)은 쓰기 직전에 청크를 다시 읽어 견준다. 같은 JVM 안의 잠금이다(앱은 한 프로세스 · SQLite 단일 파일 전제).
 - **검증은 단위 테스트뿐이다** — 실제 앱에서 적용과 재인덱싱을 겹쳐 돌려 보지는 않았다(`DocumentWriteLocksTest` · `ChangeApplyServiceTest` · `DocumentIndexerTest`).
 
 ### MCP 서버 (Phase 2)
@@ -854,7 +855,7 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 큐레이션 Q&A 의 **질문**을 본문에서 더 구체적으로 다시 쓰자고 **제안만** 한다(`/admin` 편집의 "본문으로 구체화").
 
 - **왜 질문인가.** 검색 텍스트는 `질문 + 본문`이고 질문은 모든 청크에 반복 부여된다 — 문서 청크에서 `chunk_context` 가 하는 일(조각이 무엇에 관한 것인지 임베딩 입력 앞에 붙이기)을 여기서는 질문이 하므로, 이 축의 검색 품질은 사실상 질문 한 줄에 달려 있고 그 값은 좋아요한 턴의 원 질문이나 급히 적은 제목(`"그거 어떻게 해?"`)인 경우가 흔하다.
-- **요약·키워드 입력란은 읽는 경로를 먼저 만들고 나서 붙였다.** 처음에는 둘 다 이 축에서 읽히는 코드가 없었다(`excerpt_keywords` 는 `chunk_fts.keywords` 소비처가 있는데 `CuratedQaService` 가 FTS 를 안 썼고, `chunk_context` 는 `buildDocument()` 가 `SEARCH_TEXT` 를 직접 실어 `build()` 가 즉시 반환했다) — 화면만 채웠다면 저장은 되는데 검색은 꿈쩍도 않는 **거짓 손잡이**가 됐을 것이다. 그래서 ① `embedActiveRow()` 가 벡터와 함께 `keywordRepo.indexChunks()` 도 부르고 ② `RetrievalService.curatedAxis()` 가 그 행을 실제로 읽게 한 뒤 ③ 폼에 입력란을 붙였다. **②를 빼면 ①만으로는 아무 일도 안 일어난다** — 일반 키워드 축은 문서 version 으로 거르고 큐레이션은 예약 네임스페이스 `"curated"` 에 있어 FTS 행이 쌓여도 그 질의로는 영원히 안 나온다(그렇게 한 번 만들었다가 발견했다). 큐레이션 축이 같은 네임스페이스로 BM25 를 한 번 더 묻고 **자기 축 안에서** 합친다(키워드 축으로 흘리면 `rrf-keyword-weight` 와 `curated-qa-weight` 를 동시에 받아 이중 가산). `chunk_fts` 에 `doc_type` 컬럼이 없어 FTS 에서 만든 Document 는 자기가 큐레이션인 줄 모르므로 `markCurated()` 가 `doc_type`/`source_type` 을 찍는다(안 찍으면 `filterByTags` 의 큐레이션 면제가 풀려 **태그 칩을 하나라도 켜는 순간 탈락**한다). 요약은 **FTS 검색 텍스트에만** 앞에 붙인다(`ftsDocument()`) — 벡터에서는 희석이지만 BM25 에서는 그 항목이 무엇에 관한지를 말하는 토큰의 반복이다. 대가: FTS 행이 벡터의 짝이라 `deleteVectors`/`pruneStaleVectors` 가 같이 지워야 하고, 큐레이션이 자기 축과 키워드 축 양쪽에서 RRF 에 들어오므로 과하게 올라오면 `curated-qa-weight` 와 `rrf-keyword-weight` 의 합을 먼저 본다.
+- **요약·키워드 입력란은 읽는 경로를 먼저 만들고 나서 붙였다.** 처음에는 둘 다 이 축에서 읽히는 코드가 없었다(`excerpt_keywords` 는 `chunk_fts.keywords` 소비처가 있는데 `CuratedQaService` 가 FTS 를 안 썼고, `chunk_context` 는 `buildDocument()` 가 `SEARCH_TEXT` 를 직접 실어 `build()` 가 즉시 반환했다) — 화면만 채웠다면 저장은 되는데 검색은 꿈쩍도 않는 **거짓 손잡이**가 됐을 것이다. 그래서 ① `embedActiveRow()` 가 벡터와 함께 `keywordRepo.indexChunks()` 도 부르고 ② `HybridSearchService.curatedAxis()` 가 그 행을 실제로 읽게 한 뒤 ③ 폼에 입력란을 붙였다. **②를 빼면 ①만으로는 아무 일도 안 일어난다** — 일반 키워드 축은 문서 version 으로 거르고 큐레이션은 예약 네임스페이스 `"curated"` 에 있어 FTS 행이 쌓여도 그 질의로는 영원히 안 나온다(그렇게 한 번 만들었다가 발견했다). 큐레이션 축이 같은 네임스페이스로 BM25 를 한 번 더 묻고 **자기 축 안에서** 합친다(키워드 축으로 흘리면 `rrf-keyword-weight` 와 `curated-qa-weight` 를 동시에 받아 이중 가산). `chunk_fts` 에 `doc_type` 컬럼이 없어 FTS 에서 만든 Document 는 자기가 큐레이션인 줄 모르므로 `markCurated()` 가 `doc_type`/`source_type` 을 찍는다(안 찍으면 `filterByTags` 의 큐레이션 면제가 풀려 **태그 칩을 하나라도 켜는 순간 탈락**한다). 요약은 **FTS 검색 텍스트에만** 앞에 붙인다(`ftsDocument()`) — 벡터에서는 희석이지만 BM25 에서는 그 항목이 무엇에 관한지를 말하는 토큰의 반복이다. 대가: FTS 행이 벡터의 짝이라 `deleteVectors`/`pruneStaleVectors` 가 같이 지워야 하고, 큐레이션이 자기 축과 키워드 축 양쪽에서 RRF 에 들어오므로 과하게 올라오면 `curated-qa-weight` 와 `rrf-keyword-weight` 의 합을 먼저 본다.
 - **제안만 하고 저장하지 않는다.** 서버는 문자열만 돌려주고(`POST /admin/curated/{id}/suggest-question`, 제안 없으면 204) 관리자가 [적용] → [저장] 두 단계를 거친다 — 자동 반영하면 항목이 어떤 질의에 걸릴지가 사람 몰래 바뀌고 "큐레이션은 사람의 검토가 유일한 관문"이라는 전제가 깨진다. 배경 호출(`executeWithTracking`)이라 게이트를 안 타고 사용량은 `BackgroundUsage.QUESTION_PREFIX`. 질문·답변은 한 번의 저장으로 함께 반영한다(`updateEntry`).
 - 번들 `prompt.curated.question` 의 줄 끝 `\n\` 가 빠져 한때 첫 문장만 나갔다([규약](#메시지-번들의-여러-줄-값)) — `CuratedQuestionSuggesterTest` 가 실제 번들을 읽는다. 생각을 끄고 부른다(사이트 `curated-suggest`) — 출력 상한 256 이라 추론 모델은 켠 채로 빈 응답을 낸다.
 
@@ -890,8 +891,8 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 긴 질문(공백 제외 500자 초과)의 검색 질의와 채팅 질문 길이 한도(§6.32).
 
 - **한도가 둘이고 둘 다 필요하다** — `max-question-chars`(기본 10,000)는 배포의 절대 상한, `QuestionLimit` 은 **서빙 모델의 창에 들어가는 길이**를 더해 작은 쪽을 쓴다. 사다리는 현재 질문을 줄이지 못하는 고정비라 창이 작으면 질문 하나가 입력 예산을 넘는다(창 기준 = 입력 예산 − 고정 몫 2,000토큰 − 문서 한 개). 500자 이하·창 모름·계산 실패에는 **막지 않는다**(서비스를 거절하는 쪽으로 오작동하면 안 된다). 세터 주입이고 세 진입점이 같은 함수를 불러야 한다(SSE 사전 검사를 빼먹으면 스트림이 열린 뒤에야 거절된다).
-- **검색 질의는 검색에만 쓴다** — `[현재 질문]` 은 늘 전문. 500자 초과는 앞 300 + 뒤 200자(벡터)와 낱말 상위 20개(BM25), 1,000자 초과는 `distill()` 의 LLM 검색문·키워드를 얹는다(키워드는 합집합 — 정확한 단어는 결정적 추출이 지킨다). **낱말 고르기는 구간별 층이다**(지시 구간의 식별자형 → 지시 구간 → 본문 식별자형 → 본문) — 점수 하나만 쓰면 붙여 넣은 로그의 반복 문구가 지시 속 식별자를 밀어낸다.
-- **1,000자 초과 질문은 이후 턴의 이력에 LLM 검색문으로 실린다**(`history_question`, V15) — 원문이 이력 예산을 다 먹었고 500자 절단은 앞 500자만 남겼다. 대체문은 **LLM 검색문만**(결정적 앞뒤 발췌는 요약이 아니라 중간이 사라진 원문이라 `distilledOrNull` 이 거른다). **바꾸는 곳은 프롬프트로 가는 두 조회(`getHistory`·`getRecentTurns`)뿐**이고 머리표 `[긴 질문 요약] ` 을 붙인다 — 화면·재사용·`[현재 질문]` 은 원문이다. 대가: 이후 턴의 모델은 붙여 넣은 내용의 세부를 이력으로 볼 수 없다.
+- **검색 질의는 검색에만 쓴다** — 답변 프롬프트의 질문은 늘 전문. 500자 초과는 앞 300 + 뒤 200자(벡터)와 낱말 상위 20개(BM25), 1,000자 초과는 `distill()` 의 LLM 검색문·키워드를 얹는다(키워드는 합집합 — 정확한 단어는 결정적 추출이 지킨다). **낱말 고르기는 구간별 층이다**(지시 구간의 식별자형 → 지시 구간 → 본문 식별자형 → 본문) — 점수 하나만 쓰면 붙여 넣은 로그의 반복 문구가 지시 속 식별자를 밀어낸다.
+- **1,000자 초과 질문은 이후 턴의 이력에 LLM 검색문으로 실린다**(`history_question`, V15) — 원문이 이력 예산을 다 먹었고 500자 절단은 앞 500자만 남겼다. 대체문은 **LLM 검색문만**(결정적 앞뒤 발췌는 요약이 아니라 중간이 사라진 원문이라 `distilledOrNull` 이 거른다). **바꾸는 곳은 프롬프트로 가는 두 조회(`getHistory`·`getRecentTurns`)뿐**이고 머리표 `[긴 질문 요약] ` 을 붙인다 — 화면·재사용·그 턴의 답변 프롬프트는 원문이다. 대가: 이후 턴의 모델은 붙여 넣은 내용의 세부를 이력으로 볼 수 없다.
 - **`clarified_question` 은 원문 사본을 저장하지 않는다** — "시도함"은 빈 문자열(NULL = 다시 시도 가능). 읽는 쪽은 이미 빈 문자열을 "다듬은 문장 없음"으로 읽는다.
 - **`wasCondensed()` 는 긴 질문 경로에서 거짓이다** — 이력과 무관한 검색용 요약을 "이전 대화에 비추어 다시 쓴 질문"이라 부르면 거짓이다. 한 턴의 질의 전처리 LLM 호출은 **최대 하나**(`shouldExpand()` 가 500자 초과에서 거짓인 이유).
 - **측정하지 않았다** — 500/1,000자·개수·앞뒤 길이는 설계 가정이다. 바꾸려면 검색 하네스에 긴 질문 세트를 먼저 더할 것.
@@ -899,6 +900,8 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 ### `ingestion/MarkdownNoiseNormalizer.normalizeForPrompt()`
 
 답변·검증 LLM 에 보내는 텍스트에서만 `[이미지: 경로]` → `[이미지]`, `[페이지: N]` 단독 줄을 뺀다. 쓰는 곳은 **세 자리뿐**(`AnswerService.buildEvalExcerpts()` · `SizedDoc.measured` · `SizedDoc.promptText`) — 답변 프롬프트와 검증 발췌가 같은 형태를 봐야 하고 사다리가 재는 크기가 실제로 보내는 크기와 같아야 한다. **임베딩·FTS 입력(`SearchTextBuilder`)과 청크 해시(`content_hash`)에는 쓰지 말 것** — 바꾸면 전체 재인덱싱이 필요하고 재사용 스냅샷이 전부 "수정됨"으로 뒤집힌다. 이미지 **설명**(`[이미지 설명: …]`)은 일부러 남긴다(경로는 노이즈, 설명은 답의 재료).
+
+`normalize()` 도 하나는 바꾼다: 문서 편집 화면이 글자를 지키려고 붙인 `\`(`List\<String>`, `\_\_init\_\_.py`)를 벗긴다(`editor/Escapes`). 두면 키워드 검색이 그 낱말을 못 찾고 답변이 `\` 까지 베낀다. **원본 문서의 `\` 는 벗기면 안 된다**(`C:\_temp`, `\\서버\공유`) — 모양으로는 가를 수 없어, 다시 쓰면 글자까지 같은 블록에서만 벗긴다. 그런 블록의 `\` 는 빼면 모양이 달라지는 것뿐이다. 로컬 청크 2,389개는 하나도 바뀌지 않아 재인덱싱이 필요 없었다. 벗긴 글자는 정리가 끝날 때까지 다른 글자로 가려 둔다(`shield` → `reveal`) — 바로 벗기면 `*중요*` 가 다시 굵게 표시로 읽혀 사라진다.
 
 ### `service/VisionDescriptionService.java` — 설명 프롬프트
 
@@ -963,6 +966,34 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 
 `.properties` 는 줄 끝에 `\` 가 없으면 거기서 값을 끝낸다 — **첫 줄만 값**이 되고 아래 줄들은 첫 낱말을 키로 삼은 엉뚱한 항목이 된다. 오류도 경고도 없다. 독립화 프롬프트·큐레이션 질문 제안 프롬프트·검색 0건 정형 답변이 한·영 번들 모두 그렇게 깨져 있었다. 그 값을 쓰는 서비스의 테스트가 `MessageSource` 를 목으로 바꿔 의도한 문장을 넣고 있어 아무도 몰랐다. 검사는 둘이다: **번들 전체**는 `MessageBundleConventionTest` 가 키 모양으로 잡고(깨진 값의 꼬리는 한국어 낱말·`[블록]`·`{자리표시자}`·`-` 가 키가 된다 — 점으로 이은 식별자가 아닌 키가 하나라도 있거나 한/영 키 집합이 다르면 실패), **값의 내용**은 그 값을 쓰는 서비스 테스트가 **목이 아니라 실제 번들**로 자리표시자를 확인한다. 여러 줄 값은 줄 끝마다 `\n\`, 값 안의 빈 줄도 `\n\` 한 줄로 쓴다.
 
+### Windows 실행 스크립트의 `-XX:StackShadowPages=38`
+
+`run_by_jar.cmd` · `run_by_mvn.cmd` 가 이 옵션을 싣는다. 빼면 Windows 에서 JVM 이 앱 로그도 `hs_err` 도 없이 `0xC0000005` 로 죽을 수 있다. 2026-12-23 에 로그인을 켠 시험 서버가 두 번, 2026-10-06 에 한 번 그렇게 꺼졌다. 겉으로는 그때 만지던 기능이 서버를 죽인 것처럼 보인다.
+
+- **원인은 앱이 아니라 JDK 21 이다.** 이벤트 로그의 오류 오프셋을 같은 JVM 의 코드 영역과 견주면(`jcmd <pid> Compiler.CodeHeap_Analytics all 4096`) 늘 `StubRoutines (continuation stubs)`, 곧 쉬던 가상 스레드를 다시 얹는 코드다. 아래 프로그램도 같은 자리에서 죽는다. 짐작하는 까닭: JVM 이 저장해 둔 스택만큼 자리를 한 번에 건너뛰어 잡는데, Windows 는 차례로 건드려야 스택을 늘려 주므로 아직 깊이 써 본 적 없는 캐리어에서는 그 자리가 없는 메모리다.
+- **기본값으로는 모자란다.** `StackShadowPages` 는 미리 건드려 두는 폭이고 Windows 기본값은 8(32KB)이다. 이 앱에서 커넥션을 기다리는 요청은 170~180프레임, 평균 44KB 를 쥔다(`jcmd GC.class_histogram` 의 `StackChunk`). 38(152KB)이 이 JDK 가 받는 최댓값이고 50 을 적으면 JVM 이 뜨지 않는다. `-Xss` · `ThreadStackSize` 는 효과가 없었다.
+- **앱에서 일부러 되살리지는 못했다**(겹친 요청 3,000건, 깊은 곳에서 기다리게 하기 8회). 그래서 옵션이 앱에서 완전히 막는지는 모른다. 아래 프로그램에서는 견디는 깊이가 200~500단계에서 1,000~1,500단계로 늘었다.
+- **pom 의 `<jvmArguments>` 에 넣지 말 것.** 거기 적은 값은 명령줄의 `-Dspring-boot.run.jvmArguments` 를 이겨, 다른 옵션을 주며 띄우던 사람의 설정이 말없이 무시된다.
+- **JDK 를 올리면 다시 재 볼 것.** 공개된 버그 보고나 고쳐진 버전은 찾지 못했다. 기본값으로도 1500 이 `ok` 나 `StackOverflowError` 로 끝나면 옵션을 빼도 된다.
+
+```java
+// java -Djdk.virtualThreadScheduler.parallelism=2 -Djdk.virtualThreadScheduler.maxPoolSize=2 Deep.java 1000
+public class Deep {
+    static int go(int n, long a, long b, long c) throws Exception {
+        if (n == 0) { Thread.sleep(200); return 1; }                    // 깊은 곳에서 쉰다
+        return go(n - 1, a + 1, b + 2, c + 3) + (int) (a ^ b ^ c);
+    }
+    public static void main(String[] x) throws Exception {
+        Thread deep = Thread.ofVirtual().start(() -> {
+            try { go(Integer.parseInt(x[0]), 1, 2, 3); System.out.println("ok"); } catch (Throwable e) { System.out.println(e); }
+        });
+        Thread.sleep(100);                                              // 처음 캐리어를 붙잡아 두면 새 캐리어에서 이어진다
+        Thread.ofVirtual().start(() -> { long end = System.nanoTime() + 600_000_000L; while (System.nanoTime() < end) Thread.onSpinWait(); });
+        deep.join();
+    }
+}
+```
+
 ### `/api/**` 에 CORS 매핑을 두지 않는다
 
 `WebConfig` 에 `addCorsMappings` 가 **없는 것이 규칙**이다. `/api/**` 가 `allowedOrigins("*")` 였을 때, 인증 없는 두 모드에서 그 접두사는 `permitAll` + CSRF 예외라 크로스 오리진 허용이 곧 "방문자가 연 아무 페이지나 그 브라우저를 통해 코퍼스를 읽는다"였다 — 검색 답변·문서·청크 본문을 응답까지 가져가고 와일드카드 프리플라이트로 `DELETE` 도 닿았다. 이 앱의 API 소비자는 전부 같은 오리진이고 curl 등은 CORS 를 보지 않으므로 그 매핑은 노출면만 만들었다. 되살린다면 `*` 가 아니라 **구체적인 오리진 목록**으로. `SecurityHeadersTest` 가 크로스 오리진 GET 과 프리플라이트 양쪽에서 `Access-Control-Allow-Origin` 이 없음을 고정한다.
@@ -982,7 +1013,7 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 
 ### DocumentIndexer.index
 
-`index(IndexRequest)` 는 일괄 동기화(`IndexRequest.parallel(...)`)와 단일 업로드(`IndexRequest.single(...)`) 둘의 단일 진입점이며 어느 쪽도 `saveRegistry()` 를 스스로 부르지 않는다(호출자의 책임) — `reindexFromMd()`(끝에서)와 `syncDirectory()`(병렬 작업이 모두 끝난 뒤 한 번)만 부른다. 병렬 스레드에서 부르면 안 된다.
+`index(IndexRequest)` 는 일괄 동기화(`IndexRequest.parallel(...)`)와 단일 업로드(`IndexRequest.single(...)`) 둘의 단일 진입점이다. 레지스트리는 `DocRegistry.put()` 이 곧바로 SQLite 에 쓴다 — JSON 파일 시절의 "끝에 한 번만 저장" 규칙은 없어졌고 `docRegistry.save()` 는 빈 메서드로 남은 흔적이다(불러도 아무 일도 없다).
 
 ### PPTX · 스캔본 아닌 PDF 의 마크다운 변환
 
@@ -1247,7 +1278,7 @@ DB·API 의 값은 UTC(`DbTimestamp`), 사람이 읽는 서버의 시계는 `app
 
 ### AdminService.reindexChunk
 
-`reindexChunk()` 는 기존 청크와 **같은 id**(`chunkId`, 새 id 가 아님)로 `Document` 를 만들어 `VectorStoreFacade.add()` 를 부른다 — 두 provider 가 id 로 upsert 하므로(Chroma `upsertEmbeddings` 덮어쓰기, sqlite-vec `add()` 가 id 로 지운 뒤 삽입) 중복 없이 제자리 갱신된다. `enrichSingle()` 이 돌려주는 `Document` 의 id 는 무관한 새 id 이므로 **메타데이터만** 읽는다.
+`reindexChunk()` 는 기존 청크와 **같은 id**(`chunkId`, 새 id 가 아님)로 `Document` 를 만들어 쓴다 — 두 provider 가 id 로 갈아 끼우므로 중복 없이 제자리 갱신된다. **임베딩(`embed`)과 쓰기(`write`)를 나누고, 쓰기 직전에 청크를 다시 읽는다**(`rewrite()`, sqlite-vec 는 한 트랜잭션). 처음 읽은 글을 그대로 쓰던 동안, 요약을 다시 만드는 LLM 을 기다리는 몇 초 사이에 저장한 글이 말없이 옛 글로 돌아갔다 — 두 화면 모두 성공이라고 했다. 본문·맥락·키워드가 바뀌었으면 새 글로 다시 하고, 태그·순번은 지금 저장된 값을 따른다. `enrichSingle()` 이 돌려주는 `Document` 의 id 는 무관한 새 id 이므로 **메타데이터만** 읽는다.
 
 ### ChromaVectorStoreProvider.add
 
@@ -1362,7 +1393,7 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 
 ### `service/AdminService.java`
 
-`/admin` chunk browse/edit/delete (chroma + sqlite-vec). **청크 조회는 두 갈래다** — 페이지 렌더는 `getChunks(collection, docId, offset, limit)`, 전체가 필요한 경로(내보내기·재인덱싱 사전 확인)만 `getAllChunks()`. Chroma 의 `get()` 에는 서버 측 ORDER BY 가 없어 순서를 이쪽에서 정해야 하므로 `getChunks()` 는 **두 번 읽는다**: 1단계는 메타데이터만(정렬 기준 `doc_id`/`chunk_index` 가 전부 거기 있다), 2단계는 그 페이지에 실제로 보이는 것만 본문과 함께. 한 번에 본문까지 받아 자바에서 자르면 페이지를 넘길 때마다 청크 전량(캡 10,000 × 기본 1,500자)을 전송·파싱해 20개만 쓰고 버린다. **페이지 렌더에서 `getAllChunks()` 를 부르면 그 상태로 되돌아간다**; `updateChunk()` = text + 메타데이터 **병합**, embedding untouched. **본문이 바뀌면 `image_paths` 도 마커의 변화에 맞춘다**(`mergeEditableMeta(…, oldText, newText)` — 옛 값 − 사라진 마커 + 새 마커; 본문에 마커 없이 `image_paths` 만 가진 스캔 PDF 청크가 본문 한 글자에 그림을 잃지 않게 "본문 전체에서 다시 만들기"를 하지 않는다). 클라이언트가 보낸 맵을 저장하지 않고 `EDITABLE_CHUNK_META_KEYS`(`excerpt_keywords`·`chunk_context` — 화면에 입력칸이 있는 둘)만 골라 **저장본 위에** 얹는다. 통째로 대체하던 예전 구현은 요청에 아무 키나 실으면 청크 메타데이터가 됐고, 반대로 화면이 안 보내는 키(`section` 처럼 `MetaKey` 에 없는 것)는 편집 한 번에 사라졌으며, Chroma 경로에서는 메타데이터 없이 온 호출이 `Map.of()` upsert 로 `doc_id`·`filename`·태그를 통째로 날렸다(그래서 이제 `Include.METADATAS` 를 함께 읽는다). `chunk_context` 를 위치 표시/요약으로 **나누는 것은 서버**다(`ChunkRow.contextBreadcrumb()`/`contextSummary()`/`hasBreadcrumb()`, `/detail` 이 함께 내려준다) — 규칙이 `doc_type` 에 따라 갈리는데 화면에서 소비하는 자리가 둘이라 거기 두면 한쪽만 고쳐지고, JS 테스트 하네스도 없다. `edited_at` 은 편집이 일어나면 항상 찍힌다. **큐레이션 청크(`doc_type=curated_qa`)에서는 그 둘조차 받지 않는다** — 단일 출처가 `curated_qa.summary`/`.keywords` 이고 여기 값은 재임베딩마다 거기서 다시 쓰이는 사본이라, 받아 주면 "저장되었습니다" 뒤에 조용히 되돌아간다. 고치는 자리는 `/admin` 큐레이션 패널 하나다(`CuratedQaService.updateEntry(id, q, a, summary, keywords)` — 네 값을 한 번에 반영하고 재임베딩은 한 번만) [↗](docs/PITFALLS.md#청크-편집의-메타데이터json-는-읽기-전용이다); `reindexChunk()` = actually re-embeds (id-preserving upsert) + re-indexes FTS for one chunk, optional `regenerateKeywords` re-runs `KeywordExtractor` for that chunk only (one LLM call)
+`/admin` chunk browse/edit/delete (chroma + sqlite-vec). **청크 조회는 두 갈래다** — 페이지 렌더는 `getChunks(collection, docId, offset, limit)`, 전체가 필요한 경로(내보내기·재인덱싱 사전 확인)만 `getAllChunks()`. Chroma 의 `get()` 에는 서버 측 ORDER BY 가 없어 순서를 이쪽에서 정해야 하므로 `getChunks()` 는 **두 번 읽는다**: 1단계는 메타데이터만(정렬 기준 `doc_id`/`chunk_index` 가 전부 거기 있다), 2단계는 그 페이지에 실제로 보이는 것만 본문과 함께. 한 번에 본문까지 받아 자바에서 자르면 페이지를 넘길 때마다 청크 전량(캡 10,000 × 기본 1,500자)을 전송·파싱해 20개만 쓰고 버린다. **페이지 렌더에서 `getAllChunks()` 를 부르면 그 상태로 되돌아간다**; `updateChunk()` = text + 메타데이터 **병합**, embedding untouched. **본문이 바뀌면 `image_paths` 도 마커의 변화에 맞춘다**(`mergeEditableMeta(…, oldText, newText)` — 옛 값 − 사라진 마커 + 새 마커; 본문에 마커 없이 `image_paths` 만 가진 스캔 PDF 청크가 본문 한 글자에 그림을 잃지 않게 "본문 전체에서 다시 만들기"를 하지 않는다). 클라이언트가 보낸 맵을 저장하지 않고 `EDITABLE_CHUNK_META_KEYS`(`excerpt_keywords`·`chunk_context` — 화면에 입력칸이 있는 둘)만 골라 **저장본 위에** 얹는다. 통째로 대체하던 예전 구현은 요청에 아무 키나 실으면 청크 메타데이터가 됐고, 반대로 화면이 안 보내는 키(`section` 처럼 `MetaKey` 에 없는 것)는 편집 한 번에 사라졌으며, Chroma 경로에서는 메타데이터 없이 온 호출이 `Map.of()` upsert 로 `doc_id`·`filename`·태그를 통째로 날렸다(그래서 이제 `Include.METADATAS` 를 함께 읽는다). `chunk_context` 를 위치 표시/요약으로 **나누는 것은 서버**다(`ChunkRow.contextBreadcrumb()`/`contextSummary()`/`hasBreadcrumb()`, `/detail` 이 함께 내려준다) — 규칙이 `doc_type` 에 따라 갈리는데 화면에서 소비하는 자리가 둘이라 거기 두면 한쪽만 고쳐지고, JS 테스트 하네스도 없다. `edited_at` 은 편집이 일어나면 항상 찍힌다. **큐레이션 청크(`doc_type=curated_qa`)에서는 그 둘조차 받지 않는다** — 단일 출처가 `curated_qa.summary`/`.keywords` 이고 여기 값은 재임베딩마다 거기서 다시 쓰이는 사본이라, 받아 주면 "저장되었습니다" 뒤에 조용히 되돌아간다. 고치는 자리는 `/admin` 큐레이션 패널 하나다(`CuratedQaService.updateEntry(id, q, a, summary, keywords)` — 네 값을 한 번에 반영하고 재임베딩은 한 번만) [↗](#청크-편집의-메타데이터json-는-읽기-전용이다); `reindexChunk()` = actually re-embeds (id-preserving upsert) + re-indexes FTS for one chunk, optional `regenerateKeywords` re-runs `KeywordExtractor` for that chunk only (one LLM call)
 
 ### `service/AnswerService.java`
 
@@ -1419,4 +1450,13 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 - **신고 상자는 한 번 만들어 계속 쓴다**(`reportBox`). 청크 경계는 계획을 받을 때마다 다시 그리므로, 상자도 새로 만들면 치던 반려 사유가 사라진다. 문서 영역 안의 입력 칸이라 `input`·`paste` 를 밖으로 내보내지 않고, Ctrl+Z 도 문서 되돌리기로 보내지 않는다.
 - **제목 번호의 규칙을 편집기에 따로 만들지 말 것**(`HeadingNumbers`). 재인덱싱이 부르는 `MarkdownCorrectionService.reapplyHeadingNumbers()` 를 그대로 쓴다. 다르게 매기면 다음 재인덱싱이 번호를 또 바꾼다. 번호는 다른 수정이 모두 끝난 MD 에서 정해지므로, 계획을 한 번 세워 그 결과에서 틀린 제목을 찾고 수정에 얹어 다시 세운다.
 - **번호만 바뀐 청크를 "고침"으로 다루지 말 것.** 자릿수가 늘어 청크가 몇 글자 길어지면 멀쩡한 청크가 둘로 나뉘고, 수백 개의 맥락·키워드를 LLM 으로 다시 만들게 된다. `EditPlanner` 는 번호만 고치는 수정을 따로 받아(`numbering`) 그 줄만 갈아 끼우고 `FOLLOW` 로 센다. 번호 수정은 문서 하나에 3,000개를 넘기도 하므로 수정마다 목록을 처음부터 찾는 코드를 넣으면 화면이 멈춘다.
+- **초안을 문서마다 하나만 두지 말 것.** 안내가 떠 있는 동안 한 글자만 쳐도 남아 있던 초안이 덮였고, 저장 취소와 다른 탭의 저장이 그것을 지웠다. 열린 화면마다 따로 두고(`keepDraft(MINE, …)`), 남은 초안은 사람이 고를 때까지 지우지 않는다. 충돌했을 때 얹을 것은 저장해 둔 초안이 아니라 화면에서 모은다(`setAside`). 이름에 사용자가 들어가고 로그아웃할 때 지운다(`layout/base.html`).
+- **문서를 다시 받는 동안 화면을 풀지 말 것.** 새 문서가 그려지면 앞의 화면은 버려진다. 저장이 끝나자마자 풀던 동안 그 0.3초에 친 글이 사라지고 상태는 "저장됨"이 됐다. 상태를 처음으로 돌리는 것도 새 문서를 받은 뒤다(`start()`) — 먼저 돌리면 받지 못했을 때 옛 문서를 고치게 된다.
+- **쓰기 직전에 다시 읽을 것**(`requireUnchanged`). 청크만 바꾸는 저장과 재인덱싱은 문서 잠금을 잡지 않으므로, LLM·임베딩을 기다리는 사이에 청크가 바뀔 수 있다. 정보를 읽어서 고쳐 쓰는 일(`updateTags` · `updateChunk`)도 한 트랜잭션에서 한다 — 나눠 하면 그 사이에 끝난 저장의 순번·맥락이 옛 값으로 돌아간다.
+- **태그는 청크의 것이 아니라 문서의 것이다**(`withDocumentTags`). 저장을 시작할 때 읽은 청크나 되살릴 옛 청크에 적힌 태그를 쓰면, 그사이 바꾼 태그가 그 청크에서만 되돌아가 문서 목록과 검색 필터가 어긋난다.
+- **저장을 따라가는 화면은 `followTask` 를 쓸 것**(`js/admin-task.js`). `EventSource` 는 서버가 내려가면 끝없이 다시 잇고, 로그인 화면 같은 답을 받으면 말없이 멈춘다. 끝났는지 알 수 없을 때 고치던 것을 저절로 얹지 않는다 — 이미 저장됐으면 넣은 글이 두 번 들어간다.
+- **거절 문구를 예외에 적지 말 것**(`Reason`). 문구는 번들에 두고 보는 사람의 언어로 푼다. 저장은 워커 스레드에서 끝나므로 언어·사용자·IP 를 요청 스레드에서 떠 둔다(`Asker`).
+- **여러 문단을 붙여넣은 글은 글자 그대로가 기본이다.** MD 로 읽으면 스크립트의 `# 설명` 이 제목이 되어 뒤 절들의 소속까지 바뀐다. MD 표시가 있을 때만 묻는다.
+- **MD 의 줄 끝이 섞여 있으면 저장 전 파일을 통째로 남긴다**(`Before.markdown`). 바뀐 줄만으로는 원래 파일을 되살리지 못해 저장 취소가 언제나 거절됐다.
+- **문서는 Tab 하나로 지나간다.** 블록마다 멈추면 도구까지 수백 번이다. 새 편집 요소를 더하면 `tabIndex = -1` 로 두고 `stops()` 에 넣는다 — 그래야 화살표로 갈 수 있다.
 - 실제 데이터로 다시 재려면 `./mvnw test -Dtest=EditorCorpusTest -Deditor.corpus=<DATA_DIR>`(읽기 전용).
