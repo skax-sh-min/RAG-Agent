@@ -337,7 +337,7 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     public List<float[]> embed(List<Document> docs) {
         Map<String, float[]> byId = new HashMap<>();
         List<Document> inputs = docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList();
-        for (List<Document> batch : batchingStrategy.batch(inputs)) {
+        for (List<Document> batch : VectorStoreProvider.batches(batchingStrategy, inputs)) {
             List<float[]> v = embedBatchWithFallback(indexingEmbeddingModel, batch.stream().map(Document::getText).toList());
             for (int i = 0; i < batch.size(); i++) byId.put(batch.get(i).getId(), v.get(i));
         }

@@ -4,6 +4,7 @@ import com.example.ragagent.audit.AuditLogger;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.ingestion.DocumentWriteLocks;
+import com.example.ragagent.ingestion.InputTooLongException;
 import com.example.ragagent.ingestion.KeywordExtractor;
 import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.ingestion.SearchTextBuilder;
@@ -345,13 +346,7 @@ public class DocumentSaveService {
         int failedKeywords = keywords ? enrich(taskId, d, docs, kinds) : 0;
         List<Document> ready = docs.stream().map(SearchTextBuilder::precompute).toList();
         stage(taskId, "embedding", 0, ready.size(), "임베딩");
-        List<float[]> vectors;
-        try {
-            vectors = vectorStore.embed(ready);
-        } catch (RuntimeException e) {
-            log.warn("[EDITOR] 임베딩 실패 doc={}: {}", d.docId(), e.toString());
-            throw new IllegalStateException("임베딩 서버에서 답을 받지 못해 저장하지 못했습니다. 문서는 바뀌지 않았습니다");
-        }
+        List<float[]> vectors = embed(d.docId(), ready, "임베딩 서버에서 답을 받지 못해 저장하지 못했습니다. 문서는 바뀌지 않았습니다");
 
         Summary summary = summary(plan);
         Map<String, String> written = new LinkedHashMap<>();
@@ -366,6 +361,19 @@ public class DocumentSaveService {
                 summary.followed(), meta.size());
         progress.publish(taskId, IndexingProgressEvent.of("done", 1, 1, null,
                 failedKeywords > 0 ? "저장했습니다. 청크 " + failedKeywords + "개는 맥락·키워드를 새로 만들지 못해 이전 값(새 청크는 간단한 값)을 썼습니다" : ""));
+    }
+
+    /** @param unreachable 서버가 답하지 않았을 때 할 말 — 글이 너무 긴 것은 다시 해도 같으므로 따로 말한다 */
+    private List<float[]> embed(String docId, List<Document> docs, String unreachable) {
+        try {
+            return vectorStore.embed(docs);
+        } catch (InputTooLongException e) {
+            int longest = docs.stream().mapToInt(x -> x.getText().length()).max().orElse(0);
+            throw new IllegalStateException(String.format("청크가 너무 길어(가장 긴 것 %,d자) 임베딩할 수 없습니다. 글을 줄이거나, 문서 편집 화면에서 고쳐 여러 청크로 나뉘게 해 주세요. 문서는 바뀌지 않았습니다", longest));
+        } catch (RuntimeException e) {
+            log.warn("[EDITOR] 임베딩 실패 doc={}: {}", docId, e.toString());
+            throw new IllegalStateException(unreachable);
+        }
     }
 
     /**
@@ -633,12 +641,7 @@ public class DocumentSaveService {
 
         List<Document> docs = before.chunks().stream().map(c -> SearchTextBuilder.precompute(new Document(c.id(), c.text(), new HashMap<>(c.meta())))).toList();
         stage(taskId, "embedding", 0, docs.size(), "임베딩");
-        List<float[]> vectors;
-        try {
-            vectors = vectorStore.embed(docs);
-        } catch (RuntimeException x) {
-            throw new IllegalStateException("임베딩 서버에서 답을 받지 못해 취소하지 못했습니다. 문서는 바뀌지 않았습니다");
-        }
+        List<float[]> vectors = embed(d.docId(), docs, "임베딩 서버에서 답을 받지 못해 취소하지 못했습니다. 문서는 바뀌지 않았습니다");
         Map<String, AdminService.ChunkRow> rows = new HashMap<>();
         d.chunks().forEach(r -> rows.put(r.id(), r));
         Map<String, Map<String, Object>> meta = new LinkedHashMap<>();

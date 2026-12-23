@@ -479,6 +479,19 @@ class DocumentSaveServiceTest {
     }
 
     @Test
+    @DisplayName("너무 긴 청크 — 서버 탓이 아니라 길이 탓이라고 말한다(다시 해도 같다)")
+    void saysTheChunkIsTooLong() throws Exception {
+        String longText = "## 점검\n\n### 매일\n\n" + "설정을 바꾸면 다음 요청부터 바로 반영되고 재시작은 필요하지 않습니다. ".repeat(700);
+        IndexingProgressEvent e = finish(screen.save("latest", "chunk-1", text(longText), "root").taskId());
+        assertThat(e.stage()).isEqualTo("error");
+        assertThat(e.message()).contains("너무 길어").contains("28,0").doesNotContain("답을 받지 못해");
+        assertThat(Files.readString(md())).isEqualTo(EditorFixture.MD);
+
+        when(embedding.embed(anyList())).thenThrow(new IllegalStateException("connection refused"));
+        assertThat(save(draft(new Touch(8, "set", raw("매일 두 번 확인합니다."), null)), false).message()).contains("답을 받지 못해");
+    }
+
+    @Test
     @DisplayName("감사 기록 — 저장·취소는 부탁한 사람과 IP 로, 청크만 바꾼 저장과 삭제도 남는다")
     void auditsWhoDidIt() throws Exception {
         com.example.ragagent.audit.AuditLogger audit = mock(com.example.ragagent.audit.AuditLogger.class);
