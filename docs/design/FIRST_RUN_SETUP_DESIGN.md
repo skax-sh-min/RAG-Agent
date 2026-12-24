@@ -1,6 +1,6 @@
 # 첫 실행 설정 설계 — 설정 없이 띄우고, 최소한만 묻고, 나머지는 설정 화면에서
 
-> 2026-12-24 설계 · **구현 전**. 지금 동작은 코드를 읽고, 빌드된 jar 를 설정 없이 한 번 띄워 확인했다(§2). 정할 것은 같은 날 모두 결정했다(§11).
+> 2026-12-24 설계 · **0단계 일부 구현**(진행 상황은 §12). 지금 동작은 코드를 읽고, 빌드된 jar 를 설정 없이 한 번 띄워 확인했다(§2). 정할 것은 같은 날 모두 결정했다(§11).
 > 답하는 물음은 둘이다 — **① 첫 실행에서 무엇을 물어야 하나(§4)** · **② 시작한 뒤 무엇이 아직 안 되는지 어떻게 보이나(§6)**.
 
 ## 1. 한눈에
@@ -495,3 +495,31 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | D5 | 세션 쿠키 Secure 를 '자동'(요청이 HTTPS 면 켬)으로 | **`auto` 를 더하고 기본값으로** | 대상은 `USE_CADDY_REVERSE_PROXY_HTTPS`(이름은 그대로, 값 `true`·`false`·`auto`). 바인딩을 `server.servlet.session.cookie.secure` 에서 `app.session-cookie-secure` 로 옮기고, `auto` 는 Tomcat `CookieProcessor` 가 요청마다 정한다(§5.7) |
 | D6 | 임베딩의 `localhost:1234` 대체값 | **없앤다** (권장안) | 릴리즈 노트 + 기동 WARN 한 줄(§10 R3) |
 | D7 | 사용자는 있고 관리자가 없는 기존 배포 | **게이트 없음, `/setup` 은 열림** (권장안) | §5.2 |
+
+## 12. 구현 진행 (이어서 할 일)
+
+2026-12-24 기준. 커밋은 `develop` 의 `76df61db` · `717da49b`. 관련 단위 테스트만 돌렸고 **전체 테스트는 아직 돌리지 않았다** — 4단계까지 마친 뒤 한 번 돌린다.
+
+### 12.1 된 것 (0단계 앞 두 항목)
+
+| 항목 | 자리 | 테스트 |
+|---|---|---|
+| LLM 프로바이더 0개여도 기동 · "설정 안 됨" 예외 | `NotConfiguredChatModel` · `LlmConfig.primaryChatModel()` · `LlmRouter.exhausted()`/`anyCandidateConfigured()` · `exception/LlmNotConfiguredException`(소진의 하위 타입) · `FeatureNotConfiguredException` · `FeatureNotConfigured` · `readiness/Requirement` | `LlmRouterNotConfiguredTest` |
+| 임베딩 주소 없음 → 미설정 모델, `localhost:1234` 대체값 삭제(D6) | `NotConfiguredEmbeddingModel` · `EmbeddingBeanConfig` · `application.properties` | — (기동 로그로만) |
+| 채팅 문구 | `LlmOutageMessages` · 번들 `error.feature.not-configured.{llm,embedding,vector-store}` · ERROR_CODES `RAG-CFG-001` | `LlmOutageMessagesTest` |
+| sqlite-vec 확장 실패·차원 없음에도 기동 | `SqliteVecStatus` · `DataSourceConfig.probeExtension()` · `SqliteVecSchemaInitializer`(청크 표는 만들고 `vec_embeddings` 만 건너뜀) · `SqliteVecVerifier`(던지지 않음) · `VectorStoreFacade.requireReady()`/`vectorsReady()`/`notReady()` | `SqliteVecSchemaInitializerTest` · `DataSourceExtensionProbeTest` |
+| 화면에서 넣은 LOCAL 이 닿지 않으면 차단된 채 등록 | `LlmConfig.precheckEditedLocalProviders()` → 닿지 않음(장애 모양)만 `startedUnreachable`, 모델 없음·모호함은 예전처럼 되돌림 | `ProviderCatalogStartupTest.anUnreachableAddedProviderStartsBlocked` |
+| 세션 쿠키 `auto`(D5) | `web/AutoSecureCookieProcessor` · `WebConfig.sessionCookieSecureCustomizer` · `app.session-cookie-secure` · `SettingsService` 보안 카드 표시 · OPERATOR_MANUAL | `AutoSecureCookieProcessorTest`(진짜 내장 Tomcat — **R7 확인됨**: Tomcat 이 만든 세션 쿠키가 처리기를 지난다) |
+
+덤: `LlmConfigVerificationTest` 에 `@ResourceLock("global-state")` — `ProviderCatalogStartupTest` 의 프로바이더 겹침(정적)과 함께 돌면 서로의 프로바이더를 봤다.
+
+### 12.2 0단계에 남은 것
+
+1. **준비 상태 계산** — `readiness/FeatureReadinessService.snapshot()`(§6.2·§6.3·§6.6). 입력은 이미 있다: LLM `LlmRouter.hasEnabledProviderFor(TEXT/LIGHT_TEXT/VISION)`·`hasMicroTextOffloadProvider()`, 임베딩 `props.embeddingSafe().baseUrl()` 이 비었는가, 벡터 `VectorStoreFacade.vectorsReady()`(sqlite-vec) / Chroma 하트비트, 문서 `DocRegistry.docIds(SHARED)`, 리랭커 `rerankerEnabled()`. 판정 규칙은 순수 함수로 떼어 §6.3 의 경우마다 테스트. 상태 enum 은 다섯 + 쓰지 않음.
+2. **RAG 입구 거절** — `AgentService.chat()`·`StreamingAgentService.run()` 의 `questionLimit` 검사 뒤: `!directMode` 이고 임베딩·벡터 저장소가 "설정 필요"면 `FeatureNotConfiguredException`(Direct 로 몰래 바꾸지 않는다, §6.4). SSE 는 `trySendError` 로 `error.feature.not-configured.*` 문구. 문서만 없는 것은 거절하지 않는다.
+3. **확인** — 설정 없이 jar 를 띄워 끝까지 뜨는지(§2 와 같은 방법: `DATA_DIR`=임시 폴더 · `SERVER_PORT`=18089 · `LAUNCHER_ENABLED=false`, chroma 와 sqlite-vec 둘 다). 아직 해 보지 않았다 — 기동 경로에 다른 막힘이 남아 있을 수 있다(R5: `vec_embeddings` 를 직접 읽는 `VersionPartitionRepair` 는 예외를 삼키므로 괜찮고, `EmbeddingRebuildService` 상태 조회·`AdminService` 삭제는 표가 없으면 SQL 오류가 난다 — 확인할 것).
+
+### 12.3 그 뒤 단계
+
+§9 그대로 — 1 준비 상태 표시 넷(§6.5) · 2 `boot_config`(V21) + `BootConfigEnvironmentPostProcessor` + 설정 화면 편집 + `AppRestarter` + health `bootId` · 3 마법사 + 확인 코드 + `SetupGateFilter` + 실행 스크립트 + `SetupBanner` + `DataDirCheck` · 4 `SecretBox`(D1). 마지막에 전체 테스트(`./mvnw test`)를 한 번 돌린다.
+
