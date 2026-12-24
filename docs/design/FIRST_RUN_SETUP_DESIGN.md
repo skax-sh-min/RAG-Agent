@@ -1,6 +1,6 @@
 # 첫 실행 설정 설계 — 설정 없이 띄우고, 최소한만 묻고, 나머지는 설정 화면에서
 
-> 2026-12-24 설계 · **구현 전**. 지금 동작은 코드를 읽고, 빌드된 jar 를 설정 없이 한 번 띄워 확인했다(§2).
+> 2026-12-24 설계 · **구현 전**. 지금 동작은 코드를 읽고, 빌드된 jar 를 설정 없이 한 번 띄워 확인했다(§2). 정할 것은 같은 날 모두 결정했다(§11).
 > 답하는 물음은 둘이다 — **① 첫 실행에서 무엇을 물어야 하나(§4)** · **② 시작한 뒤 무엇이 아직 안 되는지 어떻게 보이나(§6)**.
 
 ## 1. 한눈에
@@ -8,12 +8,13 @@
 지금은 환경변수(`.env`) 없이는 앱이 뜨지 않는다. 이 설계는 아무것도 없는 상태에서 앱을 띄우고, 브라우저에서 꼭 필요한 것만 물은 뒤, 나머지는 `/settings` 에서 마무리하게 한다.
 
 1. **설정이 없어도 뜬다.** LLM·임베딩·벡터 저장소가 비었거나 닿지 않아도 기동을 멈추지 않고, 그 기능만 "설정 필요"로 둔다. 이미 있는 원칙 — "화면 값이 기동을 막아서는 안 된다"(`ProviderCatalog`), "기동을 막으면 고치는 화면에 닿을 수 없다"(`SqliteVecSchemaInitializer`) — 을 앱 전체로 넓힌 것이다.
-2. **첫 실행 마법사가 `/setup` 을 대신한다.** 묻는 것은 필수 넷(설치 확인 코드 · 관리자 · 접속 방식 · 접속 경로)과 건너뛸 수 있는 셋(답변 LLM · 임베딩 · 벡터 저장소)이다. 나머지는 묻지 않는다(§4.4).
+2. **첫 실행 마법사가 `/setup` 을 대신한다.** 묻는 것은 필수 넷(설치 확인 코드 · 관리자 · 접속 방식 · 프록시 여부)과 건너뛸 수 있는 셋(답변 LLM · 임베딩 · 벡터 저장소)이다. 나머지는 묻지 않는다(§4.4).
 3. **설치 확인 코드는 앱이 만든다.** `AUTH_SETUP_TOKEN` 이 없으면 무작위 코드를 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남긴다. 서버 콘솔이나 파일에 닿는 사람만 관리자를 만들 수 있다. 지금은 그 환경변수가 없으면 관리자를 만들 방법이 아예 없다.
 4. **화면에서 넣은 기동 설정은 `memory.db` 에 환경변수 이름 그대로 저장한다**(`boot_config`). 기동 전에 읽어 환경변수 바로 아래 우선순위로 넣으므로 **환경변수가 언제나 이긴다** — 지금 `.env` 로 운영하는 배포는 아무것도 바뀌지 않는다(§5.3).
-5. **마법사를 마치면 한 번 다시 시작한다.** 런처가 있으면 런처가, 실행 스크립트·Docker 면 종료 코드로, 그 밖에는 프로세스 안에서 다시 띄운다(§5.4).
+5. **마법사를 마치면 한 번 다시 시작한다.** 런처가 있으면 런처가, 실행 스크립트·Docker 면 종료 코드로 다시 띄우고, 그 밖(IDE · 맨 `java -jar`)에는 다시 시작하라고 안내한다(§5.4).
 6. **기능마다 준비 상태를 한 곳에서 계산한다**(`FeatureReadiness`). 설정 화면의 체크리스트 · 화면 위 알림줄 · 기능 자리(버튼·입력창) · API 오류가 같은 결과를 읽는다. 상태는 다섯 — 사용 가능 · 일부 제한 · 설정 필요 · 연결 안 됨 · 재시작 후 반영(§6).
 7. **설정이 없을 때만 막고, 장애는 막지 않고 알린다.** "설정 필요"면 버튼을 끄고 이유를 쓰지만, "연결 안 됨"은 지나가는 장애일 수 있어 막지 않는다(§6.4).
+8. **원격 서버에 설치하고 다른 PC 에서 처음 여는 경우와 app-launcher 와의 관계를 따라가 확인했다**(§5.8 · §5.9). SSH 화면에 열 주소와 확인 코드를 찍고, 연결 시험의 주소가 \"서버에서 본 주소\"임을 알린다. 세션 쿠키는 `auto`(D5)라 HTTP 로 열어도 로그인이 된다.
 
 ## 2. 지금 설정 없이 띄우면
 
@@ -61,15 +62,13 @@
 |---|---|---|---|---|---|
 | 1 | 설치 확인 코드 | 콘솔이나 `setup-code.txt` 의 코드 | 앱이 만든다. `AUTH_SETUP_TOKEN` 이 있으면 그 값 | 관리자를 만들면 지운다 | 관리자가 없는 동안에는 먼저 들어온 사람이 관리자가 된다 |
 | 2 | 관리자 계정 | 이메일 · 이름(선택) · 비밀번호 · 확인 | — | `users` | 지금 `/setup` 규칙 그대로(10~72자, 영문·숫자·기호) |
-| 3 | 접속 방식 | 로그인 필수 / 관리 기능만 로그인 / 로그인 없음 | 로그인 필수 | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` | 보안 경계이고, 필터 체인이 기동 때 굳는다 |
+| 3 | 접속 방식 | 로그인 필수 / 관리 기능만 로그인 / 로그인 없음 | 로그인 필수 — 나중에 관리자가 설정 화면에서 바꿀 수 있다(§7) | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` | 보안 경계이고, 필터 체인이 기동 때 굳는다 |
 | 3-1 | 방문자 구분 (로그인 없는 두 방식에서만) | 모두 한 사람 / 브라우저마다 | 브라우저마다(`hybrid`) | `AUTH_GUEST_IDENTITY` | 속성 기본값 `shared` 는 게스트 모두가 같은 대화 목록을 본다. 나중에 바꾸면 이전 게스트 대화가 주인을 잃는다 |
-| 4 | 접속 경로 | 감지 결과를 확인(바꿀 수 있음) | 마법사 요청에서 감지 — HTTPS 인가, 프록시 헤더가 있는가 | `USE_CADDY_REVERSE_PROXY_HTTPS` · `TRUST_FORWARDED_FOR` | 틀리면 다른 PC 에서만 로그인이 안 된다(§2) |
+| 4 | 프록시 뒤인가 | 감지 결과를 확인(바꿀 수 있음) | 마법사 요청에서 감지 — 프록시 헤더가 있는가 | `TRUST_FORWARDED_FOR` | 틀리면 요청 제한·게스트 구분이 어긋난다 — 프록시 뒤인데 끄면 모든 방문자가 프록시 주소 하나로 보이고, 프록시가 없는데 켜면 방문자가 IP 를 꾸밀 수 있다 |
 
-4번의 감지 규칙:
+4번의 감지 규칙: `X-Forwarded-For` 가 있고 바로 앞 주소가 사설·루프백이면 프록시 뒤로 보고 신뢰 켬을 제안한다. 없으면 끔이다([PITFALLS](../PITFALLS.md#securityclientipresolverjava)).
 
-- 요청이 HTTPS 로 왔다(`X-Forwarded-Proto: https` 또는 직접 TLS) → Secure 쿠키 켬.
-- HTTP 로 왔다 → Secure 쿠키 끔. "나중에 HTTPS 프록시를 붙이면 설정에서 켜세요"를 남긴다. D5 의 '자동'을 들이면 이 질문은 없어진다.
-- `X-Forwarded-For` 가 있고 바로 앞 주소가 사설·루프백이다 → 프록시 뒤로 보고 신뢰 켬을 제안한다. 없으면 끔 — 프록시 없이 켜면 방문자가 IP 를 꾸며 요청 제한을 피한다([PITFALLS](../PITFALLS.md#securityclientipresolverjava)).
+세션 쿠키의 `Secure` 는 묻지 않는다. 기본값이 `auto`(D5)라 요청이 HTTPS 로 오면 붙고 HTTP 면 붙지 않는다(§5.7). 화면에는 지금 접속이 HTTP 인지 HTTPS 인지만 보여 준다.
 
 같은 화면에 **데이터 위치**를 보여만 준다 — 절대 경로, 남은 공간, 쓰기 가능 여부. 기본값이 작업 폴더 기준 `./data` 라서 서비스로 띄우면 `C:\Windows\System32\data` 같은 곳이 될 수 있다. 그런 경로면 경고한다. 바꾸려면 `DATA_DIR` 를 정하고 다시 시작해야 한다 — 마법사가 이미 그 폴더 안에서 돌고 있으므로 화면에서 옮기지 않는다. 포트도 같은 이유로 보여만 준다.
 
@@ -77,7 +76,7 @@
 
 | # | 항목 | 입력 | 기본값·자동 | 저장 | 건너뛰면 |
 |---|---|---|---|---|---|
-| 5 | 답변 LLM 1개 | **로컬 서버**: 주소 → [연결 시험] → 서버의 모델 목록에서 고름. **원격 API**: 서비스(OpenAI · Gemini) + 키 | 주소 칸 예시는 LM Studio 의 `http://localhost:1234/v1`. llama-server 의 기본 포트 8080 은 이 앱의 기본 포트와 같아 예시로 쓰지 않는다 | 로컬: 프로바이더 `local` 의 주소·모델 편집(`llm_provider_override`, §5.3) · 원격: `OPENAI_API_KEY`·`GEMINI_API_KEY1`(비밀 값, D1) | 채팅이 하나도 안 된다 — 일반 답변·문서 기반 답변 모두 "설정 필요" |
+| 5 | 답변 LLM 1개 | **로컬 서버**: 주소 → [연결 시험] → 서버의 모델 목록에서 고름. **원격 API**: 서비스(OpenAI · Gemini) + 키 | 주소 칸 예시는 LM Studio 의 `http://localhost:1234/v1`. llama-server 의 기본 포트 8080 은 이 앱의 기본 포트와 같아 예시로 쓰지 않는다. 브라우저 PC 와 서버가 다르면 이 주소가 **서버에서 본 주소**임을 알리고 브라우저 PC 의 IP 로 만든 후보를 함께 보인다(§5.8) | 로컬: 프로바이더 `local` 의 주소·모델 편집(`llm_provider_override`, §5.3) · 원격: `OPENAI_API_KEY`·`GEMINI_API_KEY1`(비밀 값, D1) | 채팅이 하나도 안 된다 — 일반 답변·문서 기반 답변 모두 "설정 필요" |
 | 6 | 임베딩 | 주소(기본: 5번과 같은 서버) → [연결 시험] → 모델 고름 | **차원은 시험 임베딩 한 번으로 잰다**(돌아온 벡터의 길이) | `EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_DIMENSIONS` | 문서를 넣을 수도 찾을 수도 없다. 모델·차원을 첫 문서 뒤에 바꾸면 재임베딩이다 |
 | 7 | 벡터 저장소 | 내장(sqlite-vec) / Chroma(주소) | 내장 — 단 이 환경에서 확장이 실제로 올라가는지 시험해 될 때만. 안 되면(Docker 의 Alpine 이미지 — musl) Chroma 를 기본으로 하고 컨테이너의 `CHROMA_HOST` 로 시험한다 | `VECTORSTORE_TYPE` · `CHROMA_HOST` · `CHROMA_PORT` | 문서 올리기·문서 기반 답변이 "설정 필요". 첫 문서 뒤에 바꾸면 전체 재인덱싱이다 |
 
@@ -103,6 +102,7 @@
 | 런처 연결 | `/settings` 「앱 관리」에 이미 있다 |
 | 검색·인덱싱 튜닝 · 로그 수준 | 이미 핫 설정이다 |
 | 포트 · 데이터 위치 | 마법사가 이미 그 포트·폴더에서 돌고 있다. 보여만 준다(§4.2) |
+| 세션 쿠키 Secure | 기본값 `auto` 라 요청이 HTTPS 면 저절로 붙는다(D5, §5.7) |
 
 ### 4.5 화면
 
@@ -123,7 +123,7 @@
 
 ⑥ 확인
    관리자      admin@example.com
-   접속        로그인 필수 · HTTP(Secure 쿠키 끔) · 프록시 없음
+   접속        로그인 필수 · 프록시 없음 · 지금 HTTP 로 접속 중(세션 쿠키 Secure 는 자동)
    답변 LLM    local → http://localhost:1234/v1 · google/gemma-4-e4b
    임베딩      http://localhost:1234/v1 · text-embedding-nomic-embed-text-v1.5 · 768차원
    벡터 저장소  내장(sqlite-vec)
@@ -131,11 +131,11 @@
                                               [저장하고 다시 시작]
 ```
 
-- **세션을 쓰지 않는다.** 단계는 화면 안에서만 넘어가고(입력은 `sessionStorage` — 비밀번호·키 제외), 연결 시험과 마지막 저장은 요청마다 확인 코드를 싣는다. 확인 코드가 CSRF 토큰 역할을 하므로 쿠키 설정이 틀려도(§2) 마법사는 동작한다.
+- **세션을 쓰지 않는다.** 단계는 화면 안에서만 넘어가고(입력은 `sessionStorage` — 비밀번호·키 제외), 연결 시험과 마지막 저장은 요청마다 확인 코드를 싣는다. 확인 코드가 CSRF 토큰 역할을 하므로 쿠키가 어떻게 설정돼 있든(환경변수로 `true` 를 정한 배포라도) 마법사는 동작한다.
 - **한 번에 저장한다.** 관리자 · 기동 설정 · 프로바이더 편집을 한 트랜잭션으로 쓴다(셋 다 같은 `memory.db`). 중간에 창을 닫아도 반쯤 된 상태가 남지 않는다. 동시에 두 사람이 저장하면 한쪽만 이기고 다른 쪽은 "이미 설정되었습니다"를 받는다.
 - **코드를 넣기 전에는 아무것도 보이지 않는다.** 데이터 위치·감지 결과도 코드를 확인한 뒤에 보인다.
 - 환경변수로 정해진 항목은 잠긴 채 값만 보인다. `.env` 를 다 갖춘 Docker 배포라면 마법사에는 사실상 관리자 단계만 남는다 — 지금의 `/setup` 이 하던 일이다.
-- 저장하면 "다시 시작하는 중" 화면이 `/api/v1/health` 를 2초마다 물어 **새 기동 id** 가 보이면 로그인 화면으로 보낸다. 60초가 지나도 바뀌지 않으면 직접 다시 시작하는 방법을 보인다(§5.4).
+- 저장한 뒤는 다시 시작할 수단에 따라 갈린다(§5.4). 런처·감독 실행이면 "다시 시작하는 중" 화면이 `/api/v1/health` 를 2초마다 물어 **새 기동 id** 가 보이면 로그인 화면으로 보낸다(60초가 지나도 바뀌지 않으면 직접 다시 시작하는 방법을 보인다). 그 밖에는 곧바로 "앱을 다시 시작하세요"와 그 방법을 보인다 — 다시 시작하기 전에는 저장한 기동 설정이 반영되지 않는다.
 
 ## 5. 동작
 
@@ -199,10 +199,9 @@ CREATE TABLE boot_config (
 |---|---|---|
 | 1 | 런처가 관리하는 앱(`LauncherClient` 가 관리 중이고 `allow-restart`) | `LauncherClient.restart()` — 지금 「앱 관리」 카드의 재시작과 같다 |
 | 2 | 감독되는 실행(`RAG_AGENT_SUPERVISED=1`) | 종료 코드 3으로 끝낸다. 실행 스크립트는 3이면 다시 띄우고(루프를 더한다), Docker 는 `restart: unless-stopped` 가 다시 띄운다 |
-| 3 | 그 밖(IDE · 맨 `java -jar`) | 프로세스 안에서 컨텍스트를 닫고 같은 인자로 다시 띄운다(D3) |
-| 4 | 3을 쓰지 않기로 하면 | "앱을 다시 시작하세요" 안내만 |
+| 3 | 그 밖(IDE · 맨 `java -jar`) | 안내만 한다 — "앱을 다시 시작하세요"와 띄운 방식별 방법. [다시 시작] 버튼 대신 이 안내가 나온다(D3) |
 
-3을 검토할 만한 근거: 컨텍스트 밖에 남는 정적 상태는 `AppProperties` 의 바인딩 둘(`bindOverrides` · `bindProviderOverlay`)뿐이고, 새 컨텍스트가 기동하며 다시 묶는다(코드 확인). 그래도 "띄우기 → 다시 띄우기 → 요청 하나" 테스트로 확인하기 전에는 켜지 않는다.
+프로세스 안에서 컨텍스트를 닫고 다시 띄우는 길은 쓰지 않는다(D3). 다시 시작하기 전까지는 저장한 값이 "재시작 후 반영"으로 남고(§6.3) 앱은 지금 값으로 계속 돈다. 첫 실행에서는 보통 1번이 안 된다 — 자동 등록만 된 앱에는 앱용 API 가 없다(§5.9). `AppRestarter` 는 그때그때 실제 상태를 보고 고르므로, 런처가 그 API 를 연 뒤에는 1번을 쓴다.
 
 `/api/v1/health` 에 기동마다 새로 만드는 `bootId` 를 더한다(공개해도 되는 값). 재시작 화면은 이 값이 바뀌는 것으로 끝을 안다.
 
@@ -224,6 +223,56 @@ CREATE TABLE boot_config (
 | 임베딩 주소를 비워 두고 `localhost:1234` 에 기대던 배포 | 임베딩이 "설정 필요"가 된다 — `EMBED_BASE_URLS` 를 적어야 한다(D6, 릴리즈 노트) |
 | Docker | `.env` 없이 정말로 뜬다. Alpine 이미지에서는 내장 sqlite-vec 가 올라가지 않으므로 마법사가 Chroma 로 안내한다 |
 | app-launcher | `/internal/launcher/**` 는 게이트를 지난다. `app-launcher.register.env`(`SERVER_PORT,DATA_DIR`)는 그대로다 — 기동 설정은 DB 에 있어 런처 설정에 평문으로 남지 않는다 |
+| `USE_CADDY_REVERSE_PROXY_HTTPS` 를 정하지 않은 배포 | 기본값이 `true` 에서 `auto` 로 바뀐다. HTTPS 프록시 뒤에서는 지금처럼 `Secure` 가 붙고, HTTP 로 직접 열던 다른 PC 에서는 로그인이 되기 시작한다. `true`·`false` 를 정해 둔 배포는 그대로다 |
+
+### 5.7 세션 쿠키 Secure — `auto` (D5)
+
+환경변수 이름은 그대로 `USE_CADDY_REVERSE_PROXY_HTTPS` 이고, 받는 값이 셋이 된다. 기본값은 `auto` 다.
+
+| 값 | 로그인 세션 쿠키의 `Secure` |
+|---|---|
+| `auto` (기본) | 요청이 HTTPS 로 왔으면 붙이고, HTTP 면 붙이지 않는다. HTTPS 판정은 직접 TLS 이거나 `X-Forwarded-Proto` 의 첫 값이 `https` 인 것 |
+| `true` | 언제나 붙인다(지금의 기본 동작) |
+| `false` | 붙이지 않는다 |
+
+- **바인딩을 옮긴다.** 지금은 `server.servlet.session.cookie.secure=${USE_CADDY_REVERSE_PROXY_HTTPS:true}` 라서 `auto` 를 넣으면 boolean 변환에 실패해 기동이 멈춘다. 환경변수는 `app.session-cookie-secure` 로 받고(모르는 값은 WARN 뒤 `auto`), Tomcat 설정(`WebServerFactoryCustomizer`)이 그 값으로 세션 쿠키를 정한다.
+- **`auto` 를 정하는 자리.** 세션 쿠키 설정(`SessionCookieConfig.setSecure()`)은 기동 뒤에 바꿀 수 없다. 그래서 Tomcat 컨텍스트에 `CookieProcessor` 를 하나 끼워 `generateHeader(Cookie, HttpServletRequest)` 에서 요청을 보고 정한다(둘 다 Tomcat 11 문서로 확인). 세션 쿠키는 Tomcat 이 만들어 Spring 의 `ForwardedHeaderFilter` 를 거치지 않을 수 있으므로 `request.isSecure()` 만 보지 않고 `X-Forwarded-Proto` 도 직접 읽는다. 세션 쿠키가 실제로 이 자리를 지나는지는 구현 첫 단계에서 테스트로 확인한다(R7).
+- **헤더를 믿어도 되는 이유.** 클라이언트가 HTTP 로 `X-Forwarded-Proto: https` 를 꾸며 보내면 자기 쿠키에 `Secure` 가 붙어 자기 로그인만 깨진다. 프록시 뒤에서는 프록시가 그 헤더를 덮어쓴다. 그래서 이 판정은 `TRUST_FORWARDED_FOR` 와 묶지 않는다.
+- 게스트 식별 쿠키(`GuestIdentityResolver`)는 이미 요청을 따른다(`.secure(req.isSecure())`) — 세션 쿠키가 같은 규칙으로 맞춰진다.
+- `/settings` 보안 카드는 지금 이 값을 boolean 으로 읽어 보여 주므로(`SettingsService`) 세 값 중 하나로 보이고 고치게 바꾼다. 마법사의 접속 질문에서는 쿠키 항목이 빠진다(§4.2).
+- 변수 이름이 Caddy 에 묶여 있는 문제(PLAN §9 의 "하위호환 별칭" 미착수 항목)는 이번 범위가 아니다.
+
+### 5.8 리눅스 서버에 설치하고 다른 PC 에서 처음 열 때
+
+SSH 로 리눅스 서버에 설치해 아무 설정 없이 띄우고, 윈도우 PC 의 브라우저로 `http://서버IP:포트` 를 처음 여는 경우를 단계별로 따라가 본 결과다. 지금 코드로는 기동부터 실패한다(§2). 이 설계대로면 아래처럼 되고, 따라가며 찾은 빈 곳을 설계에 더했다(★).
+
+| 단계 | 일어나는 일 | 설계가 맡는 것 |
+|---|---|---|
+| 1. SSH 에서 띄우기 | `java -jar` 또는 `scripts/run_by_jar.sh`(지금은 `.env` 가 없으면 멈추고, 포트를 8081 로 고정한다). jar 에 든 sqlite-vec 는 glibc 리눅스(x86_64·aarch64)용이라 그대로 올라간다. SSH 를 끊으면 앞에서 띄운 프로세스가 함께 끝나므로 오래 둘 것이면 tmux·`nohup`·systemd 로 띄운다 | 스크립트가 `.env` 없이도 진행한다(§8). ★ **데이터 폴더 쓰기 검사** — systemd 서비스는 작업 폴더가 `/` 라 `./data` 가 `/data` 가 되어 DB 를 만들지 못한다. DataSource 를 만들기 전에 검사해 "어느 폴더에 못 쓰는지, `DATA_DIR` 또는 `WorkingDirectory` 를 정하라"를 한 줄로 말하고 멈춘다 |
+| 2. 확인 코드 찾기 | SSH 화면(서비스면 `journalctl`, Docker 면 `docker compose logs app`)과 `data/setup-code.txt` | ★ **기동 배너**에 확인 코드와 열 주소(서버의 IP 주소들 × 실제 포트)를 함께 찍고, "다른 PC 에서 안 열리면 방화벽(ufw·firewalld·클라우드 보안 그룹)에서 이 포트를 여세요"를 한 줄 붙인다 |
+| 3. 윈도우 브라우저로 열기 | 게이트가 `/setup` 으로 보낸다. 마법사는 세션을 쓰지 않아 쿠키와 무관하게 동작한다 | ★ 확인 코드 입력은 공백·하이픈·대소문자를 무시한다 — SSH 화면에서 복사하면 공백·줄바꿈이 섞인다. 환경변수 `AUTH_SETUP_TOKEN` 은 지금처럼 그대로 비교한다 |
+| 4. 접속 방식·프록시 | 프록시 헤더가 없으니 신뢰 끔. 세션 쿠키는 `auto` 라 HTTP 에서 `Secure` 가 붙지 않아 로그인이 된다 | §4.2 · §5.7 |
+| 5. LLM·임베딩 연결 시험 | **시험 요청은 리눅스 서버에서 나간다.** LLM 이 윈도우 PC 에서 돈다면 주소는 `localhost` 가 아니라 그 PC 의 IP 여야 하고, LM Studio 는 기본이 그 PC 안에서만 받으므로 "로컬 네트워크에서 제공"과 윈도우 방화벽 허용이 필요하다. 같은 리눅스에서 llama-server 를 기본 포트(8080)로 띄우면 앱의 기본 포트와 겹친다 | ★ 브라우저 PC 와 서버가 다르면 "주소는 이 서버에서 본 주소입니다"를 보이고 브라우저 PC 의 IP 로 만든 후보(`http://<PC IP>:1234/v1`)를 제시한다. 실패 사유를 나눠 말한다 — 연결 거부(서버가 꺼졌거나 그 PC 안에서만 받음) · 시간 초과(방화벽) · 모델 없음 |
+| 6. 저장 뒤 다시 시작 | 터미널에서 띄웠으면 Ctrl+C 뒤 다시 실행, 서비스면 `systemctl restart`. 다시 시작하기 전에도 관리자는 이미 있고 쿠키가 `auto` 라 로그인은 된다 — 기동 설정만 알림줄에 "재시작 후 반영"으로 남는다 | 안내(D3)를 띄운 방식별로 쓴다(터미널 · `nohup` · systemd · Docker). ★ OPERATOR_MANUAL 에 systemd 예시를 더한다 — `WorkingDirectory`(또는 `DATA_DIR`) · `Restart=on-failure` · `Environment=RAG_AGENT_SUPERVISED=1` 이면 다시 시작이 자동이 된다 |
+| 7. 그 뒤 HTTP 로 쓰기 | 채팅·업로드 등은 그대로 된다. HTTPS·localhost 에서만 있는 브라우저 기능 셋은 이미 대비돼 있다 — `crypto.randomUUID` 는 그 이유로 쓰지 않고(`chat-stream.js`), 복사 버튼은 예전 방식으로 대체하며(`chat.html`), 서비스 워커는 등록을 건너뛴다(`base.html`). 안 되는 것은 PWA(홈 화면 설치·오프라인 화면)뿐이다 | 비밀번호가 평문으로 오가므로 오래 쓸 배포는 HTTPS 프록시를 권한다(R8). 그때도 쿠키는 `auto` 라 설정을 바꿀 필요가 없다 |
+
+Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 에만 묶이고 Caddy(80·443)가 앞에 서는데, `DOMAIN` 을 정하지 않으면 Caddy 의 사이트 주소가 `localhost` 라 윈도우 PC 에서 서버 IP 로 열면 그 사이트에 걸리지 않는다. `DOMAIN` 을 서버의 이름이나 IP 로 정해야 하고, 사설 IP 면 공인 인증서를 받을 수 없어 브라우저가 인증서 경고를 띄운다. 이미지가 Alpine 이라 내장 sqlite-vec 도 올라가지 않으므로 마법사는 Chroma(`docker compose --profile chroma`)로 안내한다(§4.3). 즉 Docker 경로는 앱 설정은 없어도 되지만 `DOMAIN` 하나는 정해야 한다 — OPERATOR_MANUAL 의 Docker 절과 docker-compose 주석에 적는다.
+
+### 5.9 app-launcher 와 첫 실행
+
+자동 등록은 초기 설정과 무관하게 **앱이 뜨자마자** 일어난다. `java -jar`(`run_by_jar` 포함)로 띄운 앱은 준비되면 런처(기본 `127.0.0.1:7070`)에 스스로 등록하고, 런처가 답하지 않으면 1·2·4·8분 뒤 다시 묻고(모두 5번, 약 15분) 그만둔다. 그 뒤에는 `/settings` 「앱 관리」의 [런처 접속]으로 다시 보낸다. 런처가 띄운 앱 · IDE · `mvn` · Docker 는 등록하지 않는다([OPERATOR_MANUAL](../OPERATOR_MANUAL.md#자동-등록--런처-밖에서-java--jar-로-띄웠을-때)). 그러니 설정 없이 띄운 첫 기동도 마법사보다 먼저 등록된다.
+
+이 순서는 바꾸지 않는다. 등록이 보내는 것은 앱 id · 버전 · 작업 폴더 · pid · jar · JVM 옵션과 인자 · `SERVER_PORT`·`DATA_DIR` 값 · 상태 확인 주소이고, 마법사가 정하는 값은 하나도 들어 있지 않다. 마법사를 마치고 다시 띄우면 그때 다시 붙는다.
+
+| 무엇 | 어떻게 |
+|---|---|
+| 마법사 중의 감시 | 런처는 `/internal/launcher/health` 로 살아 있는지 본다. 게이트가 `/internal/launcher/**` 를 통과시킨다(§5.2) — 막으면 302 를 받은 런처가 앱을 죽은 것으로 본다 |
+| 첫 실행의 다시 시작 | 새로 등록된 앱은 승인 전이고 앱용 API 가 없다(`LauncherClient` 가 `UNMANAGED`). 런처는 설정에 `update.source` 나 `app-api.allow-restart` 가 있는 앱에만 그 API 를 여는데, 등록으로 막 생긴 런처 설정 파일에는 둘 다 없다. 그래서 첫 실행에서는 보통 §5.4 의 1번(런처 재시작)을 쓸 수 없고 2번(감독 실행)이나 3번(안내)으로 간다 |
+| 종료 코드 3 과 런처 | 감독 실행이 종료 코드 3 으로 끝낼 때도 라이브러리가 런처에 종료 예고를 보낸다 — 런처가 장애로 알고 따로 다시 띄우지 않으므로, 실행 스크립트와 런처가 겹쳐 띄우지 않는다 |
+| 승인할 때의 `.env` | 지금은 승인 전에 런처 설정에 `env-file=${home}/.env` 를 더해야 한다 — 앱이 `.env` 를 스스로 읽지 않아서다. 화면에서 넣은 기동 설정은 `memory.db` 에 있으므로 런처가 넘기는 `DATA_DIR` 하나로 그대로 이어진다. `.env` 없이 마법사로만 설정한 배포에는 그 줄이 필요 없다 |
+| 준비 상태의 「새 버전」 | 판정은 지금 「앱 관리」 카드가 읽는 두 상태(`LauncherConnection` · `LauncherClient` 모드)를 그대로 쓴다 — 연동 꺼짐·Docker·IDE 는 해당 없음(흐리게), 런처에 닿지 않음은 연결 안 됨, 등록만 됨(앱용 API 없음)은 일부 제한("런처가 감시만 한다 — 업데이트·재시작은 런처에서 승인하고 `update.source`·`app-api.*` 를 적어야 한다"), 앱용 API 가 있으면 사용 가능 |
+
+런처를 쓰는 서버에서 권하는 순서: jar 로 한 번 띄운다(자동 등록) → 마법사를 마치고 안내대로 다시 시작한다 → 런처에서 승인한다. 그 뒤로는 런처가 앱을 띄우고, 런처 설정에 `app-api.allow-restart=true` 를 적으면 설정 화면의 [다시 시작]도 런처로 된다.
 
 ## 6. 시작한 뒤 — 기능별 준비 상태 (물음 ②)
 
@@ -356,7 +405,7 @@ CREATE TABLE boot_config (
 
 | 값 | 고치는 곳 |
 |---|---|
-| 접속 방식 · 방문자 구분 · X-Forwarded-For 신뢰 · Secure 쿠키 · 요청 제한 · MCP | 보안 카드(관리자) |
+| 접속 방식 · 방문자 구분 · X-Forwarded-For 신뢰 · 세션 쿠키 Secure(`auto`·`true`·`false`) · 요청 제한 · MCP | 보안 카드(관리자) |
 | LLM 프로바이더(주소·모델·추가·삭제) | LLM 라우팅 표 — 지금 그대로 |
 | 원격 API 키 | LLM 라우팅 표의 키 칸(D1) |
 | 임베딩 · 리랭커의 주소·모델 | LLM 라우팅 카드 아래 표(지금 주소별 상태 배지가 있는 곳) |
@@ -364,7 +413,9 @@ CREATE TABLE boot_config (
 | 시간대 · 백업 일정 | 운영 카드 |
 | OCR 경로 | 문서 변환 카드 |
 
-줄마다 보이는 것: 지금 쓰는 값 · 저장된 값(다르면 "재시작 후 반영") · 출처(🔒 환경변수 / 화면 / 기본값) · [고치기] · 해당되면 [연결 시험] — 마법사와 같은 함수다. 환경변수로 고정된 줄은 잠기고 "환경변수 `EMBED_BASE_URLS` 로 정해짐"을 보인다. "재시작 필요" 배지는 지금 규칙대로 저장해도 바로 바뀌지 않는 칸에만 단다. 바뀐 것이 있으면 카드 위에 [다시 시작] 버튼을 둔다(§5.4).
+줄마다 보이는 것: 지금 쓰는 값 · 저장된 값(다르면 "재시작 후 반영") · 출처(🔒 환경변수 / 화면 / 기본값) · [고치기] · 해당되면 [연결 시험] — 마법사와 같은 함수다. 환경변수로 고정된 줄은 잠기고 "환경변수 `EMBED_BASE_URLS` 로 정해짐"을 보인다. "재시작 필요" 배지는 지금 규칙대로 저장해도 바로 바뀌지 않는 칸에만 단다. 바뀐 것이 있으면 카드 위에 [다시 시작] 버튼을 둔다 — 런처·감독 실행이 아니면 버튼 대신 다시 시작하는 방법을 보인다(§5.4).
+
+**접속 방식도 여기서 바꾼다(D2).** 마법사의 기본값은 로그인 필수이고, 그 뒤에는 관리자가 보안 카드에서 바꾼다(재시작 필요). 환경변수 `AUTH_ENABLED`·`AUTH_MANAGEMENT_ONLY` 로 정해져 있으면 잠긴다. 로그인 없음으로 바꿀 때는 마법사와 같은 경고를 확인받는다. 로그인 없음에서 로그인이 있는 방식으로 바꿀 때는 관리자 비밀번호를 한 번 넣게 한다 — 로그인 없이 쓰는 동안 비밀번호를 잊었다면, 바꾼 뒤에는 아무도 관리 화면에 들어오지 못하기 때문이다(그때의 복구는 같은 이름의 환경변수로 덮어 띄우는 것, §5.3).
 
 임베딩 모델·차원을 바꿀 때 이미 벡터가 있으면 저장 전에 "임베딩 재생성이 필요합니다"를 확인받는다 — sqlite-vec 는 `/admin` 「임베딩 재생성」, Chroma 는 전체 재인덱싱. 차원은 [연결 시험]이 다시 잰다.
 
@@ -376,6 +427,9 @@ CREATE TABLE boot_config (
 | `setup/SetupGateFilter` | 새 설치 게이트(§5.2) |
 | `setup/SetupWizardController` | `GET /setup` · `POST /setup/test/{llm,embedding,vector}` · `POST /setup/complete` |
 | `setup/AccessDetector` | 요청에서 HTTPS·프록시 감지 |
+| `setup/SetupBanner` | 기동 배너 — 확인 코드 · 열 주소(서버 IP × 실제 포트) · 방화벽 안내 한 줄(§5.8) |
+| `config/DataDirCheck` | DataSource 를 만들기 전에 데이터 폴더 쓰기 검사(§5.8) |
+| `web/AutoSecureCookieProcessor` · Tomcat 설정 | D5 — `app.session-cookie-secure` 로 세션 쿠키의 `Secure` 를 정한다(§5.7) |
 | `config/boot/BootSettingCatalog` | 기동 설정 목록 — 이름(=환경변수) · 형식과 검증 · 그룹 · 비밀 여부 · 연결 시험 |
 | `config/boot/BootConfigRepository` + `V21__boot_config.sql` | 저장 |
 | `config/boot/BootConfigEnvironmentPostProcessor` | 기동 전에 읽기(§5.3) |
@@ -384,10 +438,10 @@ CREATE TABLE boot_config (
 | `restart/AppRestarter` | §5.4 |
 | `readiness/*` | 기능·요건·상태 계산, `GET /api/v1/readiness`, 알림줄 조각, `POST /admin/readiness/refresh` |
 | `exception/FeatureNotConfiguredException` | 503 `RAG-CFG-001` · 새 설치 503 `RAG-CFG-002` |
-| 기동 경로 | `LlmConfig` · `LlmRouter` · `EmbeddingBeanConfig` · `ProviderCatalog` · `DataSourceConfig` · `SqliteVecSchemaInitializer` · `SqliteVecVerifier` · `application.properties`(임베딩 대체값 한 줄) |
+| 기동 경로 | `LlmConfig` · `LlmRouter` · `EmbeddingBeanConfig` · `ProviderCatalog` · `DataSourceConfig` · `SqliteVecSchemaInitializer` · `SqliteVecVerifier` · `application.properties`(임베딩 대체값 · 세션 쿠키 바인딩) · `SettingsService`(보안 카드의 쿠키 줄을 세 값으로) |
 | 화면 | `setup/wizard.html`(헤더 폴링이 있는 `layout/base.html` 을 쓰지 않는다) · `fragments/readiness :: banner`·`card` · 설정 카드들의 편집 줄 |
 | 스크립트 | `run_by_jar.*` · `run_by_mvn.*` — `.env` 가 없어도 진행, 종료 코드 3이면 다시 실행, `RAG_AGENT_SUPERVISED=1` |
-| 문서 | OPERATOR_MANUAL(첫 실행 · 복구) · ADMIN_MANUAL(준비 상태 · 기동 설정) · USER_MANUAL(사용자가 보는 알림) · DATABASE(새 표) · ERROR_CODES(`RAG-CFG-*`) · CLAUDE.md |
+| 문서 | OPERATOR_MANUAL(첫 실행 · 복구 · systemd 예시 · Docker 의 `DOMAIN` · 런처 승인 때 `env-file` 이 필요 없는 경우) · ADMIN_MANUAL(준비 상태 · 기동 설정) · USER_MANUAL(사용자가 보는 알림) · DATABASE(새 표) · ERROR_CODES(`RAG-CFG-*`) · `.env.example*`(`USE_CADDY_REVERSE_PROXY_HTTPS` 의 세 값) · CLAUDE.md |
 
 테스트로 고정할 것:
 
@@ -398,7 +452,9 @@ CREATE TABLE boot_config (
 - 상태 판정(§6.3)의 경우마다
 - 새 기능 id 를 더하면 두 메시지 번들에 문구가 있어야 한다(`MessageBundleConventionTest` 선례)
 - `BootSettingCatalog` 의 이름은 모두 `application.properties` 에 `${이름` 으로 있어야 한다 — 없는 이름은 저장해도 아무것도 바뀌지 않는 거짓 손잡이가 된다
-- (D3 를 쓰면) 다시 띄우기
+- 다시 시작 수단 고르기: 런처 관리 · `RAG_AGENT_SUPERVISED=1` · 그 밖(안내)의 세 경우, 그리고 자동 등록만 된(`UNMANAGED`) 앱이 1번을 고르지 않음
+- 세션 쿠키: `auto` 에서 HTTPS 요청(직접 · `X-Forwarded-Proto: https`)에는 `Secure`, HTTP 요청에는 없음 · `true`·`false` 는 고정 · `auto` 값으로 기동이 멈추지 않음
+- 확인 코드 입력의 공백·하이픈·대소문자 무시 · 데이터 폴더에 못 쓰면 DataSource 전에 분명한 문장으로 멈춤
 
 ## 9. 단계
 
@@ -419,22 +475,23 @@ CREATE TABLE boot_config (
 
 | # | 리스크 | 대응 |
 |---|---|---|
-| R1 | 프로세스 안 재시작(§5.4-3)이 무언가를 남긴다 | 테스트로 확인하기 전에는 켜지 않는다. 안 되면 안내로(D3) |
+| R1 | 런처·감독 없이 띄운 배포는 마법사 뒤에 사람이 다시 시작해야 하고, 그 전까지 저장한 기동 설정이 반영되지 않는다(D3) | 마법사 끝 화면과 알림줄이 "재시작 후 반영"과 방법을 계속 보인다. 실행 스크립트·systemd(`RAG_AGENT_SUPERVISED=1`)로 띄우면 자동이다(§5.4). 로그인은 재시작 전에도 된다 — 쿠키 기본값이 `auto`(D5) |
 | R2 | 화면 값이 생기며 "이 값이 어디서 왔나"가 어려워진다 | 줄마다 출처 표시, `.env` 로 내보내기 |
 | R3 | 임베딩의 `localhost:1234` 대체값에 기대던 배포 | 릴리즈 노트. 기동 때 "임베딩 주소가 없습니다 — 예전에는 localhost:1234 로 시도했습니다" WARN 한 줄(D6) |
 | R4 | 환경변수로 정한 LOCAL 서버는 여전히 기동을 막는다(G3) | 준비 상태 화면이 생긴 뒤에도 기동 실패가 필요한지 따로 정한다 |
 | R5 | sqlite-vec 를 확장 없이 열거나 표 없이 띄울 때 `vec_*` 를 가정하는 코드 | 구현 전에 전수 확인 — `VectorStoreProvider` 밖에서 `vec_*` 를 읽는 곳(`QuestionReuseRepository.findSourcePreviewRows()` 의 교차 조인 등) |
 | R6 | 게이트가 기존 배포를 막는다 | 기준이 "사용자 0명"이라 운영 중인 배포에는 걸리지 않는다 |
-| R7 | 세션 쿠키 '자동'(D5)이 Tomcat 의 세션 쿠키에 실제로 먹는지 | 구현 전에 확인한다. 안 되면 마법사가 감지한 값을 저장하는 지금 안으로 |
+| R7 | `auto`(D5)의 `CookieProcessor` 를 세션 쿠키가 실제로 지나는지 | 구현 첫 단계에서 테스트로 확인한다. 지나지 않으면 마법사가 지금 접속(HTTP/HTTPS)을 보고 `true`·`false` 중 하나를 저장하는 안으로 물러난다 |
+| R8 | HTTP 로 쓰면 비밀번호와 세션이 평문으로 오간다 | 마법사와 보안 카드가 지금 접속이 HTTP 임을 보이고 HTTPS 프록시(Caddy)를 권한다. 폐쇄망에서 혼자 쓰는 배포라면 받아들일 수 있는 위험이다 |
 
-## 11. 정할 것
+## 11. 정할 것 — 결정 (2026-12-24)
 
-| # | 물음 | 권장 | 다른 길 |
+| # | 물음 | 결정 | 내용 |
 |---|---|---|---|
-| D1 | 원격 API 키를 화면에서 받을까 | 받는다 — `boot_config` 에 암호화해 두고, 암호 키는 DB 밖의 `{DATA_DIR}/secret.key`(첫 기동에 만든다)에 둔다. DB 사본만으로는 풀리지 않는다. 지금 `ProviderCatalog` 의 "키는 받지 않는다" 규칙을 이 경로에 한해 바꾸는 결정이다 | 지금처럼 환경변수로만 — 원격만 쓰는 사람은 첫 실행에서 막힌다 |
-| D2 | 접속 방식 기본값 | 로그인 필수. 로그인 없음은 경고와 함께 보인다 | 관리 기능만 로그인 |
-| D3 | 런처·감독이 없을 때의 재시작 | 프로세스 안 재시작(테스트를 통과하면) | 안내만 |
-| D4 | 새 설치의 벡터 저장소 | 내장(sqlite-vec), 확장이 안 올라가면 Chroma | 기본값 없이 늘 고르게 |
-| D5 | 세션 쿠키 Secure 를 '자동'(요청이 HTTPS 면 켬)으로 | 들인다 — 감지 질문이 없어지고 HTTP 직노출 배포의 고질 문제가 사라진다. Tomcat `CookieProcessor` 로 요청마다 정한다(확인 필요) | 지금 값 둘(true/false)을 마법사가 감지해 저장 |
-| D6 | 임베딩의 `localhost:1234` 대체값 | 없앤다 | 두되 준비 상태에 "기본 주소로 시도 중" |
-| D7 | 사용자는 있고 관리자가 없는 기존 배포 | 게이트 없음, `/setup` 은 열림 | 게이트 |
+| D1 | 원격 API 키를 화면에서 받을까 | **받는다** (권장안) | `boot_config` 에 암호화해 두고, 암호 키는 DB 밖의 `{DATA_DIR}/secret.key`(첫 기동에 만든다)에 둔다. DB 사본만으로는 풀리지 않는다. `ProviderCatalog` 의 "키는 받지 않는다" 규칙을 이 경로에 한해 바꾼다 |
+| D2 | 접속 방식 기본값 | **로그인 필수**, 관리자가 설정 화면에서 바꿀 수 있다 | 마법사의 기본값이 로그인 필수. 그 뒤에는 보안 카드에서 바꾼다 — 재시작 필요, 환경변수로 정해져 있으면 잠김, 로그인 없음으로 갈 때 경고, 로그인 있는 방식으로 갈 때 관리자 비밀번호 확인(§7) |
+| D3 | 런처·감독이 없을 때의 재시작 | **안내만** | 프로세스 안 재시작은 하지 않는다. IDE · 맨 `java -jar` 에는 "앱을 다시 시작하세요"와 방법을 보인다(§5.4) |
+| D4 | 새 설치의 벡터 저장소 | **내장(sqlite-vec)** (권장안) | 확장이 안 올라가는 환경(Docker 의 Alpine 이미지 등)이면 Chroma 로 안내 |
+| D5 | 세션 쿠키 Secure 를 '자동'(요청이 HTTPS 면 켬)으로 | **`auto` 를 더하고 기본값으로** | 대상은 `USE_CADDY_REVERSE_PROXY_HTTPS`(이름은 그대로, 값 `true`·`false`·`auto`). 바인딩을 `server.servlet.session.cookie.secure` 에서 `app.session-cookie-secure` 로 옮기고, `auto` 는 Tomcat `CookieProcessor` 가 요청마다 정한다(§5.7) |
+| D6 | 임베딩의 `localhost:1234` 대체값 | **없앤다** (권장안) | 릴리즈 노트 + 기동 WARN 한 줄(§10 R3) |
+| D7 | 사용자는 있고 관리자가 없는 기존 배포 | **게이트 없음, `/setup` 은 열림** (권장안) | §5.2 |
