@@ -63,4 +63,12 @@ class LlmOutageMessagesTest {
                 .isEqualTo(MESSAGES.getMessage("error.llm.exhausted", null, Locale.KOREAN))
                 .doesNotContain("task=");
     }
+
+    @Test
+    @DisplayName("설정 안 됨 — 장애 문구가 아니라 설정 문구")
+    void notConfiguredIsNotAnOutage() {
+        var e = new com.example.ragagent.exception.LlmNotConfiguredException("x (task=TEXT)");
+        assertThat(LlmOutageMessages.resolve(MESSAGES, e, Locale.KOREAN)).startsWith("답변 모델이 아직 설정되지 않았습니다");
+        assertThat(LlmOutageMessages.resolve(MESSAGES, e, Locale.ENGLISH)).startsWith("No answer model is configured yet");
+    }
 }

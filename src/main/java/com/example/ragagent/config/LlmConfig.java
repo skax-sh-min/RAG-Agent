@@ -293,8 +293,10 @@ public class LlmConfig {
                 // try next
             }
         }
-        throw new IllegalStateException(
-                "No LLM provider available. Configure a LOCAL provider (LOCAL_LLM_URL) or set OPENAI_API_KEY / GEMINI_API_KEY.");
+        // 설정 없이도 뜬다(FIRST_RUN_SETUP_DESIGN §5.1) — 답변 기능만 "설정 필요"로 남고, 부르면 RAG-CFG-001 이다.
+        log.warn("[LLM CONFIG] 등록된 LLM 프로바이더가 없습니다 — 답변 기능은 설정할 때까지 쓸 수 없습니다. "
+                + "LOCAL_LLM_URL(로컬 서버) 또는 OPENAI_API_KEY / GEMINI_API_KEY1 을 정하거나 /settings 에서 프로바이더를 추가하세요.");
+        return new NotConfiguredChatModel();
     }
 
     /**

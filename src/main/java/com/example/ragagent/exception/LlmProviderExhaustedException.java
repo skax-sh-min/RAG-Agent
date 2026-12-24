@@ -8,7 +8,7 @@ package com.example.ragagent.exception;
  * 기존에 소진을 잡아 우아하게 물러나던 자리들이 그대로 잡아야 한다. 그래서 형제가 아니라 하위 타입이다.
  */
 public sealed class LlmProviderExhaustedException extends RagException
-        permits LlmContextOverflowException {
+        permits LlmContextOverflowException, LlmNotConfiguredException {
 
     /**
      * 다시 시도할 수 있게 되기까지 남은 초. 차단 때문이 아니면 {@code -1}(= 해당 없음).

@@ -30,8 +30,10 @@ public class EmbeddingBeanConfig {
                                          EmbeddingConcurrencyTracker concurrencyTracker) {
         AppProperties.EmbeddingConfig cfg = props.embeddingSafe();
         if (cfg == null || cfg.baseUrl() == null || cfg.baseUrl().isBlank()) {
-            throw new IllegalStateException(
-                    "app.embedding.base-url (EMBED_BASE_URLS) is required but not configured");
+            // 설정 없이도 뜬다(FIRST_RUN_SETUP_DESIGN §5.1 · D6) — 문서 올리기·검색만 "설정 필요"(RAG-CFG-001)가 된다.
+            log.warn("[EMBED CONFIG] 임베딩 주소가 없습니다(EMBED_BASE_URLS · EMBED_BASE_URL · LOCAL_LLM_URL 모두 비어 있음) — "
+                    + "문서 올리기·문서 기반 답변은 설정할 때까지 쓸 수 없습니다. 예전에는 http://localhost:1234/v1 로 시도했습니다.");
+            return new com.example.ragagent.llm.NotConfiguredEmbeddingModel();
         }
         String model = cfg.model() != null ? cfg.model() : "text-embedding-ada-002";
 
