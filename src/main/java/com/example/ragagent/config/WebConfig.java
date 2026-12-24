@@ -39,6 +39,20 @@ public class WebConfig implements WebMvcConfigurer {
         };
     }
 
+    /**
+     * 세션 쿠키 {@code Secure} 를 {@code auto}·{@code true}·{@code false} 로 정한다(FIRST_RUN_SETUP_DESIGN §5.7 — D5,
+     * {@link com.example.ragagent.web.AutoSecureCookieProcessor}). {@code server.servlet.session.cookie.secure} 에 묶으면 {@code auto}
+     * 가 boolean 변환에 실패해 기동이 멈춘다.
+     */
+    @Bean
+    public WebServerFactoryCustomizer<TomcatServletWebServerFactory> sessionCookieSecureCustomizer(
+            @org.springframework.beans.factory.annotation.Value("${app.session-cookie-secure:auto}") String secure,
+            @org.springframework.beans.factory.annotation.Value("${server.servlet.session.cookie.name:JSESSIONID}") String cookieName) {
+        var mode = com.example.ragagent.web.AutoSecureCookieProcessor.parse(secure);
+        return factory -> factory.addContextCustomizers(ctx ->
+                ctx.setCookieProcessor(new com.example.ragagent.web.AutoSecureCookieProcessor(mode, cookieName)));
+    }
+
     @Bean
     public LocaleResolver localeResolver() {
         CookieLocaleResolver resolver = new CookieLocaleResolver("lang");

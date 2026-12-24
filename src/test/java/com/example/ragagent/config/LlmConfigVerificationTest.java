@@ -30,6 +30,8 @@ import static org.mockito.Mockito.mock;
  * ({@code LlmConfig.verifyLocalModel()}). A real embedded {@link HttpServer} stands in for the
  * local LLM server so these tests exercise the actual HTTP round trip, not a mock.
  */
+// AppProperties 의 프로바이더 겹침(정적)을 묶는 ProviderCatalogStartupTest 와 겹쳐 돌면 서로의 프로바이더를 본다.
+@org.junit.jupiter.api.parallel.ResourceLock("global-state")
 class LlmConfigVerificationTest {
 
     private static final LlmUsageRepository USAGE = mock(LlmUsageRepository.class);

@@ -997,7 +997,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 readOnly("settings.item.trust-forwarded-for", Boolean.toString(envBool("app.trust-forwarded-for", false)), null,
                         "settings.desc.trust-forwarded-for"),
                 readOnly("settings.item.secure-cookie",
-                        Boolean.toString(envBool("server.servlet.session.cookie.secure", true)), null,
+                        com.example.ragagent.web.AutoSecureCookieProcessor.parse(envString("app.session-cookie-secure", "auto"))
+                                .name().toLowerCase(java.util.Locale.ROOT), null,
                         "settings.desc.secure-cookie"),
                 readOnly("settings.item.mcp-server-enabled", Boolean.toString(envBool("spring.ai.mcp.server.enabled", false)),
                         null, "settings.desc.mcp-server-enabled"),

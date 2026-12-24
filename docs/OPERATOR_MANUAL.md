@@ -242,7 +242,7 @@ copy .env.example .env
 | `AUTH_ENABLED` | — | `true` | `false`로 설정하면 로그인 없이 실행 (no-auth 모드). 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
 | `AUTH_SETUP_TOKEN` | 첫 실행 때 ✅ | — | `/setup` 에서 **첫 관리자**를 만들 때 한 번 쓰는 토큰(`app.auth.setup-token`, **32자 이상** — 예: `openssl rand -hex 24` 의 출력). 없거나 짧으면 `/setup` 에 폼 대신 안내만 보이고 **어느 인증 모드에서도 관리자를 만들 수 없습니다**. no-auth 모드는 관리자가 생길 때까지 모든 화면이 `/setup` 으로 가므로 앱을 쓸 수 없습니다. 관리자를 만든 뒤에는 지워도 됩니다 ([§9.4](#94-인증-토글-no-auth-모드)) |
 | `DOMAIN` | — | `localhost` | Docker Compose의 `caddy` 컨테이너가 사용하는 도메인명. `localhost`이면 Caddy 로컬 CA 인증서 자동 생성. 운영 시 실제 도메인(예: `myrag.duckdns.org`)으로 변경 |
-| `USE_CADDY_REVERSE_PROXY_HTTPS` | — | `true` | 세션 쿠키 `Secure` 플래그 제어 (`server.servlet.session.cookie.secure`). Caddy HTTPS 환경에서는 `true`(기본값). **HTTP 로컬 단독 실행 시 반드시 `false`로 변경** — `true` 상태에서 HTTP로 접근하면 쿠키가 전송되지 않아 로그인 불가 |
+| `USE_CADDY_REVERSE_PROXY_HTTPS` | — | `auto` | 세션 쿠키 `Secure` 플래그 (`app.session-cookie-secure`) — `auto`(기본) · `true` · `false`. `auto` 는 요청이 HTTPS 로 왔을 때만 붙인다(직접 TLS 또는 프록시의 `X-Forwarded-Proto: https`) — 그래서 Caddy 뒤에서는 지금처럼 붙고, 다른 PC 에서 `http://IP:포트` 로 열어도 로그인이 된다. `true` 는 언제나(HTTP 로 열면 로그인 불가), `false` 는 붙이지 않는다. 모르는 값은 WARN 뒤 `auto` |
 
 #### RAG 튜닝
 
@@ -1197,7 +1197,7 @@ export EMBED_DIMENSIONS=768          # ★ sqlite-vec 필수: 임베딩 모델 �
 
 # 외부 호출 차단(권장) + 비-TLS HTTP 직노출
 export LLM_ROUTING_MODE=LOCAL_ONLY
-export USE_CADDY_REVERSE_PROXY_HTTPS=false   # ★ HTTP로 열 때 필수 — 아래 4) 참조
+export USE_CADDY_REVERSE_PROXY_HTTPS=auto    # 기본값 — HTTP 로 열면 Secure 를 붙이지 않는다(아래 4) 참조)
                                              #   (true면 다른 PC에서 세션 쿠키가 폐기됨)
 # TRUST_FORWARDED_FOR는 프록시 없는 직노출이므로 기본값 false 유지 — 켜면 헤더 위조로
 # per-IP 제한 우회·타 방문자 신원 가로채기가 가능해집니다.
@@ -1247,7 +1247,7 @@ export TRUST_FORWARDED_FOR=true             # ★ 프록시 뒤에서는 필수 
 >
 > **주의 2 — HSTS.** 기본 `Caddyfile`은 `Strict-Transport-Security max-age=31536000`을 내보냅니다. 한 번 HTTPS로 접속한 호스트명은 브라우저가 1년간 HTTP 접속을 거부하므로, 자체 서명으로 시험할 때는 임시 호스트명을 쓰고 되돌릴 때 브라우저별 HSTS 항목을 삭제하세요.
 
-**HTTP 직노출을 선택하는 경우** — `USE_CADDY_REVERSE_PROXY_HTTPS=false`가 **반드시** 필요합니다. 세션 쿠키의 `Secure` 플래그가 남아 있으면 브라우저가 쿠키를 저장하지 않아 로그인이 되지 않고, no-auth 모드에서도 요청마다 세션이 새로 생겨 `threadId`가 계속 바뀝니다. 단, 이 문제는 **`http://localhost`에서는 드러나지 않습니다** — 브라우저가 localhost만 secure context로 취급하기 때문에, 서버 호스트에서 직접 열어보면 멀쩡하고 다른 PC에서만 깨집니다.
+**HTTP 직노출을 선택하는 경우** — 기본값 `auto` 면 따로 정할 것이 없습니다(요청이 HTTP 면 `Secure` 를 붙이지 않는다). `true` 로 정해 두었다면 `auto` 나 `false` 로 바꾸세요. 세션 쿠키의 `Secure` 플래그가 남아 있으면 브라우저가 쿠키를 저장하지 않아 로그인이 되지 않고, no-auth 모드에서도 요청마다 세션이 새로 생겨 `threadId`가 계속 바뀝니다. 단, 이 문제는 **`http://localhost`에서는 드러나지 않습니다** — 브라우저가 localhost만 secure context로 취급하기 때문에, 서버 호스트에서 직접 열어보면 멀쩡하고 다른 PC에서만 깨집니다.
 
 같은 이유로 평문 HTTP LAN 접속에서는 브라우저의 secure-context 전용 기능이 비활성화됩니다 — **PWA 설치·서비스워커가 동작하지 않습니다**(채팅·문서 관리 등 핵심 기능은 정상). PWA가 필요하면 위 TLS 구성 중 하나를 택하세요.
 
@@ -2702,7 +2702,7 @@ curl -f http://localhost:8080/api/v1/llm/ping?deep=true
 
 **함께 확인할 것** — 위 증상이 해결돼도 평문 HTTP LAN 접속에는 다음 제약이 남습니다:
 
-- `USE_CADDY_REVERSE_PROXY_HTTPS=true`(기본값!)이면 세션 쿠키에 `Secure`가 붙어 **다른 PC의 브라우저가 쿠키를 버립니다** → 요청마다 세션이 새로 생겨 `threadId`가 계속 바뀌고 대화 맥락이 끊깁니다. 평문 HTTP로 운영한다면 반드시 `false`로 두세요. (localhost에서는 이 문제가 드러나지 않습니다.)
+- `USE_CADDY_REVERSE_PROXY_HTTPS=true` 로 정해 두면(기본값은 `auto`) 세션 쿠키에 `Secure`가 붙어 **다른 PC의 브라우저가 쿠키를 버립니다** → 요청마다 세션이 새로 생겨 `threadId`가 계속 바뀌고 대화 맥락이 끊깁니다. 평문 HTTP로 운영한다면 반드시 `false`로 두세요. (localhost에서는 이 문제가 드러나지 않습니다.)
 - PWA 설치·서비스워커가 동작하지 않습니다. 필요하면 HTTPS를 적용하세요(§4.4, 폐쇄망은 §4.5-4).
 
 ---

@@ -56,7 +56,7 @@ public class LlmConfig {
                                 ProviderThinkingDialects thinkingDialects,
                                 ThinkingObservations thinkingObservations) {
         // 화면에서 고친 LOCAL 프로바이더를 먼저 혼자 검증한다 — 실패하면 properties 정의로 되돌린 목록이 아래에 읽힌다.
-        precheckEditedLocalProviders(props);
+        Set<String> editedUnreachable = precheckEditedLocalProviders(props);
         AppProperties.LlmConfig llmCfg = props.llmSafe();
                 int connectTimeoutSeconds = llmCfg.connectTimeoutSeconds();
                 int readTimeoutSeconds = llmCfg.readTimeoutSeconds();
@@ -92,7 +92,7 @@ public class LlmConfig {
         // 검증은 프로바이더를 만들기 전에 전부 끝낸다 — 한 서버가 닿지 않을 때 기동을 멈출지는 같은 묶음의 다른 서버가
         // 닿았는가에 달려 있어서다(verifyLocalModels() 주석).
         Map<String, String> verifiedModels = new HashMap<>();
-        Set<String> startedUnreachable = new HashSet<>();
+        Set<String> startedUnreachable = new HashSet<>(editedUnreachable);
         if (verifyLocalModels) {
             verifyLocalModels(llmCfg.providers(), connectTimeoutSeconds, readTimeoutSeconds,
                     verifiedModels, startedUnreachable);
@@ -375,24 +375,41 @@ public class LlmConfig {
      * <p>복제본 예외({@link #verifyLocalModels})를 여기 적용하지 않는 이유: 화면에서 고친 서버가 마침 꺼져 있었다면 그 값이 맞는지
      * 확인할 길이 없고, 확인하지 못한 값으로 띄우는 것보다 알던 정의로 띄우는 쪽이 낫다. 고친 값은 화면에 남아 다음 기동에 다시 시도된다.
      */
-    private void precheckEditedLocalProviders(AppProperties props) {
-        if (providerCatalog == null) return;
+    private Set<String> precheckEditedLocalProviders(AppProperties props) {
+        Set<String> unreachable = new HashSet<>();
+        if (providerCatalog == null) return unreachable;
         AppProperties.LlmConfig llmCfg = props.llmSafe();
-        if (llmCfg.verifyLocalModelsOnStartup() != null && !llmCfg.verifyLocalModelsOnStartup()) return;
+        if (llmCfg.verifyLocalModelsOnStartup() != null && !llmCfg.verifyLocalModelsOnStartup()) return unreachable;
         for (AppProperties.ProviderConfig cfg : providerCatalog.editedLocalProviders()) {
             try {
                 verifyLocalModel(cfg.name(), cfg.apiBase(), cfg.model(),
                         llmCfg.connectTimeoutSeconds(), llmCfg.readTimeoutSeconds());
+            } catch (LocalServerUnreachableException e) {
+                if (!e.outage()) {
+                    fallBackEdited(cfg, e);
+                    continue;
+                }
+                // 닿지 않음은 값이 틀렸다는 뜻이 아니다 — LLM 서버를 앱보다 늦게 켰을 수 있다. 되돌리지 않고 차단된 채 등록해 서버가
+                // 뜨면 저절로 쓴다(FIRST_RUN_SETUP_DESIGN §5.1 — 복제본 예외와 같은 처리). 모델명은 확인하지 못해 설정값 그대로다.
+                unreachable.add(cfg.name());
+                log.warn("[LLM STARTUP CHECK] provider=[{}] /settings 에서 넣은 주소 {} 에 지금 닿지 않는다 — 차단된 채 등록하고 "
+                        + "서버가 뜨면 쓴다. 모델명 '{}' 은 확인하지 못했다.", cfg.name(), cfg.baseUrl(), cfg.model());
             } catch (RuntimeException e) {
-                String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                log.error("""
-                        [LLM STARTUP CHECK] provider=[{}] /settings 에서 고친 값(주소 {} · 모델 {})으로 검증에 실패했다 — {}
-                          -> 이번 기동은 application.properties 정의로 띄운다(화면에서 추가한 프로바이더면 등록하지 않는다).
-                          -> 고친 값은 /settings 에 그대로 남아 있다: 고치거나 [되돌리기] 하고 다시 기동하세요.""",
-                        cfg.name(), cfg.baseUrl(), cfg.model(), reason);
-                providerCatalog.fallBackAtStartup(cfg.name(), reason);
+                fallBackEdited(cfg, e);
             }
         }
+        return unreachable;
+    }
+
+    /** 화면 값이 설정 오류(모델 없음·모호함·목록 아닌 응답)다 — 이번 기동은 properties 정의로. */
+    private void fallBackEdited(AppProperties.ProviderConfig cfg, RuntimeException e) {
+        String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        log.error("""
+                [LLM STARTUP CHECK] provider=[{}] /settings 에서 고친 값(주소 {} · 모델 {})으로 검증에 실패했다 — {}
+                  -> 이번 기동은 application.properties 정의로 띄운다(화면에서 추가한 프로바이더면 등록하지 않는다).
+                  -> 고친 값은 /settings 에 그대로 남아 있다: 고치거나 [되돌리기] 하고 다시 기동하세요.""",
+                cfg.name(), cfg.baseUrl(), cfg.model(), reason);
+        providerCatalog.fallBackAtStartup(cfg.name(), reason);
     }
 
     /**
@@ -428,6 +445,7 @@ public class LlmConfig {
         Map<AppProperties.ProviderConfig, LocalServerUnreachableException> unreachable = new LinkedHashMap<>();
         for (AppProperties.ProviderConfig cfg : enabled) {
             if (!cfg.isLocal()) continue;
+            if (startedUnreachable.contains(cfg.name())) continue;   // 화면 값이 방금 닿지 않았다 — 다시 묻지 않는다
             try {
                 verifiedModels.put(cfg.name(),
                         verifyLocalModel(cfg.name(), cfg.apiBase(), cfg.model(), connectTimeoutSeconds, readTimeoutSeconds));

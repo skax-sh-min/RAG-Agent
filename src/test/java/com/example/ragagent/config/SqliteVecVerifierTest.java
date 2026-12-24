@@ -17,6 +17,7 @@ class SqliteVecVerifierTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withBean("vectorJdbcTemplate", JdbcTemplate.class, () -> mock(JdbcTemplate.class))
+            .withBean(SqliteVecStatus.class, SqliteVecStatus::new)
             .withUserConfiguration(SqliteVecVerifier.class);
 
     @Test
