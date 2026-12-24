@@ -1,6 +1,6 @@
 # Tool 선택 사전 평가 — AGENT_MCP_DESIGN §7 Phase 3 (2026-11-06)
 
-Phase 3(채팅 에이전트)의 **구현 전에** "Tool 선택을 네이티브 Tool Calling 으로 할지, 프롬프트 JSON 으로 할지"를 정하려고 쟀다. 설계서의 판단표([AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md) §7 Phase 3)를 이 결과로 채운다.
+Phase 3(채팅 에이전트)의 **구현 전에** "Tool 선택을 네이티브 Tool Calling 으로 할지, 프롬프트 JSON 으로 할지"를 정하려고 쟀다. 설계서의 판단표([AGENT_MCP_DESIGN.md](../design/AGENT_MCP_DESIGN.md) §7 Phase 3)를 이 결과로 채운다.
 
 ## 1. 한눈에
 

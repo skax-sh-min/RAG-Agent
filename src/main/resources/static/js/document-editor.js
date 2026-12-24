@@ -1,5 +1,5 @@
 /*
- * 문서 편집 화면(docs/DOCUMENT_EDITOR_DESIGN.md).
+ * 문서 편집 화면(docs/design/DOCUMENT_EDITOR_DESIGN.md).
  *
  * 규칙은 여기 두지 않는다 — 블록 읽기·쓰기, 청크를 어떻게 나누고 합칠지, 무엇을 저장할지는 전부 서버의 editor 패키지가 정한다(이 저장소에는
  * JS 테스트 하네스가 없다). 이 파일은 받은 블록을 그리고, 고친 블록을 모아 보낸다. 고친 글은 글자 조각 목록으로만 보내고 MD 로 쓰는 일은 서버가 한다. 문서 본문은 textContent 로만 넣는다.

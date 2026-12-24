@@ -1,7 +1,7 @@
 # 데이터베이스 · 벡터 저장소 레퍼런스
 
 > **개발자용 레퍼런스입니다.** SQLite 테이블·컬럼·인덱스, 테이블 사이의 관계, 그리고 벡터 저장소(sqlite-vec / Chroma)가 청크를 어떻게 담는지를 정리합니다.
-> 운영자가 알아야 할 것(파일 위치·백업·옛 `vector.db` 이름 정리)은 [OPERATOR_MANUAL §6.2.1](OPERATOR_MANUAL.md#621-sqlite-파일별-테이블-구성), 스키마를 바꾸는 규약은 아래 [§2.1](#21-운영-테이블의-스키마는-flyway-에만-있다--검색-색인은-예외), 각 규칙이 왜 그런지는 [PITFALLS](PITFALLS.md)에 있습니다.
+> 운영자가 알아야 할 것(파일 위치·백업·옛 `vector.db` 이름 정리)은 [OPERATOR_MANUAL §6.2.1](../OPERATOR_MANUAL.md#621-sqlite-파일별-테이블-구성), 스키마를 바꾸는 규약은 아래 [§2.1](#21-운영-테이블의-스키마는-flyway-에만-있다--검색-색인은-예외), 각 규칙이 왜 그런지는 [PITFALLS](../PITFALLS.md)에 있습니다.
 >
 > **기준**: 2026-09-29, 실제 `data/memory.db`(sqlite-vec 배포)의 `PRAGMA table_info`와 코드의 DDL을 대조해 작성했습니다. 스키마의 **정본은 코드**입니다(§2.1) — 이 문서와 코드가 다르면 코드가 맞고, 이 문서를 고쳐야 합니다(§9).
 
@@ -62,9 +62,9 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 - 운영 테이블(§1 표에서 검색 색인·벡터를 뺀 전부)의 스키마는 Flyway 마이그레이션에만 있습니다: `V1__baseline.sql`(대화·이미지 캐시·사용량·대화 메타의 **처음 모양**) · `V2__users.sql`(계정) · `V3__thread_tags.sql`(`thread_meta.tags`) · **`V4__Consolidate_runtime_schema`**(나머지 테이블 전부와 그 뒤에 생긴 컬럼·인덱스) · `V5__embedding_usage_single_name.sql`(스키마 변경 없음 — `llm_usage` 의 `embed:<모델>` 행을 날짜별로 합쳐 `embed` 로, §6.1) · `V6__clarified_question.sql`(`conversation_turns.clarified_question`, §4.1) · `V7__purge_orphan_turn_refs.sql`(스키마 변경 없음 — 턴이 지워졌는데 남은 `turn_source_ref`·`turn_image_ref` 행을 한 번 지운다) · `V8__thread_follow_up.sql`(`thread_follow_up`, §4.6) · **`V9__Local_timestamps_to_utc`**(Java, 스키마 변경 없음 — 서버 로컬 시각이던 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각을 UTC로, §2.4. JVM 의 시간대가 필요해 SQL 이 아니다) · `V10__llm_provider_override.sql`(§6.3.1) · `V11__turn_exclude_history.sql`(`conversation_turns.exclude_history`, PLAN §6.31) · `V12__change_job.sql`(`change_job`, PLAN §6.33 4a) · `V13__change_proposal.sql`(`change_proposal`, PLAN §6.33 4b) · `V14__agent_tool_call.sql`(`agent_tool_call`, PLAN §6.33 5단계) · `V15__history_question.sql`(`conversation_turns.history_question` + 옛 `clarified_question` 의 원문 사본을 빈 문자열로) · `V16__knowledge_edit.sql`(`change_job.intent_json` + `change_proposal` 의 편집·검토 칸 일곱, AGENT_MCP_DESIGN §10.11) · `V17__change_job_report_chunk.sql`(`change_job.report_chunk_id`, 6d) · `V18__change_job_backup_name.sql`(`change_job.backup_name`, 6e) · `V19__document_image.sql`(`document_image`, §5.1b) · `V20__document_edit.sql`(`document_edit`, §5.1c). 저장소 클래스는 DDL 을 실행하지 않습니다.
 - V4 는 SQL 파일이 아니라 **Java 마이그레이션**(`src/main/java/db/migration/`)입니다. V4 이전에는 저장소들이 기동할 때마다 `CREATE TABLE IF NOT EXISTS` + 방어적 `ALTER TABLE … ADD COLUMN` 으로 스키마를 만들어서, 옛 DB 가 여러 모양일 수 있습니다(옛 버전 앱이 만들어 최근 컬럼이 빠진 파일 등). SQLite 에는 `ADD COLUMN IF NOT EXISTS` 가 없어 V4 가 테이블·컬럼 존재를 확인하며 빠진 것만 만들고, 어느 상태에서 출발해도 같은 결과가 됩니다(`FlywaySchemaConvergenceTest`). 옛 DDL 은 `src/test/resources/db/pre-v4-runtime-ddl.sql` 에 기록으로 남아 있습니다.
-- 벡터 테이블은 `SqliteVecSchemaInitializer`가 `ApplicationReadyEvent` 때 만듭니다(벡터 차원이 설정값이라 정적 SQL로 쓸 수 없음). FTS 테이블은 `KeywordSearchRepository`가 만듭니다. 둘 다 다시 만들 수 있는 색인이라 Flyway 밖에 둡니다. `vec_embeddings` 는 `CREATE … IF NOT EXISTS` 라 **이미 있는 테이블의 차원은 바꾸지 못하므로**, 기동 때 `sqlite_master` 의 `FLOAT[N]` 을 설정(`app.embedding.dimensions`)과 대조해 다르면 ERROR 로 크게 알립니다(앱은 뜹니다 — 고치는 도구가 `/admin` 의 「임베딩 재생성」 카드에 있어서 기동을 막으면 닿을 수 없습니다). 그 카드(`EmbeddingRebuildService`)가 `vec_embeddings` 만 지우고 새 차원으로 다시 만든 뒤 청크를 다시 임베딩합니다. 절차는 [OPERATOR_MANUAL §7.3](OPERATOR_MANUAL.md#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 입니다.
+- 벡터 테이블은 `SqliteVecSchemaInitializer`가 `ApplicationReadyEvent` 때 만듭니다(벡터 차원이 설정값이라 정적 SQL로 쓸 수 없음). FTS 테이블은 `KeywordSearchRepository`가 만듭니다. 둘 다 다시 만들 수 있는 색인이라 Flyway 밖에 둡니다. `vec_embeddings` 는 `CREATE … IF NOT EXISTS` 라 **이미 있는 테이블의 차원은 바꾸지 못하므로**, 기동 때 `sqlite_master` 의 `FLOAT[N]` 을 설정(`app.embedding.dimensions`)과 대조해 다르면 ERROR 로 크게 알립니다(앱은 뜹니다 — 고치는 도구가 `/admin` 의 「임베딩 재생성」 카드에 있어서 기동을 막으면 닿을 수 없습니다). 그 카드(`EmbeddingRebuildService`)가 `vec_embeddings` 만 지우고 새 차원으로 다시 만든 뒤 청크를 다시 임베딩합니다. 절차는 [OPERATOR_MANUAL §7.3](../OPERATOR_MANUAL.md#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 입니다.
 - 테이블을 **다시 짓는** 경우가 둘 있습니다: `curated_qa`(좋아요 시절 옛 스키마면 V4 가 `source_turn_id`를 nullable로 바꾸려고 `curated_qa_new`로 복사 후 이름 변경), `chunk_fts`(옛 스키마면 trigram 토크나이저·`doc_tags`·`chapter`를 갖춘 테이블로 재생성, rowid 보존).
-- Flyway는 `spring.flyway.baseline-version=3`입니다 — 이력 없이 옛 런타임 DDL로 만들어진 파일을 버전 3으로 baseline한 뒤 V4 부터 적용합니다(이유: [PITFALLS § 벡터 스토어 백엔드와 vec/FTS DataSource](PITFALLS.md#벡터-스토어-백엔드와-vecfts-datasource)).
+- Flyway는 `spring.flyway.baseline-version=3`입니다 — 이력 없이 옛 런타임 DDL로 만들어진 파일을 버전 3으로 baseline한 뒤 V4 부터 적용합니다(이유: [PITFALLS § 벡터 스토어 백엔드와 vec/FTS DataSource](../PITFALLS.md#벡터-스토어-백엔드와-vecfts-datasource)).
 - **새 테이블·컬럼·인덱스는 `V5` 이후의 SQL 마이그레이션 파일로 추가합니다**(`src/main/resources/db/migration/`) — V4 뒤로는 모든 DB 가 한 모양이라 평범한 `ALTER TABLE … ADD COLUMN` 이면 됩니다. 적용된 마이그레이션(V1–V14)은 고치지 않습니다. 그리고 이 문서의 표도 함께 고칩니다.
 
 ### 2.2 외래 키가 없다
@@ -99,7 +99,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 > 시간대 표시가 없는 값도 UTC로 읽습니다. 화면에는 UTC 순간으로 내보내고 브라우저가 보는 사람의 시간대로 바꿉니다(`fragments/time` · `UtcTime` · `layout/base.html` 의 `localizeTimes()`). 새 코드는 `DbTimestamp.now()`로 씁니다(존 없는 `LocalDateTime.now()`는 `TimeZoneConventionTest`가 막습니다).
 >
-> V9 전에는 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각이 **서버 로컬 시각**이었습니다(KST 서버에서 다른 테이블과 9시간 차이). V9가 기존 값을 그 JVM의 기본 시간대 기준으로 UTC로 옮겼습니다 — 시간대가 다른 서버로 DB를 옮긴 뒤 처음 기동하면 옛 값이 새 서버의 시간대로 해석됩니다([PITFALLS](PITFALLS.md#db-시각은-utc-로만-쓴다)).
+> V9 전에는 `thread_meta`·`curated_qa`·`curated_submission`·`chunk_report`의 시각이 **서버 로컬 시각**이었습니다(KST 서버에서 다른 테이블과 9시간 차이). V9가 기존 값을 그 JVM의 기본 시간대 기준으로 UTC로 옮겼습니다 — 시간대가 다른 서버로 DB를 옮긴 뒤 처음 기동하면 옛 값이 새 서버의 시간대로 해석됩니다([PITFALLS](../PITFALLS.md#db-시각은-utc-로만-쓴다)).
 
 ### 2.5 JSON·CSV를 담는 컬럼
 
@@ -201,7 +201,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 인덱스: `idx_turn_source_turn(turn_id)`, `idx_turn_source_chunk(chunk_id)`
 
-대화를 다시 열 때 `hidden_at`이 있는 행과 "`deleted`이면서 `answer_share`를 재서 0인" 행은 출처 목록에서 빠집니다. 재사용 턴을 만들 때 `cloneTurnSourceRefs()`가 원본 행을 위치 스냅샷까지 복사합니다. 상세: [PITFALLS § QuestionReuseRepository](PITFALLS.md#repositoryquestionreuserepositoryjava).
+대화를 다시 열 때 `hidden_at`이 있는 행과 "`deleted`이면서 `answer_share`를 재서 0인" 행은 출처 목록에서 빠집니다. 재사용 턴을 만들 때 `cloneTurnSourceRefs()`가 원본 행을 위치 스냅샷까지 복사합니다. 상세: [PITFALLS § QuestionReuseRepository](../PITFALLS.md#repositoryquestionreuserepositoryjava).
 
 ### 4.4 `turn_image_ref` — 한 턴의 답변 썸네일 하나
 
@@ -288,7 +288,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 5.2 `curated_qa` — 큐레이션 Q&A 한 건
 
-관리자가 승인한 지식 제안입니다. 검색 코퍼스로 들어가는 유일한 문이 이 승인입니다([PITFALLS § CuratedQaService](PITFALLS.md#servicecuratedqaservicejava)).
+관리자가 승인한 지식 제안입니다. 검색 코퍼스로 들어가는 유일한 문이 이 승인입니다([PITFALLS § CuratedQaService](../PITFALLS.md#servicecuratedqaservicejava)).
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
@@ -332,7 +332,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 5.4 `chunk_report` — 청크 오류 신고 한 건
 
-**대기열일 뿐입니다** — 신고는 검색·재사용·벡터 어디에도 영향이 없고, 반영은 관리자가 청크를 실제로 고칠 때 일어납니다([PITFALLS § ChunkReportService](PITFALLS.md#servicechunkreportservicejava)).
+**대기열일 뿐입니다** — 신고는 검색·재사용·벡터 어디에도 영향이 없고, 반영은 관리자가 청크를 실제로 고칠 때 일어납니다([PITFALLS § ChunkReportService](../PITFALLS.md#servicechunkreportservicejava)).
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
@@ -356,7 +356,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 5.4b `agent_tool_call` — Tool 선택·실행 관측 한 줄 (V14)
 
-`/admin` 의 "Tool 호출 추적" 패널이 읽는 **읽기 전용 관측**이다([ADMIN_MANUAL §10.1](ADMIN_MANUAL.md)). 기록 실패는 턴을 실패시키지 않는다. **인자·질문 본문은 담지 않는다** — 분포와 지연이면 되고, 사용자가 무엇을 물었는지의 두 번째 사본을 아무도 지키지 않는 곳에 만들지 않으려는 것이다.
+`/admin` 의 "Tool 호출 추적" 패널이 읽는 **읽기 전용 관측**이다([ADMIN_MANUAL §10.1](../ADMIN_MANUAL.md)). 기록 실패는 턴을 실패시키지 않는다. **인자·질문 본문은 담지 않는다** — 분포와 지연이면 되고, 사용자가 무엇을 물었는지의 두 번째 사본을 아무도 지키지 않는 곳에 만들지 않으려는 것이다.
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
@@ -373,7 +373,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 5.5 `change_job` — 영향도 분석·유지보수 작업 한 건 (V12)
 
-**코퍼스에 쓰지 않습니다** — 작업 기록과 리포트일 뿐입니다(§6.33 4a·4b, [ADMIN_MANUAL §10.1](ADMIN_MANUAL.md)).
+**코퍼스에 쓰지 않습니다** — 작업 기록과 리포트일 뿐입니다(§6.33 4a·4b, [ADMIN_MANUAL §10.1](../ADMIN_MANUAL.md)).
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
@@ -556,7 +556,7 @@ CREATE VIRTUAL TABLE chunk_fts USING fts5(
 | `keywords` | 색인 | 메타데이터 `excerpt_keywords` |
 
 - 검색: `WHERE chunk_fts MATCH ? AND version = ? ORDER BY bm25(chunk_fts) LIMIT ?`
-- `trigram` 토크나이저는 3글자 창으로 색인해 부분 문자열로 찾습니다("인덱싱"으로 "인덱싱됩니다"를 찾음). **3글자보다 짧은 검색어는 버려집니다** — 2글자 한국어 질의는 이 축에 기여하지 않습니다([PITFALLS](PITFALLS.md#chunk_fts-의-trigram-토크나이저는-3글자-이상이어야-토큰이-나온다)).
+- `trigram` 토크나이저는 3글자 창으로 색인해 부분 문자열로 찾습니다("인덱싱"으로 "인덱싱됩니다"를 찾음). **3글자보다 짧은 검색어는 버려집니다** — 2글자 한국어 질의는 이 축에 기여하지 않습니다([PITFALLS](../PITFALLS.md#chunk_fts-의-trigram-토크나이저는-3글자-이상이어야-토큰이-나온다)).
 - ⚠️ **UNINDEXED 컬럼으로 거는 `WHERE`는 코퍼스 전체 스캔입니다** — FTS5는 `MATCH`와 `rowid`만 인덱스로 풉니다. 청크 id나 문서 id로 행을 찾을 때는 반드시 `chunk_fts_key`를 먼저 거칩니다.
 - 큐레이션 행도 여기 있습니다(`version = 'curated'`). 큐레이션의 FTS 검색 텍스트에는 요약이 앞에 붙습니다 — 벡터 입력에는 붙지 않습니다.
 
@@ -597,7 +597,7 @@ CREATE VIRTUAL TABLE chunk_fts USING fts5(
 - 유사도 = `1 − distance`입니다. `app.search-similarity-threshold`(기본 0.3)보다 낮은 결과는 버리고, 임계값이 0보다 크면 KNN을 topK×2로 넉넉히 가져온 뒤 거릅니다. 통과한 결과가 `app.search-top-k` 의 70% 보다 적으면 같은 행을 0.05 낮춘 임계값으로 한 번 더 거릅니다(`SimilarityFallback` — 큐레이션 버전 제외).
 - 버전 `curated`는 큐레이션 축 전용 네임스페이스입니다 — 문서 검색(`latest` 등)에 섞이지 않고, 큐레이션 축이 따로 묻습니다.
 - 인덱싱 중의 임베딩은 검색어 캐시를 거치지 않고(검색어 캐시를 밀어내지 않도록), 토큰 수 기준 서브배치로 나눠 보냅니다.
-- **백엔드를 바꾸면 전체 재인덱싱이 필요합니다** — 두 저장소는 벡터를 공유하지 않습니다. 임베딩 모델(=차원)을 바꿀 때도 마찬가지입니다([OPERATOR_MANUAL](OPERATOR_MANUAL.md) 환경 변수 표의 `EMBED_MODEL`·`EMBED_DIMENSIONS`).
+- **백엔드를 바꾸면 전체 재인덱싱이 필요합니다** — 두 저장소는 벡터를 공유하지 않습니다. 임베딩 모델(=차원)을 바꿀 때도 마찬가지입니다([OPERATOR_MANUAL](../OPERATOR_MANUAL.md) 환경 변수 표의 `EMBED_MODEL`·`EMBED_DIMENSIONS`).
 
 ### 8.2 sqlite-vec
 

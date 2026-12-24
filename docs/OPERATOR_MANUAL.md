@@ -219,7 +219,7 @@ copy .env.example .env
 | `LOCAL_FAST_LLM_KEY` | — | `no-key` | `providers[0]` API 키. `LOCAL_LLM_KEY`와 마찬가지로 로컬 엔드포인트는 보통 불필요 — 비워도(URL만 설정돼 있다면) `no-key`가 치환되어 등록됨 |
 | `LOCAL_FAST_LLM_MODEL` | — | `Qwen3.5-0.8B-Q4_K_M.gguf` | `providers[0]` 모델 식별자. 사용 중인 소형 모델명으로 변경 |
 | `LLM_VERIFY_LOCAL_MODELS_ON_STARTUP` | — | `true` | (`app.llm.verify-local-models-on-startup`) — G3 토글. `true`면 `LOCAL_LLM_URL`/`LOCAL_LLM_URL_2`/`LOCAL_FAST_LLM_URL`이 설정된 각 provider에 대해 기동 시 `GET {URL}/models`를 호출해 접속 가능·모델명 일치(정확 일치, 또는 유일한 부분 일치 → 서버 id 사용)를 확인하고, 어느 모델에도 없거나 여러 모델에 걸리거나 서버가 안 뜨면 애플리케이션이 시작되지 않는다. **예외 하나**: `LOCAL_LLM_URL`·`LOCAL_LLM_URL_2` 처럼 같은 type·priority 로 묶인 복제본 중 **한 대만** 안 뜨면(연결 안 됨·응답 없음·5xx — 4xx 나 모델 목록이 아닌 응답은 설정 오류라 해당하지 않는다) 기동을 이어 가고 그 서버는 30초 차단된 채 시작한다(모델명은 검증하지 못해 설정값 그대로 — 서버가 다른 id 로 부르면 전체 id 로 적을 것). 둘 다 안 뜨거나, 닿은 서버에 모델이 없으면 여전히 기동 실패. 로컬 서버가 앱보다 늦게 뜨는 배포 순서 레이스가 있을 때만 `false`로 끌 것 — 그 경우 예전처럼 첫 채팅 요청이 실패한 뒤 다른 provider로 런타임 폴백된다(설정한 모델명이 그대로 실린다) |
-| `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`) — `COST_FIRST`/`QUALITY_FIRST`/`PROGRESSIVE`/`LOCAL_ONLY`.<br>**폐쇄망·로컬 전용은 `LOCAL_ONLY`** 로 외부 프로바이더 호출을 원천 차단 — 클라우드 키가 있어도 등록하지 않고, 로컬 서버가 막혀도 밖으로 넘기지 않는다(그때는 오류로 답한다). 임베딩·리랭커 주소는 이 설정과 별개라 `EMBED_BASE_URL`·`RERANK_BASE_URLS` 에 외부 주소를 적으면 그리로 나간다. 모르는 값이면 기동 로그에 ERROR 를 남기고 `COST_FIRST` 로 동작한다. `LOCAL_ONLY`로 설정하면 채팅 화면 사이드바의 라우팅 전략 드롭다운 자체가 사라진다(어떤 모드를 골라도 결과가 같으므로) — 상세는 [LLM_ROUTING.md §8](LLM_ROUTING.md#8-제약-및-주의사항) 참고 |
+| `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`) — `COST_FIRST`/`QUALITY_FIRST`/`PROGRESSIVE`/`LOCAL_ONLY`.<br>**폐쇄망·로컬 전용은 `LOCAL_ONLY`** 로 외부 프로바이더 호출을 원천 차단 — 클라우드 키가 있어도 등록하지 않고, 로컬 서버가 막혀도 밖으로 넘기지 않는다(그때는 오류로 답한다). 임베딩·리랭커 주소는 이 설정과 별개라 `EMBED_BASE_URL`·`RERANK_BASE_URLS` 에 외부 주소를 적으면 그리로 나간다. 모르는 값이면 기동 로그에 ERROR 를 남기고 `COST_FIRST` 로 동작한다. `LOCAL_ONLY`로 설정하면 채팅 화면 사이드바의 라우팅 전략 드롭다운 자체가 사라진다(어떤 모드를 골라도 결과가 같으므로) — 상세는 [LLM_ROUTING.md §8](design/LLM_ROUTING.md#8-제약-및-주의사항) 참고 |
 | `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. 미설정 또는 빈 값이면 해당 providers 자동 비활성화. providers 설정에서 `${OPENAI_API_KEY}` 형태로 참조 |
 | `OPENAI_BASE_URL` | — | `https://api.openai.com` | OpenAI 호환 엔드포인트 기본 URL. providers 설정에서 `${OPENAI_BASE_URL}` 형태로 참조. Azure OpenAI 등 호환 엔드포인트로 교체 가능 |
 | `GEMINI_API_KEY1` | — | — | Gemini 1번 API 키 — `providers[3]`(gemini-flash-lite, NORMAL), `providers[6]`(gemma-4-31b, PREMIUM) 공유. 미설정 시 해당 providers 자동 비활성화. providers 설정에서 `${GEMINI_API_KEY1}` 형태로 참조 |
@@ -424,13 +424,13 @@ app.embedding.max-concurrent-batches=4
 - 이와 별개로 도형 그룹·표 하나만 놓고도 같은 판정을 한 번 더 적용합니다 — 그 블록 안의 볼드 스팬이 6개 이상이거나 볼드로 덮인 글자 비율이 50% 이상이면 그 블록만 볼드를 전부 제거합니다. 볼드가 도형 그룹/표 하나에만 몰려 있어 슬라이드 전체 개수는 10 미만인 경우(예: 표 셀 6개만 전부 볼드)를 놓치지 않기 위한 보완 규칙입니다.
 - MD 교정(LLM 포맷 교정) 단계의 섹션 분할도 DOCX와 다릅니다 — 일반 헤딩(`##`/`###`/`####`) 기준이 아니라 `[페이지: N]` 마커 기준으로 나뉘어, 슬라이드 하나가 헤딩을 2개(`##`+`###`) 가져도 한 슬라이드가 쪼개지지 않습니다. 여기에 더해 작은 슬라이드는 최대 4장까지 하나의 교정 호출로 묶어 LLM 왕복을 줄이고, 반대로 한 슬라이드가 너무 크면 그 슬라이드만 `[도형 그룹]`/`[다이어그램]`/`[차트]` 블록 경계로 쪼갭니다.
 
-기존에 인덱싱된 PPTX 문서에는 소급 적용되지 않으므로, 위 동작이 반영되길 원하면 재업로드하거나 `POST /api/v1/documents/sync`로 재동기화하세요. 상세 구현은 [PIPELINE.md §6.3-bis](PIPELINE.md#63-bis-pptxpdf비스캔--md-변환--docx와의-차이점) 참고.
+기존에 인덱싱된 PPTX 문서에는 소급 적용되지 않으므로, 위 동작이 반영되길 원하면 재업로드하거나 `POST /api/v1/documents/sync`로 재동기화하세요. 상세 구현은 [PIPELINE.md §6.3-bis](design/PIPELINE.md#63-bis-pptxpdf비스캔--md-변환--docx와의-차이점) 참고.
 
 #### LLM 응답 파라미터
 
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
-| `LLM_MAX_TOKENS` | `12000` | 8000 ~ 64000 | 단일 진실 소스(`app.llm.max-tokens`)로 통일되어, 이 값을 바꾸면 **아래 세 곳 모두**가 함께 움직입니다: (1) **블로킹 LLM 응답 토큰 상한** — 인덱싱·분류·키워드·Direct 블로킹 호출에 적용(스트리밍 채팅 답변은 의도적으로 미적용, SSE 타임아웃이 폭주 방지). (2) **대화 컨텍스트 문자 예산**(`MemoryService`, `×0.5`로 히스토리 예산 산출). (3) **MD 교정 섹션 크기**(`MarkdownCorrectionService`) — §6.26 이후로는 **상한**입니다. 프로바이더 창을 알면 거기서 나온 값과 비교해 작은 쪽을 씁니다.<br>세 곳 모두 `app.llm.max-tokens` 하나만 읽습니다.<br>**⚠️ 기본값 `12000`은 32k 이상 컨텍스트를 전제합니다** — 이 값은 출력 상한인 동시에 (2)를 통해 **입력**(히스토리 6,000자)도 키우므로 `n_ctx` 양쪽을 함께 압박합니다. 하한이 `8000`이라 **8k~10k 모델은 지원하지 않습니다**(§8 「검증 배지가 아예 사라짐」의 산정표).<br>**두 갈래는 이 값을 통째로 쓰지 않습니다** — `max_tokens`는 상한이 아니라 **예약**이라(서버가 `프롬프트 + max_tokens ≤ n_ctx`를 검사) 쓰지도 않을 큰 값은 그만큼 입력 자리를 없앱니다. ① **검증 호출**은 자체 상한 **2,048토큰**(`AnswerService`) — 응답이 JSON 몇 필드인데 전체가 예약되면 좁은 컨텍스트에서 `n_ctx`를 넘기는 것은 근거가 아니라 그 예약입니다. ② **인덱싱 호출**은 작업 크기에서 파생(`IndexingOutputCap`) — 재작성(MD 교정·txt→md)은 입력 추정 × 1.5, 고정 출력(키워드+맥락·이미지 설명)은 이 값의 비율. 예전에는 인덱싱이 전체를 예약해, 창 20,480 · 이 값 10000 배포에서 MD 교정이 컨텍스트 초과로 실패했습니다(같은 프로퍼티가 (3) 섹션 크기까지 정하므로 입력과 예약이 함께 커집니다). 둘 다 이 값에서 파생되고 이 값으로 잘리므로 **내리면 전부 함께 내려갑니다**.<br>**응답 모드(S/N)와의 관계**: (1)의 실제 상한은 이 값 그대로가 아니라 `ResponseMode`별 비율(S 15% / N·C 70%)과 글자수 하한(S 2,000 / N·C 5,000자) 중 **큰 값**이며, 다시 이 값 자체로 잘립니다(`min`). 전환점이 모드마다 달라 — S는 13,334, N·C는 7,143 — **기본값 12,000에서는 S가 하한(2,000), N·C가 비율(8,400)** 입니다. **어느 항이 적용 중인지는 `/settings` 생각 수준 카드의 답변 사이트 계산 근거에서 바로 확인할 수 있습니다**(`2,000 (최소 보장)` / `8,400 (상한의 70%)` — 하한이 8,000 이라 모든 모드의 요구가 그보다 작아 `설정 상한` 항은 나오지 않습니다). ⚠️ 이 값은 **폭주를 막는 안전판이지 목표 분량이 아닙니다** — 실제 분량은 모드별 시스템 프롬프트가 정하고(숫자를 말하는 건 S뿐 — RAG 답변 `prompt.answer.system.s`는 "1,000자 이내", 검색을 건너뛰는 Direct 답변 `prompt.direct.system.s`는 "1,500자 이내". Direct 쪽이 느슨한 이유는 인용할 문서 발췌가 없어 답변이 스스로 풀어 써야 하기 때문이며, 한/영 번들이 같은 숫자를 말하는지는 `ResponseModeSystemPromptTest`가 고정한다. N은 숫자 없음), 게다가 스트리밍 채팅 답변에는 적용되지 않습니다. 상세는 [PIPELINE §3.1](PIPELINE.md) |
+| `LLM_MAX_TOKENS` | `12000` | 8000 ~ 64000 | 단일 진실 소스(`app.llm.max-tokens`)로 통일되어, 이 값을 바꾸면 **아래 세 곳 모두**가 함께 움직입니다: (1) **블로킹 LLM 응답 토큰 상한** — 인덱싱·분류·키워드·Direct 블로킹 호출에 적용(스트리밍 채팅 답변은 의도적으로 미적용, SSE 타임아웃이 폭주 방지). (2) **대화 컨텍스트 문자 예산**(`MemoryService`, `×0.5`로 히스토리 예산 산출). (3) **MD 교정 섹션 크기**(`MarkdownCorrectionService`) — §6.26 이후로는 **상한**입니다. 프로바이더 창을 알면 거기서 나온 값과 비교해 작은 쪽을 씁니다.<br>세 곳 모두 `app.llm.max-tokens` 하나만 읽습니다.<br>**⚠️ 기본값 `12000`은 32k 이상 컨텍스트를 전제합니다** — 이 값은 출력 상한인 동시에 (2)를 통해 **입력**(히스토리 6,000자)도 키우므로 `n_ctx` 양쪽을 함께 압박합니다. 하한이 `8000`이라 **8k~10k 모델은 지원하지 않습니다**(§8 「검증 배지가 아예 사라짐」의 산정표).<br>**두 갈래는 이 값을 통째로 쓰지 않습니다** — `max_tokens`는 상한이 아니라 **예약**이라(서버가 `프롬프트 + max_tokens ≤ n_ctx`를 검사) 쓰지도 않을 큰 값은 그만큼 입력 자리를 없앱니다. ① **검증 호출**은 자체 상한 **2,048토큰**(`AnswerService`) — 응답이 JSON 몇 필드인데 전체가 예약되면 좁은 컨텍스트에서 `n_ctx`를 넘기는 것은 근거가 아니라 그 예약입니다. ② **인덱싱 호출**은 작업 크기에서 파생(`IndexingOutputCap`) — 재작성(MD 교정·txt→md)은 입력 추정 × 1.5, 고정 출력(키워드+맥락·이미지 설명)은 이 값의 비율. 예전에는 인덱싱이 전체를 예약해, 창 20,480 · 이 값 10000 배포에서 MD 교정이 컨텍스트 초과로 실패했습니다(같은 프로퍼티가 (3) 섹션 크기까지 정하므로 입력과 예약이 함께 커집니다). 둘 다 이 값에서 파생되고 이 값으로 잘리므로 **내리면 전부 함께 내려갑니다**.<br>**응답 모드(S/N)와의 관계**: (1)의 실제 상한은 이 값 그대로가 아니라 `ResponseMode`별 비율(S 15% / N·C 70%)과 글자수 하한(S 2,000 / N·C 5,000자) 중 **큰 값**이며, 다시 이 값 자체로 잘립니다(`min`). 전환점이 모드마다 달라 — S는 13,334, N·C는 7,143 — **기본값 12,000에서는 S가 하한(2,000), N·C가 비율(8,400)** 입니다. **어느 항이 적용 중인지는 `/settings` 생각 수준 카드의 답변 사이트 계산 근거에서 바로 확인할 수 있습니다**(`2,000 (최소 보장)` / `8,400 (상한의 70%)` — 하한이 8,000 이라 모든 모드의 요구가 그보다 작아 `설정 상한` 항은 나오지 않습니다). ⚠️ 이 값은 **폭주를 막는 안전판이지 목표 분량이 아닙니다** — 실제 분량은 모드별 시스템 프롬프트가 정하고(숫자를 말하는 건 S뿐 — RAG 답변 `prompt.answer.system.s`는 "1,000자 이내", 검색을 건너뛰는 Direct 답변 `prompt.direct.system.s`는 "1,500자 이내". Direct 쪽이 느슨한 이유는 인용할 문서 발췌가 없어 답변이 스스로 풀어 써야 하기 때문이며, 한/영 번들이 같은 숫자를 말하는지는 `ResponseModeSystemPromptTest`가 고정한다. N은 숫자 없음), 게다가 스트리밍 채팅 답변에는 적용되지 않습니다. 상세는 [PIPELINE §3.1](design/PIPELINE.md) |
 | `LLM_TEMPERATURE` | `0.2` | 0.0 ~ 0.3 | **일반/RAG 대화형 호출**(분류·답변·근거평가·재순위)의 무작위성 제어(`app.llm.temperature`). `0.0`은 결정적 답변, 기본 `0.2`, 높을수록 다양·창의적. `[0.0, 0.3]`으로 clamp.<br>**핫 수정 가능** — `/settings`에서 재기동 없이 다음 호출부터 반영(`ClassifierService`/`AnswerService`/`RerankerService`가 매 호출 재조회). 프로바이더 빈 생성 시점에도 고정되는데, 이는 모델 주위에 자체 `ChatClient`를 구성해 호출별 오버라이드를 받을 수 없는 프레임워크 내부 호출(예: 멀티쿼리 확장)을 위한 기동 시점 폴백 값으로만 쓰입니다 — 그런 호출은 재기동해야 변경이 반영됩니다.<br>인덱싱/백그라운드 호출(키워드 추출·MD 교정 등)에는 적용되지 않습니다 — 아래 `LLM_INDEXING_TEMPERATURE`로 분리되어 있습니다 |
 | `DIRECT_LLM_TEMPERATURE` | `0.5` | 0.0 ~ 1.0 | **Direct(meta) 응답 전용** temperature(`app.llm.direct-temperature`) — 인사·잡담 등 RAG를 안 쓰는 직접 응답은 약간의 다양성이 자연스러워 일반 temperature와 분리(§6.18). `[0.0, 1.0]`으로 clamp. **핫 수정 가능** — `/settings`에서 재기동 없이 다음 Direct 호출부터 반영(`DirectAnswerService`가 매 호출 재조회) |
 | `LLM_INDEXING_TEMPERATURE` | `0.0` | 0.0 ~ 0.1 | **인덱싱/백그라운드 전용** temperature(`app.llm.indexing-temperature`) — 키워드 추출, MD 교정, txt→md 구조화, 이미지 설명/분류, 스레드 제목 생성, 대화 요약 등 모든 ungated 백그라운드 호출에 적용. 대화형이 아닌 추출/분류 작업이라 `LLM_TEMPERATURE`/`DIRECT_LLM_TEMPERATURE` 값과 무관하게 결정적으로 유지하려고 분리했습니다. `[0.0, 0.1]`으로 clamp — 출력이 파싱되는 추출 작업이라 표본추출의 다양성이 이득이 아니라 결함이고, 0에서 반복에 빠지는 로컬 모델을 깨울 만큼만 열어 둡니다. 환경변수로 더 큰 값을 줘도 이 상한에서 잘립니다. **핫 수정 가능** — `/settings`에서 재기동 없이 다음 호출부터 반영(각 서비스가 매 호출 재조회) |
@@ -498,12 +498,12 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > **인덱싱 시점 즉시 설명 생성**은 프로퍼티가 아니라 문서 업로드 화면의 "이미지 설명 추가" 체크박스로 제어됩니다
 > (DOCX·TXT·MD·PPTX·PDF(스캔 아님) 전부 — PPTX/PDF도 `[이미지: ...]` 인라인 마커 방식이 DOCX와 동일해
 > 이 체크박스가 그대로 적용됩니다). 여기 표의 설정들은 모두 검색 시점 Lazy Vision에 대한 것입니다. 자세한
-> 내용은 `docs/IMAGE_PROCESS.md` 5절·12절 참고.
+> 내용은 `docs/design/IMAGE_PROCESS.md` 5절·12절 참고.
 >
 > **인덱싱 화면 진행 표시**: 이 체크박스를 켜면 이미지 분석(Vision LLM)이 섹션 포맷 교정보다 먼저 실행되는데,
 > 이미지 수가 많으면 시간이 걸릴 수 있어 `/documents` 업로드 화면에 "이미지 분석 중 (N/M)" 진행률이 별도
 > 단계로 표시됩니다(SSE `describing_images` 스테이지) — 직전 단계 메시지(예: "PPTX → Markdown 변환 중...")에
-> 멈춰 있는 것처럼 보이지 않도록 함. 상세는 [PIPELINE.md §6.3](PIPELINE.md#63-docx--md--임베딩-db-저장-상세-이미지-포함), UI는 [UI.md §3.2](UI.md#32-문서-관리-documentcontroller) 참고.
+> 멈춰 있는 것처럼 보이지 않도록 함. 상세는 [PIPELINE.md §6.3](design/PIPELINE.md#63-docx--md--임베딩-db-저장-상세-이미지-포함), UI는 [UI.md §3.2](design/UI.md#32-문서-관리-documentcontroller) 참고.
 >
 > **채팅 화면의 쿼리 시점 Lazy Vision — 진행 표시 + 건너뛰기**: 인덱싱 시점과 별개로, 검색된 청크가 아직
 > 설명 없는 이미지를 참조하면 답변 생성 전에 `LazyVisionService`가 그 이미지를 분석합니다(`RetrievalService`).
@@ -547,14 +547,14 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > 사실상 무해하기 때문입니다. PPTX와 다른 형식이 같은 배치에 섞이면 업로드가 배치 전체에 값 하나만
 > 전달하는 구조라 화면에 경고 토스트가 뜹니다(업로드 자체는 막지 않음). 이 기본값은 어디까지나 제안이라
 > 사용자가 업로드 직전 자유롭게 재설정할 수 있습니다 — 클라이언트 구현 상세는
-> [UI.md §3.2](UI.md#32-문서-관리-documentcontroller) 참고.
+> [UI.md §3.2](design/UI.md#32-문서-관리-documentcontroller) 참고.
 
 > **MD 재인덱싱 시 자동 재검증**: `/admin` ↺ 버튼으로 재인덱싱하면, 저장된 MD에 번호 매겨진 헤딩이 하나
 > 라도 있을 때만 현재 헤딩 구조 기준으로 전체 번호를 다시 계산해 파일에도 반영합니다
 > (`MarkdownCorrectionService.reapplyHeadingNumbers()`, LLM 호출 없음) — 코드 블록 편집 등으로 헤딩이
 > 추가·삭제·이동돼 번호가 어긋난 경우를 바로잡습니다. 번호가 원래 없던 문서(체크 해제 상태로 업로드됐거나
 > PPTX)는 재인덱싱해도 새로 번호가 붙지 않습니다. 자세한 내용은 [관리자 매뉴얼 §4.6 주의사항](ADMIN_MANUAL.md#46-주의사항)과
-> [PIPELINE.md §6.3](PIPELINE.md#63-docx--md--임베딩-db-저장-상세-이미지-포함) 참고.
+> [PIPELINE.md §6.3](design/PIPELINE.md#63-docx--md--임베딩-db-저장-상세-이미지-포함) 참고.
 
 #### LLM 교정 건너뛰기 (`skipLlmCorrection`, MD 전용)
 
@@ -1875,7 +1875,7 @@ app.llm.providers[8].concurrency=4
 
 - `app.llm.circuit-breaker-minutes=4` — 기본 차단 시간 (분)
 - 차단 상태는 인메모리(`ConcurrentHashMap`) 유지 — 서버 재시작 시 초기화
-- 모든 프로바이더 소진 시 → `LlmProviderExhaustedException` (503 응답, `RAG-LLM-001` — 차단 때문이면 `Retry-After` 동반. 컨텍스트 초과로 온 하위 타입 `LlmContextOverflowException` 만 500/`RAG-LLM-003`, [ERROR_CODES.md](ERROR_CODES.md))
+- 모든 프로바이더 소진 시 → `LlmProviderExhaustedException` (503 응답, `RAG-LLM-001` — 차단 때문이면 `Retry-After` 동반. 컨텍스트 초과로 온 하위 타입 `LlmContextOverflowException` 만 500/`RAG-LLM-003`, [ERROR_CODES.md](design/ERROR_CODES.md))
 - `/llm-usage` 대시보드에서 차단 중인 프로바이더를 빨간 카드 + MM:SS 카운트다운으로 확인 가능
 - 임베딩 호출은 Circuit Breaker 대상이 아닙니다 — `/llm-usage`의 `embed` 카드는 항상 "정상" 배지로 표시되며 실패 시 재시도/차단 없이 즉시 예외가 전파됩니다(`EMBED_USAGE_FALLBACK_ENABLED`)
 - API 키가 없는(비활성) 프로바이더는 **사용 이력이 없으면** `/llm-usage`의 카드·표·차트 어디에도 표시되지 않습니다. 과거에 사용된 적이 있으면 키를 제거한 뒤에도 이력 보존을 위해 계속 표시됩니다. 활성(키 설정됨) 프로바이더는 사용량이 0이어도 항상 표시됩니다.
@@ -2005,7 +2005,7 @@ app.llm.providers[8].concurrency=4
 
 DB 파일은 **하나**입니다 — `DATA_DIR/memory.db`. 운영 테이블(대화·계정·설정·레지스트리), 키워드 색인(`chunk_fts`, 두 백엔드 공통), sqlite-vec 백엔드의 벡터가 모두 이 파일, 한 커넥션 풀(pool=1)을 씁니다. Chroma 백엔드에서는 벡터가 Chroma 서버에 있으므로 이 파일에는 나머지만 남습니다.
 
-> 이 절은 운영에 필요한 테이블 목록입니다. 테이블별 컬럼·인덱스·관계와 벡터 저장 구조(메타데이터 키 포함)는 [DATABASE.md](DATABASE.md)에 있습니다.
+> 이 절은 운영에 필요한 테이블 목록입니다. 테이블별 컬럼·인덱스·관계와 벡터 저장 구조(메타데이터 키 포함)는 [DATABASE.md](design/DATABASE.md)에 있습니다.
 
 > ⚠️ **옛 `SQLITE_VEC_DB_PATH`(=`app.vectorstore.sqlite-vec.db-path`)를 설정한 배포** — 예전에는 벡터 테이블을 별도 파일(예: `./data/vector.db`)로 "분리"하는 스위치였지만, 실제로는 **운영 테이블까지 전부 그 파일로 갔습니다**(`memory.db`에는 아무것도 쌓이지 않았습니다). 그래서 sqlite-vec 백엔드에서 이 값이 있으면 앱은 지금도 **그 파일을 유일한 DB로** 엽니다 — 설정을 바꾸지 않아도 데이터가 그대로 보이고, 기동 로그의 `[DB]` 경고가 그 상태를 알려 줍니다. (Chroma 백엔드에서는 예전처럼 이 값을 무시합니다.)
 >
@@ -2067,7 +2067,7 @@ Rename-Item data/vector.db memory.db
 >
 > **왜 파일이 하나인가** — 예전 분리 스위치는 `DataSourceConfig`가 벡터용 `JdbcTemplate` 빈을 정의하는 바람에 Spring Boot의 기본 `JdbcTemplate`이 만들어지지 않아(`@ConditionalOnMissingBean(JdbcOperations.class)`), 운영 저장소까지 전부 벡터 파일에 쓰는 결과가 됐습니다. 분리의 목적(인덱싱 쓰기와 운영 쓰기의 락 분리)은 한 번도 이뤄진 적이 없고, 코드도 두 종류의 테이블을 한 쿼리로 조인하는 쪽으로 굳어졌습니다. 그래서 분리를 "제대로" 만드는 대신 파일을 하나로 합쳤습니다 — 실행 중 I/O는 원래도 한 파일·한 커넥션이었으므로 성능은 그대로입니다. 경위와 다시 나누려면 먼저 풀어야 할 것은 [PITFALLS § 벡터 스토어 백엔드와 vec/FTS DataSource](PITFALLS.md#벡터-스토어-백엔드와-vecfts-datasource).
 >
-> **Flyway** — 실데이터가 있는 그 파일에 적용되고 이력(`flyway_schema_history`)도 거기 남습니다. 옛 벡터 DB 파일처럼 테이블은 있는데 이력이 없는 파일은 첫 기동 때 버전 3으로 baseline 됩니다 — 그 파일의 테이블은 옛 버전 저장소들의 런타임 DDL로 만들어져 V1–V3의 내용이 이미 다 있고, baseline을 1로 두면 V2의 `CREATE TABLE users`가 `already exists`로 기동을 멈춥니다. baseline 뒤에는 V4 부터 평소처럼 적용됩니다. 신규 컬럼은 V5 이후의 Flyway 마이그레이션 파일로 추가하는 것이 규약입니다([DATABASE.md §2.1](DATABASE.md#21-운영-테이블의-스키마는-flyway-에만-있다--검색-색인은-예외)).
+> **Flyway** — 실데이터가 있는 그 파일에 적용되고 이력(`flyway_schema_history`)도 거기 남습니다. 옛 벡터 DB 파일처럼 테이블은 있는데 이력이 없는 파일은 첫 기동 때 버전 3으로 baseline 됩니다 — 그 파일의 테이블은 옛 버전 저장소들의 런타임 DDL로 만들어져 V1–V3의 내용이 이미 다 있고, baseline을 1로 두면 V2의 `CREATE TABLE users`가 `already exists`로 기동을 멈춥니다. baseline 뒤에는 V4 부터 평소처럼 적용됩니다. 신규 컬럼은 V5 이후의 Flyway 마이그레이션 파일로 추가하는 것이 규약입니다([DATABASE.md §2.1](design/DATABASE.md#21-운영-테이블의-스키마는-flyway-에만-있다--검색-색인은-예외)).
 >
 > ⚠️ **Chroma 배포는 저장소가 둘입니다** — 벡터는 Chroma 서버, 레지스트리는 이 SQLite 파일. 인덱싱은 벡터 → FTS → 레지스트리 순서로 쓰며 마지막 레지스트리 커밋이 "색인 완료"의 기준이므로, 백업 시 Chroma 볼륨과 `data/`를 **같은 시점에 함께** 보존하세요(한쪽만 되돌리면 레지스트리와 벡터가 어긋납니다).
 >
@@ -2111,7 +2111,7 @@ done
 **어떻게 뜨는가** — 앱의 커넥션 풀이 아닌 별도 연결에서 `VACUUM INTO` 를 실행합니다. 원본에 읽기 트랜잭션 하나만 쥐므로(WAL) **백업 중에도 채팅·인덱싱의 쓰기가 막히지 않고**, 아직 `memory.db-wal` 에만 있는 최근 기록까지 담긴 일관된 한 파일이 나옵니다(파일을 그냥 복사하면 그것을 놓칩니다). 뜬 사본을 열어 `PRAGMA quick_check` 가 `ok` 일 때만 `memory-yyyyMMdd-HHmmss.db` 이름을 붙이므로, 그 이름의 파일은 전부 검사를 통과한 완성본입니다(중간에 죽으면 `.partial` 이 남고 다음 실행이 지웁니다). 실측: 54 MB DB 에 약 1초.
 
 **담기는 것** — 대화 기록·계정·설정 오버라이드·큐레이션 Q&A·지식 제안·문서 레지스트리·키워드 색인(`chunk_fts`)·**sqlite-vec 백엔드의 벡터**.
-**담기지 않는 것** — 문서 원본·변환본·이미지(`documents/` · `converted/` · `images/` — 파일이라 따로 복사합니다. 단 **그림 저장 위치**를 `db` 로 두고 인덱싱한 문서의 그림은 `document_image` 테이블에 있어 이 백업에 **담깁니다** — 그만큼 백업 파일이 커집니다, [DATABASE.md §5.1b](DATABASE.md#51b-document_image--db-에-둔-문서-그림-하나-v19)), **Chroma 백엔드의 벡터**(Chroma 서버/볼륨에 있습니다 — Chroma 배포는 그 볼륨도 함께 백업해야 같은 시점으로 되돌릴 수 있습니다), 감사 로그.
+**담기지 않는 것** — 문서 원본·변환본·이미지(`documents/` · `converted/` · `images/` — 파일이라 따로 복사합니다. 단 **그림 저장 위치**를 `db` 로 두고 인덱싱한 문서의 그림은 `document_image` 테이블에 있어 이 백업에 **담깁니다** — 그만큼 백업 파일이 커집니다, [DATABASE.md §5.1b](design/DATABASE.md#51b-document_image--db-에-둔-문서-그림-하나-v19)), **Chroma 백엔드의 벡터**(Chroma 서버/볼륨에 있습니다 — Chroma 배포는 그 볼륨도 함께 백업해야 같은 시점으로 되돌릴 수 있습니다), 감사 로그.
 
 > ⚠️ 기본 위치는 **같은 디스크**입니다. 잘못된 삭제·DB 손상에는 대비가 되지만 디스크 고장에는 아닙니다 — `DB_BACKUP_DIR` 을 다른 디스크로 두거나, `db-backups/` 를 주기적으로 다른 곳에 복사하세요. 사본은 일반 SQLite 파일(저널 모드 `delete`)이라 그대로 복사해도 됩니다.
 
@@ -2770,7 +2770,7 @@ docker compose logs app | grep -E "판정 없음으로 기록한다" | tail -20
 
 | 로그 | 의미 | 조치 |
 |------|------|------|
-| `outputTokens=0` | 모델이 아무것도 내지 못함. 검증 호출은 질문 + 답변 전문 + 문서 발췌 + 응답 스키마가 한 번에 들어가는 **이 앱 최대의 단일 요청**이라 컨텍스트 초과가 유력 | LLM 서버의 실제 컨텍스트 크기를 확인하고(`--ctx-size`), `SEARCH_TOP_K` 또는 `CHUNK_SIZE`를 낮춰 발췌량을 줄이세요. `LLM_MAX_TOKENS` 산정은 [PIPELINE §4.1](PIPELINE.md) |
+| `outputTokens=0` | 모델이 아무것도 내지 못함. 검증 호출은 질문 + 답변 전문 + 문서 발췌 + 응답 스키마가 한 번에 들어가는 **이 앱 최대의 단일 요청**이라 컨텍스트 초과가 유력 | LLM 서버의 실제 컨텍스트 크기를 확인하고(`--ctx-size`), `SEARCH_TOP_K` 또는 `CHUNK_SIZE`를 낮춰 발췌량을 줄이세요. `LLM_MAX_TOKENS` 산정은 [PIPELINE §4.1](design/PIPELINE.md) |
 | `outputTokens>0` | 모델이 냈지만 content가 아닌 곳(reasoning 필드 등)으로 나옴 | 평가 호출이 타는 `TEXT` 프로바이더를 JSON 출력이 안정적인 모델로 교체 — reasoning 모드가 있는 모델이라면 끄고 재시도 |
 
 > 간헐적으로 한두 turn에만 나타난다면 그대로 두어도 됩니다(그 답변만 배지 없이 전달). 매 turn 발생한다면 검증이 사실상 꺼져 있는 상태이므로 위 표대로 조치하세요.
@@ -2947,7 +2947,7 @@ docker-compose logs app
 | 문서가 목록에 아예 안 보이는지 | MD 변환/교정 자체가 실패했다는 뜻입니다(체크포인트 저장 이전 단계) — 이 경우엔 재업로드가 필요합니다 |
 | 반복 실패 원인 | 청킹 이후 단계 실패는 대개 임베딩 서버 연결 문제(`임베딩/LLM 서버 연결 실패` 로그) 또는 [임베딩 서버 배치/토큰 초과](#임베딩-서버-배치토큰-초과-input-n-tokens-is-too-large-to-process) — 해당 절 조치 후 ↺ 재시도 |
 
-> 상세 동작: [PIPELINE.md §6.3 6-bis 레지스트리 체크포인트](PIPELINE.md#63-docx--md--임베딩-db-저장-상세-이미지-포함).
+> 상세 동작: [PIPELINE.md §6.3 6-bis 레지스트리 체크포인트](design/PIPELINE.md#63-docx--md--임베딩-db-저장-상세-이미지-포함).
 
 ---
 
@@ -3384,7 +3384,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 | | `requestDocumentChange` — 수정안 작업을 만들 뿐이다. `from`·`to` 를 주면 글자 바꾸기(`semantic`·`caseVariants` 옵션), 지시문만(또는 `type`·`subject`·`content`) 주면 자연어 수정(사용 중단 표시·주의 사항 추가). `type=remove\|revise` 는 거절된다 | 관리자 |
 | 외부 에이전트의 지식 수정 | `findChunks`(전수 조회 `mentions` / 검색 `search`, 청크마다 `contentHash`) · `proposeChunkEdit`(원문 인용 편집 · 새 본문 · 청크 전체 삭제 중 하나를 `baseHash` 와 함께 — 대기열에 넣기만 한다) · `getChangeJob`(상태 · 축약 Diff · 검토 주소) | 관리자 |
 
-**어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 승인·임베딩·재색인은 Tool 이 아니고, 수정안은 관리자가 `/admin/change-jobs` 에서 확인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토하며, `proposeChunkEdit` 로 만든 작업은 목록에 `MCP: <사유>` 로 보인다([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §10.9).
+**어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 승인·임베딩·재색인은 Tool 이 아니고, 수정안은 관리자가 `/admin/change-jobs` 에서 확인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토하며, `proposeChunkEdit` 로 만든 작업은 목록에 `MCP: <사유>` 로 보인다([AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §3 · §10.9).
 
 **켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
 

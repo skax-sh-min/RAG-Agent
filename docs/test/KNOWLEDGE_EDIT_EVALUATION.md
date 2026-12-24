@@ -1,6 +1,6 @@
 # 자연어 지식 수정 사전 평가 — AGENT_MCP_DESIGN §10.12 6c (2026-11-20)
 
-6c(`KnowledgeEditWorkflow` — 해석 · 후보 · 판정 · 편집)는 사전 평가 없이 구현했고 유형 넷이 모두 열려 있다. 이 평가는 설계서의 판단표([AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md) §10.12)로 **어느 유형을 열어 둘지** 정하려고 쟀다. 세 모델(Gemma 4 12B · E4B · E2B)을 같은 조건으로 비교했다. 2026-11-30 에 26B-A4B 를 더했다(§3.5 — 결정은 바뀌지 않았다).
+6c(`KnowledgeEditWorkflow` — 해석 · 후보 · 판정 · 편집)는 사전 평가 없이 구현했고 유형 넷이 모두 열려 있다. 이 평가는 설계서의 판단표([AGENT_MCP_DESIGN.md](../design/AGENT_MCP_DESIGN.md) §10.12)로 **어느 유형을 열어 둘지** 정하려고 쟀다. 세 모델(Gemma 4 12B · E4B · E2B)을 같은 조건으로 비교했다. 2026-11-30 에 26B-A4B 를 더했다(§3.5 — 결정은 바뀌지 않았다).
 
 > **사람 수용률은 2026-11-20 에 E4B(68/69건)·12B(59/60건)를 표시했다**(각 1건 미표시), 배치 규칙을 고친 뒤의 `deprecate` 재실행(`gemma-4-e4b-dep2`, 31건)도 같은 날 표시했다. E2B 는 판단표 셋째 줄이 이미 정해져 표시하지 않았다. 표시는 `scripts/knowledge_edit_eval/results/<라벨>/review.md` 의 `수용` 칸.
 

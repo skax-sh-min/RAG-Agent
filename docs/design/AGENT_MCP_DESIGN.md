@@ -1,10 +1,10 @@
 # MCP 기반 Agent 아키텍처 설계서 및 개발 로드맵
 
-> **이 문서는 설계 시점의 기록이다.** §1~§9 는 2026-11-05 설계(Phase 0~5), §10 은 2026-11-17 이후 설계(Phase 6 — 자연어 지식 수정)다. 전부 구현됐고(2026-11-06~23), 구현이 설계와 다른 자리는 **「구현:」** 으로 표시했다. 살아 있는 동작 명세는 코드와 CLAUDE.md, 깨지기 쉬운 곳은 PITFALLS, 진행 상태는 [PLAN.md §6.33](PLAN.md).
+> **이 문서는 설계 시점의 기록이다.** §1~§9 는 2026-11-05 설계(Phase 0~5), §10 은 2026-11-17 이후 설계(Phase 6 — 자연어 지식 수정)다. 전부 구현됐고(2026-11-06~23), 구현이 설계와 다른 자리는 **「구현:」** 으로 표시했다. 살아 있는 동작 명세는 코드와 CLAUDE.md, 깨지기 쉬운 곳은 PITFALLS, 진행 상태는 [PLAN.md §6.33](../PLAN.md).
 >
-> 설계와 구현의 큰 차이 셋: ① Tool 선택은 네이티브 `tools` 가 아니라 **프롬프트 JSON** 이고([AGENT_EVALUATION.md](AGENT_EVALUATION.md) — 정확도 0.939 vs 0.20) 새 사이트 없이 `ThinkingSite.CONDENSE` 를 쓴다 ② `onToolCall`/SSE `tool` 은 만들지 않았다(추적은 `/admin` 패널) ③ 유지보수·지식 수정은 채팅에서 **되묻고 확정한 뒤에만** 시작하고, 적용은 사람이 검토 화면에서 하나씩 확인한다(§10.15).
+> 설계와 구현의 큰 차이 셋: ① Tool 선택은 네이티브 `tools` 가 아니라 **프롬프트 JSON** 이고([AGENT_EVALUATION.md](../test/AGENT_EVALUATION.md) — 정확도 0.939 vs 0.20) 새 사이트 없이 `ThinkingSite.CONDENSE` 를 쓴다 ② `onToolCall`/SSE `tool` 은 만들지 않았다(추적은 `/admin` 패널) ③ 유지보수·지식 수정은 채팅에서 **되묻고 확정한 뒤에만** 시작하고, 적용은 사람이 검토 화면에서 하나씩 확인한다(§10.15).
 >
-> 수치 중 부록 A 는 2026-11-05 의 일회성 스크립트 실측이다. 앱으로 다시 잰 값은 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md) §7 · AGENT_EVALUATION · [KNOWLEDGE_EDIT_EVALUATION.md](KNOWLEDGE_EDIT_EVALUATION.md).
+> 수치 중 부록 A 는 2026-11-05 의 일회성 스크립트 실측이다. 앱으로 다시 잰 값은 [SEARCH_EVALUATION.md](../test/SEARCH_EVALUATION.md) §7 · AGENT_EVALUATION · [KNOWLEDGE_EDIT_EVALUATION.md](../test/KNOWLEDGE_EDIT_EVALUATION.md).
 
 ## Context
 
@@ -34,7 +34,7 @@
 
 **선결 결함 (Phase 0, 해결).** 블로킹 LLM 호출의 `model` 이 설정값이 아니라 `gpt-5-mini` 로 나갔다 — `ModelPinningChatModel` 로 고쳤다(§2.4).
 
-**권장 모델 (운영 기준, 2026-11-17).** Agent(`app.agent.enabled`)를 켜는 배포는 LOCAL 모델을 **Gemma 4 12B 이상, 또는 Tool 사용(함수 호출·구조화 출력)에 맞춘 최신 모델**로 둔다. E2B 는 Agent 없는 채팅·검색의 최소 구성이다. 측정이 아니라 운영 기준이다 — 앱 하네스로 잰 모델은 E2B 뿐이고, E2B 는 짧은 수정 명령 인식 4/6, 의미 변경 수정안 통과 1/10, 네이티브 Tool Calling 0.20 으로 판단·형식이 약했다. 모델을 바꾸면 `ToolCallingEvaluationTest` 로 다시 재고 [AGENT_EVALUATION.md](AGENT_EVALUATION.md) 에 남긴다. 운영 절차는 ADMIN_MANUAL §10.1 "Agent 를 켤 때의 모델".
+**권장 모델 (운영 기준, 2026-11-17).** Agent(`app.agent.enabled`)를 켜는 배포는 LOCAL 모델을 **Gemma 4 12B 이상, 또는 Tool 사용(함수 호출·구조화 출력)에 맞춘 최신 모델**로 둔다. E2B 는 Agent 없는 채팅·검색의 최소 구성이다. 측정이 아니라 운영 기준이다 — 앱 하네스로 잰 모델은 E2B 뿐이고, E2B 는 짧은 수정 명령 인식 4/6, 의미 변경 수정안 통과 1/10, 네이티브 Tool Calling 0.20 으로 판단·형식이 약했다. 모델을 바꾸면 `ToolCallingEvaluationTest` 로 다시 재고 [AGENT_EVALUATION.md](../test/AGENT_EVALUATION.md) 에 남긴다. 운영 절차는 ADMIN_MANUAL §10.1 "Agent 를 켤 때의 모델".
 
 **알려진 제약.** llama-server와 달리 LM Studio에서는 앱의 "생각 끔"이 듣지 않는다. 고치지 않기로 했다(운영 결정). 이 문서의 LLM 호출 지연은 생각을 끈 값이므로 LM Studio에서는 더 걸린다(§2.4).
 
@@ -851,7 +851,7 @@ LLM이 `ToolCallingManager` 수동 루프로 재검색을 스스로 결정하는
 
 **반영 날짜는 문장에 넣지 않는다**(확정 2026-11-17). 언제 바뀌었는지는 청크의 수정일(`edited_at`, 적용 때 찍힌다)로 보고, 누가·어떤 작업으로 바꿨는지는 감사 로그(§10.8)에 남긴다.
 
-`deprecate` 의 위치는 코드가 정한다: 대상 이름이 (단어 경계에서) 든 첫 제목 줄 바로 아래, 그런 제목이 없으면 대상이 처음 나오는 블록 앞(코드 펜스 안이면 펜스 앞, 표의 한 줄이면 그 표 바로 뒤), 청크에 대상이 없으면 첫 제목 아래다. 「구현:」 처음에는 청크의 첫 제목 아래였다 — 그 제목은 흔히 위치 표시용 상위 제목이라 메서드 하나의 중단이 섹션 전체의 중단처럼 읽혔고 사전 평가에서 거절된 사용 중단 수정안이 전부 그 모양이었다(2026-11-20 고침, [KNOWLEDGE_EDIT_EVALUATION.md](KNOWLEDGE_EDIT_EVALUATION.md) §3.3). 그래서 `deprecate` 의 LLM 호출은 위치가 아니라 문장 다듬기 하나다.
+`deprecate` 의 위치는 코드가 정한다: 대상 이름이 (단어 경계에서) 든 첫 제목 줄 바로 아래, 그런 제목이 없으면 대상이 처음 나오는 블록 앞(코드 펜스 안이면 펜스 앞, 표의 한 줄이면 그 표 바로 뒤), 청크에 대상이 없으면 첫 제목 아래다. 「구현:」 처음에는 청크의 첫 제목 아래였다 — 그 제목은 흔히 위치 표시용 상위 제목이라 메서드 하나의 중단이 섹션 전체의 중단처럼 읽혔고 사전 평가에서 거절된 사용 중단 수정안이 전부 그 모양이었다(2026-11-20 고침, [KNOWLEDGE_EDIT_EVALUATION.md](../test/KNOWLEDGE_EDIT_EVALUATION.md) §3.3). 그래서 `deprecate` 의 LLM 호출은 위치가 아니라 문장 다듬기 하나다.
 
 ### 10.5 가드
 
@@ -1095,7 +1095,7 @@ change_proposal  + ops_json           앵커 편집 목록 [{op, anchor..., text
 
 > **구현:** `AdminChangeReviewController` · `workflow/ReviewRules`(R10) · `workflow/ReviewDiff`(R5) · `ChangeApplyService` 의 확인 경로 · V18. 설계와 다른 곳: ① 992px 미만은 탭이 아니라 칸을 위아래로 쌓는다 ② 근거 인용 밑줄 없음(위쪽 띠에 인용) ③ 임시 저장 성공은 204 + 목록 새로 읽기, 거절은 422 + 사유 평문 ④ 맥락 재생성에 따로 30초 상한을 두지 않았다 ⑤ 미뤄진 적용의 다시 시도는 검토 화면 목록에 ⑥ 채팅·신고의 작업 링크는 작업 화면 그대로(끝나면 검토 화면으로 넘긴다), MCP 검토 주소만 `/review`. 실코퍼스 종단 확인·백업 되돌리기 리허설 11-23. **남은 것**: 한글 IME 조합 입력. 함정은 PITFALLS 「수정안 검토 화면 6e」.
 
-**왜.** 6c 사전 평가([KNOWLEDGE_EDIT_EVALUATION.md](KNOWLEDGE_EDIT_EVALUATION.md))에서 E4B 의 `deprecate` 수용률은 배치 수정 뒤 93.5%, `deprecate`+`add_note` 는 94.6% 다. 쓸 만하지만 **스무 개 중 하나는 틀린다**. 그래서 Agent 에게 적용까지 맡기지 않고 사람이 청크 하나씩 보고 고쳐서 확정하는 화면을 둔다. 지금 `/admin/change-jobs/{id}` 는 문서별 카드에 Diff 가 세로로 쌓이고, 고치기는 카드 안의 폼이며, 승인은 문서 단위다. 수정안이 수십 개면 훑어보기 어렵고, 고친 결과를 Diff 로 다시 볼 수 없고, 한 청크만 확정할 수도 없다.
+**왜.** 6c 사전 평가([KNOWLEDGE_EDIT_EVALUATION.md](../test/KNOWLEDGE_EDIT_EVALUATION.md))에서 E4B 의 `deprecate` 수용률은 배치 수정 뒤 93.5%, `deprecate`+`add_note` 는 94.6% 다. 쓸 만하지만 **스무 개 중 하나는 틀린다**. 그래서 Agent 에게 적용까지 맡기지 않고 사람이 청크 하나씩 보고 고쳐서 확정하는 화면을 둔다. 지금 `/admin/change-jobs/{id}` 는 문서별 카드에 Diff 가 세로로 쌓이고, 고치기는 카드 안의 폼이며, 승인은 문서 단위다. 수정안이 수십 개면 훑어보기 어렵고, 고친 결과를 Diff 로 다시 볼 수 없고, 한 청크만 확정할 수도 없다.
 
 **목표.** 작업이 끝나면 3분할 화면(목록 1 : 수정 전 3 : 수정 후 3)에서 수정안을 하나씩 고른다. 수정 전·후를 나란히 보고, 바뀐 곳은 배경색으로 보인다. 수정 후 청크는 그 자리에서 고칠 수 있고 고치는 대로 강조가 다시 계산된다. [확인] 을 누르면 **그 청크 하나**를 적용한다(맥락·키워드 재생성 → 임베딩 → 저장 → FTS → 변환 MD). 원문을 지우거나 바꾸지 않고 안내만 넣는 요청(`deprecate`·`add_note`)은 [일괄 적용] 도 된다. `remove`·`revise` 처럼 원문을 바꾸는 요소가 있는 요청은 **모두 하나씩 직접 확인**해야 한다(R10).
 
@@ -1250,7 +1250,7 @@ change_job  + backup_name   이 작업의 첫 적용 직전에 만든 DB 백업 
 
 ## 부록 A. 실측 기록 (2026-11-05)
 
-앱 코드가 아니라 일회성 스크립트로 쟀다. 구현 뒤 다시 잰 값: 검색은 `SEARCH_EVALUATION.md` §7, Tool 선택은 [AGENT_EVALUATION.md](AGENT_EVALUATION.md). 설계 결정(후보 20·컷·문턱 0.0·코드 주도 재검색)의 근거로 남긴다.
+앱 코드가 아니라 일회성 스크립트로 쟀다. 구현 뒤 다시 잰 값: 검색은 `SEARCH_EVALUATION.md` §7, Tool 선택은 [AGENT_EVALUATION.md](../test/AGENT_EVALUATION.md). 설계 결정(후보 20·컷·문턱 0.0·코드 주도 재검색)의 근거로 남긴다.
 
 **환경.** `gemma-4-E2B`(LM Studio, 컨텍스트 65,536), 임베딩 `bge-m3-Q4_K_M`(llama-server, CPU), 리랭커 `bge-reranker-v2-m3-Q8_0`(llama.cpp b11433, CPU), 벡터 sqlite-vec, `memory.db` 복사본 2,388청크, 골든셋 26건, 후속 질문 21건.
 

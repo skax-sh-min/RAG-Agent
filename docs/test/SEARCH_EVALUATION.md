@@ -2,7 +2,7 @@
 
 > 2026-10-12(골든셋 · 질의 확장) · 2026-10-13(후속 질문 재측정 · 키워드 검색어 개선 · 유사도 임계값 폴백 · 큐레이션 문턱) · llama.cpp b11433 + gemma-4-E2B-it Q4_K_M(생성) · bge-m3 Q4_K_M(임베딩) · sqlite-vec · 골든셋 26문항 + 후속 질문 21문항
 >
-> 이 문서는 **검색 품질 측정 결과의 단일 출처**다. 결정과 그 이유는 [PLAN.md](PLAN.md) §10.7·§10.12, 하네스의 함정은 [PITFALLS.md](PITFALLS.md) 의 "검색 품질 하네스", 생각 수준 측정은 [THINKING_EVALUATION.md](THINKING_EVALUATION.md) 에 있다. 원자료(JSONL)는 저장소에 싣지 않는다. 같은 방식으로 다시 재는 법은 §6.
+> 이 문서는 **검색 품질 측정 결과의 단일 출처**다. 결정과 그 이유는 [PLAN.md](../PLAN.md) §10.7·§10.12, 하네스의 함정은 [PITFALLS.md](../PITFALLS.md) 의 "검색 품질 하네스", 생각 수준 측정은 [THINKING_EVALUATION.md](THINKING_EVALUATION.md) 에 있다. 원자료(JSONL)는 저장소에 싣지 않는다. 같은 방식으로 다시 재는 법은 §6.
 
 ## 1. 한눈에
 
@@ -193,7 +193,7 @@
 
 ### 3.6 유사도 임계값 폴백 (2026-10-13)
 
-**바꾼 것.** 벡터 검색에서 임계값(`app.search-similarity-threshold`)을 통과한 청크가 `ceil(70% × min(요청 개수, top-k))` 보다 적으면, 그 질의에서만 임계값을 **0.05 낮춰 한 번** 다시 거른다(`SimilarityFallback` — 이미 topK×2 로 가져온 행을 다시 거르므로 추가 조회는 없다, 큐레이션 축 제외). 결정 근거는 [PITFALLS § SimilarityFallback](PITFALLS.md#ingestionsimilarityfallbackjava).
+**바꾼 것.** 벡터 검색에서 임계값(`app.search-similarity-threshold`)을 통과한 청크가 `ceil(70% × min(요청 개수, top-k))` 보다 적으면, 그 질의에서만 임계값을 **0.05 낮춰 한 번** 다시 거른다(`SimilarityFallback` — 이미 topK×2 로 가져온 행을 다시 거르므로 추가 조회는 없다, 큐레이션 축 제외). 결정 근거는 [PITFALLS § SimilarityFallback](../PITFALLS.md#ingestionsimilarityfallbackjava).
 
 **잰 것** — 바꾼 코드로 §3.5 와 같은 스크래치 DB(env · ops)를 다시 돌리고, `LOGGING_LEVEL=DEBUG` 로 발동 횟수(`[SEARCH] 유사도 임계값 … 로 낮춰`)를 셌다:
 
@@ -218,7 +218,7 @@
 2. **키워드 절반은 낱말 하나로 맞았다.** 질문 낱말을 OR 로 묶으므로, 본문에 있는 `어떻게` 하나로도 들어왔다.
 3. **RRF 는 순위만 본다.** 풀이 하나뿐이면 문턱만 넘으면 그 축의 1위이고, 1위는 `가중치/(60+1)` 이다 — 운영 설정(0.9)이면 0.9/61 ≈ 0.0148 로 문서 벡터 7위(1/67)와 8위(1/68) 사이다.
 
-**바꾼 것**(`RetrievalService.gateCurated()`). 벡터 절반은 유사도 < `app.search-curated-qa-min-similarity`(기본 **0.5**)면 버린다. 키워드로만 찾힌 항목은 질문의 **내용어**(의문·기능어를 뺀 어간) 둘이 그 항목에 있어야 받는다(질문의 내용어가 더 적으면 전부, 영문 낱말은 낱말 단위). 결정 근거는 [PITFALLS § RetrievalService](PITFALLS.md#serviceretrievalservicejava).
+**바꾼 것**(`RetrievalService.gateCurated()`). 벡터 절반은 유사도 < `app.search-curated-qa-min-similarity`(기본 **0.5**)면 버린다. 키워드로만 찾힌 항목은 질문의 **내용어**(의문·기능어를 뺀 어간) 둘이 그 항목에 있어야 받는다(질문의 내용어가 더 적으면 전부, 영문 낱말은 낱말 단위). 결정 근거는 [PITFALLS § RetrievalService](../PITFALLS.md#serviceretrievalservicejava).
 
 **문턱 값** — 저장된 벡터(`vec_embeddings`)와 질문의 코사인을 직접 쟀다. "겨냥"은 그 항목을 묻는 질문 12개(`search-eval/curated-related.json`), "무관"은 골든셋 26 + 후속 질문 21(앞 질문 포함, 중복 제거 47):
 
@@ -293,7 +293,7 @@ python scripts/search_eval_summary.py target/search-eval
 
 ## 7. Phase 1a 직전 기준선 (2026-11-06)
 
-[AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md) §7 Phase 0 의 검색 기준선이다. Phase 1a 가 `RetrievalService` 에서 `HybridSearchService` 를 떼어 낼 때 "리랭커가 꺼져 있으면 결과가 분리 전과 같다"를 판정하는 비교 기준으로 쓴다. 하네스와 검색 코드는 바꾸지 않았고 §6 의 방법 그대로 쟀다. 측정 시점의 HEAD 는 `b0487f1` 이며, 이 커밋의 `ModelPinningChatModel` 덕에 블로킹 호출(분류·독립화·질의 확장)의 요청 `model` 이 설정값으로 나간다.
+[AGENT_MCP_DESIGN.md](../design/AGENT_MCP_DESIGN.md) §7 Phase 0 의 검색 기준선이다. Phase 1a 가 `RetrievalService` 에서 `HybridSearchService` 를 떼어 낼 때 "리랭커가 꺼져 있으면 결과가 분리 전과 같다"를 판정하는 비교 기준으로 쓴다. 하네스와 검색 코드는 바꾸지 않았고 §6 의 방법 그대로 쟀다. 측정 시점의 HEAD 는 `b0487f1` 이며, 이 커밋의 `ModelPinningChatModel` 덕에 블로킹 호출(분류·독립화·질의 확장)의 요청 `model` 이 설정값으로 나간다.
 
 **환경.** 생성 `:1234`, 임베딩 `:28091`(§2.1 의 `:8091` 에서 포트가 바뀌었다), 벡터 sqlite-vec, `data/memory.db` 의 SQLite backup 복사본(문서 23종, `chunk_fts_key` 2,389행). 이번에는 생성 서버의 종류와 모델을 따로 확인하지 않았다 — §2.1 은 `:1234` 를 llama.cpp b11433 으로 적었다. 리랭커(`:28095`)는 아직 앱에 연결돼 있지 않아 쓰지 않았다.
 

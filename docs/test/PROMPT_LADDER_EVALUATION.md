@@ -4,7 +4,7 @@
 >
 > §6.31(이력 제외 체크박스)의 측정은 같은 하네스로 2026-10-27 에 했고 §8 에 있다.
 >
-> 이 문서는 **§6.30 · §6.31 측정 결과의 단일 출처**다. 설계와 결정은 [PLAN.md](PLAN.md) §6.30, 사다리가 깨지는 지점은 [PITFALLS.md](PITFALLS.md) 의 `service/PromptLadder.java`, 검색 품질 측정은 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md) 에 있다. 원자료(JSONL·로그)는 저장소에 싣지 않는다 — 답변 본문에 검색 문서 원문이 섞여 있어서다. 같은 방식으로 다시 재는 법은 §7.
+> 이 문서는 **§6.30 · §6.31 측정 결과의 단일 출처**다. 설계와 결정은 [PLAN.md](../PLAN.md) §6.30, 사다리가 깨지는 지점은 [PITFALLS.md](../PITFALLS.md) 의 `service/PromptLadder.java`, 검색 품질 측정은 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md) 에 있다. 원자료(JSONL·로그)는 저장소에 싣지 않는다 — 답변 본문에 검색 문서 원문이 섞여 있어서다. 같은 방식으로 다시 재는 법은 §7.
 
 ## 1. 한눈에
 
