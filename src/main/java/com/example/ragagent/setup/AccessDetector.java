@@ -16,8 +16,10 @@ public final class AccessDetector {
     public record Access(boolean https, boolean behindProxy, String clientIp, boolean sameMachine, String llmCandidate) {}
 
     public static Access detect(HttpServletRequest req) {
-        String remote = req.getRemoteAddr();
-        String xff = req.getHeader("X-Forwarded-For");
+        // 감싸기 전 요청 — Spring 의 ForwardedHeaderFilter 가 이미 헤더를 소비하고 주소를 바꿔 두므로(ClientIpResolver.raw)
+        HttpServletRequest raw = com.example.ragagent.security.ClientIpResolver.raw(req);
+        String remote = raw.getRemoteAddr();
+        String xff = raw.getHeader("X-Forwarded-For");
         // 프록시 헤더가 있고 바로 앞 주소가 사설·루프백이면 프록시 뒤로 본다 — 공인 주소가 보낸 XFF 는 꾸민 것일 수 있다
         boolean proxy = xff != null && !xff.isBlank() && isPrivateOrLoopback(remote);
         String client = proxy ? xff.split(",")[0].strip() : remote;

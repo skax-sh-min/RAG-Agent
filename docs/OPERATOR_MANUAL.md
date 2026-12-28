@@ -985,9 +985,8 @@ TLS를 앞단에서 종료하는 모든 구성(Caddy·nginx 등)에서는 앱 �
 
 ```properties
 # application.properties — 이미 설정되어 있음
-server.forward-headers-strategy=framework
-server.tomcat.remoteip.protocol-header=X-Forwarded-Proto
-server.servlet.session.cookie.secure=true
+server.request.header.forwarded.strategy=framework
+app.session-cookie-secure=${USE_CADDY_REVERSE_PROXY_HTTPS:auto}
 server.servlet.session.cookie.http-only=true
 server.servlet.session.cookie.same-site=lax
 ```

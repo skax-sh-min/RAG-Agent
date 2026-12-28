@@ -13,7 +13,7 @@ import java.util.Locale;
  * ({@code USE_CADDY_REVERSE_PROXY_HTTPS} = {@code auto}·{@code true}·{@code false}, 기본 {@code auto}).
  *
  * <p><b>왜 Tomcat 의 쿠키 처리기인가.</b> {@code SessionCookieConfig.setSecure()} 는 기동 뒤 바꿀 수 없어 요청마다 정하지 못한다.
- * 세션 쿠키는 Tomcat 이 직접 만들어 Spring 의 {@code ForwardedHeaderFilter}(이 앱의 {@code forward-headers-strategy=framework})를
+ * 세션 쿠키는 Tomcat 이 직접 만들어 Spring 의 {@code ForwardedHeaderFilter}(이 앱의 {@code server.request.header.forwarded.strategy=framework})를
  * 지나지 않으므로 여기 오는 요청의 {@code isSecure()} 는 프록시 앞의 HTTPS 를 모른다 — 그래서 {@code X-Forwarded-Proto} 를 직접 읽는다.
  * 클라이언트가 HTTP 로 그 헤더를 꾸며도 자기 쿠키에 {@code Secure} 가 붙어 자기 로그인만 깨지므로 {@code TRUST_FORWARDED_FOR} 와
  * 묶지 않는다. 다른 쿠키는 건드리지 않는다(이 값이 예전부터 세션 쿠키에만 걸렸다).
