@@ -63,16 +63,17 @@ fi
 
 ENV_FILE=".env"
 
-if [ ! -f "$ENV_FILE" ]; then
-  # .env 가 없으면 조용히 끝나지 않고 원인을 알리며 실패한다(예전 .bat 은 아무것도 하지 않고 끝나 원인을 알기 어려웠다).
-  echo "오류: $ENV_FILE 파일이 없습니다. 'cp .env.example .env' 후 값을 채우고 다시 실행하세요."
-  exit 1
+if [ -f "$ENV_FILE" ]; then
+  echo ".env 환경변수를 로딩합니다..."
+  # 셸이 직접 읽으므로 값에 공백이 있으면 따옴표로 감싸야 한다(예: FOO="a b").
+  # 인용 없는 `FOO=a b` 는 b 를 명령으로 실행하려 해 실패한다.
+  set -a; . "./$ENV_FILE"; set +a
+else
+  # .env 없이도 뜬다 — 첫 실행이면 브라우저의 첫 실행 마법사(/setup)가 필요한 것만 묻고, 설정은 data/memory.db 에 남는다
+  # (FIRST_RUN_SETUP_DESIGN). 확인 코드와 열 주소는 아래 앱 로그의 배너에 나온다.
+  echo "알림: $ENV_FILE 파일이 없습니다 — 환경변수 없이 띄웁니다. 첫 실행이면 브라우저로 /setup 을 여세요."
+  NO_ENV_FILE=1
 fi
-
-echo ".env 환경변수를 로딩합니다..."
-# 셸이 직접 읽으므로 값에 공백이 있으면 따옴표로 감싸야 한다(예: FOO="a b").
-# 인용 없는 `FOO=a b` 는 b 를 명령으로 실행하려 해 실패한다.
-set -a; . "./$ENV_FILE"; set +a
 
 # .cmd 와 동일하게 .env 값을 덮어써서 8081 로 띄운다(다른 포트를 쓰려면 이 줄을 수정).
 SERVER_PORT=8081
@@ -144,7 +145,10 @@ else
 fi
 
 # Docker 를 쓰지 않는 스크립트이므로 chroma 백엔드면 Chroma 서버가 이미 떠 있어야 한다.
-case "${VECTORSTORE_TYPE:-chroma}" in
+# .env 가 없으면 벡터 저장소는 첫 실행 마법사·설정 화면에서 정한다(기본 sqlite-vec) — 경고하지 않는다.
+[ -n "$NO_ENV_FILE" ] && [ -z "$VECTORSTORE_TYPE" ] && VECTORSTORE_CHECK=skip
+case "${VECTORSTORE_CHECK:-${VECTORSTORE_TYPE:-chroma}}" in
+  skip) ;;
   sqlite-vec) ;;
   *)
     echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-chroma} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
@@ -168,8 +172,21 @@ echo "======================================================="
 echo "Starting... $(basename "$RUN_JAR")  port: $SERVER_PORT"
 echo "======================================================="
 
-java -jar "$RUN_JAR"
-# target/ 의 JAR 을 복사 없이 그대로 실행하려면 위 줄 대신 아래를 사용하세요.
+# 감독 실행 — 앱이 종료 코드 3 으로 끝나면(설정 화면·첫 실행 마법사의 [다시 시작]) 다시 띄운다. 그 밖의 종료 코드면 끝낸다.
+# RAG_AGENT_SUPERVISED=1 이 앱에게 "다시 띄워 줄 사람이 있다"고 알린다(FIRST_RUN_SETUP_DESIGN §5.4).
+RAG_AGENT_SUPERVISED=1
+export RAG_AGENT_SUPERVISED
+set +e
+while :; do
+  java -jar "$RUN_JAR"
+  EXIT_CODE=$?
+  [ "$EXIT_CODE" -eq 3 ] || break
+  echo "======================================================="
+  echo "다시 시작합니다(종료 코드 3)..."
+  echo "======================================================="
+done
+set -e
+# target/ 의 JAR 을 복사 없이 그대로 실행하려면 위 루프의 java 줄 대신 아래를 사용하세요.
 # java -jar "$JAR_PATH"
 # Exploded(계층 추출) 실행을 쓰려면 아래를 사용하세요.
 # java -jar "target/extracted/$(basename "$JAR_PATH")"
@@ -177,5 +194,6 @@ java -jar "$RUN_JAR"
 # java -jar "$RUN_JAR" >> run.log 2>&1
 
 echo "======================================================="
-echo "Done."
+echo "Done. (exit code $EXIT_CODE)"
 echo "======================================================="
+exit "$EXIT_CODE"

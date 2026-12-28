@@ -202,9 +202,9 @@ public class DataSourceConfig {
     @Bean
     @Primary
     public DataSource dataSource(SqliteVecStatus sqliteVecStatus) throws IOException {
-        Files.createDirectories(Path.of(dataDir));
         Path dbPath = resolveDbPath(dataDir, vectorStoreType, legacyVectorDbPath);
-        if (dbPath.getParent() != null) Files.createDirectories(dbPath.getParent());
+        verifyWritable(Path.of(dataDir));
+        if (dbPath.getParent() != null) verifyWritable(dbPath.getParent());
         if (!dbPath.equals(defaultDbPath(dataDir))) {
             warnLegacyPath(dbPath);
         }
@@ -231,6 +231,24 @@ public class DataSourceConfig {
         return new HikariDataSource(config);
     }
 
+    /**
+     * 데이터 폴더를 만들고 실제로 써 본다 — FIRST_RUN_SETUP_DESIGN §5.8. 실패하면 <b>어느 폴더에 왜 못 쓰는지와 무엇을 정하면 되는지</b>를
+     * 한 문장으로 말하고 멈춘다. systemd 서비스는 작업 폴더가 {@code /} 라 기본값 {@code ./data} 가 {@code /data} 가 되어, 예전에는
+     * SQLite 드라이버의 낯선 오류로만 드러났다.
+     */
+    static void verifyWritable(Path dir) {
+        Path abs = dir.toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(abs);
+            Path probe = Files.createTempFile(abs, ".write-check", ".tmp");
+            Files.delete(probe);
+        } catch (IOException | SecurityException e) {
+            throw new IllegalStateException("데이터 폴더에 쓸 수 없습니다: " + abs + " (" + e.getClass().getSimpleName() + ": "
+                    + e.getMessage() + ") — DATA_DIR 를 쓸 수 있는 폴더로 정하세요(서비스로 띄웠다면 WorkingDirectory 나 "
+                    + "Environment=DATA_DIR=… 를 정하세요; 작업 폴더가 / 이면 기본값 ./data 는 /data 가 됩니다).", e);
+        }
+    }
+
     /** 확장 상태 — {@code dataSource()} 가 채우고 벡터 저장소 쪽이 읽는다. */
     @Bean
     public SqliteVecStatus sqliteVecStatus() {
@@ -241,7 +259,7 @@ public class DataSourceConfig {
      * 풀을 만들기 전에 메모리 DB 에서 확장을 한 번 올려 본다 — init SQL 이 실패하면 풀의 모든 커넥션이 실패해 DB 전체가 안 열리기
      * 때문이다. 올라가면 {@code null}, 아니면 사유.
      */
-    static String probeExtension(String initSql) {
+    public static String probeExtension(String initSql) {
         java.util.Properties p = new java.util.Properties();
         p.setProperty("enable_load_extension", "true");
         try (java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:", p);

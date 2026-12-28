@@ -13,6 +13,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
    - 3.2 [환경변수 전체 목록](#32-환경변수-전체-목록)
    - 3.3 [application.properties 전용 설정](#33-applicationproperties-전용-설정)
 4. [실행 방법](#4-실행-방법)
+   - 4.0 [첫 실행 — 설정 없이 띄우기](#40-첫-실행--설정-없이-띄우기)
    - 4.1 [Docker Compose (권장)](#41-docker-compose-권장)
       - 4.1.1 [ChromaDB 백엔드](#411-chromadb-백엔드)
       - 4.1.2 [sqlite-vec 백엔드](#412-sqlite-vec-백엔드)
@@ -708,6 +709,33 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 ---
 
 ## 4. 실행 방법
+
+### 4.0 첫 실행 — 설정 없이 띄우기
+
+`.env` 도 `memory.db` 도 없이 띄워도 앱이 뜬다. 설계와 결정은 [FIRST_RUN_SETUP_DESIGN](design/FIRST_RUN_SETUP_DESIGN.md).
+
+1. **띄운다** — `scripts/run_by_jar.sh`(Windows 는 `.cmd`) 또는 `java -jar`. 스크립트는 `.env` 가 없어도 진행하고, 앱이 종료 코드 3 으로 끝나면 다시 띄운다(`RAG_AGENT_SUPERVISED=1` — 설정 화면·마법사의 [다시 시작]이 이것을 쓴다). `run_by_mvn.*` 는 Maven 이 종료 코드를 1 로 바꾸므로 [다시 시작]이 안내만 한다.
+2. **콘솔의 배너를 본다** — 열 주소(이 서버의 IP × 포트)와 **확인 코드**가 나온다. 같은 코드가 `{DATA_DIR}/setup-code.txt` 에도 있다(서비스면 `journalctl -u <서비스>`, Docker 면 `docker compose logs app`). 환경변수 `AUTH_SETUP_TOKEN`(32자 이상)을 정했으면 그 값이 코드다. 다른 PC 에서 안 열리면 방화벽(ufw · firewalld · 클라우드 보안 그룹)에서 포트를 연다.
+3. **브라우저로 연다** — 관리자가 없는 동안 모든 화면이 `/setup` 으로 가고 API 는 `503 RAG-CFG-002` 다. 마법사는 확인 코드(공백·하이픈·대소문자 무시) → 관리자 → 접속 방식(기본 로그인 필수) · 프록시 여부 → 답변 LLM → 문서 검색(임베딩 · 벡터 저장소) → 확인 순서이고, 뒤의 둘은 건너뛸 수 있다. [연결 시험]은 **이 서버에서** 나가므로 LLM 이 다른 PC 에 있으면 `localhost` 가 아니라 그 PC 의 IP 를 쓴다(LM Studio 는 "로컬 네트워크에서 제공"과 방화벽 허용 필요).
+4. **저장하면 다시 시작한다** — 감독 실행이면 자동, 아니면 안내대로 직접. 관리자는 바로 생기고 세션 쿠키가 `auto` 라 HTTP 로도 로그인된다.
+5. **설정 화면에서 마무리한다** — 맨 위 「준비 상태」가 기능별로 무엇이 안 되고 왜인지 말하고, 「기동 설정」 카드에서 나머지를 고친다(다시 시작해야 반영).
+
+화면에서 넣은 기동 설정은 `memory.db` 의 `boot_config` 에 **환경변수 이름 그대로** 있다. 우선순위는 `명령줄 · 시스템 속성 > 환경변수(.env) > 화면 > 기본값` 이라 `.env` 로 운영하던 배포는 바뀌지 않는다. 화면 값으로 꼬였으면 같은 이름의 환경변수로 덮어 띄우고 화면에서 고친다. 표를 통째로 비우려면 앱을 멈추고 `sqlite3 data/memory.db "DELETE FROM boot_config;"`.
+
+**systemd 예시** — 작업 폴더가 `/` 라 기본 `./data` 가 `/data` 가 되므로 `WorkingDirectory` 나 `DATA_DIR` 를 정한다(못 쓰는 폴더면 앱이 그 사실을 한 줄로 말하고 멈춘다). `Restart=on-failure` 는 종료 코드 3 도 다시 띄우므로 설정 화면의 [다시 시작]이 그대로 된다.
+
+```ini
+[Service]
+WorkingDirectory=/opt/rag-agent
+Environment=DATA_DIR=/opt/rag-agent/data
+Environment=RAG_AGENT_SUPERVISED=1
+ExecStart=/usr/bin/java -jar /opt/rag-agent/rag-agent.jar
+Restart=on-failure
+```
+
+**Docker** — 앱 설정은 없어도 되지만 `DOMAIN` 하나는 정한다: 정하지 않으면 Caddy 의 사이트 주소가 `localhost` 라 다른 PC 에서 서버 IP 로 열면 그 사이트에 걸리지 않는다(사설 IP 면 인증서 경고가 뜬다). 이미지가 Alpine 이라 내장 sqlite-vec 가 올라가지 않으므로 마법사가 Chroma(`docker compose --profile chroma`)를 고르게 안내한다.
+
+**app-launcher** — `java -jar` 로 띄운 앱은 마법사와 상관없이 뜨자마자 런처에 등록된다. 등록만 된 앱은 런처의 재시작 API 가 없으므로 첫 실행의 다시 시작은 실행 스크립트(종료 코드 3)나 안내로 한다. 권하는 순서: jar 로 한 번 띄움(자동 등록) → 마법사 → 다시 시작 → 런처에서 승인. 마법사로만 설정한 배포는 승인 때 `env-file` 줄이 필요 없다.
 
 ### 4.1 Docker Compose (권장)
 

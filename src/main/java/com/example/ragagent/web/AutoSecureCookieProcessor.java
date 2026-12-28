@@ -59,7 +59,7 @@ public class AutoSecureCookieProcessor extends Rfc6265CookieProcessor {
     }
 
     /** 직접 TLS 이거나 {@code X-Forwarded-Proto} 의 첫 값이 {@code https}. */
-    static boolean isHttps(HttpServletRequest request) {
+    public static boolean isHttps(HttpServletRequest request) {
         if (request == null) return false;
         if (request.isSecure()) return true;
         String proto = request.getHeader("X-Forwarded-Proto");

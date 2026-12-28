@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko" th:lang="${#locale.language}">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title th:text="#{setup.title}">첫 실행 설정</title>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap/css/bootstrap.min.css}"/>
+    <link rel="stylesheet" th:href="@{/css/theme.css}"/>
+    <script>
+        (function(){
+            var t=localStorage.getItem('theme')||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+            document.documentElement.setAttribute('data-theme',t);
+        })();
+    </script>
+    <style>
+        .wizard-step { display: none; }
+        .wizard-step.active { display: block; }
+        .wizard-nav .badge { font-weight: 500; }
+        .wizard-nav .badge.current { background: var(--bs-primary) !important; color: #fff !important; }
+    </style>
+</head>
+<!--/* FIRST_RUN_SETUP_DESIGN §4.5 — 한 페이지 안의 단계, 마지막에 한 번만 저장(POST /setup/complete). 세션을 쓰지 않고 요청마다 확인 코드를
+       싣는다. 화면에 넣는 글자는 전부 textContent 로 — innerHTML 을 쓰지 않는다. 비밀번호·코드는 sessionStorage 에 남기지 않는다. */-->
+<body class="bg-body-tertiary">
+<div class="container py-4" style="max-width:760px">
+    <h1 class="h4 fw-semibold mb-1" th:text="#{setup.title}">첫 실행 설정</h1>
+    <p class="text-muted small mb-3" th:text="#{setup.intro}">꼭 필요한 것만 묻습니다. 나머지는 설정 화면에서 마무리합니다.</p>
+
+    <div class="wizard-nav d-flex flex-wrap gap-1 mb-3 small">
+        <span class="badge text-bg-light" data-nav="1" th:text="#{setup.step.code}">① 확인 코드</span>
+        <span class="badge text-bg-light" data-nav="2" th:text="#{setup.step.admin}">② 관리자</span>
+        <span class="badge text-bg-light" data-nav="3" th:text="#{setup.step.access}">③ 접속</span>
+        <span class="badge text-bg-light" data-nav="4" th:text="#{setup.step.llm}">④ 답변 LLM</span>
+        <span class="badge text-bg-light" data-nav="5" th:text="#{setup.step.search}">⑤ 문서 검색</span>
+        <span class="badge text-bg-light" data-nav="6" th:text="#{setup.step.confirm}">⑥ 확인</span>
+    </div>
+
+    <div class="card shadow-sm"><div class="card-body">
+        <div id="wizard-error" class="alert alert-danger py-2 small d-none" role="alert"></div>
+
+        <!-- ① 확인 코드 -->
+        <section class="wizard-step" data-step="1">
+            <h2 class="h6" th:text="#{setup.step.code}">① 확인 코드</h2>
+            <p class="small text-muted" th:text="#{setup.code.help}">서버 콘솔이나 데이터 폴더의 setup-code.txt 에 있는 코드를 넣으세요.</p>
+            <input id="f-code" class="form-control font-monospace" autocomplete="off" spellcheck="false"
+                   th:placeholder="#{setup.code.placeholder}"/>
+        </section>
+
+        <!-- ② 관리자 -->
+        <section class="wizard-step" data-step="2">
+            <h2 class="h6" th:text="#{setup.step.admin}">② 관리자</h2>
+            <div class="row g-2">
+                <div class="col-md-6"><label class="form-label small" for="f-email" th:text="#{setup.admin.email}">이메일</label>
+                    <input id="f-email" type="email" class="form-control" autocomplete="username" data-keep/></div>
+                <div class="col-md-6"><label class="form-label small" for="f-name" th:text="#{setup.admin.name}">이름(선택)</label>
+                    <input id="f-name" class="form-control" data-keep/></div>
+                <div class="col-md-6"><label class="form-label small" for="f-pw" th:text="#{setup.admin.password}">비밀번호</label>
+                    <input id="f-pw" type="password" class="form-control" autocomplete="new-password"/></div>
+                <div class="col-md-6"><label class="form-label small" for="f-pw2" th:text="#{setup.admin.password-confirm}">비밀번호 확인</label>
+                    <input id="f-pw2" type="password" class="form-control" autocomplete="new-password"/></div>
+            </div>
+            <div class="form-text" th:text="#{setup.admin.rule}">10~72자, 영문·숫자·기호를 모두 넣으세요.</div>
+        </section>
+
+        <!-- ③ 접속 -->
+        <section class="wizard-step" data-step="3">
+            <h2 class="h6" th:text="#{setup.step.access}">③ 접속</h2>
+            <div class="mb-2">
+                <label class="form-label small" th:text="#{setup.access.mode}">접속 방식</label>
+                <div class="form-check"><input class="form-check-input" type="radio" name="f-mode" id="m-login" value="LOGIN" checked data-keep>
+                    <label class="form-check-label" for="m-login" th:text="#{setup.access.mode.login}">로그인 필수(권장)</label></div>
+                <div class="form-check"><input class="form-check-input" type="radio" name="f-mode" id="m-mgmt" value="MANAGEMENT_ONLY" data-keep>
+                    <label class="form-check-label" for="m-mgmt" th:text="#{setup.access.mode.management}">관리 기능만 로그인</label></div>
+                <div class="form-check"><input class="form-check-input" type="radio" name="f-mode" id="m-none" value="NONE" data-keep>
+                    <label class="form-check-label" for="m-none" th:text="#{setup.access.mode.none}">로그인 없음</label></div>
+                <div id="none-warning" class="alert alert-warning py-2 small mt-2 d-none">
+                    <label><input type="checkbox" id="f-confirm-none" class="form-check-input me-1"/>
+                        <span th:text="#{setup.access.none.confirm}">같은 네트워크의 누구나 관리 화면까지 쓸 수 있습니다 — 폐쇄망에서 혼자 쓸 때만</span></label>
+                </div>
+                <div class="form-text" th:text="#{setup.access.mode.later}">나중에 설정 화면에서 바꿀 수 있습니다.</div>
+            </div>
+            <div id="guest-box" class="mb-2 d-none">
+                <label class="form-label small" for="f-guest" th:text="#{setup.access.guest}">방문자 구분</label>
+                <select id="f-guest" class="form-select form-select-sm w-auto" data-keep>
+                    <option value="hybrid" th:text="#{setup.access.guest.hybrid}">브라우저마다(권장)</option>
+                    <option value="shared" th:text="#{setup.access.guest.shared}">모두 한 사람</option>
+                </select>
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="f-proxy" data-keep/>
+                <label class="form-check-label" for="f-proxy" th:text="#{setup.access.proxy}">리버스 프록시(Caddy 등) 뒤에서 돈다</label>
+                <div class="form-text" id="proxy-detected"></div>
+            </div>
+            <div class="small text-muted" id="info-https"></div>
+            <div class="small text-muted" id="info-data"></div>
+            <div class="small text-warning" id="info-data-warning"></div>
+            <div class="small text-muted" id="info-locked"></div>
+        </section>
+
+        <!-- ④ 답변 LLM -->
+        <section class="wizard-step" data-step="4">
+            <h2 class="h6"><span th:text="#{setup.step.llm}">④ 답변 LLM</span> <small class="text-muted" th:text="#{setup.optional}">(건너뛸 수 있음)</small></h2>
+            <p class="small text-muted" th:text="#{setup.llm.help}">OpenAI 호환 로컬 서버(LM Studio · llama-server)의 주소. 이 주소는 서버에서 본 주소입니다.</p>
+            <div class="input-group mb-1">
+                <input id="f-llm-url" class="form-control" placeholder="http://localhost:1234/v1" data-keep/>
+                <button type="button" class="btn btn-outline-secondary" id="btn-test-llm" th:text="#{setup.test}">연결 시험</button>
+            </div>
+            <div class="small text-info" id="llm-candidate"></div>
+            <div class="small" id="llm-result"></div>
+            <select id="f-llm-model" class="form-select mt-2 d-none" data-keep></select>
+        </section>
+
+        <!-- ⑤ 문서 검색 -->
+        <section class="wizard-step" data-step="5">
+            <h2 class="h6"><span th:text="#{setup.step.search}">⑤ 문서 검색</span> <small class="text-muted" th:text="#{setup.optional}">(건너뛸 수 있음)</small></h2>
+            <label class="form-label small" for="f-embed-url" th:text="#{setup.embed.url}">임베딩 서버 주소</label>
+            <div class="input-group mb-1">
+                <input id="f-embed-url" class="form-control" placeholder="http://localhost:1234/v1" data-keep/>
+                <button type="button" class="btn btn-outline-secondary" id="btn-test-embed" th:text="#{setup.test}">연결 시험</button>
+            </div>
+            <div class="small" id="embed-result"></div>
+            <div class="row g-2 mt-1">
+                <div class="col-md-8"><select id="f-embed-model" class="form-select d-none" data-keep></select></div>
+                <div class="col-md-4"><input id="f-embed-dim" class="form-control" th:placeholder="#{setup.embed.dim}" data-keep/></div>
+            </div>
+            <hr/>
+            <label class="form-label small" th:text="#{setup.vector.title}">벡터 저장소</label>
+            <div class="form-check"><input class="form-check-input" type="radio" name="f-vector" id="v-vec" value="sqlite-vec" checked data-keep>
+                <label class="form-check-label" for="v-vec" th:text="#{setup.vector.builtin}">내장(sqlite-vec, 권장)</label></div>
+            <div class="form-check"><input class="form-check-input" type="radio" name="f-vector" id="v-chroma" value="chroma" data-keep>
+                <label class="form-check-label" for="v-chroma" th:text="#{setup.vector.chroma}">Chroma 서버</label></div>
+            <div class="small" id="vec-builtin-info"></div>
+            <div id="chroma-box" class="row g-2 mt-1 d-none">
+                <div class="col-md-8"><input id="f-chroma-host" class="form-control" value="http://localhost" data-keep/></div>
+                <div class="col-md-4"><input id="f-chroma-port" class="form-control" value="8001" data-keep/></div>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="btn-test-vector" th:text="#{setup.test}">연결 시험</button>
+            <span class="small ms-2" id="vector-result"></span>
+        </section>
+
+        <!-- ⑥ 확인 -->
+        <section class="wizard-step" data-step="6">
+            <h2 class="h6" th:text="#{setup.step.confirm}">⑥ 확인</h2>
+            <dl class="row small mb-0" id="summary"></dl>
+            <div id="restart-box" class="alert alert-info small mt-3 d-none"></div>
+        </section>
+
+        <div class="d-flex gap-2 mt-3">
+            <button type="button" class="btn btn-outline-secondary" id="btn-prev" th:text="#{setup.prev}">이전</button>
+            <button type="button" class="btn btn-outline-secondary ms-auto d-none" id="btn-skip" th:text="#{setup.skip}">건너뛰기</button>
+            <button type="button" class="btn btn-primary" id="btn-next" th:text="#{setup.next}">다음</button>
+            <button type="button" class="btn btn-success d-none" id="btn-save" th:text="#{setup.save}">저장하고 다시 시작</button>
+        </div>
+    </div></div>
+</div>
+
+<script th:inline="javascript">
+(function () {
+    const M = {
+        badCode: /*[[#{setup.js.bad-code}]]*/ 'The code does not match.',
+        failed: /*[[#{setup.js.failed}]]*/ 'Request failed',
+        models: /*[[#{setup.js.models}]]*/ 'Reachable - {0} model(s)',
+        context: /*[[#{setup.js.context}]]*/ 'context {0}',
+        dim: /*[[#{setup.js.dim}]]*/ '{0} dimensions',
+        ok: /*[[#{setup.js.ok}]]*/ 'OK',
+        candidate: /*[[#{setup.js.candidate}]]*/ 'The server sends this test. If the LLM runs on your PC, try {0}',
+        https: /*[[#{setup.js.https}]]*/ 'Connected over HTTPS',
+        http: /*[[#{setup.js.http}]]*/ 'Connected over HTTP - passwords travel unencrypted; an HTTPS proxy is recommended for long-term use',
+        data: /*[[#{setup.js.data}]]*/ 'Data folder: {0}',
+        dataWarn: /*[[#{setup.js.data-warning}]]*/ 'This looks like a system folder. Set DATA_DIR and restart to move it.',
+        locked: /*[[#{setup.js.locked}]]*/ 'Set by environment variables (locked): {0}',
+        proxyDetected: /*[[#{setup.js.proxy-detected}]]*/ 'A proxy header was detected - turned on as suggested.',
+        vecOk: /*[[#{setup.js.vec-ok}]]*/ 'The built-in vector store works in this environment.',
+        vecNo: /*[[#{setup.js.vec-no}]]*/ 'The built-in vector store does not load here - choose Chroma.',
+        sAdmin: /*[[#{setup.js.s.admin}]]*/ 'Administrator',
+        sAccess: /*[[#{setup.js.s.access}]]*/ 'Access',
+        sLlm: /*[[#{setup.js.s.llm}]]*/ 'Answer LLM',
+        sEmbed: /*[[#{setup.js.s.embed}]]*/ 'Embedding',
+        sVector: /*[[#{setup.js.s.vector}]]*/ 'Vector store',
+        skipped: /*[[#{setup.js.skipped}]]*/ 'skipped (set up later in settings)',
+        restarting: /*[[#{setup.js.restarting}]]*/ 'Saved. Restarting...',
+        manual: /*[[#{setup.js.manual}]]*/ 'Saved. Restart the app to apply the startup settings (terminal: Ctrl+C and run again; service: systemctl restart; Docker: docker compose restart). You can log in already.',
+        timeout: /*[[#{setup.js.timeout}]]*/ 'The app did not come back within 60 seconds. Restart it yourself.',
+        goLogin: /*[[#{setup.js.go-login}]]*/ 'Go to login'
+    };
+    const $ = id => document.getElementById(id);
+    const fmt = (s, ...v) => v.reduce((a, x, i) => a.replace('{' + i + '}', x), s);
+    let step = 1, info = null;
+    const KEEP = 'setup-wizard';
+
+    function showError(msg) { const e = $('wizard-error'); e.textContent = msg || ''; e.classList.toggle('d-none', !msg); }
+    function setStep(n) {
+        step = n;
+        document.querySelectorAll('.wizard-step').forEach(s => s.classList.toggle('active', Number(s.dataset.step) === n));
+        document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('current', Number(b.dataset.nav) === n));
+        $('btn-prev').classList.toggle('invisible', n === 1);
+        $('btn-skip').classList.toggle('d-none', !(n === 4 || n === 5));
+        $('btn-next').classList.toggle('d-none', n === 6);
+        $('btn-save').classList.toggle('d-none', n !== 6);
+        if (n === 6) renderSummary();
+        showError('');
+    }
+    async function post(url, body) {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({ code: $('f-code').value }, body || {})) });
+        let data = {};
+        try { data = await r.json(); } catch (e) { /* 본문 없음 */ }
+        if (!r.ok) throw new Error(data.message || (M.failed + ' (' + r.status + ')'));
+        return data;
+    }
+    function mode() { return document.querySelector('input[name=f-mode]:checked').value; }
+    function vectorType() { return document.querySelector('input[name=f-vector]:checked').value; }
+    function fillSelect(sel, ids, preferred) {
+        while (sel.firstChild) sel.removeChild(sel.firstChild);
+        ids.forEach(id => { const o = document.createElement('option'); o.value = id; o.textContent = id; sel.appendChild(o); });
+        if (preferred && ids.includes(preferred)) sel.value = preferred;
+        sel.classList.toggle('d-none', ids.length === 0);
+    }
+    function result(el, ok, text) { el.textContent = text; el.className = 'small ' + (ok ? 'text-success' : 'text-danger'); }
+
+    /* 비밀이 아닌 입력만 이 탭에 남긴다(새로 고침 대비) */
+    function keep() {
+        const v = {};
+        document.querySelectorAll('[data-keep]').forEach(el => {
+            if (el.type === 'radio') { if (el.checked) v[el.name] = el.value; } else if (el.type === 'checkbox') v[el.id] = el.checked; else v[el.id] = el.value;
+        });
+        try { sessionStorage.setItem(KEEP, JSON.stringify(v)); } catch (e) { /* 무시 */ }
+    }
+    function restore() {
+        let v; try { v = JSON.parse(sessionStorage.getItem(KEEP) || '{}'); } catch (e) { v = {}; }
+        document.querySelectorAll('[data-keep]').forEach(el => {
+            if (el.type === 'radio') { if (v[el.name] !== undefined) el.checked = v[el.name] === el.value; }
+            else if (el.type === 'checkbox') { if (v[el.id] !== undefined) el.checked = v[el.id]; }
+            else if (v[el.id] !== undefined && el.tagName !== 'SELECT') el.value = v[el.id];
+        });
+    }
+    document.addEventListener('change', keep);
+
+    function syncAccess() {
+        const m = mode();
+        $('none-warning').classList.toggle('d-none', m !== 'NONE');
+        $('guest-box').classList.toggle('d-none', m === 'LOGIN');
+        $('chroma-box').classList.toggle('d-none', vectorType() !== 'chroma');
+    }
+    document.querySelectorAll('input[name=f-mode], input[name=f-vector]').forEach(r => r.addEventListener('change', syncAccess));
+
+    async function verify() {
+        info = await post('/setup/verify');
+        $('info-https').textContent = info.https ? M.https : M.http;
+        $('info-data').textContent = fmt(M.data, info.dataDir);
+        $('info-data-warning').textContent = info.dataDirWarning ? M.dataWarn : '';
+        const locked = Object.keys(info.locked || {});
+        $('info-locked').textContent = locked.length ? fmt(M.locked, locked.join(', ')) : '';
+        if (info.behindProxy && !sessionStorage.getItem(KEEP)) { $('f-proxy').checked = true; $('proxy-detected').textContent = M.proxyDetected; }
+        if (info.llmCandidate) $('llm-candidate').textContent = fmt(M.candidate, info.llmCandidate);
+        $('vec-builtin-info').textContent = info.sqliteVecAvailable ? M.vecOk : M.vecNo;
+        $('vec-builtin-info').className = 'small ' + (info.sqliteVecAvailable ? 'text-success' : 'text-warning');
+        if (!info.sqliteVecAvailable && !sessionStorage.getItem(KEEP)) { $('v-chroma').checked = true; syncAccess(); }
+    }
+
+    function validateAdmin() {
+        const email = $('f-email').value.trim(), pw = $('f-pw').value;
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return /*[[#{setup.js.email}]]*/ 'Enter a valid email.';
+        if (!/^(?=.*[a-zA-Z])(?=.*\d)(?=.*[^a-zA-Z\d\s]).{10,72}$/.test(pw)) return /*[[#{setup.admin.rule}]]*/ 'Password rule';
+        if (pw !== $('f-pw2').value) return /*[[#{setup.js.mismatch}]]*/ 'Passwords differ.';
+        return null;
+    }
+
+    $('btn-next').addEventListener('click', async () => {
+        try {
+            if (step === 1) { await verify(); }
+            if (step === 2) { const e = validateAdmin(); if (e) { showError(e); return; } }
+            if (step === 3 && mode() === 'NONE' && !$('f-confirm-none').checked) { showError(/*[[#{setup.access.none.confirm}]]*/ 'Confirm'); return; }
+            setStep(step + 1);
+        } catch (e) { showError(e.message); }
+    });
+    $('btn-prev').addEventListener('click', () => { if (step > 1) setStep(step - 1); });
+    $('btn-skip').addEventListener('click', () => {
+        if (step === 4) { $('f-llm-url').value = ''; fillSelect($('f-llm-model'), []); }
+        if (step === 5) { $('f-embed-url').value = ''; fillSelect($('f-embed-model'), []); $('f-embed-dim').value = ''; }
+        keep(); setStep(step + 1);
+    });
+
+    $('btn-test-llm').addEventListener('click', async () => {
+        const el = $('llm-result');
+        try {
+            const r = await post('/setup/test/llm', { baseUrl: $('f-llm-url').value, model: $('f-llm-model').value || '' });
+            if (!r.ok) { result(el, false, r.message); return; }
+            fillSelect($('f-llm-model'), r.models || [], r.model);
+            result(el, true, fmt(M.models, (r.models || []).length) + (r.contextTokens ? ' · ' + fmt(M.context, r.contextTokens) : ''));
+            if (!$('f-embed-url').value) $('f-embed-url').value = $('f-llm-url').value;
+        } catch (e) { result(el, false, e.message); }
+    });
+    $('btn-test-embed').addEventListener('click', async () => {
+        const el = $('embed-result');
+        try {
+            const r = await post('/setup/test/embedding', { baseUrl: $('f-embed-url').value, model: $('f-embed-model').value || '' });
+            if (!r.ok) { result(el, false, r.message); return; }
+            const embedLike = (r.models || []).filter(id => /embed/i.test(id));
+            fillSelect($('f-embed-model'), r.models || [], r.model || embedLike[0]);
+            if (r.dimensions) $('f-embed-dim').value = r.dimensions;
+            result(el, true, fmt(M.models, (r.models || []).length) + (r.dimensions ? ' · ' + fmt(M.dim, r.dimensions) : ''));
+        } catch (e) { result(el, false, e.message); }
+    });
+    $('f-embed-model').addEventListener('change', () => $('btn-test-embed').click());
+    $('btn-test-vector').addEventListener('click', async () => {
+        const el = $('vector-result');
+        try {
+            const r = await post('/setup/test/vector', { type: vectorType(), chromaHost: $('f-chroma-host').value, chromaPort: $('f-chroma-port').value });
+            result(el, r.ok, r.ok ? M.ok : r.message);
+        } catch (e) { result(el, false, e.message); }
+    });
+
+    function renderSummary() {
+        const dl = $('summary');
+        while (dl.firstChild) dl.removeChild(dl.firstChild);
+        const row = (k, v) => { const dt = document.createElement('dt'); dt.className = 'col-sm-3'; dt.textContent = k;
+            const dd = document.createElement('dd'); dd.className = 'col-sm-9'; dd.textContent = v; dl.appendChild(dt); dl.appendChild(dd); };
+        row(M.sAdmin, $('f-email').value.trim());
+        const modeLabel = document.querySelector('label[for=' + document.querySelector('input[name=f-mode]:checked').id + ']').textContent;
+        row(M.sAccess, modeLabel + ($('f-proxy').checked ? ' · proxy' : '') + (info && info.https ? ' · HTTPS' : ' · HTTP'));
+        row(M.sLlm, $('f-llm-url').value ? $('f-llm-url').value + ' · ' + ($('f-llm-model').value || '?') : M.skipped);
+        row(M.sEmbed, $('f-embed-url').value ? $('f-embed-url').value + ' · ' + ($('f-embed-model').value || '?') + ($('f-embed-dim').value ? ' · ' + fmt(M.dim, $('f-embed-dim').value) : '') : M.skipped);
+        row(M.sVector, vectorType() === 'chroma' ? 'Chroma ' + $('f-chroma-host').value + ':' + $('f-chroma-port').value : 'sqlite-vec');
+    }
+
+    async function bootId() {
+        try { const r = await fetch('/api/v1/health', { cache: 'no-store' }); return r.ok ? (await r.json()).bootId : null; } catch (e) { return null; }
+    }
+    $('btn-save').addEventListener('click', async () => {
+        $('btn-save').disabled = true;
+        const before = await bootId();
+        try {
+            const r = await post('/setup/complete', {
+                email: $('f-email').value, displayName: $('f-name').value, password: $('f-pw').value, passwordConfirm: $('f-pw2').value,
+                authMode: mode(), confirmNoLogin: $('f-confirm-none').checked, guestIdentity: $('f-guest').value,
+                trustForwardedFor: $('f-proxy').checked,
+                llmBaseUrl: $('f-llm-url').value, llmModel: $('f-llm-model').value || '',
+                embedUrls: $('f-embed-url').value, embedModel: $('f-embed-model').value || '', embedDimensions: $('f-embed-dim').value,
+                vectorType: vectorType(), chromaHost: $('f-chroma-host').value, chromaPort: $('f-chroma-port').value
+            });
+            try { sessionStorage.removeItem(KEEP); } catch (e) { /* 무시 */ }
+            const box = $('restart-box'); box.classList.remove('d-none');
+            const link = document.createElement('a'); link.href = r.next; link.className = 'ms-2'; link.textContent = M.goLogin;
+            if (!r.restarting) { box.textContent = M.manual; box.appendChild(link); return; }
+            box.textContent = M.restarting;
+            const started = Date.now();
+            const tick = async () => {
+                const now = await bootId();
+                if (now && now !== before) { location.href = r.next; return; }
+                if (Date.now() - started > 60000) { box.textContent = M.timeout; box.appendChild(link); return; }
+                setTimeout(tick, 2000);
+            };
+            setTimeout(tick, 2000);
+        } catch (e) { showError(e.message); $('btn-save').disabled = false; }
+    });
+
+    restore();
+    syncAccess();
+    setStep(1);
+})();
+</script>
+</body>
+</html>

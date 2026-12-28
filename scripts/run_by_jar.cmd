@@ -54,15 +54,17 @@ echo =======================================================
 echo working directory: %CD%
 
 set "ENV_FILE=.env"
-if not exist "%ENV_FILE%" (
-    echo ERROR: .env not found at %CD%\%ENV_FILE%
-    echo        copy .env.example .env, fill in the values and run again.
-    set "EXIT_CODE=1"
-    goto :end
+set "NO_ENV_FILE="
+REM No .env is fine: on a first run the browser setup wizard (/setup) asks for the
+REM minimum and keeps the settings in data\memory.db. The setup code and the
+REM addresses to open are printed in the app log banner below.
+if exist "%ENV_FILE%" (
+    echo Loading...
+    for /f "usebackq tokens=1,* delims==" %%A in (`findstr /v "^#" .env`) do SET %%A=%%B
+) else (
+    echo NOTICE: no .env at %CD% - starting without environment variables. On a first run open /setup in a browser.
+    set "NO_ENV_FILE=1"
 )
-
-echo Loading...
-for /f "usebackq tokens=1,* delims==" %%A in (`findstr /v "^#" .env`) do SET %%A=%%B
 
 set "SERVER_PORT=8081"
 
@@ -137,8 +139,11 @@ if not defined JAR_NAME (
     )
 )
 
-REM this script starts no Chroma server: with the chroma backend it must already run
-if /i not "%VECTORSTORE_TYPE%"=="sqlite-vec" (
+REM this script starts no Chroma server: with the chroma backend it must already run.
+REM Without .env the vector store is chosen in the setup wizard or settings (default sqlite-vec).
+set "VS_CHECK=%VECTORSTORE_TYPE%"
+if defined NO_ENV_FILE if not defined VECTORSTORE_TYPE set "VS_CHECK=sqlite-vec"
+if /i not "%VS_CHECK%"=="sqlite-vec" (
     echo WARNING: VECTORSTORE_TYPE=%VECTORSTORE_TYPE% - this script does not start Chroma.
     echo          Chroma must already be running, or set VECTORSTORE_TYPE=sqlite-vec in .env.
 )
@@ -170,8 +175,18 @@ REM is 8 and 38 is the most this JDK accepts. How to recognize it:
 REM docs\OPERATOR_MANUAL.md, chapter 8.
 set "JAVA_STACK=-XX:StackShadowPages=38"
 
+REM Supervised run: exit code 3 means "restart me" (the Restart button in settings
+REM and in the setup wizard). Any other exit code ends the script.
+set "RAG_AGENT_SUPERVISED=1"
+:run_app
 java %JAVA_ENC% %JAVA_STACK% -jar "data\rag-agent.jar"
 set "EXIT_CODE=!ERRORLEVEL!"
+if "!EXIT_CODE!"=="3" (
+    echo =======================================================
+    echo Restarting ^(exit code 3^)...
+    echo =======================================================
+    goto :run_app
+)
 REM java %JAVA_ENC% %JAVA_STACK% -jar "data\rag-agent.jar" >> run.log 2>&1
 
 echo =======================================================

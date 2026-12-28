@@ -549,7 +549,23 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 
 실측: jar 를 감독 실행 흉내(종료 코드 3 이면 다시 띄우는 셸 루프)로 띄워 화면에서 `EMBED_BASE_URLS` 를 저장 → 다음 기동이 그 값을 읽었고(`[BOOT CONFIG] … 1개를 읽었다`), `POST /admin/boot/restart` → **종료 코드 3** → 루프가 다시 띄워 `bootId` 가 바뀌었다. 첫 시도는 종료 코드 0 이었다 — 가상 스레드에서 `SpringApplication.exit` 가 던져 `System.exit(3)` 에 닿지 못하고 컨텍스트만 닫힌 JVM 이 정상 종료했다. 플랫폼 스레드 + `finally` 의 `System.exit(3)` 으로 고쳤다.
 
-### 12.5 그 뒤 단계
+### 12.5 3단계 — 첫 실행 마법사 (2026-12-28)
 
-§9 그대로 — 3 마법사 + 확인 코드 + `SetupGateFilter` + 실행 스크립트 + `SetupBanner` + `DataDirCheck` · 4 `SecretBox`(D1). 마지막에 전체 테스트(`./mvnw test`)를 한 번 돌린다.
+| 자리 | 구현 |
+|---|---|
+| 확인 코드 | `setup/SetupCode` — `AUTH_SETUP_TOKEN`(32자 이상)이 있으면 그 값 그대로, 없으면 Base32 32글자(헷갈리는 I·O·0·1 제외)를 `setup-code.txt`(POSIX 600)에 남기고 관리자가 생길 때까지 유지, 입력은 공백·하이픈·대소문자 무시, 상수 시간 비교, 관리자를 만들면 파일 삭제. 예전 `POST /setup`(관리자만 만드는 폼)도 이 코드를 받는다 |
+| 게이트 | `setup/SetupGateFilter` + `SetupGateConfig`(보안 필터 앞) — 통과 목록 §5.2 그대로, 사용자가 생기면 다시 묻지 않고, DB 를 묻지 못하면 막지 않는다 |
+| 마법사 | `templates/setup/wizard.html`(기본 레이아웃 없이, DOM 은 `textContent` 만) + `setup/SetupWizardController`(`/setup/verify` · `/setup/test/{llm,embedding,vector}` · `/setup/complete`). 이전 `auth/setup.html` 은 지웠다. 저장은 한 트랜잭션, 두 번째 저장은 409, 저장 뒤 `AppRestarter` → 새 `bootId` 가 보이면 로그인 화면으로 |
+| 연결 시험 | `setup/SetupProbe` — `java.net.http` 클라이언트(리다이렉트 안 따름 · 연결 3초 · 읽기 5초), 실패를 refused · timeout · http · model-missing 으로 나눠 말한다. LLM 은 모델 목록 + `ContextWindowProbe`. **1토큰 추론 시험은 넣지 않았다**(모델 목록·창까지) |
+| 접속 감지 | `setup/AccessDetector` — 사설·루프백 주소가 보낸 `X-Forwarded-For` 면 프록시 뒤 제안, 다른 PC 면 그 PC 의 IP 로 LLM 주소 후보 |
+| 배너 · 데이터 폴더 | `setup/SetupBanner`(관리자가 없을 때 열 주소·코드·파일·방화벽 안내) · `DataSourceConfig.verifyWritable()`(DataSource 전에 써 보고 못 쓰면 `DATA_DIR`·`WorkingDirectory` 를 말하며 멈춤) |
+| 보안 배선 | `SecurityConfig` — `/setup/**` CSRF 예외 · 정식 인증 체인의 permitAll · `NoAuthAutoLoginFilter` 통과 · `RateLimitFilter` 의 `setup` 버킷(쓰기만, 분당 10) |
+| 실행 스크립트 | `run_by_jar.{sh,cmd}` — `.env` 가 없어도 진행, `RAG_AGENT_SUPERVISED=1` 로 띄우고 종료 코드 3 이면 다시 실행. `run_by_mvn.*` 는 `.env` 만 선택(Maven 이 종료 코드를 1 로 바꿔 감독 실행이 안 된다) |
+| 문서 | OPERATOR_MANUAL §4.0(첫 실행 · 복구 SQL · systemd 예시 · Docker 의 `DOMAIN` · 런처 순서) · `.env.example*` 의 쿠키 값 `auto` · ERROR_CODES `RAG-CFG-002` · CLAUDE.md |
+
+실측(2026-12-28, 이 PC): 빈 데이터 폴더 · 환경변수 없이 jar 를 감독 루프로 띄움 → 배너에 주소 셋과 코드 → `/` 302 `/setup`, `/api/v1/readiness` 503 `RAG-CFG-002` → 브라우저 마법사에 코드를 **소문자·공백으로** 넣어 통과 → 이 PC 의 llama-server(1234)를 시험해 모델 1개·창 16,384 → 임베딩 건너뜀 · 내장 sqlite-vec 정상 → 저장 → 종료 코드 3 → 다시 뜬 앱이 기동 설정 4개를 읽고 프로바이더 `local` 을 등록, `setup-code.txt` 삭제, 배너 없음 → 화면은 `/login` 으로. HTTP 요청의 세션 쿠키에는 `Secure` 가 없고 `X-Forwarded-Proto: https` 요청에는 있다.
+
+### 12.6 그 뒤 단계
+
+§9 그대로 — 4 `SecretBox`(D1). 마지막에 전체 테스트(`./mvnw test`)를 한 번 돌린다.
 
