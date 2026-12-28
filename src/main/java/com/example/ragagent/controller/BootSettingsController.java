@@ -45,6 +45,13 @@ public class BootSettingsController {
     private final ObjectProvider<FeatureReadinessService> readiness;
     private final ObjectProvider<SqliteUserDetailsService> users;
     private final ObjectProvider<PasswordEncoder> encoder;
+    private ObjectProvider<com.example.ragagent.config.boot.SecretBox> secrets;
+
+    /** 비밀 값의 암호화 — 생성자를 테스트가 직접 부르므로 세터 주입. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSecrets(ObjectProvider<com.example.ragagent.config.boot.SecretBox> secrets) {
+        this.secrets = secrets;
+    }
 
     public BootSettingsController(BootConfigRepository repo, BootSettingSources sources, AppRestarter restarter,
                                   AuditLogger audit, ObjectProvider<FeatureReadinessService> readiness,
@@ -80,7 +87,10 @@ public class BootSettingsController {
         }
         String authProblem = checkAuthChange(name, normalized, confirmNoLogin, adminPassword);
         if (authProblem != null) return render(model, name, authProblem);
-        repo.upsert(name, normalized, setting.secret(), ctx == null ? null : ctx.userId());
+        if (sameMcpKeys(name, normalized)) return render(model, name, "boot.error.mcp-same");
+        // 비밀 값은 DB 밖의 키로 암호화해 둔다(D1) — 감사 로그에는 이름만
+        String stored = setting.secret() ? secrets.getObject().encrypt(normalized) : normalized;
+        repo.upsert(name, stored, setting.secret(), ctx == null ? null : ctx.userId());
         audit.log("boot.update", name);
         invalidateReadiness();
         return render(model, name, null);
@@ -135,6 +145,28 @@ public class BootSettingsController {
             }
         }
         return null;
+    }
+
+    /** MCP 의 두 키가 같으면 MCP 서버가 기동을 멈춘다 — 저장 전에 막는다. */
+    boolean sameMcpKeys(String name, String value) {
+        String other = switch (name) {
+            case "MCP_READ_API_KEY" -> "MCP_ADMIN_API_KEY";
+            case "MCP_ADMIN_API_KEY" -> "MCP_READ_API_KEY";
+            default -> null;
+        };
+        if (other == null) return false;
+        BootConfigRepository.Row row = repo.findAll().get(other);
+        String otherValue;
+        if (row != null) {
+            try {
+                otherValue = row.secret() ? secrets.getObject().decrypt(row.value()) : row.value();
+            } catch (RuntimeException e) {
+                return false;
+            }
+        } else {
+            otherValue = sources.startupValue(other);
+        }
+        return value.equals(otherValue);
     }
 
     private void invalidateReadiness() {

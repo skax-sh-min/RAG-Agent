@@ -36,9 +36,16 @@ public class BootSettingSources {
 
     private final Map<String, Startup> startup = new LinkedHashMap<>();
     private final BootConfigRepository repo;
+    private final SecretBox secrets;
 
     public BootSettingSources(ConfigurableEnvironment env, BootConfigRepository repo) {
+        this(env, repo, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public BootSettingSources(ConfigurableEnvironment env, BootConfigRepository repo, SecretBox secrets) {
         this.repo = repo;
+        this.secrets = secrets;
         PropertySource<?> screen = env.getPropertySources().get(BootConfigEnvironmentPostProcessor.SOURCE_NAME);
         for (BootSetting s : BootSettingCatalog.ALL) {
             String name = s.name();
@@ -69,7 +76,8 @@ public class BootSettingSources {
             BootConfigRepository.Row row = stored.get(s.name());
             String storedValue = row == null ? null : row.value();
             boolean locked = st.source() == Source.ENV;
-            boolean pending = !locked && !Objects.equals(normalizedOrRaw(s, storedValue), st.screenValue());
+            String comparable = row != null && row.secret() ? decryptOrNull(storedValue) : normalizedOrRaw(s, storedValue);
+            boolean pending = !locked && !Objects.equals(comparable, st.screenValue());
             out.add(new Row(s, s.secret() ? mask(st.effective()) : st.effective(), st.source(),
                     s.secret() && storedValue != null ? "•••" : storedValue, pending, locked));
         }
@@ -105,6 +113,15 @@ public class BootSettingSources {
     public String storedOrStartup(String name) {
         BootConfigRepository.Row row = safeFindAll().get(name);
         return row != null ? row.value() : startupValue(name);
+    }
+
+    private String decryptOrNull(String cipher) {
+        if (cipher == null || secrets == null) return cipher;
+        try {
+            return secrets.decrypt(cipher);
+        } catch (IllegalArgumentException e) {
+            return cipher;   // 풀지 못하는 값은 기동 때 값과 다르다 — 재시작해도 쓰이지 않지만 "저장됨"은 보인다
+        }
     }
 
     private Map<String, BootConfigRepository.Row> safeFindAll() {

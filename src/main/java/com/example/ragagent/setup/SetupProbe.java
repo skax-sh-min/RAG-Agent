@@ -70,6 +70,28 @@ public final class SetupProbe {
         return s.endsWith("/v1") ? s : s + "/v1";
     }
 
+    /** 원격 API 의 OpenAI 호환 주소 — {@code application.properties} 의 프로바이더 기본값과 같다. */
+    public static String remoteBase(String service) {
+        return switch (service == null ? "" : service.toLowerCase(java.util.Locale.ROOT)) {
+            case "openai" -> "https://api.openai.com/v1";
+            case "gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai";
+            default -> null;
+        };
+    }
+
+    /** 원격 API — 키로 모델 목록을 받아 본다(키가 맞는가). 창은 재지 않는다. */
+    public static Result remote(String service, String apiKey) {
+        String base = remoteBase(service);
+        if (base == null) return Result.fail("invalid", "서비스는 openai 또는 gemini 입니다");
+        if (apiKey == null || apiKey.isBlank()) return Result.fail("invalid", "API 키를 넣으세요");
+        try {
+            List<String> ids = models(base, apiKey.strip());
+            return Result.ok(Map.of("models", ids.size() > 50 ? ids.subList(0, 50) : ids, "modelCount", ids.size()));
+        } catch (Exception e) {
+            return classify(e);
+        }
+    }
+
     /** LLM — 닿는가, 모델 목록, 고른 모델이 있는가, 창. */
     public static Result llm(String rawBase, String model) {
         String base = normalizeBase(rawBase);
@@ -158,8 +180,13 @@ public final class SetupProbe {
     }
 
     private static List<String> models(String base) throws Exception {
-        HttpResponse<String> r = CLIENT.send(HttpRequest.newBuilder(URI.create(base + "/models")).timeout(READ).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
+        return models(base, null);
+    }
+
+    private static List<String> models(String base, String apiKey) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + "/models")).timeout(READ).GET();
+        if (apiKey != null) b.header("Authorization", "Bearer " + apiKey);
+        HttpResponse<String> r = CLIENT.send(b.build(), HttpResponse.BodyHandlers.ofString());
         if (r.statusCode() / 100 != 2) throw new HttpStatus(r.statusCode());
         JsonNode data = LenientJson.MAPPER.readTree(r.body()).path("data");
         if (!data.isArray()) throw new IllegalStateException("모델 목록이 아닌 응답입니다 — OpenAI 호환 주소(…/v1)인지 확인하세요");
@@ -189,7 +216,10 @@ public final class SetupProbe {
             if (c instanceof ConnectException) {
                 return Result.fail("refused", "연결이 거부됐습니다 — 서버가 꺼져 있거나 그 PC 안에서만 받도록 되어 있습니다");
             }
-            if (c instanceof HttpStatus h) return Result.fail("http", "서버가 HTTP " + h.status + " 로 답했습니다");
+            if (c instanceof HttpStatus h) {
+                return Result.fail("http", h.status == 401 || h.status == 403 ? "키가 받아들여지지 않았습니다(HTTP " + h.status + ")"
+                        : "서버가 HTTP " + h.status + " 로 답했습니다");
+            }
         }
         if (e instanceof InterruptedException) Thread.currentThread().interrupt();
         String m = e.getMessage();

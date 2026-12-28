@@ -120,4 +120,20 @@ class SetupWizardCompleteTest {
         b.put("passwordConfirm", "short");
         assertThat(controller.complete(b, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(400);
     }
+
+    @Test
+    @DisplayName("원격 API — 키를 암호화해 boot_config 에 비밀 행으로, 로컬 프로바이더 편집은 만들지 않는다")
+    void remoteKey() {
+        Map<String, Object> b = body();
+        b.put("llmKind", "remote");
+        b.put("remoteService", "openai");
+        b.put("remoteKey", "sk-test-0123456789");
+        assertThat(controller.complete(b, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(200);
+        BootConfigRepository.Row row = new BootConfigRepository(jdbc).findAll().get("OPENAI_API_KEY");
+        assertThat(row.secret()).isTrue();
+        assertThat(row.value()).doesNotContain("sk-test");
+        assertThat(com.example.ragagent.config.boot.SecretBox.existing(dir).orElseThrow().decrypt(row.value()))
+                .isEqualTo("sk-test-0123456789");
+        assertThat(new ProviderOverrideRepository(jdbc).findAll()).doesNotContainKey("local");
+    }
 }

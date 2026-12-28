@@ -122,7 +122,34 @@ public class SetupWizardController {
     public ResponseEntity<Map<String, Object>> testLlm(@RequestBody Map<String, Object> body) {
         var denied = guard(body);
         if (denied != null) return denied;
+        if ("remote".equals(str(body, "kind"))) {
+            return ResponseEntity.ok(result(SetupProbe.remote(str(body, "service"), str(body, "apiKey"))));
+        }
         return ResponseEntity.ok(result(SetupProbe.llm(str(body, "baseUrl"), str(body, "model"))));
+    }
+
+    /** 비밀 값의 암호화(D1) — 생성자를 테스트가 직접 부르므로 세터 주입, 없으면 데이터 폴더의 상자. */
+    private com.example.ragagent.config.boot.SecretBox secrets;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSecrets(com.example.ragagent.config.boot.SecretBox secrets) {
+        this.secrets = secrets;
+    }
+
+    private com.example.ragagent.config.boot.SecretBox secrets() {
+        return secrets != null ? secrets : com.example.ragagent.config.boot.SecretBox.forDataDir(Path.of(dataDir));
+    }
+
+    /** 원격 API 키 → 그 환경변수 이름과 값. 원격을 고르지 않았으면 {@code null}. */
+    static Map.Entry<String, String> remoteKey(Map<String, Object> body) {
+        if (!"remote".equals(str(body, "llmKind"))) return null;
+        String name = switch (str(body, "remoteService").toLowerCase(Locale.ROOT)) {
+            case "openai" -> "OPENAI_API_KEY";
+            case "gemini" -> "GEMINI_API_KEY1";
+            default -> throw new IllegalArgumentException("원격 서비스는 openai 또는 gemini 입니다");
+        };
+        String value = BootSettingCatalog.find(name).orElseThrow().normalize(str(body, "remoteKey"));
+        return Map.entry(name, value);
     }
 
     @PostMapping("/setup/test/embedding")
@@ -162,12 +189,15 @@ public class SetupWizardController {
 
         Map<String, String> boot;
         ProviderOverride llm;
+        Map.Entry<String, String> remote;
         try {
             boot = bootValues(body);
-            llm = localLlm(body);
+            remote = remoteKey(body);
+            llm = remote == null ? localLlm(body) : null;
         } catch (IllegalArgumentException e) {
             return error(HttpStatus.BAD_REQUEST, "invalid", e.getMessage());
         }
+        String remoteCipher = remote == null ? null : secrets().encrypt(remote.getValue());
 
         String displayName = str(body, "displayName").strip();
         String adminId = UUID.randomUUID().toString();
@@ -176,12 +206,14 @@ public class SetupWizardController {
             if (users.adminExists()) return false;            // 동시에 둘이 저장하면 한쪽만 이긴다(pool=1 이 직렬로 만든다)
             users.createAdminUser(adminId, email, hash, displayName.isEmpty() ? null : displayName);
             boot.forEach((k, v) -> bootRepo.upsert(k, v, false, adminId));
+            if (remote != null) bootRepo.upsert(remote.getKey(), remoteCipher, true, adminId);
             if (llm != null) providerRepo.upsert(llm);
             return true;
         });
         if (!Boolean.TRUE.equals(created)) return error(HttpStatus.CONFLICT, "already-set-up", "이미 설정되었습니다 — 로그인하세요");
         code.discard();
-        audit.log("setup.complete", adminId, Map.of("bootKeys", List.copyOf(boot.keySet()), "localLlm", llm != null));
+        audit.log("setup.complete", adminId, Map.of("bootKeys", List.copyOf(boot.keySet()), "localLlm", llm != null,
+                "remoteKey", remote == null ? "" : remote.getKey()));
         log.info("[SETUP] 첫 실행 설정을 마쳤다 — 관리자 {} · 기동 설정 {}개 · 로컬 LLM {}", email, boot.size(), llm != null);
 
         AppRestarter.Method m = restarter.restart();

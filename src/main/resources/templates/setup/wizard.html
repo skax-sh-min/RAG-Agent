@@ -100,14 +100,34 @@
         <!-- ④ 답변 LLM -->
         <section class="wizard-step" data-step="4">
             <h2 class="h6"><span th:text="#{setup.step.llm}">④ 답변 LLM</span> <small class="text-muted" th:text="#{setup.optional}">(건너뛸 수 있음)</small></h2>
-            <p class="small text-muted" th:text="#{setup.llm.help}">OpenAI 호환 로컬 서버(LM Studio · llama-server)의 주소. 이 주소는 서버에서 본 주소입니다.</p>
-            <div class="input-group mb-1">
-                <input id="f-llm-url" class="form-control" placeholder="http://localhost:1234/v1" data-keep/>
-                <button type="button" class="btn btn-outline-secondary" id="btn-test-llm" th:text="#{setup.test}">연결 시험</button>
+            <div class="mb-2">
+                <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="f-llm-kind" id="k-local" value="local" checked data-keep>
+                    <label class="form-check-label" for="k-local" th:text="#{setup.llm.local}">로컬 서버</label></div>
+                <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="f-llm-kind" id="k-remote" value="remote" data-keep>
+                    <label class="form-check-label" for="k-remote" th:text="#{setup.llm.remote}">원격 API</label></div>
             </div>
-            <div class="small text-info" id="llm-candidate"></div>
-            <div class="small" id="llm-result"></div>
-            <select id="f-llm-model" class="form-select mt-2 d-none" data-keep></select>
+            <div id="llm-local-box">
+                <p class="small text-muted" th:text="#{setup.llm.help}">OpenAI 호환 로컬 서버(LM Studio · llama-server)의 주소. 이 주소는 서버에서 본 주소입니다.</p>
+                <div class="input-group mb-1">
+                    <input id="f-llm-url" class="form-control" placeholder="http://localhost:1234/v1" data-keep/>
+                    <button type="button" class="btn btn-outline-secondary" id="btn-test-llm" th:text="#{setup.test}">연결 시험</button>
+                </div>
+                <div class="small text-info" id="llm-candidate"></div>
+                <div class="small" id="llm-result"></div>
+                <select id="f-llm-model" class="form-select mt-2 d-none" data-keep></select>
+            </div>
+            <div id="llm-remote-box" class="d-none">
+                <p class="small text-muted" th:text="#{setup.llm.remote.help}">키는 암호화해 저장하고 다시 보이지 않습니다.</p>
+                <div class="input-group mb-1">
+                    <select id="f-remote-service" class="form-select" style="max-width:10rem" data-keep>
+                        <option value="openai">OpenAI</option>
+                        <option value="gemini">Gemini</option>
+                    </select>
+                    <input id="f-remote-key" type="password" class="form-control" autocomplete="off" th:placeholder="#{setup.llm.remote.key}"/>
+                    <button type="button" class="btn btn-outline-secondary" id="btn-test-remote" th:text="#{setup.test}">연결 시험</button>
+                </div>
+                <div class="small" id="remote-result"></div>
+            </div>
         </section>
 
         <!-- ⑤ 문서 검색 -->
@@ -210,6 +230,7 @@
     }
     function mode() { return document.querySelector('input[name=f-mode]:checked').value; }
     function vectorType() { return document.querySelector('input[name=f-vector]:checked').value; }
+    function llmKind() { return document.querySelector('input[name=f-llm-kind]:checked').value; }
     function fillSelect(sel, ids, preferred) {
         while (sel.firstChild) sel.removeChild(sel.firstChild);
         ids.forEach(id => { const o = document.createElement('option'); o.value = id; o.textContent = id; sel.appendChild(o); });
@@ -241,8 +262,10 @@
         $('none-warning').classList.toggle('d-none', m !== 'NONE');
         $('guest-box').classList.toggle('d-none', m === 'LOGIN');
         $('chroma-box').classList.toggle('d-none', vectorType() !== 'chroma');
+        $('llm-local-box').classList.toggle('d-none', llmKind() !== 'local');
+        $('llm-remote-box').classList.toggle('d-none', llmKind() !== 'remote');
     }
-    document.querySelectorAll('input[name=f-mode], input[name=f-vector]').forEach(r => r.addEventListener('change', syncAccess));
+    document.querySelectorAll('input[name=f-mode], input[name=f-vector], input[name=f-llm-kind]').forEach(r => r.addEventListener('change', syncAccess));
 
     async function verify() {
         info = await post('/setup/verify');
@@ -276,7 +299,7 @@
     });
     $('btn-prev').addEventListener('click', () => { if (step > 1) setStep(step - 1); });
     $('btn-skip').addEventListener('click', () => {
-        if (step === 4) { $('f-llm-url').value = ''; fillSelect($('f-llm-model'), []); }
+        if (step === 4) { $('f-llm-url').value = ''; fillSelect($('f-llm-model'), []); $('f-remote-key').value = ''; $('k-local').checked = true; syncAccess(); }
         if (step === 5) { $('f-embed-url').value = ''; fillSelect($('f-embed-model'), []); $('f-embed-dim').value = ''; }
         keep(); setStep(step + 1);
     });
@@ -289,6 +312,13 @@
             fillSelect($('f-llm-model'), r.models || [], r.model);
             result(el, true, fmt(M.models, (r.models || []).length) + (r.contextTokens ? ' · ' + fmt(M.context, r.contextTokens) : ''));
             if (!$('f-embed-url').value) $('f-embed-url').value = $('f-llm-url').value;
+        } catch (e) { result(el, false, e.message); }
+    });
+    $('btn-test-remote').addEventListener('click', async () => {
+        const el = $('remote-result');
+        try {
+            const r = await post('/setup/test/llm', { kind: 'remote', service: $('f-remote-service').value, apiKey: $('f-remote-key').value });
+            result(el, r.ok, r.ok ? fmt(M.models, r.modelCount) : r.message);
         } catch (e) { result(el, false, e.message); }
     });
     $('btn-test-embed').addEventListener('click', async () => {
@@ -319,7 +349,9 @@
         row(M.sAdmin, $('f-email').value.trim());
         const modeLabel = document.querySelector('label[for=' + document.querySelector('input[name=f-mode]:checked').id + ']').textContent;
         row(M.sAccess, modeLabel + ($('f-proxy').checked ? ' · proxy' : '') + (info && info.https ? ' · HTTPS' : ' · HTTP'));
-        row(M.sLlm, $('f-llm-url').value ? $('f-llm-url').value + ' · ' + ($('f-llm-model').value || '?') : M.skipped);
+        row(M.sLlm, llmKind() === 'remote'
+            ? ($('f-remote-key').value ? $('f-remote-service').selectedOptions[0].textContent + ' · ••••' : M.skipped)
+            : ($('f-llm-url').value ? $('f-llm-url').value + ' · ' + ($('f-llm-model').value || '?') : M.skipped));
         row(M.sEmbed, $('f-embed-url').value ? $('f-embed-url').value + ' · ' + ($('f-embed-model').value || '?') + ($('f-embed-dim').value ? ' · ' + fmt(M.dim, $('f-embed-dim').value) : '') : M.skipped);
         row(M.sVector, vectorType() === 'chroma' ? 'Chroma ' + $('f-chroma-host').value + ':' + $('f-chroma-port').value : 'sqlite-vec');
     }
@@ -335,7 +367,9 @@
                 email: $('f-email').value, displayName: $('f-name').value, password: $('f-pw').value, passwordConfirm: $('f-pw2').value,
                 authMode: mode(), confirmNoLogin: $('f-confirm-none').checked, guestIdentity: $('f-guest').value,
                 trustForwardedFor: $('f-proxy').checked,
-                llmBaseUrl: $('f-llm-url').value, llmModel: $('f-llm-model').value || '',
+                llmKind: llmKind() === 'remote' && $('f-remote-key').value ? 'remote' : 'local',
+                remoteService: $('f-remote-service').value, remoteKey: $('f-remote-key').value,
+                llmBaseUrl: llmKind() === 'remote' ? '' : $('f-llm-url').value, llmModel: $('f-llm-model').value || '',
                 embedUrls: $('f-embed-url').value, embedModel: $('f-embed-model').value || '', embedDimensions: $('f-embed-dim').value,
                 vectorType: vectorType(), chromaHost: $('f-chroma-host').value, chromaPort: $('f-chroma-port').value
             });

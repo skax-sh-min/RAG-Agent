@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 화면에서 저장한 기동 설정({@code boot_config})을 <b>기동 전에</b> 읽어 Environment 에 넣는다 — FIRST_RUN_SETUP_DESIGN §5.3.
@@ -56,7 +57,7 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication application) {
         Path db = DataSourceConfig.resolveDbPath(env.getProperty("app.data-dir", "./data"),
                 env.getProperty("app.vectorstore.type", "chroma"), env.getProperty("app.vectorstore.sqlite-vec.db-path", ""));
-        Result r = read(db);
+        Result r = read(db, Path.of(env.getProperty("app.data-dir", "./data")));
         r.problems().forEach(p -> log.warn("[BOOT CONFIG] " + p));
         if (r.values().isEmpty()) return;
         MutablePropertySources sources = env.getPropertySources();
@@ -75,6 +76,11 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
 
     /** 파일에서 읽고 검사한다 — 순수에 가깝게 떼어 테스트한다. 어떤 실패도 던지지 않는다. */
     public static Result read(Path dbFile) {
+        return read(dbFile, dbFile == null ? null : dbFile.toAbsolutePath().getParent());
+    }
+
+    /** @param dataDir 비밀 값을 풀 키({@link SecretBox#FILE_NAME})가 있는 곳 */
+    public static Result read(Path dbFile, Path dataDir) {
         Map<String, Object> values = new LinkedHashMap<>();
         List<String> problems = new ArrayList<>();
         if (dbFile == null || !Files.isRegularFile(dbFile)) return new Result(values, problems);
@@ -95,14 +101,17 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
                         problems.add("허용 목록에 없는 키라 무시한다: " + key);
                         continue;
                     }
-                    if (secret) {
-                        problems.add("비밀 값은 아직 읽지 않는다(4단계): " + key);
-                        continue;
-                    }
                     try {
-                        values.put(key, setting.get().normalize(value));
+                        String plain = value;
+                        if (secret) {
+                            // 키는 DB 밖(secret.key)이다 — 키가 없거나 바뀌었으면 그 값만 버린다(D1)
+                            SecretBox box = (dataDir == null ? Optional.<SecretBox>empty() : SecretBox.existing(dataDir))
+                                    .orElseThrow(() -> new IllegalArgumentException(key + ": secret.key 가 없어 풀 수 없습니다"));
+                            plain = box.decrypt(value);
+                        }
+                        values.put(key, setting.get().normalize(plain));
                     } catch (IllegalArgumentException e) {
-                        problems.add("저장된 값을 쓰지 못해 무시한다 — " + e.getMessage());
+                        problems.add("저장된 값을 쓰지 못해 무시한다 — " + (secret ? key + " (비밀 값)" : e.getMessage()));
                     }
                 }
             }

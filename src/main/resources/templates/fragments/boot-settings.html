@@ -55,8 +55,11 @@
                                 <option th:each="c : ${r.setting().choices()}" th:value="${c}" th:text="${c}"
                                         th:selected="${c == (r.stored() != null ? r.stored() : r.effective())}">c</option>
                             </select>
-                            <input th:if="${r.setting().choices().isEmpty()}" name="value" class="form-control form-control-sm"
+                            <input th:if="${r.setting().choices().isEmpty() and !r.setting().secret()}" name="value" class="form-control form-control-sm"
                                    style="max-width:22rem" th:value="${r.stored() != null ? r.stored() : r.effective()}"/>
+                            <!--/* 비밀 값은 다시 보이지 않는다(D1) — 새 값을 넣을 때만 */-->
+                            <input th:if="${r.setting().secret()}" type="password" name="value" class="form-control form-control-sm"
+                                   style="max-width:22rem" autocomplete="new-password" th:placeholder="#{boot.secret.placeholder}"/>
                             <th:block th:if="${r.setting().name() == 'AUTH_ENABLED' or r.setting().name() == 'AUTH_MANAGEMENT_ONLY'}">
                                 <label class="form-check-label small ms-1">
                                     <input type="checkbox" class="form-check-input" name="confirmNoLogin" value="true"/>

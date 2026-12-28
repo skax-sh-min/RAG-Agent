@@ -14,7 +14,7 @@ import java.util.Optional;
  */
 public record BootSetting(String name, Kind kind, String group, List<String> choices, int min, int max, boolean secret) {
 
-    public enum Kind { BOOL, CHOICE, INT, URL_LIST, TEXT, ZONE }
+    public enum Kind { BOOL, CHOICE, INT, URL_LIST, TEXT, ZONE, SECRET }
 
     static BootSetting bool(String name, String group) {
         return new BootSetting(name, Kind.BOOL, group, List.of("true", "false"), 0, 0, false);
@@ -40,8 +40,9 @@ public record BootSetting(String name, Kind kind, String group, List<String> cho
         return new BootSetting(name, Kind.TEXT, group, List.of(), 0, 0, false);
     }
 
-    BootSetting asSecret() {
-        return new BootSetting(name, kind, group, choices, min, max, true);
+    /** 비밀 값 — {@code min} 은 최소 길이(MCP 키는 16자, 아니면 MCP 서버가 기동을 멈춘다). */
+    static BootSetting secret(String name, String group, int minLength) {
+        return new BootSetting(name, Kind.SECRET, group, List.of(), minLength, 500, true);
     }
 
     public String labelKey() {
@@ -97,6 +98,11 @@ public record BootSetting(String name, Kind kind, String group, List<String> cho
                 } catch (java.time.DateTimeException e) {
                     throw new IllegalArgumentException(name + ": 시간대 이름이 아닙니다(예: Asia/Seoul)");
                 }
+            }
+            case SECRET -> {
+                if (v.length() < min) throw new IllegalArgumentException(name + ": " + min + "자 이상이어야 합니다");
+                if (v.chars().anyMatch(Character::isWhitespace)) throw new IllegalArgumentException(name + ": 공백을 넣을 수 없습니다");
+                yield v;
             }
             case TEXT -> v;
         };

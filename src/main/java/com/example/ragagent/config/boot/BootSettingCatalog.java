@@ -38,7 +38,15 @@ public final class BootSettingCatalog {
             zone("APP_TIME_ZONE", "operations"),
             bool("IMAGE_OCR_ENABLED", "operations"),
             text("IMAGE_OCR_TESSDATA_PATH", "operations"),
-            bool("AGENT_ENABLED", "operations"));
+            bool("AGENT_ENABLED", "operations"),
+            // 비밀 값(D1) — 암호화해 두고 화면에 다시 보이지 않는다
+            secret("OPENAI_API_KEY", "secrets", 8),
+            secret("GEMINI_API_KEY1", "secrets", 8),
+            secret("EMBED_API_KEY", "secrets", 1),
+            secret("RERANK_API_KEY", "secrets", 1),
+            bool("MCP_SERVER_ENABLED", "secrets"),
+            secret("MCP_READ_API_KEY", "secrets", 16),
+            secret("MCP_ADMIN_API_KEY", "secrets", 16));
 
     private static final Map<String, BootSetting> BY_NAME =
             ALL.stream().collect(Collectors.toUnmodifiableMap(BootSetting::name, Function.identity()));
@@ -69,8 +77,15 @@ public final class BootSettingCatalog {
             Map.entry("APP_TIME_ZONE", "app.time-zone"),
             Map.entry("IMAGE_OCR_ENABLED", "app.image-description.ocr-enabled"),
             Map.entry("IMAGE_OCR_TESSDATA_PATH", "app.image-description.tessdata-path"),
-            Map.entry("AGENT_ENABLED", "app.agent.enabled"));
+            Map.entry("AGENT_ENABLED", "app.agent.enabled"),
+            Map.entry("OPENAI_API_KEY", "app.llm.providers[5].api-key"),
+            Map.entry("GEMINI_API_KEY1", "app.llm.providers[3].api-key"),
+            Map.entry("EMBED_API_KEY", "app.embedding.api-key"),
+            Map.entry("RERANK_API_KEY", "app.reranker.api-key"),
+            Map.entry("MCP_SERVER_ENABLED", "spring.ai.mcp.server.enabled"),
+            Map.entry("MCP_READ_API_KEY", "app.mcp.read-api-key"),
+            Map.entry("MCP_ADMIN_API_KEY", "app.mcp.admin-api-key"));
 
     /** 화면 순서의 칸 이름. */
-    public static final List<String> GROUPS = List.of("security", "search", "operations");
+    public static final List<String> GROUPS = List.of("security", "search", "operations", "secrets");
 }
