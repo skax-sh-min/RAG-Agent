@@ -977,9 +977,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                         null, "settings.desc.llm-default-provider-concurrency"),
                 readOnly("settings.item.llm-permit-wait-timeout", llm.permitWaitTimeoutSeconds() + "s", null,
                         "settings.desc.llm-permit-wait-timeout"),
-                readOnly("settings.item.llm-verify-local-models",
-                        Boolean.toString(llm.verifyLocalModelsOnStartup() == null || llm.verifyLocalModelsOnStartup()), null,
-                        "settings.desc.llm-verify-local-models"),
                 readOnly("settings.item.embed-usage-fallback",
                         Boolean.toString(props.embeddingSafe().usageFallbackEnabled() == null
                                 || props.embeddingSafe().usageFallbackEnabled()), null,

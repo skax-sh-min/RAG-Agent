@@ -47,6 +47,17 @@ public class LlmConfig {
         this.providerCatalog = providerCatalog;
     }
 
+    /**
+     * 기동 검증(G3)을 할지 — 운영에서는 늘 한다. 예전에는 {@code LLM_VERIFY_LOCAL_MODELS_ON_STARTUP} 으로 끌 수 있었는데, 끄는 이유가
+     * "LLM 서버가 앱보다 늦게 뜬다" 하나였고 이제 닿지 않는 서버는 기동을 막지 않고 차단된 채 등록되므로 옵션을 없앴다. 남은 것은
+     * 가짜 주소·HTTP 서버로 라우터를 만드는 테스트가 끄는 문뿐이다(같은 패키지에서만).
+     */
+    private boolean verifyLocalModelsOnStartup = true;
+
+    void skipStartupVerificationForTests() {
+        this.verifyLocalModelsOnStartup = false;
+    }
+
     @Bean
     public LlmRouter llmRouter(AppProperties props, LlmUsageRepository usageRepo,
                                 CircuitBreaker circuitBreaker, ProviderToggle providerToggle,
@@ -81,21 +92,22 @@ public class LlmConfig {
         // G3: verify every registered LOCAL-role provider actually answers GET {base}/v1/models and
         // that the configured model name is among the results — a wrong port or a typo'd model name
         // (LOCAL_LLM_MODEL / LOCAL_FAST_LLM_MODEL / LOCAL_LLM_MODEL_2) would otherwise surface only as
-        // a confusing runtime chat failure much later. Fails startup entirely on mismatch/unreachable
-        // (Spring Boot exits non-zero) — see AppProperties.LlmConfig.verifyLocalModelsOnStartup(),
-        // default true — except an unreachable server whose replica answered: that one starts blocked
-        // (verifyLocalModels()). Cloud (NORMAL/PREMIUM) providers are not checked here.
+        // a confusing runtime chat failure much later. A missing/ambiguous model or an answer that is not
+        // a model list fails startup (Spring Boot exits non-zero) — that is a configuration error. An
+        // UNREACHABLE server does not: it starts blocked and is used once it answers (verifyLocalModels(),
+        // FIRST_RUN_SETUP_DESIGN R4). Cloud (NORMAL/PREMIUM) providers are not checked here.
         // The check is also a *name resolution*: a configured name that is only part of one server id
         // (`gemma-4-e4b` vs LM Studio's `google/gemma-4-e4b`) passes, and the server's id is what the
         // provider is built with from here on (ModelNameResolver has the rule).
-        boolean verifyLocalModels = llmCfg.verifyLocalModelsOnStartup() == null || llmCfg.verifyLocalModelsOnStartup();
+        boolean verifyLocalModels = verifyLocalModelsOnStartup;
         // 검증은 프로바이더를 만들기 전에 전부 끝낸다 — 한 서버가 닿지 않을 때 기동을 멈출지는 같은 묶음의 다른 서버가
         // 닿았는가에 달려 있어서다(verifyLocalModels() 주석).
         Map<String, String> verifiedModels = new HashMap<>();
         Set<String> startedUnreachable = new HashSet<>(editedUnreachable);
+        Set<String> withoutReplica = new HashSet<>();
         if (verifyLocalModels) {
             verifyLocalModels(llmCfg.providers(), connectTimeoutSeconds, readTimeoutSeconds,
-                    verifiedModels, startedUnreachable);
+                    verifiedModels, startedUnreachable, withoutReplica);
         }
 
         // 로컬 전용 배포는 외부 프로바이더를 아예 만들지 않는다 — 라우터도 고르지 않지만(LlmRouter.roleOrder), 클라이언트가 없으면
@@ -267,7 +279,8 @@ public class LlmConfig {
         // 기동 때 닿지 않은 복제본은 차단된 채로 시작한다 — 첫 사용자가 그 서버의 연결 타임아웃을 무는 대신 처음부터
         // 살아 있는 쪽으로 간다. 차단이 풀리면 라우터가 평소처럼 다시 시도하고, 여전히 죽어 있으면 다시 차단한다.
         for (String name : startedUnreachable) {
-            circuitBreaker.block(name, STARTUP_UNREACHABLE_BLOCK_SECONDS);
+            circuitBreaker.block(name, withoutReplica.contains(name)
+                    ? STARTUP_UNREACHABLE_SOLE_BLOCK_SECONDS : STARTUP_UNREACHABLE_BLOCK_SECONDS);
         }
 
         return new LlmRouter(providers, usageRepo, circuitBreaker, defaultMode, readTimeoutSeconds,
@@ -379,7 +392,7 @@ public class LlmConfig {
         Set<String> unreachable = new HashSet<>();
         if (providerCatalog == null) return unreachable;
         AppProperties.LlmConfig llmCfg = props.llmSafe();
-        if (llmCfg.verifyLocalModelsOnStartup() != null && !llmCfg.verifyLocalModelsOnStartup()) return unreachable;
+        if (!verifyLocalModelsOnStartup) return unreachable;
         for (AppProperties.ProviderConfig cfg : providerCatalog.editedLocalProviders()) {
             try {
                 verifyLocalModel(cfg.name(), cfg.apiBase(), cfg.model(),
@@ -419,14 +432,20 @@ public class LlmConfig {
     private static final String STARTUP_UNREACHABLE_BLOCK_SECONDS = "30";
 
     /**
+     * 기동 때 닿지 않았는데 대신 받을 복제본이 없는 서버의 첫 차단 — 라우터가 폴백이 없는 실패에 거는 차단({@code NO_FALLBACK_BLOCK_SECONDS})과
+     * 같은 5초. 서버가 조금 늦게 뜨는 배포에서 30초씩 기다리게 하지 않는다.
+     */
+    private static final String STARTUP_UNREACHABLE_SOLE_BLOCK_SECONDS = "5";
+
+    /**
      * G3 를 등록될 LOCAL 프로바이더 전부에 대해 돌린다 — 해석된 모델 id 는 {@code verifiedModels} 에, 닿지 않았지만
      * 기동을 멈추지 않을 프로바이더는 {@code startedUnreachable} 에 담는다.
      *
-     * <p><b>장애 모양의 실패만 너그럽게 본다, 그것도 복제본이 살아 있을 때만.</b> 같은 묶음({@link LocalReplicas})의 다른
-     * 서버가 검증을 통과했으면 이 서버 하나 때문에 앱 전체를 세우지 않는다 — 두 대를 두는 이유가 한 대가 없어도 돌아가게
-     * 하려는 것인데, 예전에는 하필 기동 시점에 한 대가 꺼져 있으면 아무것도 뜨지 않았다(PITFALLS {@code StreamFailover}
-     * 남은 한계 ①). 장애 모양 = 연결이 안 되거나(거부·타임아웃·DNS) 응답이 없거나(읽기 타임아웃) 5xx({@link #isOutage}).
-     * 복제본이 없는 서버(단일 서버 배포 · 소형 모델처럼 priority 가 다른 서버)는 예전처럼 기동을 멈춘다.
+     * <p><b>장애 모양의 실패는 기동을 막지 않는다.</b> 장애 모양 = 연결이 안 되거나(거부·타임아웃·DNS) 응답이 없거나(읽기
+     * 타임아웃) 5xx({@link #isOutage}). 그런 서버는 차단된 채 등록하고 서버가 답하면 그때부터 쓴다 — 같은 묶음({@link LocalReplicas})의
+     * 복제본이 살아 있으면 30초, 없으면 5초 차단(서버가 조금 늦게 뜨는 배포). 예전에는 복제본이 없는 서버가 닿지 않으면 기동을 멈췄고
+     * 그것을 피하려고 검증을 통째로 끄는 옵션({@code LLM_VERIFY_LOCAL_MODELS_ON_STARTUP})이 있었다 — 첫 실행 설계의 원칙
+     * "장애는 기동을 막지 않고 알린다"(FIRST_RUN_SETUP_DESIGN R4)에 맞춰 둘 다 없앴다. 앱이 뜨면 준비 상태가 "연결 안 됨"으로 알린다.
      * <b>서버가 답을 했는데 그것이 오류(4xx)·모델 목록이 아닌 응답이거나, 모델이 없거나 모호하면</b> 복제본이 있어도
      * 멈춘다 — 그건 장애가 아니라 설정 오류(경로·인증·모델명)이고 이 검증이 잡으려는 바로 그것이다. 게다가 그런 서버를
      * 차단한 채 띄우면 런타임의 채팅 스트리밍은 4xx 를 다른 서버로 넘기지 않으므로({@code LlmRouter.failOver}) 차단이 풀릴
@@ -438,7 +457,7 @@ public class LlmConfig {
      */
     private void verifyLocalModels(List<AppProperties.ProviderConfig> all, int connectTimeoutSeconds,
                                    int readTimeoutSeconds, Map<String, String> verifiedModels,
-                                   Set<String> startedUnreachable) {
+                                   Set<String> startedUnreachable, Set<String> withoutReplica) {
         List<AppProperties.ProviderConfig> enabled = all.stream()
                 .filter(AppProperties.ProviderConfig::isEnabled)
                 .toList();
@@ -463,11 +482,16 @@ public class LlmConfig {
                     .map(AppProperties.ProviderConfig::name)
                     .filter(verifiedModels::containsKey)
                     .toList();
-            if (livePeers.isEmpty()) {
-                entry.getValue().logStartupFailure();
-                throw entry.getValue();
-            }
             startedUnreachable.add(cfg.name());
+            if (livePeers.isEmpty()) {
+                withoutReplica.add(cfg.name());
+                log.warn("""
+                        [LLM STARTUP CHECK] provider=[{}] is unreachable at {}/v1/models — starting anyway with [{}] blocked;                         it is used as soon as the server answers.
+                          -> Is the server (e.g. LM Studio / llama-server) running at that address? If the address/port is wrong, fix {}                         (or the provider in /settings) and restart.
+                          -> Its model name was not verified and is sent as configured ('{}'). If that server reports the model under a                         different id, set {} to the full id.""",
+                        cfg.name(), cfg.apiBase(), cfg.name(), baseUrlEnvVarHint(cfg.name()), cfg.model(), modelEnvVarHint(cfg.name()));
+                continue;
+            }
             log.warn("""
                     [LLM STARTUP CHECK] provider=[{}] is unreachable at {}/v1/models, but its replica(s) {} answered — \
                     starting anyway with [{}] blocked; requests go to the replica until it comes back.
@@ -535,8 +559,7 @@ public class LlmConfig {
             log.error("""
                     [LLM STARTUP CHECK FAILED] provider=[{}] could not reach {}/v1/models — {}: {}
                       -> Is the server (e.g. LM Studio / llama-server) actually running at that address?
-                      -> If the address/port is wrong, fix {} and restart.
-                      -> If the server just starts later than this app, set LLM_VERIFY_LOCAL_MODELS_ON_STARTUP=false to skip this check.""",
+                      -> If the address/port is wrong, fix {} and restart.""",
                     providerName, apiBase, cause.getClass().getSimpleName(), cause.getMessage(), baseUrlEnvVarHint(providerName));
         }
     }

@@ -69,7 +69,7 @@ class PostAnswerServiceTest {
     private static AppProperties mockProps() {
         AppProperties p = mock(AppProperties.class);
         when(p.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         return p;
     }
 

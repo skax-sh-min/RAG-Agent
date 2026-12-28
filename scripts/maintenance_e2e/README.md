@@ -7,7 +7,7 @@
 PYTHONIOENCODING=utf-8 python scripts/maintenance_e2e/prep.py
 
 # 2) 복사본으로 앱 실행(.claude/launch.json 의 rag-agent-verify 와 같은 옵션, 포트 8098·DATA_DIR=./target/e2e-data)
-mvn -o spring-boot:run "-Dspring-boot.run.jvmArguments=-DSERVER_PORT=8098 -DLLM_VERIFY_LOCAL_MODELS_ON_STARTUP=false -DDATA_DIR=./target/e2e-data -DAUTH_ENABLED=false -DAUTH_MANAGEMENT_ONLY=false -DAUTH_GUEST_IDENTITY=shared -DVECTORSTORE_TYPE=sqlite-vec -DSQLITE_VEC_EXTENSION_PATH=./lib/win64/vec0.dll -DEMBED_DIMENSIONS=1024 -DLLM_ROUTING_MODE=LOCAL_ONLY -DLOCAL_LLM_URL=http://127.0.0.1:1234/v1 -DLOCAL_LLM_MODEL=gemma-4-E2B -DEMBED_BASE_URL=http://127.0.0.1:28091/v1 -DEMBED_MODEL=bge-m3-Q4_K_M.gguf"
+mvn -o spring-boot:run "-Dspring-boot.run.jvmArguments=-DSERVER_PORT=8098 -DDATA_DIR=./target/e2e-data -DAUTH_ENABLED=false -DAUTH_MANAGEMENT_ONLY=false -DAUTH_GUEST_IDENTITY=shared -DVECTORSTORE_TYPE=sqlite-vec -DSQLITE_VEC_EXTENSION_PATH=./lib/win64/vec0.dll -DEMBED_DIMENSIONS=1024 -DLLM_ROUTING_MODE=LOCAL_ONLY -DLOCAL_LLM_URL=http://127.0.0.1:1234/v1 -DLOCAL_LLM_MODEL=gemma-4-E2B -DEMBED_BASE_URL=http://127.0.0.1:28091/v1 -DEMBED_MODEL=bge-m3-Q4_K_M.gguf"
 
 # 3) 시나리오(같은 앱에 순서대로)
 PYTHONIOENCODING=utf-8 python scripts/maintenance_e2e/drive.py     # A: 요청 → 승인 전 불변 → 승인·적용 → 청크·벡터·FTS·MD 검증

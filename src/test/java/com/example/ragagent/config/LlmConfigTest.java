@@ -30,6 +30,14 @@ import static org.mockito.Mockito.mock;
  */
 class LlmConfigTest {
 
+    /** 기동 검증(G3)을 끈 설정 — 이 테스트는 가짜 주소·HTTP 서버로 라우터를 만든다(검증 자체는 LlmConfigVerificationTest). */
+    private static LlmConfig unverified() {
+        LlmConfig c = new LlmConfig();
+        c.skipStartupVerificationForTests();
+        return c;
+    }
+
+
     private static final LlmUsageRepository USAGE = mock(LlmUsageRepository.class);
 
     private AppProperties propsWith(AppProperties.ProviderConfig... providers) {
@@ -37,9 +45,8 @@ class LlmConfigTest {
     }
 
     private AppProperties propsWith(String routingMode, AppProperties.ProviderConfig... providers) {
-        // verifyLocalModelsOnStartup=false — these tests use fake/unreachable local URLs and must
-        // not make real HTTP calls (see LlmConfigVerificationTest for the model-verification behavior).
-        var llm = new AppProperties.LlmConfig(List.of(providers), 2, 10, 180, routingMode, 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false);
+        // 검증은 unverified() 가 끈다 — 이 테스트는 가짜 주소를 써서 실제로 묻지 않아야 한다(검증 동작은 LlmConfigVerificationTest).
+        var llm = new AppProperties.LlmConfig(List.of(providers), 2, 10, 180, routingMode, 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1);
         return new AppProperties(
             "./data", 2, 800, 100, 100, 7, 0.0, true, 0, false, true, false, 3,
                 null, llm, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -56,7 +63,7 @@ class LlmConfigTest {
     void localProviderRegisteredWithoutApiKey() {
         AppProperties props = propsWith(provider("local", "LOCAL", "BOTH", ""));
 
-        LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+        LlmRouter router = unverified().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
 
         assertThat(router.hasLocalProvider()).isTrue();
@@ -68,7 +75,7 @@ class LlmConfigTest {
     void cloudProviderStillDroppedWithoutApiKey() {
         AppProperties props = propsWith(provider("gemini", "NORMAL", "TEXT", ""));
 
-        LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+        LlmRouter router = unverified().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
 
         assertThat(router.hasLocalProvider()).isFalse();
@@ -80,7 +87,7 @@ class LlmConfigTest {
     void explicitApiKeyPreserved() {
         AppProperties props = propsWith(provider("local", "LOCAL", "BOTH", "real-key"));
 
-        LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+        LlmRouter router = unverified().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
 
         assertThat(router.findProviderName(TaskType.TEXT, RoutingMode.COST_FIRST)).isEqualTo("local");
@@ -94,7 +101,7 @@ class LlmConfigTest {
                 provider("gemini", "NORMAL",  "TEXT", ""),   // 빈 클라우드 키 → 드롭
                 provider("openai", "PREMIUM", "TEXT", ""));  // 빈 클라우드 키 → 드롭
 
-        LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+        LlmRouter router = unverified().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
 
         assertThat(router.hasLocalProvider()).isTrue();
@@ -108,7 +115,7 @@ class LlmConfigTest {
     }
 
     private static LlmRouter build(AppProperties props, CircuitBreaker breaker) {
-        return new LlmConfig().llmRouter(props, USAGE, breaker, new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+        return unverified().llmRouter(props, USAGE, breaker, new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
     }
 

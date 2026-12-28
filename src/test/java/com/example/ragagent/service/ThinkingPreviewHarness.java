@@ -50,7 +50,7 @@ public final class ThinkingPreviewHarness {
                 "BOTH", "LOCAL", 1, true, null, null, b.providerMaxTokens);
         AppProperties.LlmConfig llm = new AppProperties.LlmConfig(
                 List.of(cfg), 2, 10, b.readTimeoutSeconds, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true,
-                b.maxTokens, 1, false, b.file);
+                b.maxTokens, 1, b.file);
         this.props = new AppProperties(
                 "./data", 2, 1_500, 100, 100, 10, 0.0, true, 5, false,
                 true, false, 3, null,

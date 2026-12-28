@@ -76,7 +76,7 @@ class ProviderCatalogStartupTest {
         var local = new AppProperties.ProviderConfig("local", baseUrl, "", "gemma-4-e4b", "BOTH", "LOCAL", 1,
                 true, null, null, null);
         var llm = new AppProperties.LlmConfig(
-                List.of(local), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 12_000, 1, true);
+                List.of(local), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 12_000, 1);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 0, false, true, false, 3,
                 null, llm, null, null, null, null, null, null, null, null, null, null, null, null,

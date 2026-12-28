@@ -258,7 +258,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 
 | 카드 | 항목 (환경변수) |
 |------|----|
-| 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 동시 호출 대기 상한(`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) · 기동 시 로컬 모델 확인(`LLM_VERIFY_LOCAL_MODELS_ON_STARTUP`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
+| 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 동시 호출 대기 상한(`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
 | 보안·접속 (관리자에게만) | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) · 요청 제한(`RATE_LIMIT_ENABLED`)과 분당 한도 여섯(`RATE_LIMIT_CHAT_PER_MINUTE` · `_UPLOAD_` · `_SYNC_` · `_IMAGE_` · `_DEFAULT_` · `_MCP_PER_MINUTE`) |
 
 > **키 값의 표시**: API 키(임베딩 · 리랭커 · MCP 둘)는 **앞뒤 3글자만** 보이고 가운데는 `***` 입니다(예: `abc***xyz`, 6글자 이하는 `***` 만, 없으면 "미설정"). 키에 관한 줄과 LLM 라우팅 표의 **API 키** 칸은 관리자에게만 보입니다 — 이 화면은 게스트도 열 수 있습니다.

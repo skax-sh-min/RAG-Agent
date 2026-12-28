@@ -272,7 +272,7 @@ class SettingsContextWindowReprobeTest {
         AppProperties props = mock(AppProperties.class);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
                 List.of(providers), 2, 2, 2, "COST_FIRST", 3, 20,
-                0.0, 0.1, 0.0, 0.7, true, 6000, 1, false));
+                0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         SettingsOverrideRepository repo = mock(SettingsOverrideRepository.class);
         when(repo.findAll()).thenReturn(Map.of());
         return new SettingsService(repo, props, mock(AuditLogger.class), mock(CircuitBreaker.class),

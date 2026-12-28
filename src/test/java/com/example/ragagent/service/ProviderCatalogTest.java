@@ -65,7 +65,7 @@ class ProviderCatalogTest {
     private ProviderCatalog catalog(String routingMode, AppProperties.ProviderConfig... base) {
         AppProperties props = mock(AppProperties.class);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(base), 2, 2, 2, routingMode, 3, 20, 0.0, 0.1, 0.0, 0.7, true, 12_000, 1, false));
+                List.of(base), 2, 2, 2, routingMode, 3, 20, 0.0, 0.1, 0.0, 0.7, true, 12_000, 1));
         ProviderCatalog c = new ProviderCatalog(repo, props, windows, mock(AuditLogger.class),
                 cfg -> { checked.add(cfg); return answer; }, cfg -> probed);
         c.init();

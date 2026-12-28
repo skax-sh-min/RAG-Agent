@@ -54,7 +54,6 @@ import static org.mockito.Mockito.when;
                 "app.llm.providers[0].model=it-model",
                 "app.llm.providers[0].type=BOTH",
                 "app.llm.providers[0].role=LOCAL",
-                "app.llm.verify-local-models-on-startup=false",
                 // add→search 가 KNN 순서를 본다 — 기본 유사도 컷(0.3, §10.7.4)이면 직교 벡터("banana")가
                 // 걸러져 두 번째 결과가 사라진다. 컷은 이 테스트의 관심사가 아니다.
                 "app.search-similarity-threshold=0.0"

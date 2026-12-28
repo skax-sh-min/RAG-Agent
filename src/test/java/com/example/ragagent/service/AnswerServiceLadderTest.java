@@ -62,7 +62,7 @@ class AnswerServiceLadderTest {
         when(props.maxRetryCount()).thenReturn(2);
         when(props.searchTopKSafe()).thenReturn(10);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, 1));
         MessageSource messageSource = mock(MessageSource.class);
         when(messageSource.getMessage(anyString(), any(), any(Locale.class))).thenReturn("prompt");
         when(llmRouter.findProviderName(any(), any())).thenReturn("lm");
