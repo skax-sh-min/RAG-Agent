@@ -534,7 +534,22 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 
 확인: `ReadinessFragmentTest`(실제 템플릿·한/영 번들로 카드·알림줄을 그린다) 와 jar 를 로그인 없는 모드로 띄워 브라우저로 채팅·설정·문서 화면을 봤다. 아직 안 한 것: 알림줄을 헤더 배지 폴링(60초)에 실어 갱신하기(지금은 페이지를 그릴 때만), 줄마다 [쓰지 않음](`ui.readiness-muted`), 지식 제안 승인·`/admin` 카드(임베딩 재생성 등)의 기능 자리.
 
-### 12.4 그 뒤 단계
+### 12.4 2단계 — 기동 설정 저장·편집·재시작 (2026-12-28)
 
-§9 그대로 — 1 준비 상태 표시 넷(§6.5) · 2 `boot_config`(V21) + `BootConfigEnvironmentPostProcessor` + 설정 화면 편집 + `AppRestarter` + health `bootId` · 3 마법사 + 확인 코드 + `SetupGateFilter` + 실행 스크립트 + `SetupBanner` + `DataDirCheck` · 4 `SecretBox`(D1). 마지막에 전체 테스트(`./mvnw test`)를 한 번 돌린다.
+| 자리 | 구현 |
+|---|---|
+| 저장 | `V21__boot_config.sql` · `config/boot/BootConfigRepository` |
+| 허용 목록 | `config/boot/BootSettingCatalog`(18개 — 접속·보안 5 · 문서 검색 8 · 운영 5) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
+| 기동 전 읽기 | `BootConfigEnvironmentPostProcessor`(`META-INF/spring.factories`, `ConfigDataEnvironmentPostProcessor.ORDER + 1`) — 읽기 전용 연결, 허용 목록 밖·틀린 값·비밀 값(4단계 전)은 버리고 WARN, `systemEnvironment` 바로 뒤 |
+| 출처·대기 | `BootSettingSources` — 기동 때 값과 출처(ENV/SCREEN/DEFAULT)를 떠 두고 저장값과 비교해 줄마다 재시작 대기·잠김·가려짐 |
+| 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다 |
+| D2 | `BootSettingsController.checkAuthChange()` — 로그인 없음으로 가면 확인 체크, 로그인 없음에서 로그인 방식으로 가면 관리자 비밀번호 |
+| 재시작 | `restart/AppRestarter`(런처 `OK` → 감독 실행 `RAG_AGENT_SUPERVISED=1` → 안내) · `POST /admin/boot/restart` · `/api/v1/health` 의 `bootId` · 카드의 [다시 시작] 이 새 `bootId` 를 기다렸다 새로 고침 |
+| 준비 상태 | 임베딩 주소·차원이 저장돼 재시작을 기다리면 "재시작 후 반영", 관리자 알림줄에 "재시작하면 반영되는 변경 N개" |
+
+실측: jar 를 감독 실행 흉내(종료 코드 3 이면 다시 띄우는 셸 루프)로 띄워 화면에서 `EMBED_BASE_URLS` 를 저장 → 다음 기동이 그 값을 읽었고(`[BOOT CONFIG] … 1개를 읽었다`), `POST /admin/boot/restart` → **종료 코드 3** → 루프가 다시 띄워 `bootId` 가 바뀌었다. 첫 시도는 종료 코드 0 이었다 — 가상 스레드에서 `SpringApplication.exit` 가 던져 `System.exit(3)` 에 닿지 못하고 컨텍스트만 닫힌 JVM 이 정상 종료했다. 플랫폼 스레드 + `finally` 의 `System.exit(3)` 으로 고쳤다.
+
+### 12.5 그 뒤 단계
+
+§9 그대로 — 3 마법사 + 확인 코드 + `SetupGateFilter` + 실행 스크립트 + `SetupBanner` + `DataDirCheck` · 4 `SecretBox`(D1). 마지막에 전체 테스트(`./mvnw test`)를 한 번 돌린다.
 

@@ -58,13 +58,15 @@
      th:data-dismiss-key="${b.dismissKey()}">
     <i class="bi bi-exclamation-triangle"></i>
     <span th:if="${b.adminView()}">
-        <span th:text="#{readiness.banner.admin}">설정이 끝나지 않았습니다</span>
+        <span th:if="${!b.problems().isEmpty()}" th:text="#{readiness.banner.admin}">설정이 끝나지 않았습니다</span>
         <th:block th:each="p : ${b.problems()}">
             · <span th:text="#{${p.feature().messageKey()}}">문서 기반 답변</span>:
             <span th:text="#{${'readiness.status.' + p.status().name()}}">설정 필요</span>
             <span th:if="${!p.blocking().isEmpty()}" th:text="'(' + #{${p.blocking()[0].requirement().labelKey()}} + ')'"></span>
         </th:block>
-        <a href="/settings#readiness-card" class="ms-2 alert-link" th:text="#{readiness.banner.finish}">설정 마무리</a>
+        <a th:if="${!b.problems().isEmpty()}" href="/settings#readiness-card" class="ms-2 alert-link" th:text="#{readiness.banner.finish}">설정 마무리</a>
+        <a th:if="${b.pendingRestart() > 0}" href="/settings#boot-settings-card" class="ms-2 alert-link"
+           th:text="#{readiness.banner.pending(${b.pendingRestart()})}">재시작하면 반영되는 변경 1개</a>
     </span>
     <span th:if="${!b.adminView() and b.chatBlocked()}" th:text="#{readiness.banner.user.chat}">지금은 답변할 수 없습니다.</span>
     <span th:if="${!b.adminView() and !b.chatBlocked() and b.searchBlocked()}" th:text="#{readiness.banner.user.search}">문서 검색을 아직 쓸 수 없어 일반 답변만 합니다.</span>

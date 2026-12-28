@@ -180,7 +180,7 @@ public class DataSourceConfig {
      * <p>상대 경로는 예전과 같이 작업 디렉터리 기준이다({@code data-dir} 기준이 아니다) — 같은 파일이 열려야
      * 하므로. Package-private + static — 실제 커넥션 없이 단위 테스트한다.
      */
-    static Path resolveDbPath(String dataDir, String vectorStoreType, String legacyVectorDbPath) {
+    public static Path resolveDbPath(String dataDir, String vectorStoreType, String legacyVectorDbPath) {
         if (isSqliteVec(vectorStoreType) && legacyVectorDbPath != null && !legacyVectorDbPath.isBlank()) {
             return Path.of(legacyVectorDbPath.trim()).toAbsolutePath().normalize();
         }

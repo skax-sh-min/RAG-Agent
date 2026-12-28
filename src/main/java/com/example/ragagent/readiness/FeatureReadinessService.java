@@ -48,6 +48,14 @@ public class FeatureReadinessService {
 
     private volatile Snapshot cached;
 
+    /** 저장된 기동 설정 — "재시작 후 반영"을 가린다. 없으면(테스트) 그 상태를 쓰지 않는다. */
+    private com.example.ragagent.config.boot.BootSettingSources bootSources;
+
+    @Autowired(required = false)
+    public void setBootSources(com.example.ragagent.config.boot.BootSettingSources bootSources) {
+        this.bootSources = bootSources;
+    }
+
     @Autowired
     public FeatureReadinessService(AppProperties props, LlmRouter router, DocRegistry docRegistry, Environment env,
                                    ObjectProvider<ProviderConnectivity> connectivity,
@@ -69,7 +77,12 @@ public class FeatureReadinessService {
 
     /** 계산한 때와 기능별 판정. 순서는 {@link Feature} 선언 순서(핵심 먼저). */
     public record Snapshot(Instant computedAt, Map<Requirement, RequirementState> requirements,
-                           Map<Feature, FeatureReadiness> features) {
+                           Map<Feature, FeatureReadiness> features, long pendingRestart) {
+
+        public Snapshot(Instant computedAt, Map<Requirement, RequirementState> requirements,
+                        Map<Feature, FeatureReadiness> features) {
+            this(computedAt, requirements, features, 0);
+        }
 
         public FeatureReadiness of(Feature f) {
             return features.get(f);
@@ -149,7 +162,15 @@ public class FeatureReadinessService {
         for (Feature f : Feature.values()) {
             features.put(f, ReadinessRules.evaluate(f, req));
         }
-        return new Snapshot(now, Map.copyOf(req), java.util.Collections.unmodifiableMap(features));
+        long pending = 0;
+        if (bootSources != null) {
+            try {
+                pending = bootSources.pendingCount();
+            } catch (RuntimeException ignored) {
+                // 표를 읽지 못하면 0 — 알림이 화면을 깨뜨리면 안 된다
+            }
+        }
+        return new Snapshot(now, Map.copyOf(req), java.util.Collections.unmodifiableMap(features), pending);
     }
 
     private RequirementState llm() {
@@ -175,7 +196,8 @@ public class FeatureReadinessService {
     private RequirementState embedding() {
         AppProperties.EmbeddingConfig e = props.embeddingSafe();
         if (e == null || !notBlank(e.baseUrl())) {
-            return RequirementState.missing(Requirement.EMBEDDING, "임베딩 주소(EMBED_BASE_URLS)가 없다");
+            return new RequirementState(Requirement.EMBEDDING, false, null, pendingValue("EMBED_BASE_URLS"),
+                    "임베딩 주소(EMBED_BASE_URLS)가 없다");
         }
         List<String> urls = new ArrayList<>();
         urls.add(e.baseUrl());
@@ -202,7 +224,8 @@ public class FeatureReadinessService {
                         "sqlite-vec 확장을 올리지 못했다: " + st.extensionError().get());
             }
             if (st != null && st.isDimensionMissing()) {
-                return RequirementState.missing(Requirement.VECTOR_STORE, "벡터 차원(EMBED_DIMENSIONS)이 없다");
+                return new RequirementState(Requirement.VECTOR_STORE, false, null, pendingValue("EMBED_DIMENSIONS"),
+                        "벡터 차원(EMBED_DIMENSIONS)이 없다");
             }
         }
         return RequirementState.ok(Requirement.VECTOR_STORE);
@@ -216,6 +239,15 @@ public class FeatureReadinessService {
             any = false;
         }
         return any ? RequirementState.ok(Requirement.DOCUMENTS) : RequirementState.missing(Requirement.DOCUMENTS, "문서가 없다");
+    }
+
+    /** 이 이름에 저장된 값이 있고 다시 시작하면 반영되는가. */
+    private boolean pendingValue(String name) {
+        try {
+            return bootSources != null && bootSources.pendingValue(name);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private boolean ocrConfigured() {

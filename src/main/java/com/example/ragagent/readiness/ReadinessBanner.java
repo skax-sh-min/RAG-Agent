@@ -12,11 +12,16 @@ import java.util.List;
  * @param uploadBlocked 문서 올리기가 설정 필요 — [올리기]·동기화를 끈다
  */
 public record ReadinessBanner(boolean adminView, List<FeatureReadiness> problems,
-                              boolean chatBlocked, boolean searchBlocked, boolean uploadBlocked) {
+                              boolean chatBlocked, boolean searchBlocked, boolean uploadBlocked, long pendingRestart) {
 
-    /** 알림줄을 그릴 것이 있는가 — 관리자는 핵심 문제가 있을 때, 그 밖의 사람은 자기가 쓰는 기능이 막혔을 때만. */
+    public ReadinessBanner(boolean adminView, List<FeatureReadiness> problems,
+                           boolean chatBlocked, boolean searchBlocked, boolean uploadBlocked) {
+        this(adminView, problems, chatBlocked, searchBlocked, uploadBlocked, 0);
+    }
+
+    /** 알림줄을 그릴 것이 있는가 — 관리자는 핵심 문제나 재시작 대기가 있을 때, 그 밖의 사람은 자기가 쓰는 기능이 막혔을 때만. */
     public boolean visible() {
-        return adminView ? !problems.isEmpty() : (chatBlocked || searchBlocked);
+        return adminView ? (!problems.isEmpty() || pendingRestart > 0) : (chatBlocked || searchBlocked);
     }
 
     /** 알림줄을 닫았을 때의 열쇠 — 상태가 바뀌면 다시 뜨도록 내용으로 만든다(sessionStorage). */
@@ -25,6 +30,7 @@ public record ReadinessBanner(boolean adminView, List<FeatureReadiness> problems
         problems.forEach(p -> b.append(':').append(p.feature().id()).append('=').append(p.status().name()));
         if (chatBlocked) b.append(":chat");
         if (searchBlocked) b.append(":search");
+        if (adminView && pendingRestart > 0) b.append(":pending=").append(pendingRestart);
         return b.toString();
     }
 
@@ -34,6 +40,7 @@ public record ReadinessBanner(boolean adminView, List<FeatureReadiness> problems
                 || !s.requirements().get(Requirement.VECTOR_STORE).configured();
         boolean upload = s.of(Feature.UPLOAD).status() == ReadinessStatus.NOT_CONFIGURED
                 || s.of(Feature.UPLOAD).status() == ReadinessStatus.RESTART_PENDING;
-        return new ReadinessBanner(admin, admin ? s.coreProblems() : List.of(), chat, search, upload);
+        return new ReadinessBanner(admin, admin ? s.coreProblems() : List.of(), chat, search, upload,
+                admin ? s.pendingRestart() : 0);
     }
 }
