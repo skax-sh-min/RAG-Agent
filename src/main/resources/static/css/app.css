@@ -436,6 +436,8 @@
     padding: 0.75rem;
     font-size: 0.85em;
     overflow-x: auto;
+    /* marked 16+ 는 코드 블록의 탭을 그대로 둔다(9 는 공백 4칸으로 바꿨다) — 브라우저 기본 8칸이면 들여쓰기가 두 배로 보인다. */
+    tab-size: 4;
 }
 /* 코드 블록 안의 code 는 pre 크기를 그대로 쓴다(본문 16px 에서 13.6px). 아래 .md-content code 의 0.875em 이
    pre 의 0.85em 위에 한 번 더 곱해져 블록 코드가 11.9px 까지 줄던 이중 축소를 막는다 — 본문보다 4px 작아

@@ -244,7 +244,7 @@
         <dependency>
             <groupId>org.webjars.npm</groupId>
             <artifactId>marked</artifactId>
-            <version>9.1.4</version>
+            <version>18.4.1</version>
         </dependency>
         <dependency>
             <groupId>org.webjars.npm</groupId>

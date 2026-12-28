@@ -12,7 +12,7 @@ import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** 글자 모양 ↔ MD — 기대값은 화면이 쓰는 marked 9.1.4 에 예문을 넣어 확인한 것이다(DOCUMENT_EDITOR_DESIGN 부록 A.4). */
+/** 글자 모양 ↔ MD — 기대값은 화면이 쓰는 marked(9.1.4 에서 확인, 18.4.1 에서 같은 결과)에 예문을 넣어 확인한 것이다(DOCUMENT_EDITOR_DESIGN 부록 A.4). */
 class InlineTextTest {
 
     private static Span s(String t, String style) {
