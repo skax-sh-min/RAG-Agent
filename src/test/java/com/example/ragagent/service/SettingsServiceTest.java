@@ -326,9 +326,9 @@ class SettingsServiceTest {
         assertThat(view.groups()).extracting(SettingsView.SettingGroup::id).containsExactly(
                 "llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "connection", "security", "search_fixed", "cache");
         assertThat(view.editableGroups()).extracting(SettingsView.SettingGroup::id)
-                .containsExactly("llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations");
+                .containsExactly("llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "security");
         assertThat(view.readOnlyGroups()).extracting(SettingsView.SettingGroup::id)
-                .containsExactly("connection", "security", "search_fixed", "cache");
+                .containsExactly("connection", "search_fixed", "cache");
         // indexing + llm_hot groups exist (chunk/file-concurrency + direct-temperature knobs live here)
         assertThat(view.groups()).anyMatch(g -> g.id().equals("indexing"));
         assertThat(view.groups()).anyMatch(g -> g.id().equals("llm_hot"));
@@ -337,9 +337,9 @@ class SettingsServiceTest {
         assertThat(view.groups()).filteredOn(g -> g.id().equals("operations")).singleElement()
                 .satisfies(g -> assertThat(g.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
                         .containsExactly("settings.item.db-backup-cron", "settings.item.storage-used", "settings.item.storage-limit",
-                                "settings.item.backup-max-size", "settings.item.backup-retention-days",
+                                "settings.item.backup-max-size",
                                 "settings.item.launcher-enabled", "settings.item.launcher-url",
-                                "settings.item.launcher-app-id", "settings.item.launcher-token", "settings.item.audit-enabled"));
+                                "settings.item.launcher-app-id", "settings.item.launcher-token"));
         // every hot-editable key is rendered as an editable row somewhere (search_hot + indexing + llm_hot + ui_hot)
         long editableCount = view.groups().stream()
                 .flatMap(g -> g.items().stream())
@@ -644,7 +644,7 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("buildView — 연결·보안 카드는 조회 전용이고, MCP 키는 값이 아니라 설정 여부만 보인다")
+    @DisplayName("buildView — 연결 카드와 보안 카드의 인증·MCP 줄은 조회 전용이고(요청 제한만 편집 가능), MCP 키는 가린 값만 보인다")
     void buildView_connectionAndSecurityRows() {
         service.setEnvironment(new org.springframework.mock.env.MockEnvironment()
                 .withProperty("app.mcp.read-api-key", "secret-read-key-0123456789")
@@ -660,8 +660,11 @@ class SettingsServiceTest {
                 .containsEntry("settings.item.auth-enabled", Boolean.toString(props.authSafe().enabled()));
         assertThat(security.values()).noneMatch(v -> v.contains("secret-read-key"));
         assertThat(security).containsEntry("settings.item.rate-limit-enabled", Boolean.toString(props.rateLimitSafe().enabled()));
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("connection") || g.id().equals("security"))
-                .hasSize(2).allSatisfy(g -> assertThat(g.items()).noneMatch(SettingsView.SettingItem::editable));
+        assertThat(view.groups()).filteredOn(g -> g.id().equals("connection")).singleElement()
+                .satisfies(g -> assertThat(g.items()).noneMatch(SettingsView.SettingItem::editable));
+        assertThat(view.groups()).filteredOn(g -> g.id().equals("security")).singleElement()
+                .satisfies(g -> assertThat(g.items()).filteredOn(SettingsView.SettingItem::editable)
+                        .hasSize(7).allMatch(i -> i.key().startsWith("rate-limit.")));
         assertThat(view.groups()).filteredOn(g -> g.id().equals("connection")).singleElement()
                 .satisfies(g -> assertThat(g.items()).extracting(SettingsView.SettingItem::label).containsExactly(
                         "settings.item.llm-connect-timeout", "settings.item.llm-read-timeout",
@@ -803,6 +806,67 @@ class SettingsServiceTest {
         service.reset(SettingsKeys.BACKUP_KEEP);
         assertThat(AppProperties.hotInt(SettingsKeys.BACKUP_KEEP, 7)).isEqualTo(7);
         assertThat(service.editableItem(SettingsKeys.BACKUP_KEEP).value()).isEqualTo("9");
+    }
+
+    @Test
+    @DisplayName("요청 제한 — 일곱 값 모두 저장 즉시 rateLimitSafe() 에 반영되고, 기본 한도는 관리자가 되돌리러 들어올 수 있게 60 아래로 못 낮춘다")
+    void rateLimitKnobs_areHot() {
+        AppProperties.RateLimitConfig before = props.rateLimitSafe();
+
+        service.update(SettingsKeys.RATE_LIMIT_ENABLED, "true");
+        service.update(SettingsKeys.RATE_LIMIT_CHAT, "11");
+        service.update(SettingsKeys.RATE_LIMIT_UPLOAD, "12");
+        service.update(SettingsKeys.RATE_LIMIT_SYNC, "13");
+        service.update(SettingsKeys.RATE_LIMIT_IMAGE, "140");
+        service.update(SettingsKeys.RATE_LIMIT_DEFAULT, "150");
+        service.update(SettingsKeys.RATE_LIMIT_MCP, "16");
+        assertThat(props.rateLimitSafe()).isEqualTo(new AppProperties.RateLimitConfig(true, 11, 12, 13, 140, 150, 16));
+        assertThat(service.editableItem(SettingsKeys.RATE_LIMIT_MCP).value()).isEqualTo("16");
+
+        assertThatThrownBy(() -> service.update(SettingsKeys.RATE_LIMIT_DEFAULT, "59")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.update(SettingsKeys.RATE_LIMIT_CHAT, "0")).isInstanceOf(IllegalArgumentException.class);
+
+        for (String key : SettingsKeys.HOT_EDITABLE) if (key.startsWith("rate-limit.")) service.reset(key);
+        assertThat(props.rateLimitSafe()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("SSE 타임아웃 둘과 문서 백업 보관 일수 — 저장 즉시 소비자가 읽는 접근자에 반영되고, 되돌리면 설정값")
+    void timeoutsAndRetention_areHot() {
+        long idle = props.sseIdleTimeoutMs(), total = props.sseTimeoutMs();
+        int days = props.uploadSafe().backupRetentionDaysOrZero();
+
+        service.update(SettingsKeys.SSE_IDLE_TIMEOUT, "600");
+        service.update(SettingsKeys.SSE_TIMEOUT, "9600");
+        service.update(SettingsKeys.BACKUP_RETENTION_DAYS, "0");
+        assertThat(props.sseIdleTimeoutMs()).isEqualTo(600_000L);
+        assertThat(props.sseTimeoutMs()).isEqualTo(9_600_000L);
+        assertThat(props.uploadSafe().backupRetentionDaysOrZero()).isZero();   // 0 = 기간으로는 지우지 않음
+        assertThat(service.editableItem(SettingsKeys.SSE_TIMEOUT).value()).isEqualTo("9600");
+
+        assertThatThrownBy(() -> service.update(SettingsKeys.SSE_IDLE_TIMEOUT, "0")).isInstanceOf(IllegalArgumentException.class);
+
+        service.reset(SettingsKeys.SSE_IDLE_TIMEOUT);
+        service.reset(SettingsKeys.SSE_TIMEOUT);
+        service.reset(SettingsKeys.BACKUP_RETENTION_DAYS);
+        assertThat(props.sseIdleTimeoutMs()).isEqualTo(idle);
+        assertThat(props.sseTimeoutMs()).isEqualTo(total);
+        assertThat(props.uploadSafe().backupRetentionDaysOrZero()).isEqualTo(days);
+    }
+
+    @Test
+    @DisplayName("감사 로그 — 끄는 변경은 스위치와 무관하게 남기고(logAlways), 다시 켜는 변경은 보통의 기록이다")
+    void auditSwitch_recordsItsOwnTurningOff() {
+        assertThat(props.auditSafe().enabled()).isTrue();
+
+        service.update(SettingsKeys.AUDIT_ENABLED, "false");
+        assertThat(props.auditSafe().enabled()).isFalse();
+        verify(audit).logAlways("settings.update", SettingsKeys.AUDIT_ENABLED, Map.of("from", "true", "to", "false"));
+        verify(audit, never()).log(any(), eq(SettingsKeys.AUDIT_ENABLED), anyMap());
+
+        service.reset(SettingsKeys.AUDIT_ENABLED);
+        assertThat(props.auditSafe().enabled()).isTrue();
+        verify(audit).log("settings.reset", SettingsKeys.AUDIT_ENABLED, Map.of("from", "false", "to", "true"));
     }
 
     @Test

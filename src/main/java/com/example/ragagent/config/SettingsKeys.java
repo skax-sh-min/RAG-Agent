@@ -81,6 +81,20 @@ public final class SettingsKeys {
     public static final String BACKUP_ENABLED                 = "backup.enabled";   // DatabaseBackupService — 다음 정기 실행부터
     public static final String BACKUP_KEEP                    = "backup.keep";      // DatabaseBackupService — 다음 백업의 정리부터
 
+    /** 삭제한 문서의 원본({@code documents/backup/})을 남겨 둘 일수 — {@code DocumentBackupCleaner} 가 정리할 때마다 다시 읽는다. */
+    public static final String BACKUP_RETENTION_DAYS          = "upload.backup-retention-days";
+    /** 감사 로그 — {@code AuditLogger} 가 기록할 때마다 다시 읽는다. 끄는 변경 자체는 끈 뒤에도 남는다({@code AuditLogger.logAlways}). */
+    public static final String AUDIT_ENABLED                  = "audit.enabled";
+
+    // ── Rate limit (apply on the next request — RateLimitFilter 가 요청마다 다시 읽고, 한도가 바뀌면 새 버킷으로 센다) ──
+    public static final String RATE_LIMIT_ENABLED             = "rate-limit.enabled";
+    public static final String RATE_LIMIT_CHAT                = "rate-limit.chat-per-minute";
+    public static final String RATE_LIMIT_UPLOAD              = "rate-limit.upload-per-minute";
+    public static final String RATE_LIMIT_SYNC                = "rate-limit.sync-per-minute";
+    public static final String RATE_LIMIT_IMAGE               = "rate-limit.image-per-minute";
+    public static final String RATE_LIMIT_DEFAULT             = "rate-limit.default-per-minute";
+    public static final String RATE_LIMIT_MCP                 = "rate-limit.mcp-per-minute";
+
     /** {@code application.properties} 에서 {@code ${LOGGING_LEVEL}} 을 받는 로거들 — 화면의 로그 수준이 이 둘에 함께 걸린다. */
     public static final List<String> LOGGED_PACKAGES = List.of(
             "com.example.ragagent", "org.springframework.ai.openai");
@@ -96,6 +110,10 @@ public final class SettingsKeys {
     public static final String LLM_CLARIFIED_QUESTION_ENABLED = "llm.clarified-question-enabled"; // 답변 뒤 질문 다듬기(PostAnswerService) on/off
     public static final String LLM_FOLLOW_UP_QUESTIONS_ENABLED = "llm.follow-up-questions-enabled"; // 답변 아래 추가 질문 제안(PostAnswerService) on/off
     public static final String LLM_FOLLOW_UP_QUESTIONS_COUNT  = "llm.follow-up-questions-count"; // 추가 질문 개수(2~5, 기본 3)
+
+    // SSE 타임아웃 — 스트림을 열 때 읽으므로 다음 질문·다음 작업부터(진행 중인 스트림은 시작할 때의 값 그대로)
+    public static final String SSE_IDLE_TIMEOUT               = "sse-idle-timeout-seconds";
+    public static final String SSE_TIMEOUT                    = "sse-timeout-seconds";
 
     // ── UI (apply on next page render) ───────────────────────────────────────
     public static final String UI_SOURCE_PREVIEW_ENABLED      = "ui.source-preview-enabled";
@@ -123,6 +141,8 @@ public final class SettingsKeys {
             LLM_FOLLOW_UP_QUESTIONS_COUNT,
             LLM_SHRINK_STEP,
             LLM_MAX_TOKENS,
+            SSE_IDLE_TIMEOUT,
+            SSE_TIMEOUT,
             UI_SOURCE_PREVIEW_ENABLED,
             UI_RETRIEVAL_METRICS_ENABLED,
             SEARCH_SIMILARITY_THRESHOLD,
@@ -162,6 +182,15 @@ public final class SettingsKeys {
             DOCX_IMAGE_MERGE_ANNOTATED,
             LOGGING_LEVEL,
             BACKUP_ENABLED,
-            BACKUP_KEEP
+            BACKUP_KEEP,
+            BACKUP_RETENTION_DAYS,
+            AUDIT_ENABLED,
+            RATE_LIMIT_ENABLED,
+            RATE_LIMIT_CHAT,
+            RATE_LIMIT_UPLOAD,
+            RATE_LIMIT_SYNC,
+            RATE_LIMIT_IMAGE,
+            RATE_LIMIT_DEFAULT,
+            RATE_LIMIT_MCP
     );
 }

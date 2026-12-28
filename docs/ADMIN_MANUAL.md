@@ -65,7 +65,7 @@ RAG Agent 의 관리자 화면(`/admin`·`/settings`)과 관리자 전용 기능
 
 > **맨 위 "화면 표시" 카드는 서버 설정이 아닙니다** — 채팅 글자 크기(최소 12 · 작게 14 · 보통 16 · 크게 18px)를 고르는 곳으로, 값은 각 사용자의 **브라우저에만** 저장되고 누구나 바꿀 수 있습니다. 서버·다른 사용자에게는 영향이 없고 운영자가 기본값을 정하는 설정도 없습니다(기본은 보통). 자세한 동작은 [UI.md §9.4](design/UI.md#94-채팅-글자-크기-최소작게보통크게).
 
-**카드 순서**: 화면 표시 → LLM 라우팅 → LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영(로그·백업·저장 공간) → 생각(추론) 수준(관리자에게만) → 조회 전용 카드(외부 서버 연결(관리자에게만) · 보안·접속(관리자에게만) · 검색 · 쿼리 임베딩 캐시).
+**카드 순서**: 화면 표시 → LLM 라우팅 → LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영(로그·백업·저장 공간) → 보안·접속(관리자에게만) → 생각(추론) 수준(관리자에게만) → 조회 전용 카드(외부 서버 연결(관리자에게만) · 검색 · 쿼리 임베딩 캐시).
 
 **관리자에게만 보이는 카드**: 인덱싱/청킹 · 문서 변환 · 운영 · 외부 서버 연결 · 보안·접속 · 생각(추론) 수준. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들은 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
 
@@ -172,11 +172,23 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 저장 상한 | `app.upload.max-total-size` (`UPLOAD_MAX_TOTAL_SIZE`) | 조회 전용 |
 | 문서 백업 총 용량 상한 | `app.upload.backup-max-size` (`BACKUP_MAX_SIZE`) | 조회 전용 |
 | DB 백업 시각 | `app.backup.cron` (`DB_BACKUP_CRON`) — 시간대(`APP_TIME_ZONE`)와 함께 | 조회 전용 |
-| 문서 백업 보관 일수 | `app.upload.backup-retention-days` (`BACKUP_RETENTION_DAYS`) | 조회 전용 |
+| 문서 백업 보관 일수 | `app.upload.backup-retention-days` (`BACKUP_RETENTION_DAYS`) | 0(기간으로는 지우지 않음) ~ 3650 — 다음 문서 삭제 때나 재기동할 때의 정리부터 |
 | app-launcher 연동 · app-launcher API · 런처의 앱 id · 런처 앱 토큰 | `app-launcher.*` (`LAUNCHER_ENABLED` · 나머지 셋은 app-launcher 가 넘긴다 — 토큰은 앞뒤 세 글자만, 관리자에게만) | 조회 전용 |
-| 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | 조회 전용 |
+| 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | true/false — 다음 이벤트부터. **끈 사실 자체는 누가 언제 했는지와 함께 마지막으로 남습니다.** 파일 크기·보관(`AUDIT_MAX_*`)은 화면에 없습니다(재기동) |
 
 > **로그 수준**은 `LOGGING_LEVEL` 과 같은 두 로거(앱 패키지 `com.example.ragagent` · `org.springframework.ai.openai`)에 한꺼번에 걸립니다. [기본값]을 누르면 각 로거가 설정 파일의 값으로 돌아갑니다(앱 INFO · Spring AI WARN — `LOGGING_LEVEL` 을 줬으면 그 값). 저장한 수준은 재기동 뒤에도 이깁니다. `/actuator/loggers` 로 그 두 로거를 따로 바꿨다면 여기서 저장할 때 덮입니다. `DEBUG`·`TRACE` 는 프롬프트 원문·검색 문서가 로그에 남으니 짧게만 켜십시오. DB 백업의 시각(`DB_BACKUP_CRON`)·폴더(`DB_BACKUP_DIR`)는 스케줄러·경로가 기동 때 굳어 여기에 없습니다(재기동 필요). `/admin` 의 「DB 백업」 카드는 여기서 고친 값을 보여 줍니다.
+
+**보안·접속 카드 — 요청 제한 (재기동 불필요, 다음 요청부터 반영)** — 넘으면 `429` 와 `Retry-After` 를 돌려줍니다. 한도를 바꾸면 모든 사용자의 남은 횟수가 새 한도로 다시 시작합니다. 같은 카드의 인증·MCP 줄은 조회 전용이고, 고치는 곳은 「기동 설정」 카드입니다.
+
+| 항목 | 키 | 범위 |
+|------|----|------|
+| 요청 제한 | `app.rate-limit.enabled` (`RATE_LIMIT_ENABLED`) | true/false |
+| 채팅 요청 한도(분당) | `app.rate-limit.chat-per-minute` (`RATE_LIMIT_CHAT_PER_MINUTE`) | 5 ~ 10000 — 채팅 화면을 여는 것도 한 번으로 셉니다 |
+| 업로드 요청 한도(분당) | `app.rate-limit.upload-per-minute` (`RATE_LIMIT_UPLOAD_PER_MINUTE`) | 1 ~ 10000 |
+| 동기화 요청 한도(분당) | `app.rate-limit.sync-per-minute` (`RATE_LIMIT_SYNC_PER_MINUTE`) | 1 ~ 1000 |
+| 이미지 요청 한도(분당) | `app.rate-limit.image-per-minute` (`RATE_LIMIT_IMAGE_PER_MINUTE`) | 10 ~ 10000 |
+| 기본 요청 한도(분당) | `app.rate-limit.default-per-minute` (`RATE_LIMIT_DEFAULT_PER_MINUTE`) | 60 ~ 10000 — 설정·관리 화면도 이 한도를 쓰므로, 되돌리러 들어올 수 없게 되지 않도록 60 아래로는 낮출 수 없습니다 |
+| MCP 요청 한도(분당) | `app.rate-limit.mcp-per-minute` (`RATE_LIMIT_MCP_PER_MINUTE`) | 1 ~ 10000 |
 
 > **프로바이더별로 따로 줄 수 있는 값 3종**(환경변수 없음, `application.properties` 직접 편집, 재기동 필요):
 > `app.llm.providers[N].max-tokens` — 그 프로바이더만의 출력 상한(미설정 시 전역 `app.llm.max-tokens`).
@@ -205,6 +217,8 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 추가 질문 개수 | `llm.follow-up-questions-count` (화면 설정 전용 — 환경변수 없음) | 2 ~ 5 (기본 3) |
 | 초과 시 제외 문서 수 | `app.llm.shrink-step` (`LLM_SHRINK_STEP`) | 1 ~ 10 (기본 1) |
 | 출력 상한 (max-tokens) | `app.llm.max-tokens` (`LLM_MAX_TOKENS`) | 8000 ~ 64000 |
+| 답변 무진행 제한(초) | `app.sse-idle-timeout-seconds` (`SSE_IDLE_TIMEOUT_SECONDS`) | 30 ~ 1800 — 다음 질문부터(진행 중인 답변은 시작할 때의 값 그대로) |
+| 답변 연결 절대 상한(초) | `app.sse-timeout-seconds` (`SSE_TIMEOUT_SECONDS`) | 600 ~ 14400 — 다음에 여는 연결부터. 무진행 제한보다 넉넉하게 둡니다 |
 
 같은 카드 아래쪽에는 **조회 전용** 줄이 있습니다(기동 때 굳는 값이라 `.env` 를 고치고 재기동해야 바뀝니다): 답변 재시도 상한(`MAX_RETRY_COUNT`) · 이력 조회 턴 수(`MEMORY_FETCH_LIMIT_TURNS`) · 질문 최대 글자 수(`CHAT_MAX_QUESTION_CHARS` — 앱이 실제로 쓰는 500~100,000 으로 누른 값) · Tool 선택(`AGENT_ENABLED`) · 요약 캐시 대화 수 · 요약 최대 글자 수 · 요약 뒤 원문 턴 수(`SUMMARY_MAX_CACHED_THREADS` · `SUMMARY_MAX_SUMMARY_CHARS` · `SUMMARY_RECENT_RAW_TURNS`).
 
@@ -254,12 +268,21 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 
 **권한 — 이 카드만 조회까지 관리자 전용입니다.** 프로바이더 이름·창 크기·관측값이 드러나는데 게스트가 그 값으로 할 수 있는 일이 없어서, 다른 `/settings` 항목(조회는 누구나)과 달리 비관리자에게는 읽기 전용으로도 그려지지 않습니다. 화면에서 감추는 것이 아니라 서버가 막습니다(카드의 엔드포인트가 전부 `/admin/settings/**` — 전체 인증과 관리 전용 인증에서 `ROLE_ADMIN` 요구). **평문 no-auth 모드는 모든 방문자가 관리자**이므로 게스트가 있는 배포는 관리 전용 인증(`AUTH_MANAGEMENT_ONLY=true`)을 켜십시오.
 
-**조회 전용** — 화면에서 고칠 수 없는 값이라 `.env`(또는 환경변수)를 고치고 재기동해야 바뀝니다. 고칠 수 없는 줄에는 **재기동 필요** 배지를 달지 않습니다 — 그 배지는 화면에서 고칠 수 있지만 재기동해야 반영되는 칸(LLM 라우팅 표의 프로바이더 편집)에만 붙습니다.
+**「기동 설정」 카드 (관리자에게만, 저장한 뒤 다시 시작해야 반영)** — 기동할 때 굳는 값 가운데 화면에서 넣을 수 있는 것입니다. 환경변수(`.env`)로 정해진 줄은 🔒 로 잠기고 환경변수가 언제나 이깁니다.
+
+| 묶음 | 항목 |
+|------|----|
+| 접속·보안 | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` · `AUTH_GUEST_IDENTITY` · `TRUST_FORWARDED_FOR` · `USE_CADDY_REVERSE_PROXY_HTTPS` |
+| 문서 검색 | 임베딩(`EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_DIMENSIONS` · 연결 타임아웃 `EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · 응답 타임아웃 `EMBED_READ_TIMEOUT_SECONDS` 10~3600) · 벡터 저장소(`VECTORSTORE_TYPE` · `CHROMA_HOST` · `CHROMA_PORT` · `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600) · 리랭커(`RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600) |
+| 운영 | `LLM_ROUTING_MODE` · LLM 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) · `APP_TIME_ZONE` · `IMAGE_OCR_ENABLED` · `IMAGE_OCR_TESSDATA_PATH` · `AGENT_ENABLED` |
+| 키·비밀 값 | `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `GEMINI_API_KEY2` · `EMBED_API_KEY` · `RERANK_API_KEY` · `MCP_SERVER_ENABLED` · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY` — 암호화해 두고 다시 보이지 않습니다 |
+
+**조회 전용** — 그 카드에서 고칠 수 없는 값입니다. 위 「기동 설정」 카드에 있는 값은 거기서, 나머지는 `.env`(또는 환경변수)를 고치고 재기동해야 바뀝니다. 고칠 수 없는 줄에는 **재기동 필요** 배지를 달지 않습니다 — 그 배지는 화면에서 고칠 수 있지만 재기동해야 반영되는 칸(LLM 라우팅 표의 프로바이더 편집)에만 붙습니다.
 
 | 카드 | 항목 (환경변수) |
 |------|----|
 | 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 동시 호출 대기 상한(`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
-| 보안·접속 (관리자에게만) | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) · 요청 제한(`RATE_LIMIT_ENABLED`)과 분당 한도 여섯(`RATE_LIMIT_CHAT_PER_MINUTE` · `_UPLOAD_` · `_SYNC_` · `_IMAGE_` · `_DEFAULT_` · `_MCP_PER_MINUTE`) |
+| 보안·접속 (관리자에게만) | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) |
 
 > **키 값의 표시**: API 키(임베딩 · 리랭커 · MCP 둘)는 **앞뒤 3글자만** 보이고 가운데는 `***` 입니다(예: `abc***xyz`, 6글자 이하는 `***` 만, 없으면 "미설정"). 키에 관한 줄과 LLM 라우팅 표의 **API 키** 칸은 관리자에게만 보입니다 — 이 화면은 게스트도 열 수 있습니다.
 

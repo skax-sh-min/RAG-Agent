@@ -954,9 +954,12 @@ public record AppProperties(
      * Absolute hard ceiling for an SSE connection, regardless of activity — a backstop against
      * a pathological case (e.g. a generation that never stops producing tokens). The idle
      * timeout ({@link #sseIdleTimeoutMs()}) is what actually bounds a stuck-but-otherwise-healthy
-     * long response, so this can stay generous.
+     * long response, so this can stay generous. Hot-editable: read when a stream opens, so an
+     * override applies to the next stream.
      */
     public long sseTimeoutMs() {
+        Integer o = overrideInt(SettingsKeys.SSE_TIMEOUT);
+        if (o != null && o > 0) return o * 1000L;
         return (sseTimeoutSeconds != null && sseTimeoutSeconds > 0)
                 ? sseTimeoutSeconds * 1000L : 3_600_000L;
     }
@@ -965,8 +968,11 @@ public record AppProperties(
      * Max time with no forward-progress signal (node transition, token, or sources-ready event)
      * from the agent graph before the SSE stream is considered stuck and aborted. Resets on
      * every signal, so a slow-but-actively-generating local LLM response is never cut off.
+     * Hot-editable: read once per turn, so an override applies to the next question.
      */
     public long sseIdleTimeoutMs() {
+        Integer o = overrideInt(SettingsKeys.SSE_IDLE_TIMEOUT);
+        if (o != null && o > 0) return o * 1000L;
         return (sseIdleTimeoutSeconds != null && sseIdleTimeoutSeconds > 0)
                 ? sseIdleTimeoutSeconds * 1000L : 120_000L;
     }
@@ -1140,17 +1146,26 @@ public record AppProperties(
         return Math.min(rerankCandidates(topK), Math.max(RERANK_MIN_TOP_K, twoThirds));
     }
 
+    /** 요청 제한 — 일곱 값 모두 핫이다. {@code RateLimitFilter} 가 요청마다 부르므로 저장하면 다음 요청부터 적용된다. */
     public RateLimitConfig rateLimitSafe() {
-        if (rateLimit == null) return new RateLimitConfig(false, 60, 10, 2, 300, 120);
-        return rateLimit;
+        RateLimitConfig base = rateLimit != null ? rateLimit : new RateLimitConfig(false, 60, 10, 2, 300, 120);
+        return new RateLimitConfig(
+                hotBool(SettingsKeys.RATE_LIMIT_ENABLED, base.enabled()),
+                hotInt(SettingsKeys.RATE_LIMIT_CHAT, base.chatPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_UPLOAD, base.uploadPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_SYNC, base.syncPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_IMAGE, base.imagePerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_DEFAULT, base.defaultPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_MCP, base.mcpLimit()));
     }
 
+    /** 감사 로그 — {@code enabled} 만 핫이다({@code AuditLogger} 가 기록할 때마다 읽는다). 파일 크기·보관은 Logback 이 기동 때 굳힌다. */
     public AuditConfig auditSafe() {
-        if (audit == null) return new AuditConfig(true, "10MB", 7, "100MB");
+        if (audit == null) return new AuditConfig(hotBool(SettingsKeys.AUDIT_ENABLED, true), "10MB", 7, "100MB");
         String size = (audit.maxFileSize() != null && !audit.maxFileSize().isBlank()) ? audit.maxFileSize() : "10MB";
         int days = audit.maxHistoryDays() > 0 ? audit.maxHistoryDays() : 7;
         String cap = (audit.totalSizeCap() != null && !audit.totalSizeCap().isBlank()) ? audit.totalSizeCap() : "100MB";
-        return new AuditConfig(audit.enabled(), size, days, cap);
+        return new AuditConfig(hotBool(SettingsKeys.AUDIT_ENABLED, audit.enabled()), size, days, cap);
     }
 
     /**
@@ -1162,16 +1177,21 @@ public record AppProperties(
      * <p><b>백업 보존은 반대로</b> 미설정이 <b>기본값</b>(30일 / 2GB)으로 채워진다. 이쪽의 "무제한"은
      * 안전한 기본이 아니라 디스크가 조용히 차는 상태이고, 백업은 사용자가 화면에서 볼 수도 지울 수도
      * 없는 파일이라 아무도 알아차리지 못한다. 명시적으로 {@code 0} 을 적은 운영자만 무제한이 된다.
+     *
+     * <p>보관 일수만 핫이다 — 용량 둘은 GB 단위라 {@code /settings} 의 정수 칸에 담기지 않는다.
      */
     public UploadConfig uploadSafe() {
+        Integer retentionOverride = overrideInt(SettingsKeys.BACKUP_RETENTION_DAYS);
         if (upload == null) {
             return new UploadConfig(DataSize.ofBytes(0),
-                    UploadConfig.DEFAULT_BACKUP_RETENTION_DAYS,
+                    retentionOverride != null ? Math.max(0, retentionOverride) : UploadConfig.DEFAULT_BACKUP_RETENTION_DAYS,
                     DataSize.ofBytes(UploadConfig.DEFAULT_BACKUP_MAX_BYTES));
         }
         return new UploadConfig(
                 DataSize.ofBytes(Math.max(0L, upload.maxTotalBytes())),
-                upload.backupRetentionDays() == null
+                retentionOverride != null
+                        ? Math.max(0, retentionOverride)
+                        : upload.backupRetentionDays() == null
                         ? UploadConfig.DEFAULT_BACKUP_RETENTION_DAYS
                         : Math.max(0, upload.backupRetentionDays()),
                 DataSize.ofBytes(upload.backupMaxSize() == null

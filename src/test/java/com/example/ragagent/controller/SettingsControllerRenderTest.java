@@ -545,7 +545,7 @@ class SettingsControllerRenderTest {
                         new SettingGroup("search_fixed", "settings.group.search_fixed", List.of(ro)))));
         // 그룹 제목 전문으로 본다 — 템플릿 주석에 "인덱싱/청킹" 같은 낱말이 있다
         List<String> adminOnly = List.of("인덱싱/청킹 (다음 인덱싱부터 적용)", "문서 변환 (다음 업로드부터 적용)",
-                "운영 (로그·백업·저장 공간)", "보안·접속 (조회 전용)");
+                "운영 (로그·백업·저장 공간)", "보안·접속 (요청 제한은 다음 요청부터, 나머지는 조회 전용)");
 
         AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
         String forAdmin = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))

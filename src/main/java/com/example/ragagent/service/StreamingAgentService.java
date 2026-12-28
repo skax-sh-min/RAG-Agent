@@ -233,7 +233,8 @@ public class StreamingAgentService {
         Thread worker = Thread.currentThread();
         AtomicLong lastActivityNanos = new AtomicLong(nanoTimeSource.getAsLong());
         String traceId = org.slf4j.MDC.get(InFlightBlockingCalls.TRACE_ID_KEY);   // 워치독(스케줄러 스레드)이 이 턴의 블로킹 호출을 묻는 키
-        long idleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(props.sseIdleTimeoutMs());
+        long idleTimeoutMs = props.sseIdleTimeoutMs();   // 핫 설정 — 턴 도중에 바뀌어도 이 턴은 시작할 때의 값으로 끝까지 간다
+        long idleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(idleTimeoutMs);
         String imageSkipToken = java.util.UUID.randomUUID().toString();
         imageSkipRegistry.begin(userId, imageSkipToken);
 
@@ -247,7 +248,7 @@ public class StreamingAgentService {
         // (props.sseTimeoutMs(), see ChatController) stays as a generous absolute backstop.
         // Check interval scales with the configured idle timeout (~6 checks per window) so a
         // shorter-than-default idle timeout is still detected promptly.
-        long checkIntervalMs = Math.max(100, props.sseIdleTimeoutMs() / 6);
+        long checkIntervalMs = Math.max(100, idleTimeoutMs / 6);
         ScheduledFuture<?> idleWatchdog = heartbeatScheduler.scheduleWithFixedDelay(() -> {
             // §6.29 열린 항목 e — 분류·확장·검증은 이벤트 없이 도는 블로킹 호출이다. 응답을 기다리는 중이면 활동으로 본다
             // (진짜 멈춘 호출은 HTTP 읽기 타임아웃이 끊어 호출이 끝나고, 그 순간부터 유휴 시계가 다시 흐른다).
@@ -258,7 +259,7 @@ public class StreamingAgentService {
             long idleNanos = nanoTimeSource.getAsLong() - lastActivityNanos.get();
             if (idleNanos > idleTimeoutNanos) {
                 log.warn("[TIMEOUT:SSE_IDLE] thread={} idleMs={} (app.sse-idle-timeout-seconds={}s)",
-                        form.threadId(), TimeUnit.NANOSECONDS.toMillis(idleNanos), props.sseIdleTimeoutMs() / 1000);
+                        form.threadId(), TimeUnit.NANOSECONDS.toMillis(idleNanos), idleTimeoutMs / 1000);
                 worker.interrupt();
             }
         }, checkIntervalMs, checkIntervalMs, TimeUnit.MILLISECONDS);

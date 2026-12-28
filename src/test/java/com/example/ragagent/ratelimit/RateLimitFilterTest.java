@@ -86,6 +86,27 @@ class RateLimitFilterTest {
     }
 
     @Test
+    @DisplayName("한도를 바꾸면 이미 버킷을 가진 사용자에게도 다음 요청부터 새 한도가 걸린다(/settings 핫 편집)")
+    void changedLimitAppliesToAnExistingBucket() throws Exception {
+        when(appProperties.rateLimitSafe()).thenReturn(cfg(true, 60, 10, 2, 300, 120));
+        assertThat(chatStatus()).isEqualTo(200);   // 60 짜리 버킷이 만들어진다
+
+        when(appProperties.rateLimitSafe()).thenReturn(cfg(true, 2, 10, 2, 300, 120));
+        assertThat(chatStatus()).isEqualTo(200);
+        assertThat(chatStatus()).isEqualTo(200);
+        assertThat(chatStatus()).as("조인 한도가 기존 사용자에게 걸린다").isEqualTo(429);
+
+        when(appProperties.rateLimitSafe()).thenReturn(cfg(true, 5, 10, 2, 300, 120));
+        assertThat(chatStatus()).as("늘리면 막혀 있던 사용자가 바로 풀린다").isEqualTo(200);
+    }
+
+    private int chatStatus() throws Exception {
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        filter.doFilterInternal(chatRequest("127.0.0.1"), res, mock(FilterChain.class));
+        return res.getStatus();
+    }
+
+    @Test
     @DisplayName("policyFor — 경로별 정책 분류")
     void policyFor_routes_correctly() {
         assertThat(filter.policyFor(reqFor("/ui/chat"))).isEqualTo("chat");

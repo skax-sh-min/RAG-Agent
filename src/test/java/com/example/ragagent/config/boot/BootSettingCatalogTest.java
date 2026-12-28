@@ -34,6 +34,18 @@ class BootSettingCatalogTest {
     }
 
     @Test
+    @DisplayName("숫자 줄의 출하 기본값은 허용 범위 안이다 — 아니면 화면이 지금 쓰는 값을 저장하지 못한다")
+    void shippedIntegerDefaultsAreInRange() throws Exception {
+        Properties app = load("/application.properties");
+        for (BootSetting s : BootSettingCatalog.ALL) {
+            if (s.kind() != BootSetting.Kind.INT) continue;
+            String raw = app.getProperty(BootSettingCatalog.PROPERTY_OF.get(s.name()));
+            String shipped = raw.substring(raw.indexOf("${" + s.name() + ":") + s.name().length() + 3, raw.lastIndexOf('}'));
+            if (!shipped.isEmpty()) assertThat(s.normalize(shipped)).as(s.name()).isEqualTo(shipped);
+        }
+    }
+
+    @Test
     @DisplayName("라벨·설명이 두 번들에 다 있다")
     void labelsInBothBundles() throws Exception {
         for (String bundle : new String[] {"/messages.properties", "/messages_ko.properties"}) {

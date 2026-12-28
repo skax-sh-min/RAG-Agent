@@ -317,6 +317,8 @@ copy .env.example .env
 
 #### HTTP Timeout 튜닝
 
+> `SSE_*` 둘은 `/settings` 의 LLM 튜닝 카드에서 재기동 없이(다음 질문부터), `EMBED_*`·`CHROMA_*`·`RERANK_*` 타임아웃은 「기동 설정」 카드에서(재기동 뒤 반영) 고칠 수 있습니다. `LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS` 는 환경변수로만 정합니다.
+
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
 | `SSE_IDLE_TIMEOUT_SECONDS` | `300` | 30 ~ 1800 | 에이전트 그래프의 진행 신호(노드 전환·토큰·생각 중 신호·소스 준비)가 이 시간만큼 전혀 없으면 중단 (`app.sse-idle-timeout-seconds`). 매 신호마다 리셋되므로 느리지만 계속 응답 중인 로컬 LLM은 끊기지 않음. **분류·질의 확장·검증처럼 이벤트 없이 응답을 통째로 기다리는 블로킹 호출이 진행 중인 동안도 활동**으로 본다(`InFlightBlockingCalls` — 생각을 켜고 이 값을 낮춘 배포에서 멀쩡한 호출이 끊기던 문제). 진짜 멈춘 호출은 `LLM_READ_TIMEOUT_SECONDS` 가 끊는다 — 실제로 "멈춘" 요청을 감지하는 주 타임아웃 |
@@ -591,7 +593,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | `spring.servlet.multipart.max-file-size` | — | `200MB` | 단일 파일 최대 크기. 초과 시 413 (`RAG-UP-003`) |
 | `spring.servlet.multipart.max-request-size` | — | `200MB` | 멀티파트 요청 전체 최대 크기 |
 | `app.upload.max-total-size` | `UPLOAD_MAX_TOTAL_SIZE` | `0` (무제한) | **배포 전체 저장 상한** (§6.15). 초과 시 413 (`RAG-UP-002`) |
-| `app.upload.backup-retention-days` | `BACKUP_RETENTION_DAYS` | `30` | `documents/backup/` 보관 일수. `0` = 기간 규칙 해제 |
+| `app.upload.backup-retention-days` | `BACKUP_RETENTION_DAYS` | `30` | `documents/backup/` 보관 일수. `0` = 기간 규칙 해제 (핫 — `/settings` 운영 카드, 다음 정리부터) |
 | `app.upload.backup-max-size` | `BACKUP_MAX_SIZE` | `2GB` | `documents/backup/` 총 용량 상한. 초과 시 오래된 것부터 삭제. `0` = 용량 규칙 해제 |
 
 > **두 상한은 다른 축입니다.** 위의 per-file 상한은 "이 파일 하나가 너무 크다", `max-total-size`는 "더 넣을
@@ -637,6 +639,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 #### Rate Limiting (`app.rate-limit.*`)
 
 애플리케이션 레벨 Rate Limiter (Bucket4j + Caffeine). 사용자 인증 시 userId, 미인증 시 IP 기준으로 버킷 분리.
+일곱 값 모두 `/settings` 의 **보안·접속** 카드에서 재기동 없이 고칠 수 있습니다(다음 요청부터, 저장한 값이 환경변수를 이깁니다). 화면이 받는 범위는 관리자 매뉴얼 §2.
 
 | 속성 | 환경변수 | 기본값 | 설명 |
 |------|----------|--------|------|
@@ -646,6 +649,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | `app.rate-limit.sync-per-minute` | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | `/documents/sync` 경로 — 분당 요청 수 |
 | `app.rate-limit.image-per-minute` | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` 경로 — 분당 요청 수 |
 | `app.rate-limit.default-per-minute` | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | 그 외 경로 기본값 |
+| `app.rate-limit.mcp-per-minute` | `RATE_LIMIT_MCP_PER_MINUTE` | `60` | MCP 엔드포인트(`/api/v1/mcp`) — IP 별 분당 요청 수 |
 
 초과 시 429 응답 + `Retry-After: {초}` 헤더 + `{"errorCode":"RAG-RATE-001","message":"..."}` body.
 
@@ -674,7 +678,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 
 | 속성 | 환경변수 | 기본값 | 설명 |
 |------|----------|--------|------|
-| `app.audit.enabled` | `AUDIT_ENABLED` | `true` | `false`로 설정하면 감사 로그 미기록 |
+| `app.audit.enabled` | `AUDIT_ENABLED` | `true` | `false`로 설정하면 감사 로그 미기록 (핫 — `/settings` 운영 카드, 다음 이벤트부터). 화면에서 끄는 변경 자체는 `settings.update` 로 마지막에 남습니다 |
 | `app.audit.max-file-size` | `AUDIT_MAX_FILE_SIZE` | `10MB` | 롤링 전 최대 파일 크기 (Logback SizeAndTimeBasedRolling) |
 | `app.audit.max-history-days` | `AUDIT_MAX_HISTORY_DAYS` | `7` | 압축 파일 보관 일수. 초과된 파일 자동 삭제 |
 | `app.audit.total-size-cap` | `AUDIT_TOTAL_SIZE_CAP` | `100MB` | `data/audit/` 디렉터리 전체 상한. 초과 시 오래된 파일 삭제 |
@@ -1899,7 +1903,7 @@ app.llm.providers[8].concurrency=4
 - **폴백 없음**(전형적으로 단일 LOCAL 프로바이더만 등록된 배포) — 전체 시간 차단은 다음 요청부터 만료 시각까지 서비스 전체를 다운시킬 뿐이므로 **30초로 단축 차단**합니다. 동시성 게이트(§5.7)가 이미 프로바이더에 걸리는 부하를 억제하고 있어 짧게 재시도해도 안전합니다.
 - 서버가 명시적으로 `Retry-After`를 보낸 경우는 폴백 유무와 무관하게 항상 그대로 존중됩니다.
 
-- `app.llm.circuit-breaker-minutes=4` — 기본 차단 시간 (분)
+- `app.llm.circuit-breaker-minutes`(`LLM_CIRCUIT_BREAKER_MINUTES`, 기본 `4`) — 기본 차단 시간 (분). `/settings` 「기동 설정」 카드에서도 넣을 수 있다(1~60, 재기동 뒤 반영)
 - 차단 상태는 인메모리(`ConcurrentHashMap`) 유지 — 서버 재시작 시 초기화
 - 모든 프로바이더 소진 시 → `LlmProviderExhaustedException` (503 응답, `RAG-LLM-001` — 차단 때문이면 `Retry-After` 동반. 컨텍스트 초과로 온 하위 타입 `LlmContextOverflowException` 만 500/`RAG-LLM-003`, [ERROR_CODES.md](design/ERROR_CODES.md))
 - `/llm-usage` 대시보드에서 차단 중인 프로바이더를 빨간 카드 + MM:SS 카운트다운으로 확인 가능

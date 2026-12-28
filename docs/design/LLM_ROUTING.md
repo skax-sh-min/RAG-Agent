@@ -136,7 +136,7 @@ public enum RoutingMode {
 
 ```properties
 app.llm.default-routing-mode=${LLM_ROUTING_MODE:COST_FIRST}
-app.llm.circuit-breaker-minutes=4
+app.llm.circuit-breaker-minutes=${LLM_CIRCUIT_BREAKER_MINUTES:4}
 # §6.18 — sampling temperature + response cap (were dead/hardcoded before). All three temperatures
 # are hot-editable via /settings (apply on the next call, no restart): temperature is read per-call
 # by every interactive gated caller (ClassifierService/AnswerService/RerankerService) — still also

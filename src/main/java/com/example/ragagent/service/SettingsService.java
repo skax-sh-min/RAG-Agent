@@ -158,7 +158,10 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                     MIN_FOLLOW_UP_COUNT, MAX_FOLLOW_UP_COUNT, 1, "settings.item.follow-up-questions-count"),
             new Spec(SettingsKeys.LLM_SHRINK_STEP,                Kind.INT,    1,   10,   1,    "settings.item.shrink-step"),
             new Spec(SettingsKeys.LLM_MAX_TOKENS,                 Kind.INT,
-                    AppProperties.MIN_MAX_TOKENS, AppProperties.MAX_MAX_TOKENS, 500, "settings.item.max-tokens")
+                    AppProperties.MIN_MAX_TOKENS, AppProperties.MAX_MAX_TOKENS, 500, "settings.item.max-tokens"),
+            // 답변 스트림의 타임아웃 둘 — 스트림을 열 때 읽는다(다음 질문부터)
+            new Spec(SettingsKeys.SSE_IDLE_TIMEOUT,               Kind.INT,    30,  1800,  10,  "settings.item.sse-idle-timeout"),
+            new Spec(SettingsKeys.SSE_TIMEOUT,                    Kind.INT,    600, 14400, 60,  "settings.item.sse-timeout")
     );
 
         // Insertion order = render order in the "UI" group. Apply on next page render.
@@ -175,7 +178,21 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     private static final List<Spec> OPERATIONS_HOT_SPECS = List.of(
             new Spec(SettingsKeys.LOGGING_LEVEL,  Kind.CHOICE, 0, 0,   0, "settings.item.logging-level", LOG_LEVEL_CHOICES),
             new Spec(SettingsKeys.BACKUP_ENABLED, Kind.BOOL,   0, 0,   0, "settings.item.backup-enabled"),
-            new Spec(SettingsKeys.BACKUP_KEEP,    Kind.INT,    1, 365, 1, "settings.item.backup-keep")
+            new Spec(SettingsKeys.BACKUP_KEEP,    Kind.INT,    1, 365, 1, "settings.item.backup-keep"),
+            new Spec(SettingsKeys.BACKUP_RETENTION_DAYS, Kind.INT, 0, 3650, 1, "settings.item.backup-retention-days"),
+            new Spec(SettingsKeys.AUDIT_ENABLED,  Kind.BOOL,   0, 0,   0, "settings.item.audit-enabled")
+    );
+
+    // 요청 제한 — 다음 요청부터. 하한은 화면이 스스로를 잠그지 않게 잡았다: 설정 화면과 헤더의 주기적 조회가 모두 '기본' 버킷을 쓰므로
+    // 그 한도가 너무 낮으면 관리자가 값을 되돌리러 들어올 수 없다. 채팅은 화면을 여는 것도 한 번으로 센다.
+    private static final List<Spec> SECURITY_HOT_SPECS = List.of(
+            new Spec(SettingsKeys.RATE_LIMIT_ENABLED, Kind.BOOL, 0,  0,     0,  "settings.item.rate-limit-enabled"),
+            new Spec(SettingsKeys.RATE_LIMIT_CHAT,    Kind.INT,  5,  10000, 1,  "settings.item.rate-limit-chat"),
+            new Spec(SettingsKeys.RATE_LIMIT_UPLOAD,  Kind.INT,  1,  10000, 1,  "settings.item.rate-limit-upload"),
+            new Spec(SettingsKeys.RATE_LIMIT_SYNC,    Kind.INT,  1,  1000,  1,  "settings.item.rate-limit-sync"),
+            new Spec(SettingsKeys.RATE_LIMIT_IMAGE,   Kind.INT,  10, 10000, 10, "settings.item.rate-limit-image"),
+            new Spec(SettingsKeys.RATE_LIMIT_DEFAULT, Kind.INT,  60, 10000, 10, "settings.item.rate-limit-default"),
+            new Spec(SettingsKeys.RATE_LIMIT_MCP,     Kind.INT,  1,  10000, 1,  "settings.item.rate-limit-mcp")
     );
 
     private static final Map<String, Spec> SPECS;
@@ -187,6 +204,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         for (Spec s : LLM_HOT_SPECS) m.put(s.key(), s);
         for (Spec s : UI_HOT_SPECS) m.put(s.key(), s);
         for (Spec s : OPERATIONS_HOT_SPECS) m.put(s.key(), s);
+        for (Spec s : SECURITY_HOT_SPECS) m.put(s.key(), s);
         // §6.29 — 호출 지점별 생각 수준. 키는 ThinkingSite 가 만든다(사이트를 더하면 여기도 저절로 는다). 일반 항목 격자(*_HOT_SPECS)에는
         // 넣지 않는다 — 이 키들의 유일한 편집 자리는 생각 수준 카드다.
         for (ThinkingSite site : ThinkingSite.values()) {
@@ -343,7 +361,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         cache.put(key, canonical);
         if (SettingsKeys.LOGGING_LEVEL.equals(key)) applyLogLevel();
         String after = effectiveValue(key);
-        audit.log("settings.update", key, Map.of("from", before, "to", after));
+        auditChange("settings.update", key, before, after);
         log.info("[SETTINGS] override set: {} = {} (was {})", key, after, before);
         return after;
     }
@@ -366,9 +384,19 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         if (SettingsKeys.LOGGING_LEVEL.equals(key)) applyLogLevel();
         String after = effectiveValue(key);
         if (had) {
-            audit.log("settings.reset", key, Map.of("from", before, "to", after));
+            auditChange("settings.reset", key, before, after);
             log.info("[SETTINGS] override cleared: {} → {} (property default)", key, after);
         }
+    }
+
+    /**
+     * 설정 변경의 감사 기록. <b>감사 로그를 끄는 변경</b>은 이 시점에 이미 꺼져 있어 보통의 {@code log()} 로는 사라지므로 스위치와
+     * 무관하게 남긴다 — 기록이 끊긴 자리에 누가 언제 껐는지는 있어야 한다.
+     */
+    private void auditChange(String action, String key, String before, String after) {
+        Map<String, Object> details = Map.of("from", before, "to", after);
+        if (SettingsKeys.AUDIT_ENABLED.equals(key) && "true".equals(before)) audit.logAlways(action, key, details);
+        else audit.log(action, key, details);
     }
 
     /** 두 칸이 서로의 상한을 정한다. {@code chunkOverlapSafe()} 가 어차피 눌러 쓰지만, 저장한 값과 쓰는 값이 다르면 화면이 거짓말을 한다. */
@@ -451,7 +479,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         List<ProviderRow> providers = providerRows(true);
 
         // 화면 순서 그대로다: 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹)이 먼저, 조회 전용(재기동 필요)
-        // 그룹이 나중이다. 템플릿은 두 무리 사이에 생각 수준 카드를 끼운다(SettingsView.editableGroups()/readOnlyGroups()).
+        // 그룹이 나중이다(운영·보안처럼 고칠 수 있는 줄이 하나라도 있으면 앞). 템플릿은 두 무리 사이에 생각 수준 카드를 끼운다(SettingsView.editableGroups()/readOnlyGroups()).
         List<SettingGroup> groups = List.of(
                 new SettingGroup("llm_hot", "settings.group.llm_hot", llmHotItems()),
                 new SettingGroup("ui_hot", "settings.group.ui_hot", uiHotItems()),
@@ -863,7 +891,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     static List<String> hotItemLabelKeys() {
         List<String> keys = new ArrayList<>();
         for (List<Spec> specs : List.of(SEARCH_HOT_SPECS, INDEXING_HOT_SPECS, CONVERSION_HOT_SPECS, LLM_HOT_SPECS, UI_HOT_SPECS,
-                OPERATIONS_HOT_SPECS)) {
+                OPERATIONS_HOT_SPECS, SECURITY_HOT_SPECS)) {
             for (Spec spec : specs) keys.add(spec.labelKey());
         }
         return keys;
@@ -998,13 +1026,15 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     }
 
     /**
-     * 인증·접속 경로·MCP — 보안 체인이 기동 때 굳히는 값이라 조회 전용. <b>비밀은 보이지 않는다</b>: MCP API 키는 설정 여부만 보인다
-     * (이 화면은 게스트에게도 열린다). 인증 셋은 {@code authSafe()}(모드 정규화 뒤의 값), 나머지는 보안 설정이 읽는 그 속성이다.
+     * 요청 제한(고칠 수 있다 — 다음 요청부터)과 인증·접속 경로·MCP(보안 체인이 기동 때 굳히는 값이라 여기서는 조회 전용 — 고치는 자리는
+     * 「기동 설정」 카드). <b>비밀은 보이지 않는다</b>: MCP API 키는 가린 값만 보인다. 인증 셋은 {@code authSafe()}(모드 정규화 뒤의 값),
+     * 나머지는 보안 설정이 읽는 그 속성이다.
      */
     private List<SettingItem> securityItems() {
         AppProperties.AuthConfig auth = props.authSafe();
-        AppProperties.RateLimitConfig rate = props.rateLimitSafe();
-        return List.of(
+        List<SettingItem> items = new ArrayList<>(SECURITY_HOT_SPECS.size() + 8);
+        for (Spec s : SECURITY_HOT_SPECS) items.add(editableItem(s.key()));
+        items.addAll(List.of(
                 readOnly("settings.item.auth-enabled", Boolean.toString(auth.enabled()), null, "settings.desc.auth-enabled"),
                 readOnly("settings.item.auth-management-only", Boolean.toString(auth.managementOnly()), null,
                         "settings.desc.auth-management-only"),
@@ -1020,18 +1050,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 readOnly("settings.item.mcp-read-api-key", maskSecret(envString("app.mcp.read-api-key", null)), null,
                         "settings.desc.mcp-read-api-key"),
                 readOnly("settings.item.mcp-admin-api-key", maskSecret(envString("app.mcp.admin-api-key", null)), null,
-                        "settings.desc.mcp-admin-api-key"),
-                readOnly("settings.item.rate-limit-enabled", Boolean.toString(rate.enabled()), null,
-                        "settings.desc.rate-limit-enabled"),
-                readOnly("settings.item.rate-limit-chat", rate.chatPerMinute() + "/분", null, "settings.desc.rate-limit-chat"),
-                readOnly("settings.item.rate-limit-upload", rate.uploadPerMinute() + "/분", null, "settings.desc.rate-limit-upload"),
-                readOnly("settings.item.rate-limit-sync", rate.syncPerMinute() + "/분", null, "settings.desc.rate-limit-sync"),
-                readOnly("settings.item.rate-limit-image", rate.imagePerMinute() + "/분", null, "settings.desc.rate-limit-image"),
-                readOnly("settings.item.rate-limit-default", rate.defaultPerMinute() + "/분", null,
-                        "settings.desc.rate-limit-default"),
-                readOnly("settings.item.rate-limit-mcp",
-                        (rate.mcpPerMinute() == null || rate.mcpPerMinute() <= 0 ? 60 : rate.mcpPerMinute()) + "/분", null,
-                        "settings.desc.rate-limit-mcp"));
+                        "settings.desc.mcp-admin-api-key")));
+        return items;
     }
 
     /**
@@ -1074,8 +1094,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     }
 
     /**
-     * 운영 카드 — 고칠 수 있는 셋(로그 수준 · DB 백업 켜기 · 남길 개수)과 조회 전용 셋(문서 저장 사용량 · 저장 상한 · 문서 백업 상한)이
-     * 한 카드에 섞인다.
+     * 운영 카드 — 고칠 수 있는 다섯(로그 수준 · DB 백업 켜기 · 남길 개수 · 문서 백업 보관 일수 · 감사 로그)과 조회 전용(백업 시각 ·
+     * 문서 저장 사용량 · 저장 상한 · 문서 백업 상한 · 런처 연동)이 한 카드에 섞인다. 감사 로그 파일의 크기·보관은 화면에 두지 않는다.
      */
     private List<SettingItem> operationsItems() {
         List<SettingItem> items = new ArrayList<>(OPERATIONS_HOT_SPECS.size() + 10);
@@ -1084,8 +1104,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         items.add(readOnly("settings.item.db-backup-cron",
                 envString("app.backup.cron", "0 30 3 * * *") + " (" + zone + ")", null, "settings.desc.db-backup-cron"));
         items.addAll(storageItems());
-        items.add(readOnly("settings.item.backup-retention-days", Integer.toString(props.uploadSafe().backupRetentionDays()),
-                null, "settings.desc.backup-retention-days"));
         // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
         items.add(readOnly("settings.item.launcher-enabled", Boolean.toString(envBool("app-launcher.enabled", true)), null,
                 "settings.desc.launcher-enabled"));
@@ -1096,9 +1114,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 "settings.desc.launcher-app-id"));
         items.add(readOnly("settings.item.launcher-token", maskSecret(envString("app-launcher.token", null)), null,
                 "settings.desc.launcher-token"));
-        // 감사 로그 — AuditLogger 가 매번 읽는 auditSafe() 그대로(파일 크기·보관 같은 나머지 감사 설정은 화면에 두지 않는다)
-        items.add(readOnly("settings.item.audit-enabled", Boolean.toString(props.auditSafe().enabled()), null,
-                "settings.desc.audit-enabled"));
         return items;
     }
 
@@ -1369,6 +1384,17 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                     AppProperties.hotBool(key, envBool("app.backup.enabled", true)));
             case SettingsKeys.BACKUP_KEEP                     -> Integer.toString(
                     Math.max(1, AppProperties.hotInt(key, envInt("app.backup.keep", 7))));
+            case SettingsKeys.BACKUP_RETENTION_DAYS           -> Integer.toString(props.uploadSafe().backupRetentionDaysOrZero());
+            case SettingsKeys.AUDIT_ENABLED                   -> Boolean.toString(props.auditSafe().enabled());
+            case SettingsKeys.SSE_IDLE_TIMEOUT                -> Long.toString(props.sseIdleTimeoutMs() / 1000);
+            case SettingsKeys.SSE_TIMEOUT                     -> Long.toString(props.sseTimeoutMs() / 1000);
+            case SettingsKeys.RATE_LIMIT_ENABLED              -> Boolean.toString(props.rateLimitSafe().enabled());
+            case SettingsKeys.RATE_LIMIT_CHAT                 -> Integer.toString(props.rateLimitSafe().chatPerMinute());
+            case SettingsKeys.RATE_LIMIT_UPLOAD               -> Integer.toString(props.rateLimitSafe().uploadPerMinute());
+            case SettingsKeys.RATE_LIMIT_SYNC                 -> Integer.toString(props.rateLimitSafe().syncPerMinute());
+            case SettingsKeys.RATE_LIMIT_IMAGE                -> Integer.toString(props.rateLimitSafe().imagePerMinute());
+            case SettingsKeys.RATE_LIMIT_DEFAULT              -> Integer.toString(props.rateLimitSafe().defaultPerMinute());
+            case SettingsKeys.RATE_LIMIT_MCP                  -> Integer.toString(props.rateLimitSafe().mcpLimit());
             case SettingsKeys.UI_READINESS_MUTED              -> AppProperties.hotString(key, "");
             default -> ThinkingSite.bySettingsKey(key)
                     .map(site -> props.llmSafe().thinkingLevel(site).value())

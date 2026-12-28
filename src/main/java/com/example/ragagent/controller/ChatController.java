@@ -186,7 +186,8 @@ public class ChatController {
                                  @ModelAttribute ChatForm form,
                                  @RequestParam(name = "response-mode-radio", required = false) String responseModeRadio) {
         final ChatForm normalizedForm = normalizeResponseMode(form, responseModeRadio);
-        SseEmitter emitter = new SseEmitter(props.sseTimeoutMs());
+        final long sseTimeoutMs = props.sseTimeoutMs();   // 핫 설정 — 이 스트림에 실제로 건 값을 아래 로그도 말한다
+        SseEmitter emitter = new SseEmitter(sseTimeoutMs);
         // 스레드 행을 만들기 전에 거른다 — 거절된 질문이 사이드바에 빈 대화를 남기지 않게. 거절은 화면이 이미 그리는
         // SSE error 이벤트로 보낸다(completeWithError 는 비동기 재디스패치에서 ProblemDetail 을 text/event-stream 으로
         // 쓰려다 실패할 뿐 화면에 아무 말도 하지 않는다). StreamingAgentService.run() 도 같은 검사를 첫 줄에 둔다.
@@ -212,7 +213,7 @@ public class ChatController {
                 MdcPropagation.wrap(() -> streamingAgentService.run(userId, admin, locale, normalizedForm, emitter)));
         emitter.onTimeout(() -> {
             log.warn("[TIMEOUT:SSE] thread={} timeoutMs={} (app.sse-timeout-seconds={}s)",
-                    normalizedForm.threadId(), props.sseTimeoutMs(), props.sseTimeoutMs() / 1000);
+                    normalizedForm.threadId(), sseTimeoutMs, sseTimeoutMs / 1000);
             worker.interrupt();
         });
         emitter.onError(t -> {

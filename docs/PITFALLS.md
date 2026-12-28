@@ -1330,6 +1330,9 @@ DB·API 의 값은 UTC(`DbTimestamp`), 사람이 읽는 서버의 시계는 `app
 - **그룹은 넷** — search(다음 검색), indexing(다음 인덱싱/↺ 재인덱싱 — 다음 검색이 아니다; `chunk-split-granular` 는 재인덱싱 전엔 두 전략이 한 컬렉션에 공존한다), LLM(다음 호출), UI(다음 렌더). `max-concurrent-llm-calls` 는 소비자마다 별도 `Semaphore` 를 정한다(공유 전역 예산이 아니다).
 - **온도 넷이 모두 핫**(일반 [0,0.3] · Direct · creative · indexing [0,0.1]) — 인덱싱 온도가 따로인 것은 일반 온도가 추출·분류 호출로 새지 않게. **`max-tokens`([8000, 64000])는 단순한 출력 상한이 아니다**(§6.26) — 핫이 되려면 섹션 크기가 생성자 필드를 멈추고 캡이 `IntSupplier` 로 호출마다 다시 계산돼야 했다. **재시작이 여전히 바꾸는 것은 프로바이더 빈의 기본 옵션 하나**(옵션을 안 싣는 질의 확장의 폴백 — 온도도 마찬가지다).
 - 쓰기는 `/admin/settings/**` + 감사(`settings.update`/`reset`). **새 핫 키 = `SettingsKeys` + 해당 `xxx_HOT_SPECS` + `xxxSafe()` 의 오버라이드 분기, 셋 다.** 원시 getter 는 전부 `xxxSafe()` 를 거친다(`AppPropertiesSafeAccessorTest`). 새 UI 토글은 UI 그룹에 둔다.
+- **값을 쥐고 오래 사는 객체가 있으면 "매 호출 다시 읽기"만으로는 핫이 아니다.** 요청 제한은 `RateLimitFilter` 가 `rateLimitSafe()` 를 요청마다 읽었지만 버킷은 만들 때의 한도를 쥐고 마지막 사용 뒤 1시간을 산다 — 한도를 조여도 **계속 요청하는 사용자에게만** 옛 한도가 남는다. 그래서 버킷 키에 한도가 들어간다. 같은 이유로 스트림의 타임아웃은 여는 순간의 값을 지역 변수로 떠서 워치독·로그가 같은 값을 말한다(`StreamingAgentService`·`ChatController`).
+- **관리자가 화면으로 자기를 잠그지 못하게 하한을 둔다.** `/settings`·`/admin` 과 헤더의 주기적 조회는 전부 `default` 버킷이라 `rate-limit.default-per-minute` 의 하한은 60 이다 — 낮추면 값을 되돌릴 화면이 429 를 받는다.
+- **감사 로그를 끄는 변경은 `AuditLogger.logAlways()` 로 남긴다.** `update()` 는 값을 바꾼 뒤에 기록하므로 `log()` 로는 "누가 껐는가"만 사라진다.
 
 ## 완료된 작업의 결정 근거와 실패 기록 (PLAN.md 에서 이관)
 

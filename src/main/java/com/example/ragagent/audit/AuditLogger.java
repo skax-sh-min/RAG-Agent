@@ -59,7 +59,18 @@ public class AuditLogger {
 
     public void log(Actor who, String action, String resource, Map<String, Object> details) {
         if (!props.auditSafe().enabled()) return;
+        write(who, action, resource, details);
+    }
 
+    /**
+     * 스위치({@code app.audit.enabled})와 무관하게 남긴다 — <b>감사 로그를 끄는 변경 하나만</b>을 위한 것이다. 끈 뒤에 {@link #log} 를
+     * 부르면 "누가 껐는가"가 사라져, 기록이 끊긴 이유를 기록에서 찾을 수 없다.
+     */
+    public void logAlways(String action, String resource, Map<String, Object> details) {
+        write(new Actor(currentUser.userId(), extractIp()), action, resource, details);
+    }
+
+    private void write(Actor who, String action, String resource, Map<String, Object> details) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("ts", Instant.now().toString());
         event.put("user", who.user());
