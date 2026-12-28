@@ -1,0 +1,222 @@
+package com.example.ragagent.readiness;
+
+import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.config.SqliteVecStatus;
+import com.example.ragagent.exception.FeatureNotConfiguredException;
+import com.example.ragagent.ingestion.DocRegistry;
+import com.example.ragagent.llm.LlmProvider;
+import com.example.ragagent.llm.LlmRouter;
+import com.example.ragagent.llm.ProviderConnectivity;
+import com.example.ragagent.llm.TaskType;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 기능별 준비 상태를 한 곳에서 계산한다 — FIRST_RUN_SETUP_DESIGN §6. 설정 화면의 체크리스트 · 알림줄 · 기능 자리 · API 가
+ * 모두 {@link #snapshot()} 하나를 읽는다.
+ *
+ * <p><b>요청 스레드에서 네트워크를 쓰지 않는다</b>(§6.6). 설정 여부는 메모리에서, 닿는지는 이미 있는 캐시({@link ProviderConnectivity} —
+ * {@code /settings} 상태 열이 채운다)에서 읽고, 아직 묻지 않았으면 "모름" = 막지 않는다. 문서 수는 로컬 DB 한 번이라
+ * {@link #TTL} 동안 같은 결과를 쓴다; 설정을 저장하거나 관리자가 다시 확인하면 {@link #invalidate()}.
+ *
+ * <p>"재시작 후 반영"은 아직 계산하지 않는다 — 저장된 기동 설정({@code boot_config}, 2단계)이 생기면 그것과 기동 때 쓴 값을 비교해 채운다.
+ */
+@Service
+public class FeatureReadinessService {
+
+    static final Duration TTL = Duration.ofSeconds(5);
+
+    private final AppProperties props;
+    private final LlmRouter router;
+    private final DocRegistry docRegistry;
+    private final Environment env;
+    private final ObjectProvider<ProviderConnectivity> connectivity;
+    private final ObjectProvider<SqliteVecStatus> sqliteVecStatus;
+    private final Clock clock;
+
+    private volatile Snapshot cached;
+
+    @Autowired
+    public FeatureReadinessService(AppProperties props, LlmRouter router, DocRegistry docRegistry, Environment env,
+                                   ObjectProvider<ProviderConnectivity> connectivity,
+                                   ObjectProvider<SqliteVecStatus> sqliteVecStatus) {
+        this(props, router, docRegistry, env, connectivity, sqliteVecStatus, Clock.systemUTC());
+    }
+
+    FeatureReadinessService(AppProperties props, LlmRouter router, DocRegistry docRegistry, Environment env,
+                            ObjectProvider<ProviderConnectivity> connectivity,
+                            ObjectProvider<SqliteVecStatus> sqliteVecStatus, Clock clock) {
+        this.props = props;
+        this.router = router;
+        this.docRegistry = docRegistry;
+        this.env = env;
+        this.connectivity = connectivity;
+        this.sqliteVecStatus = sqliteVecStatus;
+        this.clock = clock;
+    }
+
+    /** 계산한 때와 기능별 판정. 순서는 {@link Feature} 선언 순서(핵심 먼저). */
+    public record Snapshot(Instant computedAt, Map<Requirement, RequirementState> requirements,
+                           Map<Feature, FeatureReadiness> features) {
+
+        public FeatureReadiness of(Feature f) {
+            return features.get(f);
+        }
+
+        /** 핵심 기능 중 쓸 수 없는 것 — 알림줄이 읽는다(§6.5 ②). */
+        public List<FeatureReadiness> coreProblems() {
+            return features.values().stream()
+                    .filter(r -> r.feature().core() && r.status() != ReadinessStatus.AVAILABLE
+                            && r.status() != ReadinessStatus.LIMITED)
+                    .toList();
+        }
+    }
+
+    public Snapshot snapshot() {
+        Snapshot s = cached;
+        Instant now = clock.instant();
+        if (s == null || s.computedAt().plus(TTL).isBefore(now)) {
+            s = compute(now);
+            cached = s;
+        }
+        return s;
+    }
+
+    /** 다음 {@link #snapshot()} 이 다시 계산한다 — 설정 저장·문서 수 변화·[다시 확인] 뒤. */
+    public void invalidate() {
+        cached = null;
+    }
+
+    /**
+     * 문서 기반 답변을 요청했는데 <b>검색 자체가 설정되지 않았으면</b> 거절한다(§6.4 — Direct 로 몰래 바꾸지 않는다). 문서가
+     * 없는 것은 거절하지 않는다: 그 턴은 "문서 없음" 정형 답으로 끝난다. LLM 이 없는 것은 라우터가 따로 거절한다.
+     */
+    public void requireDocumentSearch() {
+        Snapshot s = snapshot();
+        for (Requirement r : List.of(Requirement.EMBEDDING, Requirement.VECTOR_STORE)) {
+            RequirementState st = s.requirements().get(r);
+            if (st != null && !st.configured()) {
+                throw new FeatureNotConfiguredException(r, st.detail() != null ? st.detail() : r.id() + " not configured");
+            }
+        }
+    }
+
+    Snapshot compute(Instant now) {
+        Map<Requirement, RequirementState> req = new EnumMap<>(Requirement.class);
+        req.put(Requirement.LLM, llm());
+        req.put(Requirement.EMBEDDING, embedding());
+        req.put(Requirement.VECTOR_STORE, vectorStore());
+        req.put(Requirement.DOCUMENTS, documents());
+        req.put(Requirement.VISION, flag(Requirement.VISION,
+                props.imageDescriptionSafe().enabled() && router.hasEnabledProviderFor(TaskType.VISION),
+                "그림 설명이 꺼져 있거나 Vision 을 받는 LLM 이 없다"));
+        req.put(Requirement.MICRO_TEXT, flag(Requirement.MICRO_TEXT, router.hasMicroTextOffloadProvider(),
+                "빠른 보조 모델(LOCAL_FAST_LLM_URL)이 없다"));
+        req.put(Requirement.RERANKER, flag(Requirement.RERANKER, props.rerankerEnabled(), "RERANK_BASE_URLS 가 없다"));
+        req.put(Requirement.OCR, flag(Requirement.OCR, ocrConfigured(), "OCR 이 꺼져 있거나 tessdata 경로가 없다"));
+        req.put(Requirement.AGENT, flag(Requirement.AGENT, bool("app.agent.enabled"), "AGENT_ENABLED 가 꺼져 있다"));
+        req.put(Requirement.MCP, flag(Requirement.MCP, bool("spring.ai.mcp.server.enabled")
+                && (notBlank(env.getProperty("app.mcp.read-api-key")) || notBlank(env.getProperty("app.mcp.admin-api-key"))),
+                "MCP_SERVER_ENABLED 가 꺼져 있거나 키가 없다"));
+        Map<Feature, FeatureReadiness> features = new LinkedHashMap<>();
+        for (Feature f : Feature.values()) {
+            features.put(f, ReadinessRules.evaluate(f, req));
+        }
+        return new Snapshot(now, Map.copyOf(req), java.util.Collections.unmodifiableMap(features));
+    }
+
+    private RequirementState llm() {
+        List<LlmProvider> answering = router.allProviders().stream()
+                .filter(p -> p.supports(TaskType.TEXT) || p.supports(TaskType.LIGHT_TEXT))
+                .toList();
+        if (answering.isEmpty() || !(router.hasEnabledProviderFor(TaskType.TEXT) || router.hasEnabledProviderFor(TaskType.LIGHT_TEXT))) {
+            return RequirementState.missing(Requirement.LLM, "답변을 맡을 LLM 프로바이더가 없다");
+        }
+        ProviderConnectivity c = connectivity.getIfAvailable();
+        if (c != null) {
+            List<Boolean> known = new ArrayList<>();
+            for (LlmProvider p : answering) {
+                c.last(p.name()).ifPresent(r -> known.add(r.reachable()));
+            }
+            if (known.size() == answering.size() && known.stream().noneMatch(Boolean::booleanValue)) {
+                return RequirementState.unreachable(Requirement.LLM, "답변 LLM 서버에 닿지 않는다");
+            }
+        }
+        return RequirementState.ok(Requirement.LLM);
+    }
+
+    private RequirementState embedding() {
+        AppProperties.EmbeddingConfig e = props.embeddingSafe();
+        if (e == null || !notBlank(e.baseUrl())) {
+            return RequirementState.missing(Requirement.EMBEDDING, "임베딩 주소(EMBED_BASE_URLS)가 없다");
+        }
+        List<String> urls = new ArrayList<>();
+        urls.add(e.baseUrl());
+        if (e.additionalBaseUrls() != null) urls.addAll(e.additionalBaseUrls());
+        ProviderConnectivity c = connectivity.getIfAvailable();
+        if (c != null) {
+            List<ProviderConnectivity.Result> known = urls.stream()
+                    .map(u -> c.lastEndpoint(ProviderConnectivity.EMBEDDING_KEY, u))
+                    .flatMap(Optional::stream)
+                    .toList();
+            if (known.size() == urls.size() && known.stream().noneMatch(ProviderConnectivity.Result::reachable)) {
+                return RequirementState.unreachable(Requirement.EMBEDDING, "임베딩 서버에 닿지 않는다");
+            }
+        }
+        return RequirementState.ok(Requirement.EMBEDDING);
+    }
+
+    private RequirementState vectorStore() {
+        String type = env.getProperty("app.vectorstore.type", "chroma").trim();
+        if ("sqlite-vec".equalsIgnoreCase(type)) {
+            SqliteVecStatus st = sqliteVecStatus.getIfAvailable();
+            if (st != null && st.extensionError().isPresent()) {
+                return RequirementState.unreachable(Requirement.VECTOR_STORE,
+                        "sqlite-vec 확장을 올리지 못했다: " + st.extensionError().get());
+            }
+            if (st != null && st.isDimensionMissing()) {
+                return RequirementState.missing(Requirement.VECTOR_STORE, "벡터 차원(EMBED_DIMENSIONS)이 없다");
+            }
+        }
+        return RequirementState.ok(Requirement.VECTOR_STORE);
+    }
+
+    private RequirementState documents() {
+        boolean any;
+        try {
+            any = !docRegistry.docIds(DocRegistry.SHARED).isEmpty();
+        } catch (RuntimeException e) {
+            any = false;
+        }
+        return any ? RequirementState.ok(Requirement.DOCUMENTS) : RequirementState.missing(Requirement.DOCUMENTS, "문서가 없다");
+    }
+
+    private boolean ocrConfigured() {
+        AppProperties.ImageDescriptionProperties img = props.imageDescriptionSafe();
+        return img.ocrEnabled() && (notBlank(img.tessdataPath()) || notBlank(System.getenv("TESSDATA_PREFIX")));
+    }
+
+    private static RequirementState flag(Requirement r, boolean on, String whyNot) {
+        return on ? RequirementState.ok(r) : RequirementState.missing(r, whyNot);
+    }
+
+    private boolean bool(String key) {
+        return Boolean.parseBoolean(env.getProperty(key, "false").trim());
+    }
+
+    private static boolean notBlank(String s) {
+        return s != null && !s.isBlank();
+    }
+}

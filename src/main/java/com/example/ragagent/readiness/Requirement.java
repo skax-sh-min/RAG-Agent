@@ -7,7 +7,15 @@ package com.example.ragagent.readiness;
 public enum Requirement {
     LLM("llm"),
     EMBEDDING("embedding"),
-    VECTOR_STORE("vector-store");
+    VECTOR_STORE("vector-store"),
+    /** 문서가 1건 이상 — 설정이 아니라 데이터지만 "할 일"이 같은 줄에 선다(§6.3 "설정 필요(문서 없음 포함)"). */
+    DOCUMENTS("documents"),
+    VISION("vision"),
+    MICRO_TEXT("micro-text"),
+    RERANKER("reranker"),
+    OCR("ocr"),
+    AGENT("agent"),
+    MCP("mcp");
 
     private final String id;
 
