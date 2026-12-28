@@ -62,7 +62,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
 
 ## 1. 시스템 개요
 
-**기술 스택**: Spring Boot 4.2.0 + Spring AI 2.1.0, Java 21 Virtual Threads  
+**기술 스택**: Spring Boot 4.2.1 + Spring AI 2.1.1, Java 21 Virtual Threads  
 **벡터 DB**: ChromaDB(기본) 또는 sqlite-vec — `VECTORSTORE_TYPE`으로 선택 (§3.1 참조)  
 **대화 저장**: SQLite WAL  
 **프론트엔드**: Thymeleaf + HTMX (SSE 스트리밍)
@@ -73,14 +73,16 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
 사용자 질문
   └─▶ [Classifier]  → 질문 유형 분류 (concept / usage / error / version / meta)
         ├─ meta  ──▶ [DirectAnswer] → [Finalize] → 응답
-        └─ other ──▶ [Retrieval]   (LLM이 최적 쿼리 생성 → 벡터 검색, chroma/sqlite-vec 백엔드 선택)
-                       └─▶ [Answer]   (구조화 답변 + 충분성 자체 평가)
-                              ├─ 증거 부족 ──▶ [Retrieval] (최대 2회 재시도)
-          └─ 충분      ──▶ [Finalize] (responseMode=S)
-               └─▶ [Critic]   (responseMode!=S, 근거 검증)
-                 ├─ 미근거 ──▶ [Retrieval]
-                 └─ 근거   ──▶ [Finalize] → 응답
+        └─ other ──▶ [Retrieval]   (벡터 + BM25 키워드 + 큐레이션 Q&A 를 순위로 합침, 리랭커 서버가 있으면 재순위화·재검색)
+                       └─▶ [Answer]   (구조화 답변 + 충분성·근거를 한 번에 평가)
+                              ├─ 질문에 답하지 못함 ──▶ [Retrieval] (다시 검색)
+                              ├─ 충분, responseMode=S ──▶ [Finalize] → 응답
+                              └─ 충분, responseMode=N·C ──▶ [Critic]   (평가 결과를 읽어 재시도 여부만 정함)
+                                     ├─ 문서 밖으로 벗어남 ──▶ [Answer] (다시 검색하지 않고 답변만 다시)
+                                     └─ 근거 있음 ──▶ [Finalize] → 응답
 ```
+
+재시도는 두 갈래를 합쳐 `MAX_RETRY_COUNT`(기본 2)회까지입니다. `AGENT_ENABLED=true` 면 Classifier 다음에 도구를 고르는 갈래가 하나 더 생깁니다(관리자 매뉴얼 §10.1).
 
 > 응답 모드가 `S`인 turn은 Answer 뒤 Critic을 건너뛰고 바로 Finalize로 종료합니다. `C`(응용)는 반대로 검증을 **끄지 않고 바꿔 낍니다** — "답변이 문서에 근거하는가" 대신 "문서 유래라고 제시한 이름이 실재하는가"를 묻고, 그래서 통과 배지가 초록 `검증됨` 이 아니라 파랑 `생성` 입니다. 문서에 없는 이름을 문서에 있는 것처럼 쓴 경우 `문서 밖 이름 N` 경고가 **통과한 답변에도** 함께 붙습니다(그 자체로 재시도를 걸지는 않습니다).
 
@@ -90,39 +92,67 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
 
 ```
 rag_java/
-├── pom.xml                     # Spring Boot 4.2.0 + Spring AI 2.1.0
+├── pom.xml                     # Spring Boot 4.2.1 + Spring AI 2.1.1
 ├── Dockerfile
 ├── docker-compose.yml
-├── .env.example
+├── Caddyfile                   # HTTPS 프록시 설정 (§4.4)
+├── .env.example / .env.example.sqlite
+├── mvnw / mvnw.cmd             # Maven Wrapper — Maven 을 따로 설치하지 않아도 된다
+├── libs/maven/                 # 동봉한 app-launcher 연동 라이브러리 (파일 기반 Maven 저장소)
 ├── scripts/
+│   ├── run_by_*.sh / .cmd      # 실행 스크립트 (jar · mvn · docker · Apple container)
+│   ├── release.sh / .cmd       # 릴리즈 (§6.2.4)
 │   ├── install-hooks.sh        # 클론 후 1회 실행: sh scripts/install-hooks.sh
 │   └── hooks/
 │       └── pre-commit          # .env 우발 커밋 방지
 ├── data/                       # 런타임 생성 (DATA_DIR)
-│   ├── documents/              # 업로드된 문서 원본 (Sync 대상, 공유)
+│   ├── documents/              # 업로드된 문서 원본 (Sync 대상, 공유). versions/ = latest 가 아닌 버전, backup/ = 지운 원본의 보관
 │   ├── images/                 # 추출된 이미지 ({imageId}/ 하위 — 문서 SHA-256 기반 해시 키, docId와 별개, 공유)
-│   ├── converted/              # DOCX → Markdown 변환 결과 ({docId}.md 원본, {docId}_corrected.md 교정본, 공유)
+│   ├── image-originals/        # 「붙여넣기로 내용 바꾸기」 전의 원본 그림
+│   ├── converted/              # 문서 → Markdown 변환 결과 ({docId}.md 원본, {docId}_corrected.md 교정본, 공유)
 │   ├── chroma/                 # ChromaDB 벡터 데이터 (로컬 실행 시)
+│   ├── native/                 # jar 에서 꺼낸 sqlite-vec 확장 (sqlite-vec 백엔드)
+│   ├── db-backups/             # DB 사본 (§6.2.2)
 │   ├── audit/                  # 감사 로그 (audit.log + 롤링 압축본)
+│   ├── setup-code.txt          # 첫 실행 확인 코드 — 관리자를 만들면 지워진다 (§4.0)
+│   ├── secret.key              # 화면에서 넣은 API 키를 암호화하는 키 — DB 백업에 들어가지 않으니 따로 보관
 │   └── memory.db               # 유일한 SQLite 파일(WAL) — 대화·계정·설정·레지스트리 + 키워드 색인(+ sqlite-vec 벡터)
 │                               #   ※ 옛 SQLITE_VEC_DB_PATH 를 설정한 배포는 그 파일이 이 역할을 한다 (§6.2.1)
 └── src/main/
     ├── java/com/example/ragagent/
     │   ├── agent/              # AgentGraph (상태 머신), AgentState (불변 레코드)
-    │   ├── config/             # AppProperties, LlmConfig, WebConfig
-    │   ├── controller/         # ChatController · DocumentController · OperationsController (REST + HTMX 혼재), AdminController, SettingsController, CuratedSubmissionController, ChunkReportController, AuthController, GlobalExceptionHandler
+    │   ├── audit/              # AuditLogger (감사 로그)
+    │   ├── config/             # AppProperties, LlmConfig, DataSourceConfig, WebConfig · boot/ = 화면에서 넣는 기동 설정
+    │   ├── context/            # ThreadContext (요청마다의 대화·사용자·언어)
+    │   ├── controller/         # REST + HTMX 컨트롤러 (Chat · Document · Operations · Admin* · Settings · Auth …), GlobalExceptionHandler
+    │   ├── editor/             # 문서 편집 화면 (블록·저장 계획·저장)
+    │   ├── exception/          # RagException 과 하위 예외
+    │   ├── export/             # 문서 내보내기 (재조립 · DOCX/TXT 렌더)
+    │   ├── image/              # 문서 그림의 저장 위치 (디스크 · DB)
+    │   ├── ingestion/          # 인덱싱 (DocumentIndexer · ChunkSplitter · 벡터 저장소 · FTS)
+    │   ├── launcher/           # app-launcher 연동
     │   ├── llm/                # LlmRouter, RoutingMode, CircuitBreaker, 컨텍스트 창/예산(ContextWindowProbe·PromptBudget·TokenEstimator)
+    │   ├── mcp/server/         # MCP 서버 (전용 보안 체인 · API 키)
     │   ├── model/              # Java 21 레코드 (MetaKey 상수, ChatRequest/Response 등)
+    │   ├── ratelimit/          # RateLimitFilter
+    │   ├── readiness/          # 기능별 준비 상태
     │   ├── repository/         # SQLite CRUD (MemoryRepository, LlmUsageRepository 등)
-    │   ├── security/           # FileTypeDetector (매직바이트), PromptInjectionGuard
-    │   └── service/            # 에이전트 노드 서비스 + 문서 처리 파이프라인
+    │   ├── restart/            # AppRestarter (다시 시작)
+    │   ├── security/           # 인증 모드별 체인, 게스트 식별, FileTypeDetector (매직바이트), PromptInjectionGuard
+    │   ├── service/            # 에이전트 노드 서비스 + 검색 + 문서 처리 + 설정·백업
+    │   ├── setup/              # 첫 실행 마법사
+    │   ├── tool/               # Tool 계층 (채팅 도구 선택 · MCP 공개)
+    │   ├── web/                # TraceIdFilter, MdcPropagation
+    │   └── workflow/           # 영향도 분석 · 문서 유지보수 · 수정안 적용
+    ├── java/db/migration/      # Java 로 쓴 Flyway 마이그레이션 (V4 · V9)
     └── resources/
         ├── application.properties
+        ├── db/migration/              # SQL Flyway 마이그레이션 (V1 ~ V21)
         ├── messages.properties        # UI 문자열 — English (기본)
         ├── messages_ko.properties     # UI 문자열 — 한국어
         ├── static/
         │   ├── css/app.css, theme.css
-        │   └── js/chat-stream.js      # SSE 스트리밍 클라이언트
+        │   └── js/                    # chat-stream.js(채팅 SSE) · document-editor.js(문서 편집) · admin-task.js(진행 따라가기) · markdown-tex-symbols.js · vendor/
         └── templates/                 # Thymeleaf 템플릿 + HTMX fragments
 ```
 
@@ -170,13 +200,13 @@ Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw 
 | `chroma` (기본) | `docker compose --profile chroma up -d` | ChromaDB 컨테이너 필요 |
 | `sqlite-vec` | `docker compose up -d` | 외부 컨테이너 없음 — SQLite 한 파일에 벡터 저장 |
 
-> Docker Compose 2.20.2+ 필요 (`depends_on … required: false`). `.env`에 `COMPOSE_PROFILES=chroma`를 두면 `--profile` 없이도 chroma가 기동됩니다.
+> Docker Compose v2.24+ 필요 (`env_file` 의 `required: false` 형식 — 더 낮은 버전이면 `env_file: [.env]` 로 바꾸고 `.env` 를 꼭 만들어 두세요). `.env`에 `COMPOSE_PROFILES=chroma`를 두면 `--profile` 없이도 chroma가 기동됩니다.
 
 **sqlite-vec 모드 추가 준비** — `vec0` 네이티브 확장은 **jar 에 들어 있습니다**(아래 「jar 에 든 sqlite-vec」). 따로 준비하는 것은 **직접 지정이 필요한 경우**뿐입니다:
 
 1. **jar 에 든 확장을 쓰는 경우**(Windows x64 · macOS arm64/x64 · Linux x64/arm64 **glibc**): `SQLITE_VEC_EXTENSION_PATH` 를 비워 두면 됩니다. 앱이 이 플랫폼용 파일을 `{DATA_DIR}/native/sqlite-vec-<버전>/` 로 꺼내 로드합니다 — 쓰기 가능하고 `noexec` 가 아닌 경로여야 합니다.
-2. **직접 지정이 필요한 경우**: **Docker 이미지**(Alpine = musl 이라 jar 의 Linux 파일은 로드되지 않습니다 — 비워 두면 앱이 그 이유를 말하며 멈춥니다) · 위 목록에 없는 플랫폼(32비트 OS/JVM, Windows ARM 등) · `-Dsqlite-vec.skip=true` 로 빌드한 jar · 직접 검증한 바이너리를 쓰고 싶을 때. [sqlite-vec 릴리스](https://github.com/asg017/sqlite-vec/releases)에서 받아(컨테이너는 `...-loadable-linux-{x86_64|aarch64}`, musl 용은 직접 빌드) Docker 는 `docker-compose.yml`의 `app.volumes`에서 마운트 주석을 해제하고 `SQLITE_VEC_EXTENSION_PATH=/opt/sqlite-vec/vec0`(suffix 생략)로, 로컬 실행은 호스트 절대경로로 지정합니다. **경로를 주면 언제나 그 파일이 이깁니다.**
-3. `EMBED_*` 임베딩 모델의 **벡터 차원수**를 `app.embedding.dimensions`(예: 1536)로 반드시 설정합니다 — 미설정 시 기동이 실패합니다.
+2. **직접 지정이 필요한 경우**: **Docker 이미지**(Alpine = musl 이라 jar 의 Linux 파일은 로드되지 않습니다 — 비워 두면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그와 설정 화면의 「준비 상태」가 그 이유를 말합니다) · 위 목록에 없는 플랫폼(32비트 OS/JVM, Windows ARM 등) · `-Dsqlite-vec.skip=true` 로 빌드한 jar · 직접 검증한 바이너리를 쓰고 싶을 때. [sqlite-vec 릴리스](https://github.com/asg017/sqlite-vec/releases)에서 받아(컨테이너는 `...-loadable-linux-{x86_64|aarch64}`, musl 용은 직접 빌드) Docker 는 `docker-compose.yml`의 `app.volumes`에서 마운트 주석을 해제하고 `SQLITE_VEC_EXTENSION_PATH=/opt/sqlite-vec/vec0`(suffix 생략)로, 로컬 실행은 호스트 절대경로로 지정합니다. **경로를 주면 언제나 그 파일이 이깁니다.**
+3. `EMBED_*` 임베딩 모델의 **벡터 차원수**를 `app.embedding.dimensions`(`EMBED_DIMENSIONS`, 예: 1536)로 반드시 설정합니다 — 미설정이면 앱은 뜨지만 벡터 테이블을 만들지 않고, 문서 검색이 "설정 필요"로 남습니다(업로드와 문서 검색 질문은 `RAG-CFG-001` 로 거절).
 
 **jar 에 든 sqlite-vec** (빌드 쪽): 버전은 `pom.xml` 의 **`sqlite-vec.version` 한 곳**(현재 0.1.9)이 정합니다 — 빌드(`maven-antrun-plugin`, `generate-resources`)가 그 버전의 릴리즈 파일 다섯 개(`windows-x86_64` · `macos-aarch64` · `macos-x86_64` · `linux-x86_64` · `linux-aarch64`)를 GitHub 에서 받아 jar 의 `native/sqlite-vec/<플랫폼>/` 에 넣고 같은 버전을 `native/sqlite-vec/VERSION` 으로 씁니다. 받은 파일은 `~/.m2/sqlite-vec/<버전>/` 에 남아 다음 빌드는 네트워크를 쓰지 않고, 각 파일은 `pom.xml` 의 `sqlite-vec.sha256.<플랫폼>` 과 SHA-256 이 맞아야 합니다(맞지 않으면 빌드가 멈춥니다 — 실행될 네이티브 코드라서). **버전을 올릴 때**: ① `sqlite-vec.version` 을 바꾸고 ② 릴리즈 페이지의 각 파일 digest(또는 받은 파일에 `sha256sum`)로 `sqlite-vec.sha256.*` 다섯 개를 바꿉니다. **네트워크 없이 빌드**해야 하면 `-Dsqlite-vec.skip=true`(jar 에 확장이 들어가지 않으니 실행할 때 `SQLITE_VEC_EXTENSION_PATH` 가 필요합니다) — 또는 캐시 폴더에 파일을 미리 두세요. 사내 프록시 뒤라면 `MAVEN_OPTS=-Dhttps.proxyHost=… -Dhttps.proxyPort=…`(Ant 의 다운로드는 Maven 의 `settings.xml` 프록시를 쓰지 않습니다). 라이선스: sqlite-vec 는 MIT 또는 Apache-2.0 이중 라이선스이며 두 라이선스 파일이 jar 의 같은 폴더에 들어 갑니다(`NOTICE`).
 
@@ -211,7 +241,7 @@ copy .env.example .env
 | `LOCAL_LLM_URL` | 이 provider 사용 시 ✅ | — (기본값 없음) | `providers[1]`(`local`, 로컬 LLM 1) 엔드포인트. **미설정·공백이면 이 provider가 통째로 비활성화된다** (`LlmConfig` G2 — 예전처럼 `http://localhost:1234/v1`로 조용히 폴백하지 않음). 값을 설정하면 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다, [§5.2 프로바이더 활성화 게이트](#52-프로바이더-속성) 참고. 임베딩 설정(`EMBED_BASE_URLS`)의 폴백으로도 별도 사용됨(그쪽은 기존처럼 자체 기본값 보유, G3 대상 아님) |
 | `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API 키. **로컬 엔드포인트(llama-server 등)는 키가 불필요** — 비우거나 미설정해도(URL만 설정돼 있다면) LOCAL provider는 등록됨(미설정 시 내부적으로 `no-key` 치환, G1). 완전히 제외하려면 `LOCAL_LLM_URL`을 비우거나(G2) `application.properties`의 `providers[1]`를 주석 처리 |
 | `LOCAL_LLM_MODEL` | — | `google/gemma-4-e4b` | `providers[1]` 모델 식별자. 사용 중인 로컬 모델명으로 변경 — 서버 `/v1/models` 의 id 를 그대로 적거나, **다른 모델과 겹치지 않는 그 일부**만 적어도 된다(예: LM Studio 가 `google/gemma-4-e4b` 로 보고하면 `gemma-4-e4b`; 대소문자 무시). G3 가 기동 시 서버의 전체 id 로 해석해 요청에 싣는다(INFO 로그 `is part of server model '…'; using the server's id`) |
-| `LOCAL_LLM_TYPE` | — | `BOTH` | `providers[1]`(로컬 LLM 1) 작업 유형 (`app.llm.providers[1].type`) — `MICRO_TEXT`/`LIGHT_TEXT`/`TEXT`/`VISION`/`LIGHT_BOTH`/`BOTH` 중 하나. 기본 `BOTH`(모든 작업 처리). **텍스트 3종은 사다리라 `TEXT`는 채팅 답변뿐 아니라 `LIGHT_TEXT`·`MICRO_TEXT` 잡무까지 함께 받는다** — "채팅 전용으로 한정"하는 값이 아니다(§5.6 type 값 표). 이미지를 뺀 텍스트 전용 모델도 `BOTH`로 두는 것이 권장 — Vision 호출 1회만 실패한 뒤 기억되어 이후 이미지 작업에서 제외되고 텍스트 작업은 영향을 받지 않는다. 이미지 설명 자체를 끄려면 `IMAGE_DESCRIPTION_ENABLED=false`를 쓴다 |
+| `LOCAL_LLM_TYPE` | — | `BOTH` | `providers[1]`(로컬 LLM 1) 작업 유형 (`app.llm.providers[1].type`) — `MICRO_TEXT`/`LIGHT_TEXT`/`TEXT`/`VISION`/`LIGHT_BOTH`/`BOTH` 중 하나. 기본 `BOTH`(모든 작업 처리). **텍스트 3종은 사다리라 `TEXT`는 채팅 답변뿐 아니라 `LIGHT_TEXT`·`MICRO_TEXT` 잡무까지 함께 받는다** — "채팅 전용으로 한정"하는 값이 아니다(§5.2). 이미지를 뺀 텍스트 전용 모델도 `BOTH`로 두는 것이 권장 — Vision 호출 1회만 실패한 뒤 기억되어 이후 이미지 작업에서 제외되고 텍스트 작업은 영향을 받지 않는다. 이미지 설명 자체를 끄려면 `IMAGE_DESCRIPTION_ENABLED=false`를 쓴다 |
 | `LOCAL_LLM_URL_2` | 사용 시 ✅ | — (기본값 없음) | `providers[2]`(`local-2`, 로컬 LLM 2) 엔드포인트. `local`과 **동일한 role(LOCAL)·동일한 priority(1)**로 등록되어 두 번째 물리 서버로 로드밸런싱된다(least-in-flight — [§5.4 예제 5/7](#예제-5--로컬-llm-2대-로드밸런싱-처리량-확장) 참고). **미설정·공백이면 이 provider가 통째로 비활성화된다**(G2) — 2대째 로컬 서버가 없다면 그냥 비워두면 됨(회귀 0, `local` 단독으로 동작). 값을 설정하면 기동 시 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다 |
 | `LOCAL_LLM_KEY_2` | — | `no-key` | `providers[2]` API 키. 로컬 엔드포인트는 키가 불필요 — 미설정 시 `no-key`가 치환되어 등록됨(`LOCAL_LLM_KEY`를 상속하지 않음). 모델명(`LOCAL_LLM_MODEL_2`)은 여전히 `LOCAL_LLM_MODEL`로 폴백 |
 | `LOCAL_LLM_MODEL_2` | — | `LOCAL_LLM_MODEL` 폴백 | `providers[2]` 모델 식별자. 미설정 시 `LOCAL_LLM_MODEL`과 동일한 모델명을 사용(로컬 LLM 1과 동일 모델을 다른 서버에 복제하는 것이 일반적인 사용 사례) |
@@ -229,18 +259,18 @@ copy .env.example .env
 | `EMBED_BASE_URLS` | — | `LOCAL_LLM_URL` 폴백 | 임베딩 전용 엔드포인트. **`,` 로 여러 주소**를 적을 수 있다 — **`,` 를 권장합니다**: `;` 도 받지만 Linux·macOS 실행 스크립트는 `.env` 를 셸로 읽어 `;` 에서 명령이 끊기므로, Windows·Linux·macOS·Docker 에서 같은 `.env` 를 쓰려면 `,` 로 적으세요(`http://gpu-a:1234/v1,http://gpu-b:1234/v1` — §6.21 E1: 같은 모델·차원의 복제본에 least-in-flight 로드밸런싱 + **장애 전환**, 닿지 않는 주소는 30초 건너뛰고 같은 호출을 다음 주소로. **모두 `EMBED_MODEL` 을 같은 차원으로 서빙해야 함** — 섞이면 벡터 인덱스 손상. 상세는 아래 "임베딩 병렬화"). 미설정 시 `LOCAL_LLM_URL` 사용. OpenAI 임베딩 사용 시 `https://api.openai.com` 등으로 독립 설정. 예전 이름 `EMBED_BASE_URL`(단일 주소)도 이 변수가 없을 때는 읽는다 |
 | `EMBED_API_KEY` | — | `LOCAL_LLM_KEY` 폴백 | 임베딩 전용 API 키. 미설정 시 `LOCAL_LLM_KEY` 사용 |
 | `EMBED_MODEL` | — | `text-embedding-nomic-embed-text-v1.5` | 임베딩 모델 식별자. **인덱싱 후 그냥 바꾸지 마세요** — 벡터 차원이 달라지면 기존 검색이 깨지고, 차원이 같아도 옛 벡터와 새 벡터는 서로 비교할 수 없습니다. 바꾸려면 **전체를 다시 임베딩**해야 합니다 (chroma: 컬렉션 삭제 / sqlite-vec: `vec_embeddings` 만 DROP — 차원이 DDL에 고정되며 `EMBED_DIMENSIONS`도 함께 변경). **sqlite-vec 은 `/admin` 의 「임베딩 재생성」 카드로 앱 안에서 합니다(백업 → 설정 변경·재기동 → 카드 → 검증 → 롤백 — [§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec))** — 디렉터리 동기화·재업로드로는 다시 임베딩되지 않습니다 |
-| `EMBED_DIMENSIONS` | sqlite-vec 시 ✅ | — | **sqlite-vec 전용** — 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). vec0 테이블이 `FLOAT[dim]`이라 DDL에 고정 → 모델 실제 차원과 **정확히 일치**해야 함 (nomic-embed-text=768, bge-m3=1024, text-embedding-3-small=1536). chroma 모드에선 무시(빈값→null). sqlite-vec 모드에서 미설정 시 기동 실패(fail-fast). **이미 만들어진 `vec_embeddings` 의 차원과 다르면** 기동 로그에 ERROR 가 남고(앱은 뜹니다) 벡터 색인·검색이 실패합니다 — 모델을 바꿨다면 `/admin` 의 「임베딩 재생성」 카드로 다시 만드세요([§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec)) |
+| `EMBED_DIMENSIONS` | sqlite-vec 시 ✅ | — | **sqlite-vec 전용** — 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). vec0 테이블이 `FLOAT[dim]`이라 DDL에 고정 → 모델 실제 차원과 **정확히 일치**해야 함 (nomic-embed-text=768, bge-m3=1024, text-embedding-3-small=1536). chroma 모드에선 무시(빈값→null). sqlite-vec 모드에서 미설정이면 앱은 뜨지만 벡터 테이블을 만들지 않고 문서 검색이 "설정 필요"로 남습니다. **이미 만들어진 `vec_embeddings` 의 차원과 다르면** 기동 로그에 ERROR 가 남고(앱은 뜹니다) 벡터 색인·검색이 실패합니다 — 모델을 바꿨다면 `/admin` 의 「임베딩 재생성」 카드로 다시 만드세요([§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec)) |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — 단일 문서 인덱싱 시 서브배치 병렬 임베딩 수(1=직렬, 기본 → 회귀 0). 대략 (엔드포인트 수 × 엔드포인트별 병렬)로 설정.<br>Chroma는 임베딩만 병렬(버퍼 후 1회 upsert), sqlite-vec는 병렬 임베딩 후 직렬 삽입(pool=1, §10.9.3 스트리밍 메모리 상한을 속도와 맞바꿈). 여러 파일 대량 인덱싱은 `INDEXING_MAX_FILES`로 이미 분산 |
 | `VECTORSTORE_TYPE` | — | `chroma` | 벡터 스토어 백엔드 — `chroma` 또는 `sqlite-vec` (§3.1 "벡터 스토어 백엔드 선택" 참조) |
-| `SQLITE_VEC_EXTENSION_PATH` | — | — | **sqlite-vec 전용, 선택** — 직접 준 `vec0` 로더블 확장 절대경로 (suffix 생략 가능). **주면 언제나 그 파일이 이깁니다.** **비우면 jar 에 든 확장**(빌드가 `pom.xml` 의 `sqlite-vec.version` 으로 받아 넣은 것)을 `{DATA_DIR}/native/` 로 꺼내 씁니다 — Docker(Alpine/musl)·번들하지 않는 플랫폼·`-Dsqlite-vec.skip=true` 빌드에서는 비울 수 없고(앱이 이유를 말하며 기동을 멈춥니다) 직접 지정해야 합니다 |
+| `SQLITE_VEC_EXTENSION_PATH` | — | — | **sqlite-vec 전용, 선택** — 직접 준 `vec0` 로더블 확장 절대경로 (suffix 생략 가능). **주면 언제나 그 파일이 이깁니다.** **비우면 jar 에 든 확장**(빌드가 `pom.xml` 의 `sqlite-vec.version` 으로 받아 넣은 것)을 `{DATA_DIR}/native/` 로 꺼내 씁니다 — Docker(Alpine/musl)·번들하지 않는 플랫폼·`-Dsqlite-vec.skip=true` 빌드에서는 직접 지정해야 합니다(비우면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그의 `[SQLITE-VEC]` ERROR 와 「준비 상태」가 이유를 말합니다) |
 | `SQLITE_VEC_ENTRYPOINT` | — | — | sqlite-vec 전용(선택) — `load_extension` 엔트리포인트 강제. 보통 불필요 |
 | `CHROMA_HOST` | — | `http://localhost` | **chroma 전용** — Chroma 서버 호스트 (프로토콜 포함). Docker Compose 환경에서는 서비스명 `chroma`로 자동 지정됨 |
 | `CHROMA_PORT` | — | `8001` | **chroma 전용** — Chroma 서버 포트. Docker Compose 환경에서는 `8000`으로 자동 지정됨 |
 | `DATA_DIR` | — | `./data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함, 예: `2026-10-14 13:52:03.905+09:00`)·감사 로그 파일 회전·정기 백업 시각(`DB_BACKUP_CRON`)·백업 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 입니다. `TZ`/`-Duser.timezone`(JVM 시간대)과도 무관해서, TZ 설정 없는 컨테이너(UTC)에서도 이 시계로 찍고 돕니다. 틀린 값이면 기동이 멈춥니다. 재기동 필요 |
-| `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. 재기동 필요 — 상세는 아래 "업로드 크기 제한" |
+| `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있음 — 상세는 아래 "업로드 크기 제한" |
 | `AUTH_ENABLED` | — | `true` | `false`로 설정하면 로그인 없이 실행 (no-auth 모드). 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
-| `AUTH_SETUP_TOKEN` | 첫 실행 때 ✅ | — | `/setup` 에서 **첫 관리자**를 만들 때 한 번 쓰는 토큰(`app.auth.setup-token`, **32자 이상** — 예: `openssl rand -hex 24` 의 출력). 없거나 짧으면 `/setup` 에 폼 대신 안내만 보이고 **어느 인증 모드에서도 관리자를 만들 수 없습니다**. no-auth 모드는 관리자가 생길 때까지 모든 화면이 `/setup` 으로 가므로 앱을 쓸 수 없습니다. 관리자를 만든 뒤에는 지워도 됩니다 ([§9.4](#94-인증-토글-no-auth-모드)) |
+| `AUTH_SETUP_TOKEN` | — | — (앱이 만듦) | 첫 실행 마법사(`/setup`)의 **확인 코드**를 직접 정할 때 씁니다(`app.auth.setup-token`, **32자 이상** — 예: `openssl rand -hex 24` 의 출력). 비우거나 32자보다 짧으면 앱이 코드를 만들어 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남깁니다. 어느 인증 모드든 관리자가 생길 때까지 모든 화면이 `/setup` 으로 갑니다. 관리자를 만든 뒤에는 지워도 됩니다 ([§4.0](#40-첫-실행--설정-없이-띄우기)) |
 | `DOMAIN` | — | `localhost` | Docker Compose의 `caddy` 컨테이너가 사용하는 도메인명. `localhost`이면 Caddy 로컬 CA 인증서 자동 생성. 운영 시 실제 도메인(예: `myrag.duckdns.org`)으로 변경 |
 | `USE_CADDY_REVERSE_PROXY_HTTPS` | — | `auto` | 세션 쿠키 `Secure` 플래그 (`app.session-cookie-secure`) — `auto`(기본) · `true` · `false`. `auto` 는 요청이 HTTPS 로 왔을 때만 붙인다(직접 TLS 또는 프록시의 `X-Forwarded-Proto: https`) — 그래서 Caddy 뒤에서는 지금처럼 붙고, 다른 PC 에서 `http://IP:포트` 로 열어도 로그인이 된다. `true` 는 언제나(HTTP 로 열면 로그인 불가), `false` 는 붙이지 않는다. 모르는 값은 WARN 뒤 `auto` |
 
@@ -278,7 +308,7 @@ copy .env.example .env
 | `SEARCH_CURATED_QA_ENABLED` | `true` | true/false | §10.10 — 큐레이션 Q&A를 RRF 축에 포함할지 여부. `false`면 해당 검색(벡터·BM25 **둘 다**)을 아예 실행하지 않음(비용 절감) |
 | `SEARCH_CURATED_QA_WEIGHT` | `1.0` | 0.5 ~ 5.0 | §10.10 — 큐레이션 Q&A 축 가중치 (§10.11 에서 좋아요 축과 제안 축이 이 값 하나로 합쳐졌다 — 모든 항목이 같은 심사를 거치므로 신뢰 근거가 갈리지 않는다). 키워드축과 동일하게 그룹 정규화 없이 그대로 적용됨(벡터축 그룹은 항상 `1/축개수`). **기본 `1.0` = 정규화된 벡터 축 그룹과 동등** — 예전 기본값 `1.2`에서 질문과 크게 관련 없는 큐레이션 항목이 상위로 올라오는 것이 관측됐다. 이 축은 후보가 적어 웬만하면 자기 축에서 상위 랭크를 받는데, 거기에 가산점까지 주면 "이 축에 무엇이든 있으면 끌어올린다"에 가까워진다. **이 축은 이제 벡터와 BM25 를 함께 본다**(관리자 매뉴얼 §5.1) — 가중치는 여전히 하나지만 후보 풀에 등장할 확률 자체가 올라갔으므로, 큐레이션이 과하게 올라온다고 느껴지면 먼저 볼 값이 이것이다 |
 | `SEARCH_CURATED_QA_MIN_SIMILARITY` | `0.5` | 0.0 ~ 1.0 | 큐레이션 축 벡터 절반의 최소 코사인 유사도 — `SEARCH_SIMILARITY_THRESHOLD` 위에 한 번 더 건다. 큐레이션 풀은 작아서 문턱만 넘으면 그 축의 1위가 되고, RRF 는 순위만 보므로 그 1위는 상위 문서와 비슷한 점수를 받는다. bge-m3 에서는 무관한 한국어 질문도 0.35~0.44 를 내서, 문서 임계값만으로는 큐레이션 1건이 골든셋 26문항 중 25문항의 상위 10개에 끼었다. 키워드로만 찾힌 큐레이션 항목도 질문의 내용어 둘(내용어가 더 적으면 전부)이 들어 있어야 받는다. `0` = 문서 임계값만. 핫 수정 가능 |
-| `MAX_RETRY_COUNT` | `2` | 0 ~ 4 | 증거 부족 시 재검색 최대 횟수 (핫 — `/settings`, 다음 질문부터) |
+| `MAX_RETRY_COUNT` | `2` | 0 ~ 4 | 답변이 검증을 통과하지 못했을 때 다시 시도하는 최대 횟수 — 질문에 답하지 못했으면 다시 검색하고, 문서 밖으로 벗어났으면 답변만 다시 만든다 (핫 — `/settings`, 다음 질문부터) |
 
 > **검색이 0건이면 그 턴은 LLM 을 아예 부르지 않습니다.** 답변·검증 두 호출을 건너뛰고 `## 요약 / 문서에 관련 정보가 확인되지 않습니다.` 정형 응답을 그대로 내보냅니다(문구는 `chat.answer.no-documents` 메시지 키 — 번들에서 바꿀 수 있고 `## 요약` 헤더는 한/영 공통으로 두어야 합니다). 그 턴은 **`RS` + 미검증**으로 저장되며(대화 목록·`/admin` 에서 그 표기로 보입니다), 검색 튜닝(`SEARCH_TOP_K`·`SEARCH_SIMILARITY_THRESHOLD`·태그 스코프)이 지나치게 좁은지 판단하는 신호로 쓰기 좋습니다. 임계값을 올린 뒤 이 표기가 늘었다면 되돌릴 때입니다.
 
@@ -389,7 +419,7 @@ app.embedding.max-concurrent-batches=4
 | `PPTX_REMOVE_DUPLICATE_SLIDES` | `true` | PPTX → MD 변환 시 **이미지 없는** 슬라이드에 한해 중복/목차형 슬라이드를 제거(`PptxToMarkdownConverter`). `true`(기본) — ① 정규화 텍스트가 앞선 슬라이드와 완전히 같으면 첫 등장만 남기고 드롭, ② 본문 불릿이 다른 슬라이드 제목들과 3개 이상·60% 이상 일치하면 목차/agenda 슬라이드로 보고 드롭. 이미지가 있는 슬라이드는 제거하지 않으며(이미지 고아 방지), `[페이지: N]` 번호는 밀리지 않음. `false` — 모든 슬라이드 유지. 변경 후 재인덱싱 필요 |
 | `PPTX_DROP_DIVIDER_SLIDES` | `true` | PPTX → MD 변환 시 본문·이미지 없이 **구분용 제목만** 있는 섹션 구분 슬라이드를 제거(`PptxToMarkdownConverter`). `true`(기본) — 제목이 번호/라벨형(`3장`·`PART 2`·`제1절`·`STEP 3`·`II.`·`1)`·`부록 A`), 구분 키워드(`목차`·`개요`·`서론`·`결론`·`요약`·`agenda`·`overview`·`summary`…), 또는 짧은 명사구(≤3단어·≤12자, 조사·서술어 없음)일 때만 드롭. 문장형/키 메시지 제목(`… 합니다`·`… 다`·`… 요`·`.`로 끝나거나 `은/는/이/가/을/를` 조사 포함)은 유지. 본문·이미지가 있는 슬라이드는 영향 없음. `false` — 제목만 있는 슬라이드도 유지. 변경 후 재인덱싱 필요 |
 | `PPTX_DROP_REDUNDANT_TITLE_SLIDES` | `true` | PPTX → MD 변환 시 본문·이미지 없이 **제목 한 줄만** 있는 슬라이드 중, 그 제목이 **바로 다음 슬라이드**의 제목+본문에 그대로 포함되는 "예고 제목" 슬라이드를 제거(`PptxToMarkdownConverter`). `true`(기본) — 제목의 형태(번호/키워드/명사구 등)는 보지 않고 다음 슬라이드와의 실제 내용 일치만 판정 — 문장형 제목도 다음 슬라이드에 반복되면 대상. 정규화된 제목이 1글자면 대상 제외. 덱의 마지막 슬라이드(다음이 없음)는 항상 유지. `false` — 그런 슬라이드도 유지. 변경 후 재인덱싱 필요 |
-| `PPTX_DROP_ENDING_SLIDE` | `true` | PPTX → MD 변환 시 **덱의 마지막 슬라이드에만** 적용 — 이미지 없이 내용 전체(제목+본문)를 공백·구두점 제거 + 소문자화로 정규화한 결과가 `끝`/`end`/`the end`/`감사합니다`/`thank you` 중 하나를 포함하고, 그 표시를 뺀 나머지 글자가 10자 이하이면 제거(`PptxToMarkdownConverter`). `true`(기본) — 짧은 서명 정도는 함께 있어도 제거되지만, 연락처처럼 10자를 넘는 내용이 있으면 유지. 마지막이 아닌 슬라이드의 '끝'/'END'/'감사합니다'는 영향 없음. `false` — 마지막 슬라이드도 유지. 변경 후 재인덱싱 필요 |
+| `PPTX_DROP_ENDING_SLIDE` | `true` | PPTX → MD 변환 시 **덱의 마지막 슬라이드에만** 적용 — 이미지 없이 내용 전체(제목+본문)를 공백·구두점 제거 + 소문자화로 정규화한 결과가 `감사합니다`/`thank you` 를 포함하거나 `끝`/`end`/`the end` 가 **한 줄을 혼자 차지하고**, 그 표시를 뺀 나머지 글자가 10자 이하이면 제거(`PptxToMarkdownConverter`). `Backend`·`End-to-End` 처럼 낱말 안에 든 `end` 는 해당하지 않습니다. `true`(기본) — 짧은 서명 정도는 함께 있어도 제거되지만, 연락처처럼 10자를 넘는 내용이 있으면 유지. 마지막이 아닌 슬라이드의 '끝'/'END'/'감사합니다'는 영향 없음. `false` — 마지막 슬라이드도 유지. 변경 후 재인덱싱 필요 |
 
 > `PPTX_REMOVE_DUPLICATE_SLIDES`: 섹션마다 반복되는 동일 목차 슬라이드나 완전 동일한 백업 슬라이드가 검색 인덱스에 중복 청크로 남는 것을 막습니다. 목차형 판정(②)은 절대 개수(3개)와 비율(60%)을 모두 요구해 보수적이지만, 제목 여러 개를 나열하는 진짜 본문 슬라이드가 드물게 오탐될 수 있으니 그런 경우 `false`로 끄고 재인덱싱하세요. `DEBUG` 로그에 제거된 슬라이드 번호와 사유(중복/목차형)가 남습니다.
 > `PPTX_DROP_DIVIDER_SLIDES`: "PART 2"·"3장 개요"·"결제 시스템"처럼 내용 없는 섹션 표지 슬라이드가 검색에 아무 답도 주지 못한 채 인덱스 슬롯만 차지하는 것을 막습니다. 문장형 제목만 있는 "키 메시지" 슬라이드(예: "고객 만족을 최우선으로 합니다")는 실제 내용으로 보고 유지하지만, 판정은 휴리스틱이라 드물게 어긋날 수 있으니 구분 표지가 검색에 필요하거나 키 메시지가 사라지면 `false`로 끄고 재인덱싱하세요. 제거된 슬라이드는 `DEBUG` 로그에 사유(구분용 제목)와 함께 남습니다.
@@ -464,11 +494,12 @@ EMBED_MODEL=text-embedding-nomic-embed-text-v1.5
 ```env
 OPENAI_API_KEY=sk-proj-...
 EMBED_BASE_URLS=https://api.openai.com
+# 임베딩은 OPENAI_API_KEY 를 읽지 않습니다 — 같은 키라도 따로 적습니다
+EMBED_API_KEY=sk-proj-...
 EMBED_MODEL=text-embedding-3-large
-# LOCAL_LLM_KEY를 비워도 LOCAL provider는 등록됩니다(로컬 엔드포인트는 키 불필요).
-# 로컬 LLM이 없으면 외부 우선 라우팅으로 LOCAL을 후순위에 두세요
-# (완전 제외는 application.properties의 providers[1] 주석 처리):
-LLM_ROUTING_MODE=QUALITY_FIRST
+# LOCAL_LLM_URL 을 비워 두면 로컬 프로바이더는 등록되지 않습니다(§5.2 G2).
+# 기본 COST_FIRST 는 저비용(gpt-4o-mini)부터 씁니다. 고성능 모델을 먼저 쓰려면:
+# LLM_ROUTING_MODE=QUALITY_FIRST
 ```
 
 > 멀티 프로바이더 구성은 [§5 LLM 프로바이더 설정](#5-llm-프로바이더-설정)을 참고하세요.
@@ -477,7 +508,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 
 ### 3.3 application.properties 전용 설정
 
-환경변수로 주입할 수 없는 설정입니다. 변경이 필요하면 `src/main/resources/application.properties`를 직접 편집 후 재시작하세요.
+기능별로 프로퍼티와 환경변수를 짝지어 자세히 설명하는 절입니다. 표에 환경변수가 적힌 값은 `.env` 로 바꾸고, 환경변수가 없는 값(`app.llm.providers[N].*` 등)만 `src/main/resources/application.properties`를 직접 편집합니다. 둘 다 재시작해야 반영되며, `/settings` 에서 고칠 수 있는 값은 그렇게 적었습니다.
 
 > 환경변수로 제어 가능한 설정(RAG 튜닝, 타임아웃, 로그 레벨 등)은 [§3.2 환경변수 전체 목록](#32-환경변수-전체-목록)을 참조하세요.
 
@@ -497,7 +528,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > 화면의 "이미지 설명 추가" 체크박스 활성 여부는 `DocumentController`가 `LlmRouter.hasEnabledProviderFor(VISION)`으로
 > 판단합니다 — `supports()`에서 능력을 파생하므로 위 세 타입과 항상 일치합니다.
 
-> **WMF 변환**(EMF 는 필요 없음): LibreOffice(`soffice`)가 PATH에 있어야 합니다. 없으면 변환이 건너뛰어지며 `[TIMEOUT:LIBREOFFICE]` 로그가 출력됩니다.
+> **WMF 변환**(EMF 는 필요 없음): LibreOffice(`soffice`)가 PATH에 있어야 합니다. 없으면 변환을 건너뛰고 `WMF to PNG conversion failed` WARN 을 남깁니다(`[TIMEOUT:LIBREOFFICE]` 는 `soffice` 가 20초 안에 끝나지 않았을 때입니다).
 
 > **인덱싱 시점 즉시 설명 생성**은 프로퍼티가 아니라 문서 업로드 화면의 "이미지 설명 추가" 체크박스로 제어됩니다
 > (DOCX·TXT·MD·PPTX·PDF(스캔 아님) 전부 — PPTX/PDF도 `[이미지: ...]` 인라인 마커 방식이 DOCX와 동일해
@@ -635,8 +666,8 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 >
 > **적용 범위**: 문서 업로드 2경로(`POST /ui/documents/upload`, `POST /api/v1/documents`)와 지식 제안 본문
 > 이미지 업로드(`POST /curated/submissions/images`). `POST /api/v1/documents/sync`는 이미 디스크에 있는 파일을
-> 인덱싱하는 것이라 검사하지 않습니다. 현재 사용량과 상한은 `/settings`의 **저장 용량** 카드에서 볼 수 있으며,
-> 상한은 `/settings` 의 **운영** 카드에서 재기동 없이 바꿀 수 있습니다(다음 업로드부터). 화면에서는 단위가 필수입니다 — 단위 없는
+> 인덱싱하는 것이라 검사하지 않습니다. 현재 사용량은 `/settings` 의 **운영** 카드에서 볼 수 있고,
+> 상한도 같은 카드에서 재기동 없이 바꿀 수 있습니다(다음 업로드부터). 화면에서는 단위가 필수입니다 — 단위 없는
 > 숫자는 바이트라, `20` 이 20바이트 상한이 되어 모든 업로드를 막는 실수를 거절합니다.
 
 #### Rate Limiting (`app.rate-limit.*`)
@@ -647,12 +678,14 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | 속성 | 환경변수 | 기본값 | 설명 |
 |------|----------|--------|------|
 | `app.rate-limit.enabled` | `RATE_LIMIT_ENABLED` | `true` | `false`로 설정하면 전체 비활성화 |
-| `app.rate-limit.chat-per-minute` | `RATE_LIMIT_CHAT_PER_MINUTE` | `60` | `/chat` 경로 — 분당 요청 수 |
+| `app.rate-limit.chat-per-minute` | `RATE_LIMIT_CHAT_PER_MINUTE` | `60` | `/chat` · `/ui/chat` · `/api/v1/chat` 로 시작하는 경로 — 분당 요청 수(채팅 화면을 여는 것도 셉니다) |
 | `app.rate-limit.upload-per-minute` | `RATE_LIMIT_UPLOAD_PER_MINUTE` | `10` | **새 파일을 받는 쓰기 요청** — `POST /ui/documents/upload`, `POST /api/v1/documents`, 그리고 지식 제안 본문 이미지 `POST /curated/submissions/images`. 마지막 것이 여기 있는 이유는 인증 없이 부를 수 있는 유일한 바이너리 쓰기 경로라서입니다(저장 상한은 기본이 무제한입니다). 분당 10은 제안 하나에 담을 수 있는 이미지 수와 같은 값이라 정상적인 작성 한 번은 그대로 지나갑니다. 문서 화면 조회·목록 갱신·내보내기·태그 편집은 `default` 버킷을 씁니다 |
-| `app.rate-limit.sync-per-minute` | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | `/documents/sync` 경로 — 분당 요청 수 |
-| `app.rate-limit.image-per-minute` | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` 경로 — 분당 요청 수 |
+| `app.rate-limit.sync-per-minute` | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | `POST /api/v1/documents/sync` — 분당 요청 수 |
+| `app.rate-limit.image-per-minute` | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/api/v1/images` 로 시작하는 경로 — 분당 요청 수 |
 | `app.rate-limit.default-per-minute` | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | 그 외 경로 기본값 |
 | `app.rate-limit.mcp-per-minute` | `RATE_LIMIT_MCP_PER_MINUTE` | `60` | MCP 엔드포인트(`/api/v1/mcp`) — IP 별 분당 요청 수 |
+
+첫 실행 마법사(`/setup` 아래의 쓰기 요청)는 설정과 무관하게 IP 당 **분당 10회**로 고정입니다. 버킷은 경로의 **앞부분**으로만 가르므로 문서 이름에 `chat`·`sync` 가 들어 있어도 섞이지 않습니다.
 
 초과 시 429 응답 + `Retry-After: {초}` 헤더 + `{"errorCode":"RAG-RATE-001","message":"..."}` body.
 
@@ -674,7 +707,13 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | `turn.delete` / `turn.feedback` / `turn.image.exclude` / `turn.source.exclude` | 턴 단위 조작 |
 | `curated.submission.create` / `.update` / `.withdraw` / `.approve` / `.reject` | 지식 제안 — 작성자의 등록·수정·철회(승인본 회수 건수 포함), 관리자의 승인·거부. §10.11 이전의 `curated.edit`(채팅 버블의 좋아요 편집)는 그 경로와 함께 사라졌다 |
 | `chunk.report` / `chunk.report.resolve` / `chunk.report.reject` | 청크 오류 신고 접수 · 관리자 처리(닫은 건수 포함, 관리자 매뉴얼 §7) |
-| `settings.update` / `settings.reset` / `settings.provider.toggle` / `settings.context-window.reprobe` | `/settings` 변경 · 컨텍스트 창 재탐지(§8) |
+| `document.images_move` / `chunk.image_overwrite` | 문서 그림의 저장 위치 옮기기(디스크 ↔ DB) · 청크 편집의 「붙여넣기로 내용 바꾸기」 |
+| `change.propose` / `.edit` / `.withdraw` / `.regenerate-context` / `.approve` / `.reject` / `.apply` | 문서 유지보수 수정안 — 외부 에이전트의 제안 · 고치기 · 빼기 · 맥락·키워드 다시 만들기 · 승인 · 거절 · 청크별 적용 결과(본문은 남기지 않는다, 관리자 매뉴얼 §10) |
+| `tool.call` / `tool.denied` / `mcp.auth.denied` | 채팅·MCP 의 Tool 호출과 권한 거부 · MCP API 키 인증 실패 |
+| `settings.update` / `settings.reset` / `settings.provider.toggle` / `.save` / `.delete` / `.revert` / `settings.context-window.reprobe` | `/settings` 변경 · 프로바이더 켜고 끄기·편집·삭제·되돌리기 · 컨텍스트 창 재탐지(§8) |
+| `setup.complete` / `boot.update` / `boot.reset` / `admin.boot.restart` | 첫 실행 마법사 완료 · 「기동 설정」 카드의 저장·지우기 · 다시 시작 |
+| `admin.db-backup.run` / `admin.embedding-rebuild.start` / `.cancel` | 수동 DB 백업(§6.2.2) · 임베딩 재생성 시작·중단(§7.3) |
+| `admin.update.check` / `.apply` / `.cancel` / `admin.app.restart` / `admin.launcher.connect` / `launcher.shutdown` | 새 버전 확인·적용·취소 · 앱 재시작 · 런처 접속 · 런처의 종료 요청 |
 | `llm-usage.delete-orphan` | orphan 사용 기록 삭제 |
 | **`admin.thread.delete`** | 관리자가 **다른 사용자의** 대화를 삭제 (소유자·턴 수·회수된 큐레이션 수, 관리자 매뉴얼 §4.8) |
 | **`admin.thread.read`** | 관리자가 **다른 사용자의** 답변 전문을 열람 (소유자·턴 id, 관리자 매뉴얼 §4.8) — "누가 남의 대화를 읽었는가"를 확인하는 유일한 근거입니다 |
@@ -691,8 +730,8 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 
 > **`ip` 필드는 `TRUST_FORWARDED_FOR`를 따릅니다.** 그 값이 `false`(프록시 없는 배포의 정상 설정)면
 > `X-Forwarded-For`를 무시하고 실제 remote address를 기록합니다. 프록시 뒤라면 §9.4.3대로
-> `true`로 켜야 실제 클라이언트 IP가 남습니다. 요청 스레드 밖(가상 스레드에서 도는 비동기 작업)에서
-> 기록되는 이벤트에는 `ip` 키가 아예 들어가지 않습니다.
+> `true`로 켜야 실제 클라이언트 IP가 남습니다. 문서 편집처럼 요청 뒤에 끝나는 작업은 요청할 때의
+> 사용자와 IP를 떠 두었다가 기록하고, 요청이 없는 작업(스케줄러 등)의 이벤트에는 `ip` 키가 들어가지 않습니다.
 
 #### 인증 (`app.auth.*`)
 
@@ -805,7 +844,7 @@ docker compose down
 
 > sqlite-vec 모드에서는 `SQLITE_VEC_EXTENSION_PATH`에 **컨테이너 내부에서 접근 가능한 경로**를 지정해야 합니다.
 > Docker에서는 플랫폼에 맞는 vec0 바이너리를 볼륨으로 마운트하고 경로를 지정하세요 — 이 저장소의 이미지는 Alpine(musl)이라
-> jar 에 든 sqlite-vec(glibc 용 Linux 파일)은 로드되지 않습니다(경로를 비워 두면 앱이 그 이유를 말하며 기동을 멈춥니다). musl 용으로 빌드한 vec0 를 마운트하거나 glibc 기반 이미지를 쓰세요.
+> jar 에 든 sqlite-vec(glibc 용 Linux 파일)은 로드되지 않습니다(경로를 비워 두면 앱은 뜨지만 벡터 기능을 쓸 수 없습니다 — 로그의 `[SQLITE-VEC]` ERROR 참고). musl 용으로 빌드한 vec0 를 마운트하거나 glibc 기반 이미지를 쓰세요.
 
 ---
 
@@ -843,7 +882,7 @@ JAVA_OPTS=-Xms512m -Xmx3g
 ```bash
 # 1. Chroma 서버 실행 (별도 터미널)
 docker run -d --name chroma-server -p 8001:8000 \
-  -v "$(pwd)/data/chroma:/chroma/chroma" \
+  -v "$(pwd)/data/chroma:/data" \
   chromadb/chroma:1.0.21
 
 # 2. 로그 확인
@@ -869,7 +908,7 @@ container system start
 
 # 2. Chroma 서버 실행 (별도 터미널)
 container run -d --name chroma-server -p 8001:8000 \
-  -v "$(pwd)/data/chroma:/chroma/chroma" \
+  -v "$(pwd)/data/chroma:/data" \
   chromadb/chroma:1.0.21
 
 # 3. 환경변수 로드 및 실행
@@ -885,7 +924,7 @@ container system stop
 
 ```bash
 docker run -d --name chroma-server -p 8001:8000 \
-  -v "$(pwd)/data/chroma:/chroma/chroma" \
+  -v "$(pwd)/data/chroma:/data" \
   chromadb/chroma:1.0.21 &
 set -a && source .env && set +a
 mvn spring-boot:run
@@ -895,7 +934,7 @@ mvn spring-boot:run
 
 ```cmd
 REM 1. Chroma 서버 (별도 CMD 창)
-docker run -d --name chroma-server -p 8001:8000 -v "%cd%\data\chroma:/chroma/chroma" chromadb/chroma:1.0.21
+docker run -d --name chroma-server -p 8001:8000 -v "%cd%\data\chroma:/data" chromadb/chroma:1.0.21
 
 REM 2. 환경변수 로드
 for /f "usebackq tokens=1,* delims==" %A in (`findstr /v "^#" .env`) do SET %A=%B
@@ -953,7 +992,7 @@ mvn spring-boot:run
 
 > vec0 확장은 jar 에 들어 있어 `SQLITE_VEC_EXTENSION_PATH` 를 비워 두면 됩니다(직접 준 바이너리를 쓸 때만 지정 — 예: `.env.example.sqlite` 의 `./lib/win64/vec0.dll`).
 > 시작 로그에서 사용한 확장(`[SQLITE-VEC] using the bundled sqlite-vec 0.1.9 (windows-x86_64)` 또는 `load_extension path resolved to`)과 로딩 성공(`vec_version()`)을 확인하세요.
-> macOS에서 `dlopen` 실패로 기동이 안 되면 §3.1의 "macOS 격리(quarantine) 주의" 참조.
+> macOS에서 `dlopen` 실패로 벡터 기능이 안 되면(로그의 `[SQLITE-VEC]` ERROR — 앱은 뜹니다) §3.1의 "macOS 격리(quarantine) 주의" 참조.
 
 ---
 
@@ -1030,51 +1069,17 @@ Spring이 이를 인식해 `isSecure() = true`, JSESSIONID는 HTTPS 전용으로
 > ```
 > 토큰은 DuckDNS 대시보드 상단에 표시됩니다.
 
-**2단계 — Caddyfile 작성**
+**2단계 — `.env` 에 도메인 지정**
 
-프로젝트 루트에 `Caddyfile` 생성:
-
-```
-myrag.duckdns.org {
-    reverse_proxy app:8080
-    encode gzip zstd
-
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options "nosniff"
-        Referrer-Policy "strict-origin-when-cross-origin"
-    }
-}
+```env
+DOMAIN=myrag.duckdns.org
 ```
 
-**3단계 — docker-compose.yml에 Caddy 서비스 추가**
+이것뿐입니다. 저장소의 [`Caddyfile`](../Caddyfile)(`{$DOMAIN:localhost}` → `app:8080`)과 `docker-compose.yml` 의 `caddy` 서비스가 이미 이 값을 읽습니다. `app` 은 `127.0.0.1:8080:8080` 으로만 열려 있어 외부에서는 Caddy(80/443)로만 들어올 수 있습니다.
 
-```yaml
-services:
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"   # HTTP/3
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data       # 인증서 저장 (재시작 후에도 유지)
-      - caddy_config:/config
-    depends_on:
-      - app
+**3단계 — 방화벽 열기**
 
-  app:
-    # 기존 app 서비스 — ports 항목에서 "8080:8080" 제거 (외부 노출 불필요)
-    ports: []
-
-volumes:
-  caddy_data:
-  caddy_config:
-```
-
-> `app` 서비스의 `ports: ["8080:8080"]`은 **제거**하세요. 외부에서 직접 8080으로 접근을 차단해야 합니다.
+공유기·클라우드 보안 그룹·서버 방화벽에서 **80 과 443** 을 이 서버로 엽니다(80 은 인증서 발급과 HTTPS 리다이렉트에 쓰입니다). 8080 은 열지 않습니다.
 
 **4단계 — 실행**
 
@@ -1143,7 +1148,7 @@ Cloudflare 대시보드 → Tunnel 상세 → **Public Hostname** 탭:
 docker-compose up --build -d
 ```
 
-Caddyfile 불필요. HTTPS 인증서는 Cloudflare가 자동 처리합니다.
+HTTPS 인증서는 Cloudflare가 자동 처리하므로 `DOMAIN` 은 정하지 않아도 됩니다(기본으로 함께 뜨는 `caddy` 컨테이너는 이 구성에서 쓰이지 않습니다).
 
 **트래픽 흐름**:
 ```
@@ -1156,16 +1161,10 @@ Caddyfile 불필요. HTTPS 인증서는 Cloudflare가 자동 처리합니다.
 
 #### 옵션 3 — 로컬 전용 (HTTPS 불필요)
 
-자신만 사용하는 로컬 환경이라면 HTTP 그대로 사용해도 됩니다.  
-세션 쿠키 탈취 위험이 없으므로 `cookie.secure` 설정만 조정합니다.
-
-```properties
-# application.properties
-server.servlet.session.cookie.secure=false
-```
+자신만 사용하는 로컬 환경이라면 HTTP 그대로 사용해도 됩니다. 따로 바꿀 설정은 없습니다 — 세션 쿠키의 `Secure` 는 기본값(`USE_CADDY_REVERSE_PROXY_HTTPS=auto`)이 요청마다 정해, HTTP 로 열면 붙지 않습니다.
 
 Caddy 없이 `http://localhost:8080`으로 접속합니다.  
-docker-compose.yml에서 `app` 서비스의 `ports: ["8080:8080"]`은 그대로 유지합니다.
+docker-compose.yml의 `app` 포트 매핑(`127.0.0.1:8080:8080`)은 그대로 둡니다 — 이 PC 에서만 열립니다. 다른 PC 에서도 열려면 앞의 `127.0.0.1:` 을 떼세요.
 
 ---
 
@@ -1428,7 +1427,7 @@ docker compose --profile chroma up --build -d
 docker compose up --build -d
 ```
 
-- `/setup`에서 관리자 계정을 다시 생성합니다 — `AUTH_SETUP_TOKEN`(32자 이상)을 지웠다면 띄우기 전에 다시 넣으세요([§9.4](#94-인증-토글-no-auth-모드)).
+- `/setup` 마법사로 관리자 계정을 다시 만듭니다 — 새 확인 코드가 콘솔과 `{DATA_DIR}/setup-code.txt` 에 나옵니다([§4.0](#40-첫-실행--설정-없이-띄우기)).
 - 문서를 재업로드하거나 `POST /api/v1/documents/sync`로 폴더를 재동기화해 전체 재인덱싱합니다.
 
 #### 5) 태그 기반 검색 기능 검증 체크리스트
@@ -1453,7 +1452,6 @@ LLM 호출은 두 레이어가 담당합니다.
 |--------|------|----------|
 | `app.embedding.*` | 문서 인덱싱·벡터 검색 임베딩 | `EMBED_BASE_URLS` / `EMBED_API_KEY` / `EMBED_MODEL` |
 | LlmRouter (providers) | 질의응답·분류·검증 LLM 호출 | `application.properties` providers 블록 |
-| Spring AI 전역 | auto-configured 빈 폴백 | `OPENAI_*` 환경변수 |
 
 > 임베딩과 추론은 완전히 분리되어 있습니다. 로컬 임베딩 모델(Ollama 등)과 외부 추론 모델을 독립적으로 조합할 수 있습니다.
 
@@ -1478,6 +1476,9 @@ Gemini도 `https://generativelanguage.googleapis.com/v1beta/openai/` 엔드포�
 | `priority` | 정수 (낮을수록 우선) | 같은 role 내 우선순위 |
 | `stream` | `true` (기본) \| `false` | LLM API 호출 방식. 미설정 시 `true`. 상세는 아래 참조 |
 | `concurrency` | 정수 (예: `3`) | 이 프로바이더의 질의 경로 동시성 게이트 크기. 미설정 시 `LLM_DEFAULT_PROVIDER_CONCURRENCY`(기본 3) 사용. 서버의 실제 `--parallel` 값과 일치시킬 것 |
+| `max-tokens` | 정수 | 이 프로바이더만의 출력 상한. 미설정 시 전역 `LLM_MAX_TOKENS` |
+| `context-size` | 정수 (예: `16384`) | 이 프로바이더의 컨텍스트 창(토큰). 미설정 시 로컬 서버에 물어보고, 못 알아내면 "모름"으로 둠([§8 창 기반 축소](#앱이-창을-알면-스스로-줄인다-626)) |
+| `thinking-dialect` | `auto` (기본) \| `none` \| `template-kwargs` \| `template-kwargs-effort` \| `openai-effort` | 생각(추론) 수준을 이 서버에 어떤 필드로 보낼지. `auto` 는 LOCAL 만 `chat_template_kwargs` 로 보냄(관리자 매뉴얼 §2) |
 
 #### 프로바이더 활성화 게이트 (`LlmConfig`, G1~G3)
 
@@ -1680,6 +1681,7 @@ COST_FIRST 흐름: `gemini-flash` → (429 시) `gpt-4o`
 OPENAI_API_KEY=sk-proj-...
 GEMINI_API_KEY=AIza...
 EMBED_BASE_URLS=https://api.openai.com
+EMBED_API_KEY=sk-proj-...
 EMBED_MODEL=text-embedding-3-large
 LOCAL_LLM_URL=http://localhost:1234/v1
 LOCAL_LLM_KEY=lm-studio
@@ -1746,7 +1748,7 @@ COST_FIRST 흐름 — `local`이 `LIGHT_BOTH`라 **`TEXT` 태스크는 로컬에
                                            (각 단계에서 429/오류 시 다음 우선순위로 자동 전환)
 ```
 
-- 분류·meta 직답은 `LIGHT_TEXT`가 아니라 **`TaskType.TEXT`** 라서(§5.6 노드별 TaskType 표) `LIGHT_BOTH` 로컬 모델이 받지 못하고 클라우드로 나갑니다. 로컬에 남기려면 `type`을 `BOTH`로 올려야 합니다.
+- 분류·meta 직답은 `LIGHT_TEXT`가 아니라 **`TaskType.TEXT`** 라서(노드별 작업 유형은 [LLM_ROUTING §1](design/LLM_ROUTING.md#1-아키텍처)) `LIGHT_BOTH` 로컬 모델이 받지 못하고 클라우드로 나갑니다. 로컬에 남기려면 `type`을 `BOTH`로 올려야 합니다.
 - 이미지 설명은 로컬이 처리합니다 — `LIGHT_BOTH` 프로바이더가 `VISION` 요청도 받기 때문입니다.
 
 ---
@@ -1825,7 +1827,7 @@ app.llm.providers[0].concurrency=4
 [분류·meta 직답]            local        (TEXT/BOTH, priority 1)    ← 큰 모델(품질 유지)
 [답변·Critic·Rerank]        local        (TEXT/BOTH, priority 1)    ← 큰 모델
 [MD 교정·TXT 구조화]        local        (LIGHT_TEXT→BOTH, p1)      ← 큰 모델
-[Vision·이미지 분류]        local        (소형은 이미지 미지원)      ← 큰 모델
+[Vision(이미지 설명)]       local        (소형은 이미지 미지원)      ← 큰 모델
 소형 다운/차단 시           → MICRO_TEXT가 local(priority 1)로 자동 폴백
 ```
 
@@ -1851,30 +1853,30 @@ app.llm.providers[0].role=LOCAL
 app.llm.providers[0].priority=1
 app.llm.providers[0].concurrency=3
 
-app.llm.providers[7].name=local-b
-app.llm.providers[7].base-url=http://gpu-b:1234/v1
-app.llm.providers[7].model=google/gemma-4-e4b
-app.llm.providers[7].type=BOTH
-app.llm.providers[7].role=LOCAL
-app.llm.providers[7].priority=1
-app.llm.providers[7].concurrency=3
+app.llm.providers[1].name=local-b
+app.llm.providers[1].base-url=http://gpu-b:1234/v1
+app.llm.providers[1].model=google/gemma-4-e4b
+app.llm.providers[1].type=BOTH
+app.llm.providers[1].role=LOCAL
+app.llm.providers[1].priority=1
+app.llm.providers[1].concurrency=3
 
 # 소형 모델 2대 — 둘 다 priority=0, 같은 priority끼리 로드밸런싱
-app.llm.providers[6].name=local-fast-a
-app.llm.providers[6].base-url=http://cpu-a:1236/v1
-app.llm.providers[6].model=qwen2.5-0.5b-instruct
-app.llm.providers[6].type=MICRO_TEXT
-app.llm.providers[6].role=LOCAL
-app.llm.providers[6].priority=0
-app.llm.providers[6].concurrency=4
+app.llm.providers[2].name=local-fast-a
+app.llm.providers[2].base-url=http://cpu-a:1236/v1
+app.llm.providers[2].model=qwen2.5-0.5b-instruct
+app.llm.providers[2].type=MICRO_TEXT
+app.llm.providers[2].role=LOCAL
+app.llm.providers[2].priority=0
+app.llm.providers[2].concurrency=4
 
-app.llm.providers[8].name=local-fast-b
-app.llm.providers[8].base-url=http://cpu-b:1236/v1
-app.llm.providers[8].model=qwen2.5-0.5b-instruct
-app.llm.providers[8].type=MICRO_TEXT
-app.llm.providers[8].role=LOCAL
-app.llm.providers[8].priority=0
-app.llm.providers[8].concurrency=4
+app.llm.providers[3].name=local-fast-b
+app.llm.providers[3].base-url=http://cpu-b:1236/v1
+app.llm.providers[3].model=qwen2.5-0.5b-instruct
+app.llm.providers[3].type=MICRO_TEXT
+app.llm.providers[3].role=LOCAL
+app.llm.providers[3].priority=0
+app.llm.providers[3].concurrency=4
 ```
 
 라우팅 결과:
@@ -1884,7 +1886,7 @@ app.llm.providers[8].concurrency=4
 ```
 
 - 총 잡무 처리량 = 소형 대수 × concurrency(2×4=8), 총 답변 처리량 = 큰 모델 대수 × concurrency(2×3=6) — **두 숫자는 서로 독립**이라 티어별로 필요한 만큼만 대수를 늘리면 됩니다(예: 인덱싱이 병목이면 소형만 증설, 채팅이 병목이면 큰 모델만 증설).
-- 인덱스는 활성 프로바이더 다음 번호부터 연속이어야 합니다. 위 예시의 [6][7][8]은 **외부 프로바이더를 쓰지 않는 배포 기준**이며, 기본 파일 그대로(활성 [0]~[8] = 로컬 3 + 외부 6)라면 증설분은 [9]부터 시작하고 `local-vision` 예시는 그만큼 더 밀어야 합니다.
+- 인덱스는 0부터 빈 번호 없이 이어져야 합니다. 위 예시는 이 넷만 등록하는 배포(기본 파일의 외부 프로바이더 블록을 지운 경우) 기준이며, 기본 파일 그대로(활성 [0]~[8] = 로컬 3 + 외부 6)라면 증설분은 [9]부터 시작하고 `local-vision` 예시는 그만큼 더 밀어야 합니다.
 - 한쪽 티어의 한 대가 다운돼도 같은 티어 안에서 나머지가 흡수하고, 그래도 전멸하면 상위 티어(큰 모델)로 자동 폴백합니다(예제 6의 폴백 규칙 그대로 유지).
 
 ---
@@ -1898,7 +1900,7 @@ app.llm.providers[8].concurrency=4
 | HTTP 429 (Rate Limit) | `Retry-After` 헤더 값 | 헤더 없으면 아래 "폴백 없는 프로바이더 완화"에 따라 폴백 가능 여부로 분기 |
 | HTTP 402 (결제 필요) | `Retry-After` 헤더 값 | 헤더 없으면 위와 동일 |
 | HTTP 503 (Service Unavailable) | `Retry-After` 헤더 값 | 헤더 없으면 위와 동일 |
-| 그 외 4xx/5xx, 네트워크 오류 | 30초 고정 | 변경 없음 |
+| 그 외 4xx/5xx, 네트워크 오류(연결 거부·연결 타임아웃 포함) | 넘길 프로바이더가 있으면 30초, 없으면 5초 | 읽기 타임아웃·컨텍스트 초과·이미지 미지원·서버가 끊은 요청은 차단하지 않음 |
 
 **폴백 없는 프로바이더의 과부하성 오류(429/402/503) 완화**: `Retry-After` 헤더가 없을 때의 차단 시간은 폴백 가능 여부에 따라 달라집니다.
 
@@ -1910,7 +1912,7 @@ app.llm.providers[8].concurrency=4
 - 차단 상태는 인메모리(`ConcurrentHashMap`) 유지 — 서버 재시작 시 초기화
 - 모든 프로바이더 소진 시 → `LlmProviderExhaustedException` (503 응답, `RAG-LLM-001` — 차단 때문이면 `Retry-After` 동반. 컨텍스트 초과로 온 하위 타입 `LlmContextOverflowException` 만 500/`RAG-LLM-003`, [ERROR_CODES.md](design/ERROR_CODES.md))
 - `/llm-usage` 대시보드에서 차단 중인 프로바이더를 빨간 카드 + MM:SS 카운트다운으로 확인 가능
-- 임베딩 호출은 Circuit Breaker 대상이 아닙니다 — `/llm-usage`의 `embed` 카드는 항상 "정상" 배지로 표시되며 실패 시 재시도/차단 없이 즉시 예외가 전파됩니다(`EMBED_USAGE_FALLBACK_ENABLED`)
+- 임베딩 호출은 Circuit Breaker 대상이 아닙니다 — `/llm-usage`의 `embed` 카드는 항상 "정상" 배지로 표시됩니다. 대신 `EMBED_BASE_URLS` 에 주소가 여럿이면 닿지 않는 주소를 30초 건너뛰고 같은 호출을 다음 주소로 보냅니다(§6.21 E1). 주소가 하나면 실패가 그대로 전달됩니다
 - API 키가 없는(비활성) 프로바이더는 **사용 이력이 없으면** `/llm-usage`의 카드·표·차트 어디에도 표시되지 않습니다. 과거에 사용된 적이 있으면 키를 제거한 뒤에도 이력 보존을 위해 계속 표시됩니다. 활성(키 설정됨) 프로바이더는 사용량이 0이어도 항상 표시됩니다.
 - **Circuit Breaker ≠ 동시성 백프레셔(§5.7)**: 429/402/기타 오류로 인한 차단은 "프로바이더가 고장났다"는 신호로 취급해 일정 시간 우회합니다. 반면 동시성 게이트가 대기 상한을 넘겨 던지는 429(`LlmBackpressureException`)는 "프로바이더는 정상이지만 지금 자리가 없다"는 신호이므로 Circuit Breaker를 차단하지 않고, 다른 프로바이더로 자동 전환하지도 않습니다 — 요청을 보낸 쪽에 그대로 즉시 전파됩니다.
 
@@ -1954,7 +1956,7 @@ app.llm.providers[8].concurrency=4
 
 **헤더 LLM 동시성 표시기**: 웹 UI 우측 상단에 `LLM: {사용중}/{용량}`으로 실시간 포화도를 보여줍니다(`GET /api/v1/llm/concurrency`, ~3초마다 폴링). `사용중` 값이 `용량`에 도달하면(완전 포화) 숫자가 굵은 빨간색으로 강조됩니다 — 위 429/`[BACKPRESSURE]` 로그를 매번 찾아보지 않아도 한눈에 확인할 수 있는 보조 지표입니다.
 - `role=LOCAL, priority=1`(주 응답용 로컬 티어 — MICRO_TEXT 전용 소형 오프로딩 모델은 제외) 프로바이더들의 `concurrency` 합계가 용량이고, 실제 게이트에서 점유 중인 슬롯 수가 사용중 값입니다.
-- **임베딩 활동도 함께 반영됩니다**: 인덱싱·검색 임베딩 호출은 이 채팅 동시성 게이트를 전혀 거치지 않는 별도 `EmbeddingModel` 데코레이터 체인이라, 별도 in-flight 카운터(`EmbeddingConcurrencyTracker`)를 채팅 사용량에 합산합니다 — 그래서 임베딩만 바쁠 때도 지표가 0에 머무르지 않습니다. 합산값은 용량을 넘지 않게 잘립니다(임베딩 동시성은 `EMBED_MAX_CONCURRENT_BATCHES` 등 별도 한도라 합이 용량을 초과할 수 있기 때문).
+- **임베딩 활동도 함께 반영됩니다**: 인덱싱·검색 임베딩 호출은 이 채팅 동시성 게이트를 전혀 거치지 않는 별도 `EmbeddingModel` 데코레이터 체인이라, 별도 in-flight 카운터(`EmbeddingConcurrencyTracker`)를 채팅 사용량에 합산합니다 — 그래서 임베딩만 바쁠 때도 지표가 0에 머무르지 않습니다. 게이트 밖에서 도는 인덱싱·백그라운드 LLM 호출(키워드 추출 · MD 교정 · 요약 등, `BackgroundLlmConcurrencyTracker`)도 같은 방식으로 더합니다. 합산값은 용량을 넘지 않게 잘립니다(임베딩 동시성은 `EMBED_MAX_CONCURRENT_BATCHES` 등 별도 한도라 합이 용량을 초과할 수 있기 때문).
 - **서킷브레이커로 차단된 프로바이더는 용량에는 남고 그 전체가 "사용중"으로 집계됩니다** — 제외돼서 지표 자체가 사라지는 대신, 로컬 프로바이더가 하나뿐인 배포에서 그게 차단되면 예컨대 `3/3`(완전 포화)으로 표시됩니다.
 - 로컬 티어 프로바이더가 하나도 등록/활성화돼 있지 않으면 지표 자체가 숨겨집니다.
 - **서킷 브레이커가 막고 있는 동안은 `LLM: 차단 중 4s`** 로 바뀝니다(`blockedSeconds`). 툴팁이 `GET /api/v1/llm/ping` 을 가리킵니다 — 아래 "로컬 LLM 생사 확인".
@@ -2000,7 +2002,7 @@ app.llm.providers[8].concurrency=4
 - 캐시 미스이거나 LOCAL 프로바이더가 없으면 자동으로 원문 폴백 경로(`MemoryService.getHistory()`) 사용 — best-effort, 실패해도 채팅이 막히지 않음
 - 요약 경로와 폴백 경로는 **동일한 문자 예산과 동일한 렌더 규칙**을 씁니다(관리자 매뉴얼 §8 + §10.13, 규칙의 단일 출처는 `HistoryPolicy`) — 요약 캐시 유무에 따라 LLM에 전달되는 컨텍스트의 **양도 내용도** 달라지지 않습니다.
 - **요약 대상 자체도 무제한이 아닙니다**: 요약을 만들 때 읽어오는 원문(`MemoryService.getRecentTurns()`)은 `getHistory()`와 동일하게 `MEMORY_FETCH_LIMIT_TURNS`(기본 10턴)로 상한이 걸려 있습니다. 대화가 길어져도 매번 LLM에 보내는 요약용 입력 크기가 무한정 커지지 않도록 하기 위함이며, 이 턴 수보다 오래된 내용은 이 요약에서도 함께 유실됩니다(스레드를 다시 열었을 때 전체 메시지 버블을 복원하는 `MemoryService.getTurns()`는 이 제한과 무관하게 항상 전체를 반환합니다)
-- 캐시 크기·요약 길이·최근 턴 수·재계산 억제 창은 `MEMORY_FETCH_LIMIT_TURNS`/`SUMMARY_*` 환경변수로 조정 (위 "대화 메모리 / 요약 캐시 튜닝" 참조)
+- 캐시 크기·요약 길이·최근 턴 수·재계산 억제 창은 `MEMORY_FETCH_LIMIT_TURNS`/`SUMMARY_*` 환경변수나 `/settings` LLM 튜닝 카드로 조정 (위 "대화 메모리 / 요약 캐시 튜닝" 참조)
 
 `conversation_turns` 테이블 확장 컬럼 (앱 시작 시 Flyway 마이그레이션이 자동으로 추가):
 
@@ -2026,6 +2028,7 @@ app.llm.providers[8].concurrency=4
 | 인덱스 레지스트리 | `doc_registry` 테이블 — 앱의 유일한 SQLite 파일 `DATA_DIR/memory.db`([§6.2.1](#621-sqlite-파일별-테이블-구성)) | SHA-256 기반 변경 감지. 문서 저장소는 사용자별 격리 없이 공유됨(`DocRegistry.SHARED`) — `userId` 파라미터는 API 시그니처상 존재하나 실제로는 무시됨 |
 | 벡터 임베딩 | chroma: Chroma 서버(로컬 `data/chroma/`, Docker Compose `chroma_data` 볼륨) / sqlite-vec: 같은 SQLite 파일 `DATA_DIR/memory.db` | 백엔드 전환 시 벡터 공유 안 됨(§3.1) |
 | 대화 이력 + LLM 사용량 | 같은 SQLite 파일 `DATA_DIR/memory.db` | WAL 모드; 메시지 메타데이터(토큰·시간·프로바이더) 포함. 파일별 테이블 구성은 아래 [§6.2.1](#621-sqlite-파일별-테이블-구성) |
+| 비밀 값의 암호화 키 | `DATA_DIR/secret.key` | 「기동 설정」 카드에서 넣은 API 키(`boot_config`)를 푸는 키. **DB 백업에 들어가지 않습니다** — 다른 서버로 옮기거나 복원할 때 이 파일이 없으면 화면에서 키를 다시 넣어야 합니다 |
 | 감사 로그 | `DATA_DIR/audit/audit.log` | JSON Lines; 롤링 압축본 `audit.YYYY-MM-DD.N.log.gz` 포함(날짜는 `APP_TIME_ZONE` 기준, 각 줄의 `ts` 는 UTC) |
 | DB 백업 | `DATA_DIR/db-backups/memory-yyyyMMdd-HHmmss.db` (`DB_BACKUP_DIR` 로 변경) | `memory.db` 의 검사를 통과한 사본, 매일 03:30(`APP_TIME_ZONE`)·최근 7개 + 최근 7일은 하루에 하나씩 — [§6.2.2](#622-db-백업과-복구) |
 
@@ -2083,6 +2086,11 @@ Rename-Item data/vector.db memory.db
 | `change_job` | 영향도 분석·유지보수 작업(종류 `impact`·`maintenance`, 상태 `running`·`done`·`failed`·`interrupted`, 리포트 JSON, 관리자 매뉴얼 §10.1) | Flyway V12 |
 | `change_proposal` | 유지보수 수정안 검토 대기열(청크별 before/after·해시·맥락/키워드, 상태 `pending`·`approved`·`rejected`·`applied`·`stale`·`failed`, `md_status`). **행을 만드는 것은 코퍼스를 바꾸지 않는다** | Flyway V13 |
 | `settings_override` | `/settings` 핫 수정 오버라이드 | Flyway V4 |
+| `llm_provider_override` | `/settings` LLM 라우팅 표에서 고친 프로바이더 정의(§8) | Flyway V10 |
+| `boot_config` | `/settings` 「기동 설정」 카드와 첫 실행 마법사에서 넣은 값(키 = 환경변수 이름, 비밀 값은 암호문 — §4.0) | Flyway V21 |
+| `thread_follow_up` | 대화마다 마지막 답변의 추가 질문 제안 | Flyway V8 |
+| `document_image` | DB 에 두기로 한 문서 그림(`IMAGE_STORAGE=db`) | Flyway V19 |
+| `document_edit` | 문서 편집 화면의 저장 기록(마지막 저장 취소용, 문서마다 최근 10건) | Flyway V20 |
 | `users`, `persistent_logins` | 계정·자동 로그인 토큰 | Flyway V2 |
 | `app_secret` | 게스트 식별 HMAC 키 등 서버 비밀값 | Flyway V4 |
 | `flyway_schema_history` | 마이그레이션 이력 | Flyway |
@@ -2642,7 +2650,7 @@ curl http://localhost:8001/api/v2/heartbeat   # v1 경로는 1.x 서버에서 40
 
 | 원인 | 조치 |
 |------|------|
-| 환경변수 미로드 | `export $(grep -v '^#' .env | xargs)` 재실행 |
+| 환경변수 미로드 | `export $(grep -v '^#' .env \| xargs)` 재실행 |
 | Chroma 연결 실패 | Chroma 컨테이너 실행 확인 (`docker ps` 또는 `container ls`) |
 | 포트 충돌 | `lsof -i :8080`으로 점유 프로세스 확인 후 종료 |
 | JDK 버전 | `java -version` → 21 이상인지 확인 |
@@ -2900,7 +2908,7 @@ grep -E "threw |blocked for |NO-FALLBACK|REPEATED-FAILURE|LLM_PING" logs/rag-age
 | 접속 주소 · 모델 · type · role · 우선순위 | **재기동 뒤** | 그동안 이름 옆에 `재기동 후 적용: …` 배지. 라우터가 기동 때 프로바이더를 만들어 고정해 두기 때문입니다 |
 | 추가 · 삭제 | **재기동 뒤** | 추가는 **LOCAL 만** 됩니다. 저장할 때 서버의 모델 목록을 확인하고, 모델이 없으면 저장하지 않습니다(닿지 않으면 저장하되 알려 줍니다) |
 
-- **API 키는 화면에서 받지 않습니다** — `.env` 에서만 설정하세요. 그래서 키가 있는 프로바이더는 접속 주소의 **호스트·포트를 바꿀 수 없습니다**(키가 새 주소로 나갑니다). 같은 호스트 안의 경로만 바꿀 수 있습니다.
+- **이 편집 폼은 API 키를 받지 않습니다** — OpenAI·Gemini 키는 `.env` 나 `/settings` 「기동 설정」 카드에서, 로컬 서버의 키(`LOCAL_LLM_KEY` 등)는 `.env` 에서 정합니다. 그래서 키가 있는 프로바이더는 접속 주소의 **호스트·포트를 바꿀 수 없습니다**(키가 새 주소로 나갑니다). 같은 호스트 안의 경로만 바꿀 수 있습니다.
 - **[되돌리기]** 는 화면에서 남긴 것을 지웁니다 — 컨텍스트는 즉시, 나머지는 재기동 뒤 설정 파일 값으로 돌아갑니다.
 - **화면 값 때문에 기동이 멈추지는 않습니다.** 화면에서 고친 LOCAL 프로바이더가 기동 때 모델 검증에 실패하면, 그 실행은 설정 파일 값으로 뜨고(추가한 것이면 등록하지 않습니다) 로그에 `[LLM STARTUP CHECK] provider=[…] /settings 에서 고친 값(…)으로 검증에 실패했다` ERROR 가, 표에 `기동 검증 실패` 배지가 남습니다. 고친 값은 그대로 남아 있으니 고치거나 되돌리고 다시 기동하세요.
 - 재기동 뒤 등록될 프로바이더가 하나도 남지 않는 편집(LOCAL_ONLY 배포에서는 LOCAL 이 하나도 남지 않는 편집)은 거절됩니다.
@@ -3179,7 +3187,7 @@ LLM 응답이 20,000자를 초과하면 자동으로 잘리고 말줄임 메시�
 
 ### 9.4 인증 토글 (no-auth 모드)
 
-**최초 관리자 설정(모든 인증 모드):** 외부 공개 전에 운영자가 무작위로 생성한 32자 이상의 `AUTH_SETUP_TOKEN` 환경변수를 설정하고 앱을 시작한 뒤, `/setup` 폼에 그 토큰을 입력합니다. 토큰이 없거나 너무 짧으면 관리자 생성은 비활성입니다. 관리자가 생성되면 토큰을 환경에서 제거해도 되며 기존 관리자 로그인에는 필요하지 않습니다. 프록시가 있을 때도 가급적 초기화가 끝날 때까지 `/setup`을 관리망에만 노출하세요.
+**최초 관리자 설정(모든 인증 모드):** 관리자가 하나도 없는 동안 모든 화면은 첫 실행 마법사(`/setup`)로 가고 API 는 `503 RAG-CFG-002` 를 돌려줍니다. 마법사의 첫 칸은 **확인 코드**입니다 — 앱이 만들어 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남기며, 환경변수 `AUTH_SETUP_TOKEN`(32자 이상)을 정했으면 그 값입니다. 서버의 콘솔이나 파일에 닿는 사람만 관리자를 만들 수 있게 하는 장치입니다. 관리자가 생기면 코드 파일은 지워지고 마법사는 스스로 닫힙니다. 순서와 화면은 [§4.0](#40-첫-실행--설정-없이-띄우기). 프록시가 있을 때도 가급적 초기화가 끝날 때까지 `/setup`을 관리망에만 노출하세요.
 
 `app.auth.enabled=false`로 설정하면 로그인 없이 사용할 수 있습니다 (로컬·단일 사용자 환경에 적합). 여기에는 두 서브모드가 있습니다 — **평문 no-auth**(기본, 아래 §9.4.1)는 모든 경로가 열려 있고, **관리 전용 인증**(§6.17 B안, 아래 §9.4.2)은 채팅·조회는 열어두되 문서 관리 쓰기와 `/admin`만 로그인을 요구합니다.
 
@@ -3197,8 +3205,8 @@ LLM 응답이 20,000자를 초과하면 자동으로 잘리고 말줄임 메시�
 |------|------|
 | CSRF 보호 | 비활성화 |
 | 세션 관리 | STATELESS (세션 불필요) |
-| 첫 접속 (admin DB 없음) | `/setup` 페이지로 리다이렉트 |
-| `/setup` | 초기화 토큰(`AUTH_SETUP_TOKEN`)과 관리자 이메일·비밀번호 입력 → DB에 `ROLE_ADMIN` 계정 생성 |
+| 첫 접속 (admin DB 없음) | `/setup` 마법사로 리다이렉트 |
+| `/setup` | 확인 코드와 관리자 이메일·비밀번호, 접속 방식 등을 입력 → DB에 `ROLE_ADMIN` 계정 생성 → 저장하면 앱이 다시 시작(감독 실행이 아니면 직접) |
 | `/admin/**` 접근 | DB 첫 번째 `ROLE_ADMIN` 계정으로 자동 인증 |
 | `/actuator/**` | 인증 없이 열림 — 폐쇄망 단일 운영자 전제라 `/admin`이 자동 인증되는 것과 같은 선상입니다. **외부에 노출되는 배포라면 이 모드를 쓰지 말고 §9.4.2를 사용하세요** |
 | 그 외 모든 경로 | 고정 guest 계정 자동 인증 (userId = `00000000-0000-0000-0000-000000000001`, `ROLE_USER`) |
@@ -3233,8 +3241,8 @@ AUTH_MANAGEMENT_ONLY=true
 |------|------|
 | CSRF 보호 | **활성화**(`CookieCsrfTokenRepository`) — 평문 no-auth와 달리 로그인 세션을 지켜야 하므로 `formLogin()`을 쓸 수 있게 CSRF도 함께 켠다 |
 | 세션 관리 | `IF_REQUIRED` — 실제 로그인이 발생할 때만 세션 생성(게스트 트래픽은 세션 비용 없음) |
-| 첫 접속 (admin DB 없음) | `/setup` 페이지로 리다이렉트 (평문 no-auth와 동일) |
-| `/setup` | 초기화 토큰(`AUTH_SETUP_TOKEN`)과 관리자 이메일·비밀번호 입력 → DB에 `ROLE_ADMIN` 계정 생성. **생성 직후 자동 로그인은 되지 않음** — `/login`으로 별도 로그인 필요 |
+| 첫 접속 (admin DB 없음) | `/setup` 마법사로 리다이렉트 (평문 no-auth와 동일) |
+| `/setup` | 확인 코드와 관리자 이메일·비밀번호, 접속 방식 등을 입력 → DB에 `ROLE_ADMIN` 계정 생성. **생성 직후 자동 로그인은 되지 않음** — `/login`으로 별도 로그인 필요 |
 | 채팅(`/`, `/chat/**`) | 로그인 없이 게스트 자동 인증 (평문 no-auth와 동일) |
 | `GET /documents`, `GET /ui/documents/list`, `GET /api/v1/documents` | 로그인 없이 조회 가능 |
 | 문서 관리 쓰기(업로드, 업로드취소, 삭제, 태그 수정·편집, **내보내기**, **그림 위치**(조회·옮기기)) | **로그인 필요** — 비로그인 시 `/login` 리다이렉트, `ROLE_ADMIN` 아닌 로그인은 403. 내보내기는 읽기 동작이지만 문서 전체 내용을 한 번에 반출하는 벌크 기능이라 이 그룹에 포함(관리자 매뉴얼 §3.3) |
@@ -3246,7 +3254,7 @@ AUTH_MANAGEMENT_ONLY=true
 | 로그아웃 버튼 | 관리자로 로그인했을 때만 노출 |
 
 **로그인 → 관리 흐름**:
-1. `/setup`에서 관리자 계정 생성 (최초 1회, `AUTH_SETUP_TOKEN` 필요 — 평문 no-auth와 동일)
+1. `/setup` 마법사에서 관리자 계정 생성 (최초 1회, 확인 코드 필요 — 평문 no-auth와 동일)
 2. `/login`에서 방금 만든 이메일·비밀번호로 로그인
 3. 로그인 세션이 유지되는 동안 `/documents`에서 업로드·삭제, `/admin`에서 청크 관리 가능
 4. 다른 탭/시크릿 창은 여전히 게스트 — 관리 기능은 로그인한 브라우저 세션에서만 보임
@@ -3314,7 +3322,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 > 누구나"로 두면 가입만 하면 문서를 올리고 지우고 통째로 내보낼 수 있습니다 — 관리 전용 모드와
 > **같은 목록**(`SecurityConfig.gateDocumentManagement`)을 씁니다. 그 짝으로 `/setup`은 이 모드에서도
 > 열립니다: 관리자 계정을 만드는 유일한 경로이고(`/signup`은 `ROLE_USER`만 만듭니다), 관리자가 하나라도
-> 생기면 스스로 닫힙니다. 배포 직후 가장 먼저 `/setup`으로 관리자를 만드세요(`AUTH_SETUP_TOKEN` 이 있어야 합니다).
+> 생기면 스스로 닫힙니다. 배포 직후 가장 먼저 `/setup` 마법사로 관리자를 만드세요(확인 코드는 콘솔과 `{DATA_DIR}/setup-code.txt` 에 있습니다).
 
 **인증 재활성화 (전체 인증 모드로 전환)**:
 1. `app.auth.enabled=true`로 변경 후 재시작 (`app.auth.management-only`는 자동으로 무시됨)
@@ -3331,19 +3339,18 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 - [ ] `sh scripts/install-hooks.sh` — pre-commit 훅 설치 (팀원 각자 1회)
 - [ ] (Windows) `run_by_*.cmd` 없이 띄운다면(`java -jar` · app-launcher · IDE) JVM 옵션 `-XX:StackShadowPages=38` 확인 (§8)
 - [ ] 인증 모드 설정 확인 — `.env`의 `AUTH_ENABLED` 또는 `application.properties`의 `app.auth.enabled` (기본 `true` = 로그인 필요 / `false` = no-auth 모드)
-- [ ] `AUTH_SETUP_TOKEN` 설정(32자 이상) — 첫 관리자를 만드는 데 필요합니다(모든 인증 모드, §9.4). 만든 뒤에는 지워도 됩니다
+- [ ] 첫 실행 마법사(`/setup`)를 끝냈는지 확인 — 확인 코드는 콘솔이나 `{DATA_DIR}/setup-code.txt` (§4.0). 관리자를 만들기 전에는 외부에 공개하지 않습니다
 - [ ] (no-auth 모드) 문서 관리·`/admin`도 로그인 없이 열어둘지, 관리 전용으로 잠글지 결정 — 잠그려면 `AUTH_MANAGEMENT_ONLY=true` (§9.4.2)
 - [ ] (no-auth 모드) 여러 사람이 접속한다면 채팅을 방문자별로 나눌지 결정 — 나누려면 `AUTH_GUEST_IDENTITY=hybrid` (§9.4.3)
 - [ ] 리버스 프록시(Caddy) 뒤라면 `TRUST_FORWARDED_FOR=true`, 직접 노출이면 `false` 확인 (§9.4.3) — 잘못 설정하면 속도 제한·방문자 식별이 모두 어긋남
-- [ ] (no-auth 모드) 첫 접속 시 `/setup` 페이지에서 admin 계정 생성 완료 확인
 - [ ] (관리 전용 인증 모드) `/setup` 계정 생성 후 `/login`으로 별도 로그인 확인(자동 로그인되지 않음)
 - [ ] (auth 모드) `/setup`에서 관리자 계정을 먼저 만든 뒤, `/signup`으로 일반 계정 생성 → `/login` 접속 확인(`/signup`은 `ROLE_USER`만 만듭니다)
 
 **HTTPS (인터넷 공개 배포 시)**:
 - [ ] HTTPS 방식 선택: DuckDNS(공인 IP 보유) / Cloudflare Tunnel(IP 없음) / HTTP 로컬 전용
 - [ ] (DuckDNS) 서브도메인 생성 + 서버 IP 등록 완료
-- [ ] (DuckDNS) `Caddyfile`에 실제 도메인 입력, `docker-compose.yml`에 Caddy 서비스 추가
-- [ ] (DuckDNS) `app` 서비스의 `ports: ["8080:8080"]` 제거 (외부 직접 접근 차단)
+- [ ] (DuckDNS) `.env` 의 `DOMAIN` 에 실제 도메인 입력, 80·443 포트 개방
+- [ ] (DuckDNS) `app` 서비스의 포트가 `127.0.0.1:8080:8080` 그대로인지 확인 (외부 직접 접근 차단)
 - [ ] (DuckDNS) `docker-compose up` 후 `https://도메인` HTTPS 접속 확인
 - [ ] (DuckDNS) HTTP → HTTPS 자동 리다이렉트 확인
 - [ ] (DuckDNS) 유동 IP 환경이면 cron DuckDNS 갱신 스크립트 등록 확인
@@ -3362,7 +3369,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 **보안**:
 - [ ] 확장자 불일치 파일 업로드 → 422 응답 확인
-- [ ] 2,001자 이상 질문 → 400 응답 확인
+- [ ] 10,001자 이상 질문(`CHAT_MAX_QUESTION_CHARS` 기본값 초과) → `POST /api/v1/chat` 이 400 응답 확인
 - [ ] (auth 모드) 미로그인 상태에서 `/` 접속 → `/login` 리다이렉트 확인
 - [ ] (평문 no-auth 모드) `/admin` 경로에 대한 네트워크 접근 제한 적용 여부 확인
 - [ ] (관리 전용 인증 모드) 게스트로 `/admin` 및 문서 업로드 시도 → `/login` 리다이렉트 확인, 게스트 화면에 업로드 카드 미노출 확인
@@ -3418,7 +3425,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 **어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 승인·임베딩·재색인은 Tool 이 아니고, 수정안은 관리자가 `/admin/change-jobs` 에서 확인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토하며, `proposeChunkEdit` 로 만든 작업은 목록에 `MCP: <사유>` 로 보인다([AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §3 · §10.9).
 
-**켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
+**켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다 — `.env` 나 `/settings` 「기동 설정」 카드에서(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
 
 **인증.** `Authorization: Bearer <키>` 또는 `X-API-Key: <키>`. 어느 **보안 모드**(전체 인증 · management-only · 평문 no-auth)에서도, 그리고 `/setup` 으로 관리자를 만들기 전에도 같다 — 이 경로는 모드별 체인이 아니라 전용 체인이 받는다. 세션·쿠키·CSRF 토큰은 쓰지 않는다. 키가 없거나 틀리면 401(`WWW-Authenticate: Bearer`), IP 별 분당 `RATE_LIMIT_MCP_PER_MINUTE` 회를 넘으면 429 다.
 
@@ -3433,4 +3440,4 @@ curl -s -X POST http://localhost:8080/api/v1/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-**주의.** 키는 평문 비밀이다 — `.env` 를 저장소에 올리지 말 것. 키를 바꾸려면 재기동한다(`/settings` 로는 바꿀 수 없다). 외부에 공개할 때는 HTTPS 로 종단하고(리버스 프록시) `RATE_LIMIT_MCP_PER_MINUTE` 를 환경에 맞춘다. 이 서버는 읽기 전용이지만 `searchKnowledge`·`getChunkContext` 는 **문서 본문**을 돌려주므로, 읽기 키를 가진 사람은 게스트가 채팅으로 볼 수 있는 범위와 같은 내용을 볼 수 있다고 생각하면 된다.
+**주의.** `.env` 의 키는 평문 비밀이다 — 저장소에 올리지 말 것(「기동 설정」 카드에서 넣은 키는 암호화해 DB 에 둔다). 어느 쪽이든 키를 바꾸면 재기동해야 반영된다. 외부에 공개할 때는 HTTPS 로 종단하고(리버스 프록시) `RATE_LIMIT_MCP_PER_MINUTE` 를 환경에 맞춘다. 이 서버의 Tool 은 문서를 바꾸지 않지만 `searchKnowledge`·`getChunkContext` 는 **문서 본문**을 돌려주므로, 읽기 키를 가진 사람은 게스트가 채팅으로 볼 수 있는 범위와 같은 내용을 볼 수 있다고 생각하면 된다.

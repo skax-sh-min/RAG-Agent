@@ -33,7 +33,7 @@
 | 항목 | 기준 | 비고 |
 |---|---|---|
 | 언어/런타임 | **Java 21** (가상 스레드 켬) | 빌드·릴리즈 스크립트가 `mvn -v` 로 Java 메이저 버전을 확인하고 21 미만이면 멈춘다 |
-| 빌드 | **Maven 3.9+**, 저장소에 `mvnw`/`mvnw.cmd` 포함 | 래퍼 버전은 `.mvn/wrapper/maven-wrapper.properties` 에 고정. 스크립트는 `mvn` → 없으면 `./mvnw` 순으로 찾는다 |
+| 빌드 | **Maven 3.9+**, 저장소에 `mvnw`/`mvnw.cmd` 포함 | 래퍼 버전은 `.mvn/wrapper/maven-wrapper.properties` 에 고정. 실행 스크립트는 래퍼만 쓰고(git 이 실행 권한 없이 들고 있어 `sh ./mvnw`), 릴리즈 스크립트는 `./mvnw` → 없으면 `mvn` 순으로 찾는다 |
 | 프레임워크 | Spring Boot (부모 POM) | 버전은 `pom.xml` 한 곳이 진실 — 문서에 버전을 적으면 "정확한 값은 pom" 이라고 덧붙인다 |
 | DB | SQLite (WAL, 커넥션 풀 1) + Flyway | 외부 DB 없이 단일 파일. 풀 1 은 SQLite 쓰기 직렬화 때문 |
 | 개발 OS | Windows 11 + Git for Windows(Git Bash) 가 주, macOS/Linux 지원 | Windows 에서도 `.sh` 를 Git Bash 로 돌릴 수 있어야 한다 |
@@ -186,7 +186,7 @@ data/                    ← 런타임 데이터 (gitignore)
 
 ## 5. 설정 · 환경변수
 
-- **우선순위**: 환경변수/`.env` → `application.properties` 기본값. 기본값은 `application.properties` **한 곳**에만 적고, Compose 의 `environment:` 에 다시 적지 않는다(`env_file` 로 `.env` 를 통째로 넘긴다).
+- **우선순위**: 환경변수/`.env` → 화면에서 넣은 기동 설정(`boot_config`) → `application.properties` 기본값. 핫 설정은 화면에서 저장한 값(`settings_override`)이 이 셋을 모두 이긴다. 기본값은 `application.properties` **한 곳**에만 적고, Compose 의 `environment:` 에 다시 적지 않는다(`env_file` 로 `.env` 를 통째로 넘긴다).
 - 설정 키 이름: 프로퍼티 `app.xxx.yyy` ↔ 환경변수 `XXX_YYY`. `.env.example` 에 전부 문서화한다.
 - 값을 **핫(즉시 반영)** 과 **재기동 필요** 로 나누고, 화면에 "재기동 필요" 배지는 고칠 수 있는데 재기동해야 반영되는 칸에만 단다. 핫 소비자는 매 호출 접근자를 다시 읽는다(필드 캐시 금지).
 - 런타임 오버라이드는 DB 테이블에 저장하고 메모리 캐시로 읽는다(읽기 핫패스에서 DB 를 치지 않는다).
@@ -236,7 +236,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `run_by_mvn.sh` / `.cmd` | `.env` 로드 → `mvn spring-boot:run` (소스 실행) |
+| `run_by_mvn.sh` / `.cmd` | `.env` 로드 → `mvnw spring-boot:run` (소스 실행) |
 | `run_by_jar.sh` / `.cmd` | `.env` 로드 → (옵션) 빌드 → 최신 jar 를 `data/<app>.jar` 로 **복사한 뒤 그것을** 실행 |
 | `run_by_docker.sh` · `run_by_apple_container.sh` (+ `stop_by_…`, `reset_data_by_…`) | 컨테이너 의존 서비스 기동·정지·데이터 초기화 |
 | `release.sh` / `release.cmd` | §10 |

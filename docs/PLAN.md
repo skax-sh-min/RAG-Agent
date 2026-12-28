@@ -1,6 +1,6 @@
 # RAG-Agent 온라인 확장 개발 계획
 
-> Java 개발자 관점 · Spring Boot 4.1 + Spring AI 2.0 + Java 21 · 작성일 2026-05-11  
+> Java 개발자 관점 · Spring Boot 4.2 + Spring AI 2.1 + Java 21 · 작성일 2026-05-11  
 > **개발 기준 문서**: 이 파일(docs/PLAN.md)이 마스터. 살아 있는 동작 명세는 코드와 [CLAUDE.md](../CLAUDE.md), 결정 근거·실패 기록은 [PITFALLS.md](PITFALLS.md), 생각 수준 실측 결과는 [THINKING_EVALUATION.md](test/THINKING_EVALUATION.md), Agent·MCP 전환 설계는 [AGENT_MCP_DESIGN.md](design/AGENT_MCP_DESIGN.md).
 
 ---
@@ -13,6 +13,8 @@
 
 > **최근 완료 요약 (최신순)** — 날짜별 한두 문장. 상세는 각 § 절과 [PITFALLS.md](PITFALLS.md), 측정 보고서.
 >
+> - **2026-12-24~28 첫 실행 설정** — 설정 없이 기동 · 기능별 준비 상태 · 첫 실행 마법사 · 화면에서 넣는 기동 설정(V21) · 조회 전용 설정의 핫 편집 확대. 설계는 [FIRST_RUN_SETUP_DESIGN.md](design/FIRST_RUN_SETUP_DESIGN.md).
+> - **2026-12-22~23 문서 편집 화면** — 변환 MD 를 이어서 보며 고치기(V20). 설계는 [DOCUMENT_EDITOR_DESIGN.md](design/DOCUMENT_EDITOR_DESIGN.md).
 > - **2026-11-17~18 §6.33 6단계 자연어 지식 수정(6a~6d)** — 관리자 고치기·줄 구간 MD 되쓰기(V16) · MCP 제안 Tool(`findChunks`·`proposeChunkEdit`) · 앱 안 워크플로(사용 중단·내용 삭제·주의 사항·설명 수정) · 신고에서 수정안 만들기(대상 청크 고정, 적용되면 신고 해결, V17). 6c 사전 평가는 2026-11-20 세 모델로 쟀다(사람 수용률 E4B 55.9% · `deprecate`+`add_note` 76.9% → `deprecate`·`add_note` 만, [KNOWLEDGE_EDIT_EVALUATION.md](test/KNOWLEDGE_EDIT_EVALUATION.md)).
 > - **2026-11-12 열린 항목 정리** — 질문 한도의 열린 전제 둘(요약 입력의 과거 질문 500자 · Direct 축소 재시도) · §6.24 `4-c`(C 만 +3, 검증 발췌 예산 안에서만 — C 답변 품질 전후 비교와 64K 이상 창은 미측정) · §6.29 (e) 유휴 워치독의 블로킹 호출 · (f) 측정 못 한 사이트 셋(모두 끔 유지).
 > - **2026-11-06~11 §6.33 Agent·MCP 전환(0~5단계 구현)** — 0단계(블로킹 호출 `model` 누락 → `ModelPinningChatModel`) · 1a 검색 개선(`HybridSearchService` 추출 · 교차 인코더 리랭커 · 재검색 루프 · 독립화한 후속 질문의 원문 후보 풀 합치기) · 1b 읽기 Tool 계층 · 2 MCP 서버 · 3 Tool 선택(프롬프트 JSON, `TOOL` 노드, 기본 꺼짐) · 4 영향도 분석(인용은 코드가 검증, 단어 경계 가드)·유지보수(수정안 → 문서 단위 승인 → DB 백업·임베딩 먼저·변환 MD 되쓰기) · 5 `agent_tool_call`(V14)과 `/admin` "Tool 호출 추적" 패널. 11-11 실측: 영향도 판정 회수 24/24 · 후속 질문 recall@5 0.857 · Tool 선택 47/49(비관리자). 남은 것은 §6.33 절.

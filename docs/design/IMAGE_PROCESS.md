@@ -8,9 +8,11 @@
 
 ## 1. 현황 및 문제
 
-### 1.1 현재 처리 방식
+### 1.1 도입 전의 처리 방식
 
-| 포맷 | 이미지 유형 | 현재 처리 | 문제 |
+> 이 설계를 시작하던 때의 상태다. 지금의 처리는 §4 에 있다.
+
+| 포맷 | 이미지 유형 | 도입 전 처리 | 문제 |
 |------|-----------|-----------|------|
 | PDF  | 페이지 내 임베드 래스터/벡터 이미지 | 무시 | 다이어그램·도표 정보 유실 |
 | PPTX | 슬라이드 그림·다이어그램 | `TextShape` 텍스트만 추출 | 슬라이드 핵심 정보 유실 |
@@ -34,6 +36,8 @@
 | L1 | 정제 | alt 텍스트·캡션만 유지, 마크다운 문법 제거 | 없음 | alt가 충분한 MD 이미지 |
 | L2 | Vision 설명 | 이미지를 멀티모달 LLM에 전달 → 설명 텍스트 생성 | 이미지당 LLM 호출 | 다이어그램·캡처 |
 | L3 | OCR | Tesseract로 이미지 내 텍스트 추출 | CPU | 텍스트 위주 스크린샷·표 |
+
+> **레벨은 분류를 위한 이름이고, 그림마다 자동으로 고르는 코드는 없다.** L2 는 업로드할 때의 "이미지 설명 추가" 체크박스(§5)나 검색 시점(§12)에 걸리고, L3 은 스캔 PDF 로 판정된 문서에만 돈다(§6). L0 는 아주 작은 그림을 추출하지 않는 것이다(§4). 아래 §4 의 "처리 레벨 판단"은 설계할 때의 기준이다.
 
 ---
 
@@ -64,7 +68,7 @@
 │  검색 파이프라인                                                 │
 │                                                                  │
 │  RetrievalService.execute()                                      │
-│    ├── MultiQueryExpander → VectorStore 검색                     │
+│    ├── HybridSearchService — 벡터 · BM25 · 큐레이션, 최종 컷     │
 │    ├── 중복 제거 → unique chunks                                 │
 │    ├── chunk.metadata["image_paths"] 수집 → imageRefs 목록 생성  │
 │    └── AgentState.toBuilder().imageRefs(imageRefs).build() 반환  │
@@ -77,7 +81,8 @@
 ┌─────────────────────────────────────────────────────────────────┐
 │  이미지 서빙                                                     │
 │                                                                  │
-│  GET /api/v1/images/{docId}/{filename}                           │
+│  GET /api/v1/images/{docId}/{filename}      (디스크)             │
+│  GET /api/v1/images/db/{imageId}/{filename} (DB — §3.3)          │
 │    └── DocumentController → data/images/{imageId}/{filename}     │
 │        스트리밍 — URL 경로 변수명은 docId이지만 실제 값은         │
 │        imageId(§3.3)                                             │
@@ -108,7 +113,7 @@ data/
 └── images/
     └── {imageId}/                   ← 문서 내용(SHA-256) 단위 격리 — docId(파일명 포함)와는 별개
         ├── p1_img1.png              ← PDF: p{페이지}_img{순번, 1-based}
-        ├── p1_img2.jpeg
+        ├── p1_img2.png             ← PDF 의 그림은 언제나 PNG 로 다시 저장
         ├── s3_img1.png              ← PPTX: s{슬라이드}_img{순번, 1-based}
         └── d0_img1.png              ← DOCX: d{문단 인덱스}_img{순번, 1-based}
 ```
@@ -118,6 +123,10 @@ data/
 > **`imageId`**: `DocumentIndexer.imageId()`가 `sha256.substring(0, 16)`으로 계산하는, 문서 내용 자체에서 파생된 짧은 키입니다. `docId`(원본 파일명 + 해시 8자리)를 그대로 디렉터리명으로 쓰면 이미지 1장마다 그 문자열 전체가 `[이미지: ...]` 마커와 `image_paths` 메타데이터에 반복 저장되어, 파일명이 긴 문서(특히 긴 한글 파일명)에 이미지가 많으면 청크 크기·DB 용량에 영향을 주기 때문에 분리했습니다.
 >
 > **부수 효과**: 내용이 완전히 동일한(byte-for-byte) 두 문서는 같은 `imageId`를 가지므로 이미지 디렉터리를 공유합니다 — `DocRegistry.existsOtherBySha256()`이 삭제 시 이를 확인해, 다른 문서가 아직 참조 중이면 공유 디렉터리를 지우지 않습니다(§8). 파일명 자체의 해시 기반 중복 제거는 없습니다 — 같은 슬라이드/페이지 안에서 순번은 항상 새로 매겨집니다.
+
+**저장 위치는 둘 중 하나다** — 디스크(위 구조, 기본) 또는 DB(`document_image` 테이블, Flyway V19). 새로 올리는 문서의 그림을 둘 곳은 설정 `app.image-storage`(`IMAGE_STORAGE`, `/settings` 인덱싱 카드)가 정하고, **어디에 있는지는 링크의 모양이 말한다**: `images/{imageId}/{file}` 은 디스크, `images/db/{imageId}/{file}` 은 DB. 바이트를 읽는 코드는 전부 `image/ImageStorage` 를 지난다. 이미 인덱싱한 문서의 그림은 문서 목록의 **그림** 버튼(`DocumentImageMoveService`)으로 옮긴다.
+
+`images/` 아래에는 문서 그림 말고도 둘이 더 있다: `images/chunks/`(`/admin` 청크 편집에서 올린 그림)와 `images/submissions/`(지식 제안 본문의 그림). 파일 이름이 내용의 해시다.
 
 ### 3.4 메타데이터 확장
 
@@ -129,15 +138,13 @@ data/
   "filename":     "manual.pdf",
   "version":      "latest",
   "page_or_slide": 5,
-  "image_paths":  ["images/1f3a9c7e2b6d4051/p5_img1.png",
-                   "images/1f3a9c7e2b6d4051/p5_img2.png"],
-  "image_description": "[이미지1: 3계층 아키텍처 다이어그램] [이미지2: 시퀀스 다이어그램]"
+  "image_paths":  "images/1f3a9c7e2b6d4051/p5_img1.png,images/1f3a9c7e2b6d4051/p5_img2.png"
 }
 ```
 
 `image_paths`의 `1f3a9c7e2b6d4051`은 `imageId`(§3.3)이며 `doc_id`(`manual.pdf_a1b2c3d4`)와는 다른 값입니다 — `doc_id`는 표시·버전관리·재인덱싱용, `imageId`는 이미지 디렉터리 전용 키입니다.
 
-`image_description`은 L2/L3 처리 시에만 추가되며 벡터 임베딩 텍스트에 포함되어 검색 품질에 기여합니다.
+`image_paths` 는 배열이 아니라 **쉼표로 이은 문자열**입니다(`MetaKey.IMAGE_PATHS`). 그림 설명은 메타데이터가 아니라 **본문**에 `[이미지 설명: …]` 으로 들어갑니다 — 그래서 인덱싱 때 만든 설명은 청크 본문과 함께 임베딩되어 검색에 걸립니다(§5).
 
 ### 3.5 응답 모델 확장
 
@@ -173,27 +180,19 @@ public record ChatResponse(
 > `PdfToMarkdownConverter`가 이 추출기를 직접 호출해, 추출된 이미지를 본문 `[이미지: ...]` 인라인
 > 마커로 곧바로 삽입합니다(DOCX와 동일한 방식).
 
-**이미지 유형**: 페이지 임베드 래스터 이미지 (`PDImageXObject`), 인라인 이미지
+**이미지 유형**: 페이지 자원에 든 래스터 이미지(`PDImageXObject`). 내용 스트림에 직접 박힌 인라인 이미지와 벡터 그림은 뽑지 않습니다
 
 **추출 방법** (PDFBox 3.x — 기존 의존성):
 ```java
-// PdfImageExtractor.java
-try (PDDocument pdf = Loader.loadPDF(pdfPath.toFile())) {
-    int pageNum = 0;
-    for (PDPage page : pdf.getPages()) {
-        pageNum++;
-        PDResources resources = page.getResources();
-        int imgIdx = 0;
-        for (COSName name : resources.getXObjectNames()) {
-            PDXObject xobj = resources.getXObject(name);
-            if (!(xobj instanceof PDImageXObject img)) continue;
-            BufferedImage bi = img.getImage();
-            if ((long) bi.getWidth() * bi.getHeight() * 3 < MIN_IMAGE_BYTES) continue; // L0
-            imgIdx++;
-            String filename = "p" + pageNum + "_img" + imgIdx + ".png";
-            ImageIO.write(bi, "png", imagesDir.resolve(filename).toFile());
-        }
-    }
+// PdfImageExtractor.extract() — 요지
+for (COSName name : resources.getXObjectNames()) {
+    if (!(resources.getXObject(name) instanceof PDImageXObject img)) continue;
+    if (!withinDecodeLimit(img.getWidth(), img.getHeight())) continue;          // 5천만 픽셀 — 풀기 전에 판정
+    BufferedImage bi = img.getImage();
+    if (bi == null || (long) bi.getWidth() * bi.getHeight() * 3 < MIN_IMAGE_BYTES) continue;   // L0
+    String fileName = "p" + pageNum + "_img" + (++imgIdx) + ".png";
+    ImageIO.write(bi, "png", imagesDir.resolve(fileName).toFile());
+    paths.add("images/" + imageId + "/" + fileName);
 }
 ```
 
@@ -202,7 +201,7 @@ try (PDDocument pdf = Loader.loadPDF(pdfPath.toFile())) {
 - 일반 PDF 도표·그래프 → **L2 Vision**
 - 배경·워터마크·아이콘 → **L0 무시** — `MIN_IMAGE_BYTES`(기본 1000) 미만으로 추정되는(가로×세로×3바이트 근사) 이미지는 추출 자체를 건너뜀. `width`/`height` 개별 임계값이 아니라 이 근사 바이트 수 하나로 판정합니다
 
-**설명 삽입 위치**: 해당 페이지 청크 텍스트 말미에 `\n[이미지: {설명}]` 추가
+**설명이 붙는 자리**: 그 그림의 마커 바로 다음 줄에 `[이미지 설명: …]`(인덱싱 때 — §5). 스캔 PDF 처럼 본문에 마커가 없는 청크는 검색 시점에 텍스트 끝에 붙습니다(§12.5)
 
 ---
 
@@ -263,26 +262,12 @@ try (XMLSlideShow pptx = new XMLSlideShow(Files.newInputStream(pptxPath))) {
 
 ### 4.3 DOCX
 
-**이미지 유형**: 단락 내 인라인 이미지 (`XWPFPictureData`)
+**이미지 유형**: 단락 내 인라인 이미지 (`XWPFPicture`)
 
-**추출 방법** (Apache POI — 기존 의존성):
-```java
-// DocxImageExtractor.java
-XWPFDocument docx = new XWPFDocument(new FileInputStream(filePath.toFile()));
-List<XWPFPictureData> pics = docx.getAllPictures();
-for (int i = 0; i < pics.size(); i++) {
-    XWPFPictureData pic = pics.get(i);
-    String ext = pic.suggestFileExtension();   // png, jpeg, wmf, emf, ...
-    String filename = "d0_img" + i + "." + ext;
-    Files.write(imagesDir.resolve(filename), pic.getData());
-}
-```
+**추출 방법** (Apache POI — `DocxToMarkdownConverter`): 별도의 추출기 없이, 문단을 Markdown 으로 바꾸면서 `run.getEmbeddedPictures()` 로 만나는 그림을 **그 자리에서** 저장하고 마커를 넣습니다. 그래서 그림의 위치가 본문 흐름 그대로 보존됩니다. 파일 이름은 `d{문단 번호}_img{순번}.{ext}` 입니다.
 
-**처리 레벨 판단**:
-- WMF/EMF (Windows Metafile) → 렌더링 후 PNG 변환 필요 → **L2 Vision**
-- PNG/JPEG → **L2 Vision** 또는 alt 텍스트 확인 후 **L1**
-
-**제약**: DOCX는 이미지와 단락의 정확한 위치 매핑이 어려움. `getAllPictures()`는 문서 전체 이미지를 반환하므로 섹션 단위 매핑은 `XWPFRun.getEmbeddedPictures()`로 보완 필요.
+- PNG·JPEG 등은 원본 바이트 그대로 저장합니다.
+- EMF 는 POI(HEMF)로, WMF 는 LibreOffice 로 PNG 로 바꿉니다(§14). 바꾸지 못하면 원본을 저장하고 마커를 `[이미지(변환불가): …]` 로 남깁니다 — 화면에 그리지도, Vision 에 보내지도 않습니다.
 
 **사진 위 주석 도형 병합** (`app.docx-image.merge-annotated-shapes`, 기본 `false` — 좌표 근사 방식이라 실험적 기능으로 두었다, OPERATOR_MANUAL §3.2 "DOCX 이미지 추출 튜닝"): 화면 캡처 위에 강조 원/화살표를 그려 markup을 남기는 패턴은 DOCX에도 흔합니다. PPTX의 동명 기능(§4.2)과 달리 POI의 WordprocessingML 모델에는 도형 좌표 API(`XWPFPicture`에 위치 정보 없음)도 렌더러(`DrawFactory` 상당물)도 없어 진짜 기하학적 겹침 판정이 불가능하므로, **같은 문단에 사진과 레거시 VML 도형(`v:rect`/`v:oval`/`v:roundrect`/`v:line`)이 함께 있으면 겹친 주석으로 간주**하는 근사 방식을 사용합니다(`DocxAnnotationShapeMerger`).
 도형의 `style` 속성(`left`/`top`/`width`/`height`, pt) 또는 `from`/`to`(line)를 파싱해 사진 위에 Java2D로 직접 그려 하나의 합성 PNG로 저장합니다 — 도형 위치를 해석할 수 없거나, 사진이 EMF/WMF인데 PNG 변환이 안 되거나, 합성 캔버스가 비정상적으로 크면 조용히 원본 사진만 추출하는 폴백으로 동작합니다. 한 문단에 사진이 여러 장이면 첫 사진에만 합성을 시도하고 나머지는 원본 그대로 추출합니다.
@@ -301,7 +286,7 @@ for (int i = 0; i < pics.size(); i++) {
 - `![alt](path)` / `![alt](https://…)` — **변환되지 않고 텍스트로 남는다.** 파일 복사·Vision 호출·alt 치환 어느 것도 일어나지 않는다. 설계 초안에 있던 "로컬 경로 복사 + `md_img{n}` 저장 + Vision 설명 치환"(`MarkdownImageExtractor`)은 **구현되지 않았다**.
 - `DocumentLoaderService.preprocessMarkdown()`(`![alt](url)`→alt, `![alt](local)`→`[이미지: alt]`, `[text](file.pdf)`→text 치환)은 코드에 남아 있지만 **`load()`→`loadText()` 경로에서만 불리고, 인덱서는 `.md`/`.txt`를 그 경로로 보내지 않는다**(`.md`는 `loadFromMarkdown()`, `.txt`는 `TextToMarkdownService` → `loadFromMarkdown()`; `load()`를 타는 것은 스캔 PDF뿐). 즉 현재 인덱싱 경로에서는 죽은 코드다.
 
-MD 문서의 그림을 검색에 반영하고 싶다면 이미지를 지식 제안 게시판(§ OPERATOR_MANUAL 6.9)에 올려 받은 `[이미지: images/submissions/…]` 마커를 본문에 쓰거나, DOCX/PPTX로 올리는 편이 확실하다.
+MD 문서의 그림을 검색에 반영하고 싶다면 이미지를 지식 제안 게시판(관리자 매뉴얼 §6.1)에 올려 받은 `[이미지: images/submissions/…]` 마커를 본문에 쓰거나, DOCX/PPTX로 올리는 편이 확실하다.
 
 ---
 
@@ -345,10 +330,10 @@ MD 문서의 그림을 검색에 반영하고 싶다면 이미지를 지식 제�
 > **구현 완료** — `service/VisionDescriptionService.java`.
 
 현재 구현:
-- `describe(byte[] imageBytes, String mimeType): String` — 기본 프롬프트("other" 유형) 사용
-- `describe(byte[] imageBytes, String mimeType, String prompt): String` — 프롬프트를 직접 넘기는 오버로드(`describe(bytes, mime)` 는 `CAPTION_PROMPT` 를 쓴다)
+- `describe(byte[] imageBytes, String mimeType): String` — `CAPTION_PROMPT` 사용(호출부는 전부 이것을 부른다)
+- `describe(byte[] imageBytes, String mimeType, String prompt): String` — 프롬프트를 직접 넘기는 오버로드
 - `@ConditionalOnProperty` 없음 — 항상 빈으로 등록; Vision 프로바이더 미등록 시 fallback 문자열 반환
-- `LlmProviderExhaustedException` catch → `"[이미지 설명 불가: Vision 프로바이더 미등록]"` 반환
+- `LlmProviderExhaustedException` catch → `"[이미지 설명 불가: Vision 프로바이더 미등록]"` 반환. 이미지 입력을 받지 않는 모델이면 `"[이미지 설명 불가: Vision 미지원 모델]"`, 그 밖의 실패는 `"[이미지 설명 생성 오류]"`. 이 셋은 `isPlaceholder()` 로 가려 **설명으로 쓰지도 저장하지도 않는다**
 
 **설명 프롬프트 (`CAPTION_PROMPT`) — 형식 + 한두 문장, 한 줄.** 인덱싱(`MarkdownCorrectionService`)·지연 Vision·지식 제안 승인이 모두 같은 프롬프트를 쓴다. 형식은 모델이 설명 앞머리에 직접 고르므로 유형마다 문구를 달리할 이유가 없다 — 그래서 유형 분류기와 유형별 `PROMPTS` 맵은 제거했다(§13).
 
@@ -360,7 +345,7 @@ MD 문서의 그림을 검색에 반영하고 싶다면 이미지를 지식 제�
 - **이미 인덱싱된 문서에는 적용되지 않는다** — 청크 본문에 박힌 옛 설명은 재인덱싱(↺)하거나 청크 편집의 「설명 생성」으로 다시 만들어야 바뀐다. `image_descriptions` 캐시(지연 Vision)의 옛 행도 마찬가지다.
 
 **라우팅 동작**:
-- `LlmRouter.route(TaskType.VISION, RoutingMode.COST_FIRST)` → `local-vision(VISION)` → `local(LIGHT_BOTH)` → `NORMAL(BOTH)` 순 fallback
+- `LlmRouter.route(TaskType.VISION, RoutingMode.COST_FIRST)` → `local-vision(VISION, 선택)` → `local`·`local-2(BOTH)` 순. 출하 설정의 외부 프로바이더는 전부 `TEXT` 라 이미지를 받지 않는다 — 외부 모델로 이미지를 읽으려면 그 프로바이더의 `type` 을 `BOTH` 로 바꾼다
 - 모든 프로바이더 불가 시 `LlmProviderExhaustedException` → catch 후 L1 fallback 문자열 반환
 
 ### 5.2 배치 처리
@@ -424,81 +409,36 @@ public class OcrService {
 
 ### 7.1 이미지 서빙 엔드포인트
 
-`DocumentController`에 구현됨. 경로 변수명은 하위 호환을 위해 `docId`로 남아있지만, 실제로 이 자리에 들어오는 값은 §3.3의 `imageId`(문서 SHA-256 앞 16자)입니다 — `image_paths` 메타데이터·`[이미지: ...]` 마커에 저장된 상대 경로를 그대로 이어 붙여 호출하므로 클라이언트는 이 차이를 신경 쓸 필요가 없습니다:
+`DocumentController` 에 둘 있습니다.
 
-```java
-// GET /api/v1/images/{docId}/{filename}
-@GetMapping("/api/v1/images/{docId}/{filename}")
-public ResponseEntity<Resource> getImage(
-        ThreadContext ctx,
-        @PathVariable String docId,
-        @PathVariable String filename) {
+| 엔드포인트 | 저장 위치 |
+|---|---|
+| `GET /api/v1/images/{docId}/{filename}` | 디스크 `data/images/{docId}/{filename}` |
+| `GET /api/v1/images/db/{dir}/{filename}` | DB `document_image` (`ImageStorage.read()`) |
 
-    // Path traversal 방어: docId, filename에 ".." "/" "\" 불허
-    if (docId.contains("..") || docId.contains("/") || docId.contains("\\")
-            || filename.contains("..") || filename.contains("/") || filename.contains("\\")) {
-        return ResponseEntity.badRequest().build();
-    }
+첫 경로의 변수명은 하위 호환을 위해 `docId`로 남아있지만, 실제로 이 자리에 들어오는 값은 §3.3의 `imageId`(또는 `chunks`·`submissions`)입니다.
 
-    Path imgPath = ragService.userDocumentsDir(ctx.userId())
-            .getParent().resolve("images").resolve(docId).resolve(filename);
-
-    if (!Files.exists(imgPath)) return ResponseEntity.notFound().build();
-
-    String contentType = Files.probeContentType(imgPath);
-    if (contentType == null) contentType = "application/octet-stream";
-    return ResponseEntity.ok()
-            .contentType(MediaType.parseMediaType(contentType))
-            .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
-            .header("X-Robots-Tag", "noindex, nofollow")
-            .body(new FileSystemResource(imgPath));
-}
-```
+- **경로 순회 방어**: 두 세그먼트에 `..`·`/`·`\` 가 있으면 400, 합친 경로가 `images/` 밖이어도 400.
+- **래스터 형식만 화면에 그립니다.** 그 밖(SVG · EMF/WMF 등)은 `application/octet-stream` 첨부로 내려보내고 `Content-Security-Policy: default-src 'none'; sandbox` 를 붙입니다 — 그림에 든 스크립트가 같은 출처에서 실행되지 않게 하려는 것입니다.
+- `Cache-Control` 5분(private), `X-Robots-Tag: noindex, nofollow`.
 
 ### 7.2 AgentState 확장
 
-```java
-public record AgentState(
-    // ... 기존 필드 ...
-    List<String> imageRefs      // 검색 결과 청크에서 수집한 이미지 경로 목록
-) {
-    public AgentState {
-        // ... 기존 방어 복사 ...
-        imageRefs = imageRefs == null ? List.of() : List.copyOf(imageRefs);
-    }
-
-    public AgentState withImageRefs(List<String> imageRefs) {
-        return new AgentState(question, version, threadId, questionType,
-                retrievedDocs, sources, retrievalWarnings, imageRefs,
-                answer, retryCount, needsRetry, conversationHistory,
-                totalInputTokens, totalOutputTokens, llmCallCount);
-    }
-}
-```
+`AgentState.imageRefs` — 검색 결과 청크에서 모은 그림 경로 목록. 다른 필드와 같이 불변이고 `state.toBuilder().imageRefs(…).build()` 로 새 상태를 만듭니다.
 
 ### 7.3 RetrievalService — imageRefs 수집
 
-`execute()` 메서드 내 sources 수집 직후:
+최종 컷을 자른 뒤, 남은 청크의 `image_paths`(쉼표로 이은 문자열)를 쪼개 중복 없이 모읍니다:
 
 ```java
 List<String> imageRefs = unique.stream()
-        .flatMap(d -> {
-            Object val = d.getMetadata().get("image_paths");
-            if (val instanceof List<?> list) {
-                return list.stream().map(Object::toString);
-            }
-            return Stream.empty();
-        })
+        .map(d -> imagePathsMeta(d.getMetadata()))
+        .filter(p -> p != null && !p.isBlank())
+        .flatMap(p -> Arrays.stream(p.split(",")))
+        .map(String::strip)
+        .filter(p -> !p.isBlank())
         .distinct()
         .toList();
-
-return state.toBuilder()
-        .retrievedDocs(unique)
-        .sources(sources)
-        .imageRefs(imageRefs)
-        .retrievalWarnings(warnings)
-        .needsRetry(false)
-        .build();
 ```
 
 ### 7.4 ChatResponse 확장
@@ -509,12 +449,7 @@ public record ChatResponse(
     @JsonProperty("question_type") String questionType,
     List<SourceRef> sources,
     @JsonProperty("image_refs") List<String> imageRefs,
-    @JsonProperty("total_input_tokens") int totalInputTokens,
-    @JsonProperty("total_output_tokens") int totalOutputTokens,
-    @JsonProperty("llm_call_count") int llmCallCount,
-    @JsonProperty("elapsed_seconds") double elapsedSeconds,
-    @JsonProperty("premium_upgraded") String premiumUpgraded,   // PROGRESSIVE: 업그레이드된 PREMIUM provider명
-    @JsonProperty("used_provider") String usedProvider
+    ...   // 토큰·시간·프로바이더·검증 결과 — 전체 필드는 USER_MANUAL §3.6
 ) {}
 ```
 
@@ -522,30 +457,20 @@ public record ChatResponse(
 
 ### 7.5 Web UI 표시
 
-`message-assistant.html` 프래그먼트에 이미지 섹션 추가:
+답변 아래에 썸네일로 보입니다(`fragments/message-assistant.html` · 기록을 다시 그리는 `chat.html` · 스트리밍의 `chat-stream.js`). 누르면 새 탭이 아니라 확대 창이 열리고, 거기서 **대화에서 제외**로 그 답변의 그 그림만 숨길 수 있습니다(`turn_image_ref.status` — 파일과 색인은 그대로).
 
 ```html
-<!-- th:if="${not #lists.isEmpty(imageRefs)}" -->
-<div class="message-images mt-2" th:if="${imageRefs != null and not #lists.isEmpty(imageRefs)}">
-    <small class="text-muted">관련 이미지</small>
-    <div class="d-flex flex-wrap gap-2 mt-1">
-        <a th:each="ref : ${imageRefs}"
-           th:href="@{'/api/v1/' + ${ref}}"
-           target="_blank">
-            <img th:src="@{'/api/v1/' + ${ref}}"
-                 class="img-thumbnail"
-                 style="max-height: 120px; cursor: pointer;"
-                 loading="lazy" />
-        </a>
-    </div>
-</div>
+<a th:each="ref : ${imageRefs}" href="#" class="chat-image-thumb"
+   th:attr="data-image-ref=${ref},data-turn-id=${turnId}">
+    <img th:src="@{'/api/v1/' + ${ref}}" loading="lazy" />
+</a>
 ```
 
 REST API 응답 예시:
 ```json
 {
   "answer": "...",
-  "sources": ["manual.pdf | vlatest | p.5"],
+  "sources": [{ "label": "manual.pdf | p.5", "doc_id": "manual.pdf_a1b2c3d4", "page_or_slide": 5 }],
   "image_refs": [
     "images/1f3a9c7e2b6d4051/p5_img1.png",
     "images/1f3a9c7e2b6d4051/p5_img2.png"
@@ -574,23 +499,12 @@ private void deleteDocFiles(String userId, String docId) {
     docRegistry.findByDocId(docId, userId).ifPresent(entry -> {
         String imageId = imageId(entry.sha256());
         if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
-            deleteImagesQuietly(dataDir.resolve("images").resolve(imageId));
+            imageStorage().deleteDir(imageId);   // 디스크와 DB 둘 다
         }
         // else: 내용이 동일한 다른 문서가 여전히 이 이미지 디렉터리를 참조 — 보존
     });
     deleteImagesQuietly(dataDir.resolve("images").resolve(docId)); // 마이그레이션 이전(구버전) 레이아웃 정리
     // + converted/{docId}.md, {docId}_corrected.md 삭제
-}
-
-private void deleteImagesQuietly(Path dir) {
-    if (!Files.exists(dir)) return;
-    try (Stream<Path> walk = Files.walk(dir)) {
-        walk.sorted(Comparator.reverseOrder()).forEach(p -> {
-            try { Files.delete(p); } catch (IOException ignored) {}
-        });
-    } catch (IOException e) {
-        log.warn("Image directory cleanup failed {}: {}", dir, e.getMessage());
-    }
 }
 ```
 
@@ -598,7 +512,7 @@ private void deleteImagesQuietly(Path dir) {
 
 ## 9. 설정
 
-`application.properties` — 모든 값이 환경변수로 주입 가능하므로 `.env`만 고쳐도 된다(재기동 필요):
+`application.properties` — 모든 값이 환경변수로 주입 가능하므로 `.env`만 고쳐도 되고, `/settings` 「기동 설정」 카드의 문서 변환·그림 묶음에서도 넣을 수 있다(어느 쪽이든 재기동 필요):
 
 ```properties
 # Vision 파이프라인 활성화 (LazyVisionService)
@@ -618,27 +532,17 @@ app.image-description.docx-emf-convert=${DOCX_EMF_CONVERT:true}
 app.image-description.docx-wmf-convert=${DOCX_WMF_CONVERT:false}
 ```
 
-`AppProperties` 레코드 확장:
+`AppProperties` 의 묶음:
 
 ```java
-@ConfigurationProperties(prefix = "app")
-public record AppProperties(
-    String dataDir,
-    int maxRetryCount,
-    int maxConversationChars,
-    int chunkSize,
-    int chunkOverlap,
-    int searchTopK,
-    ImageDescriptionProperties imageDescription
-) {
-    public record ImageDescriptionProperties(
-        boolean enabled,
-        boolean ocrEnabled,
-        String tessdataPath,
-        boolean docxEmfConvert,      // 14절
-        boolean docxWmfConvert       // 14절
-    ) {}
-}
+// AppProperties.imageDescriptionSafe() 로 읽는다
+public record ImageDescriptionProperties(
+    boolean enabled,
+    boolean ocrEnabled,
+    String tessdataPath,
+    boolean docxEmfConvert,      // 14절
+    boolean docxWmfConvert       // 14절
+) {}
 ```
 
 ### 9.1 옵션 상세
@@ -654,8 +558,8 @@ public record AppProperties(
 > 예전의 `mode`·`min-image-bytes` 는 읽는 코드가 없어 2026-11-18 에 지웠다(strip/describe 판단은 업로드 화면 체크박스(5절)와 `LazyVisionService` 의 질의 시점 캐시(12절)로 옮겨갔다). 작은 아이콘을 걸러내는 필터는 PPTX 의 `app.pptx-image.min-shape-dimension-pt` 뿐이다.
 
 > **인덱싱 시점 동기 L2는 프로퍼티가 아니라 업로드 화면의 체크박스로 제어됩니다.** 문서 업로드 시
-> "이미지 설명 추가"(`addImageDescriptions`)를 체크하면 DOCX·TXT·MD에 한해 업로드 건별로 동기 L2가
-> 실행되어 임베딩에 포함됩니다(5절). `enabled`는 이와 별개로 검색 시점 Lazy Vision(12절)의 on/off 스위치입니다.
+> "이미지 설명 추가"(`addImageDescriptions`)를 체크하면 업로드 건별로 동기 L2가
+> 실행되어(스캔 PDF 를 뺀 모든 형식) 임베딩에 포함됩니다(5절). `enabled`는 이와 별개로 검색 시점 Lazy Vision(12절)의 on/off 스위치입니다.
 
 ### 9.2 권장 설정 시나리오
 
@@ -753,19 +657,16 @@ app.image-description.docx-wmf-convert=true   # LibreOffice 설치 필요
 
 ```
 인덱싱 시
-  ImageExtractorService.extract()
-    └─ 이미지 추출 + data/images/{imageId}/ 저장
-       chunk.metadata["image_paths"] 채움
-       chunk.metadata["image_description"]는 비워둠 (또는 alt 텍스트만 채움)
+  그림 추출 → images/{imageId}/ (또는 DB) 저장, 청크의 image_paths 채움. LLM 호출 0회
 
-검색 시 (RetrievalService.execute)
-  unique chunks 수집 후:
-    1. chunks의 image_paths 수집
-    2. visionDescriptionCache 에서 캐시된 설명 조회
-    3. 캐시 미스 항목만 VisionDescriptionService 호출 (병렬)
-    4. 설명을 chunk.text 말미에 동적 합성하여 AnswerService에 전달
-       (벡터 임베딩 자체는 변경하지 않음 — 순수 프롬프트 시점 보강)
-    5. 새로 생성한 설명은 visionDescriptionCache에 영속 저장
+검색 시 (RetrievalService.execute — 최종 컷 뒤)
+  1. 남은 청크의 image_paths 수집 = imageRefs
+  2. 본문에 이미 설명이 있는 그림은 뺀다 (hasEmbeddedDescription — 체크박스로 넣은 설명)
+  3. image_descriptions 에서 저장된 설명 조회
+  4. 없는 것만 VisionDescriptionService 호출 (병렬, 동시 수 = INDEXING_MAX_LLM)
+     — 화면에 "이미지 분석 중 (2/5)" 를 보이고, 사용자가 [건너뛰기]를 누르면 그만 기다린다
+  5. 성공한 설명만 image_descriptions 에 저장
+  6. 설명을 청크 텍스트에 붙여 AnswerService 에 전달 (임베딩은 바뀌지 않는다)
 ```
 
 ### 12.3 캐시 스키마 (SQLite — 기존 memory.db 공유)
@@ -787,78 +688,21 @@ CREATE TABLE image_descriptions (                 -- V1__baseline.sql
 
 ### 12.4 LazyVisionService
 
-```java
-@Service
-@ConditionalOnProperty(name = "app.image-description.enabled", havingValue = "true")
-public class LazyVisionService {
+`describeIfNeeded(imagePaths, onProgress, skipRequested)` 하나가 위 3~5단계를 맡습니다(`app.image-description.enabled=true` 일 때만 빈이 있다).
 
-    private final VisionDescriptionService visionService;
-    private final ImageDescriptionRepository repo;
-    private final Path dataDir;
-    private final ExecutorService executor =
-            Executors.newVirtualThreadPerTaskExecutor();
-
-    /** 검색 결과에서 수집한 image_paths 에 대해 캐시된 설명을 가져오거나 새로 생성한다. */
-    public Map<String, String> describeIfNeeded(List<String> imagePaths) {
-        // 1) 캐시 일괄 조회
-        Map<String, String> cached = repo.findAll(imagePaths);
-        List<String> misses = imagePaths.stream()
-                .filter(p -> !cached.containsKey(p)).toList();
-        if (misses.isEmpty()) return cached;
-
-        // 2) 캐시 미스만 병렬 Vision 호출
-        Map<String, String> generated = new ConcurrentHashMap<>();
-        List<CompletableFuture<Void>> futures = misses.stream()
-            .map(path -> CompletableFuture.runAsync(() -> {
-                try {
-                    Path file = dataDir.resolve("images").resolve(path);
-                    String desc = visionService.describe(
-                        Files.readAllBytes(file), detectMimeType(file));
-                    generated.put(path, desc);
-                    repo.save(path, desc, "auto", LlmRouter.lastUsedProvider());
-                } catch (Exception e) {
-                    log.warn("Lazy vision failed for {}: {}", path, e.getMessage());
-                    generated.put(path, "");   // 빈 설명 캐시 — 무한 재시도 방지
-                }
-            }, executor)).toList();
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-
-        Map<String, String> merged = new HashMap<>(cached);
-        merged.putAll(generated);
-        return merged;
-    }
-}
-```
+- 그림의 바이트는 `ImageStorage` 로 읽습니다 — 디스크와 DB 어느 쪽에 있어도 같습니다.
+- 가상 스레드로 한꺼번에 던지되 세마포어(`app.indexing.max-concurrent-llm-calls`)로 동시 호출 수를 제한합니다.
+- **건너뛰기는 기다림만 멈춥니다.** 이미 시작한 호출은 뒤에서 끝까지 돌아 저장되므로 다음 질문이 그대로 씁니다.
+- **실패는 저장하지 않습니다.** 실패한 그림은 메모리에 10분만 기억해 그동안 다시 부르지 않습니다.
 
 ### 12.5 RetrievalService 통합
 
-```java
-// RetrievalService.execute() 변경 (sources 수집 직후, AnswerService 호출 전)
-List<String> imagePaths = unique.stream()
-    .flatMap(d -> {
-        Object v = d.getMetadata().get("image_paths");
-        return (v instanceof List<?> l) ? l.stream().map(Object::toString) : Stream.empty();
-    })
-    .distinct().toList();
+`augmentWithDescriptions()` 가 설명을 청크 텍스트에 붙입니다. 문서의 id 는 그대로 둡니다(응답 참여도와 출처가 id 로 짝을 짓기 때문입니다).
 
-if (!imagePaths.isEmpty() && lazyVision != null) {
-    Map<String, String> descByPath = lazyVision.describeIfNeeded(imagePaths);
-    // chunk.text 합성: 원본 청크 텍스트 + 해당 이미지 설명들
-    List<Document> enriched = unique.stream().map(d -> {
-        List<?> paths = (List<?>) d.getMetadata().getOrDefault("image_paths", List.of());
-        if (paths.isEmpty()) return d;
-        String suffix = paths.stream()
-            .map(p -> descByPath.getOrDefault(p.toString(), ""))
-            .filter(s -> !s.isBlank())
-            .map(s -> "\n[이미지: " + s + "]")
-            .collect(Collectors.joining());
-        return suffix.isEmpty() ? d
-            : new Document(d.getText() + suffix, d.getMetadata());
-    }).toList();
-    return state.toBuilder().retrievedDocs(enriched).sources(sources)
-                .imageRefs(imagePaths).needsRetry(false).build();
-}
-```
+| 청크 | 붙이는 모양 |
+|---|---|
+| 본문에 `[이미지: 경로]` 마커가 있음 | 마커 바로 다음 줄에 `설명: …` |
+| 마커 없이 `image_paths` 만 있음(스캔 PDF 등) | 텍스트 끝에 `[이미지 설명: …]` |
 
 ### 12.6 장단점 및 고려사항
 
@@ -906,65 +750,27 @@ Java 표준 `ImageIO`는 WMF/EMF를 디코딩하지 못하므로:
 
 **WMF 는 외부 LibreOffice headless** 로 변환합니다(기본 꺼짐, `soffice` 가 PATH 에 있어야 합니다).
 
-### 14.3 DocxImageExtractor 통합
+### 14.3 DocxToMarkdownConverter 통합
 
 ```java
-// DocxImageExtractor.java
-private void persistPicture(XWPFPictureData pic, Path imagesDir, int idx) throws IOException {
-    String ext = pic.suggestFileExtension();        // png, jpeg, wmf, emf, ...
-    byte[] bytes = pic.getData();
-
-    if ("emf".equalsIgnoreCase(ext)) {
-        bytes = EmfToPngConverter.convert(bytes);
-        ext = "png";
-    } else if ("wmf".equalsIgnoreCase(ext)) {
-        try {
-            bytes = LibreOfficeConverter.convert(bytes, "wmf", "png");
-            ext = "png";
-        } catch (Exception e) {
-            log.warn("WMF conversion failed, keeping original (will be skipped by Vision): {}",
-                     e.getMessage());
-            // 원본 보존 — 다운스트림(Vision)에서는 건너뛴다
-        }
-    }
-
-    String filename = "d0_img" + idx + "." + ext;
-    Files.write(imagesDir.resolve(filename), bytes);
-}
+// DocxToMarkdownConverter.extractPictureMarker() — 요지
+RasterResult r = convertIfNeeded(picData.getData(), ext);   // 변환기가 없거나 실패하면 원본 그대로
+String fileName = "d" + paraIdx + "_img" + imgCounter[0] + "." + r.ext();
+Files.write(imagesDir.resolve(fileName), r.bytes());
+return (isEmf || isWmf) && !r.converted()
+        ? "[이미지(변환불가): " + relPath + "]"
+        : "[이미지: " + relPath + "]";
 ```
 
-### 14.4 LibreOffice fallback (WMF만)
+### 14.4 LibreOffice 변환 (WMF만)
 
-LibreOffice가 시스템에 설치되어 있다면 가장 견고합니다. `ProcessBuilder` 기반 호출:
+`LibreOfficeConverter.convert(bytes, ext)` 가 임시 폴더에 원본을 쓰고 `soffice --headless --convert-to png --outdir …` 를 돌린 뒤 `Optional<byte[]>` 를 돌려줍니다. 예외를 던지지 않습니다 — 실패하면 빈 값이고, 호출부가 원본을 저장합니다.
 
-```java
-public class LibreOfficeConverter {
-    public static byte[] convert(byte[] input, String fromExt, String toExt) throws Exception {
-        Path tmpDir = Files.createTempDirectory("rag-conv-");
-        try {
-            Path src = tmpDir.resolve("in." + fromExt);
-            Files.write(src, input);
-            ProcessBuilder pb = new ProcessBuilder(
-                "soffice", "--headless", "--convert-to", toExt,
-                "--outdir", tmpDir.toString(), src.toString());
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            if (!p.waitFor(20, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                throw new IOException("LibreOffice timeout");
-            }
-            Path out = tmpDir.resolve("in." + toExt);
-            return Files.readAllBytes(out);
-        } finally {
-            // 재귀 삭제
-            try (Stream<Path> s = Files.walk(tmpDir)) {
-                s.sorted(Comparator.reverseOrder())
-                 .forEach(p -> { try { Files.delete(p); } catch (IOException ignored) {} });
-            }
-        }
-    }
-}
-```
+| 상황 | 로그 |
+|---|---|
+| 20초 안에 끝나지 않음 | `[TIMEOUT:LIBREOFFICE] WMF conversion timed out` |
+| `soffice` 가 없음 등 | `WMF to PNG conversion failed` |
+| 끝났는데 결과 파일이 없음 | `LibreOffice WMF conversion produced no output` |
 
 ### 14.5 장단점 및 고려사항
 

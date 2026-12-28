@@ -66,7 +66,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 - 벡터 테이블은 `SqliteVecSchemaInitializer`가 `ApplicationReadyEvent` 때 만듭니다(벡터 차원이 설정값이라 정적 SQL로 쓸 수 없음). FTS 테이블은 `KeywordSearchRepository`가 만듭니다. 둘 다 다시 만들 수 있는 색인이라 Flyway 밖에 둡니다. `vec_embeddings` 는 `CREATE … IF NOT EXISTS` 라 **이미 있는 테이블의 차원은 바꾸지 못하므로**, 기동 때 `sqlite_master` 의 `FLOAT[N]` 을 설정(`app.embedding.dimensions`)과 대조해 다르면 ERROR 로 크게 알립니다(앱은 뜹니다 — 고치는 도구가 `/admin` 의 「임베딩 재생성」 카드에 있어서 기동을 막으면 닿을 수 없습니다). 그 카드(`EmbeddingRebuildService`)가 `vec_embeddings` 만 지우고 새 차원으로 다시 만든 뒤 청크를 다시 임베딩합니다. 절차는 [OPERATOR_MANUAL §7.3](../OPERATOR_MANUAL.md#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 입니다.
 - 테이블을 **다시 짓는** 경우가 둘 있습니다: `curated_qa`(좋아요 시절 옛 스키마면 V4 가 `source_turn_id`를 nullable로 바꾸려고 `curated_qa_new`로 복사 후 이름 변경), `chunk_fts`(옛 스키마면 trigram 토크나이저·`doc_tags`·`chapter`를 갖춘 테이블로 재생성, rowid 보존).
 - Flyway는 `spring.flyway.baseline-version=3`입니다 — 이력 없이 옛 런타임 DDL로 만들어진 파일을 버전 3으로 baseline한 뒤 V4 부터 적용합니다(이유: [PITFALLS § 벡터 스토어 백엔드와 vec/FTS DataSource](../PITFALLS.md#벡터-스토어-백엔드와-vecfts-datasource)).
-- **새 테이블·컬럼·인덱스는 `V5` 이후의 SQL 마이그레이션 파일로 추가합니다**(`src/main/resources/db/migration/`) — V4 뒤로는 모든 DB 가 한 모양이라 평범한 `ALTER TABLE … ADD COLUMN` 이면 됩니다. 적용된 마이그레이션(V1–V14)은 고치지 않습니다. 그리고 이 문서의 표도 함께 고칩니다.
+- **새 테이블·컬럼·인덱스는 `V5` 이후의 SQL 마이그레이션 파일로 추가합니다**(`src/main/resources/db/migration/`) — V4 뒤로는 모든 DB 가 한 모양이라 평범한 `ALTER TABLE … ADD COLUMN` 이면 됩니다. 적용된 마이그레이션(지금 V1–V21)은 고치지 않습니다. 그리고 이 문서의 표도 함께 고칩니다.
 
 ### 2.2 외래 키가 없다
 
@@ -92,7 +92,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 | 형식 | 시간대 | 컬럼 |
 |---|---|---|
-| `YYYY-MM-DD HH:MM:SS` (SQLite `datetime('now')`) | UTC | `conversation_turns.created_at`, `turn_source_ref.created_at`·`invalidated_at`·`hidden_at`, `turn_image_ref.created_at`, `image_descriptions.created_at`, `thread_follow_up.created_at` |
+| `YYYY-MM-DD HH:MM:SS` (SQLite `datetime('now')`) | UTC | `conversation_turns.created_at`, `turn_source_ref.created_at`·`invalidated_at`·`hidden_at`, `turn_image_ref.created_at`, `image_descriptions.created_at`, `thread_follow_up.created_at`, `document_image.created_at`, `document_edit.created_at` |
 | `YYYY-MM-DD HH:MM:SS` (Java — `DbTimestamp.now()` 등) | UTC | `conversation_turns.asked_at`, `thread_meta.created_at`·`updated_at`, `curated_qa`·`curated_submission`·`chunk_report`의 모든 시각, `llm_provider_override.updated_at`, `boot_config.updated_at` |
 | ISO-8601 `…Z` (`Instant`) | UTC | `doc_registry.indexed_at`, `vec_document_chunks.created_at`, `settings_override.updated_at`, `app_secret.created_at`, 메타데이터 `collected_at`·`edited_at` |
 | ISO-8601, `Z` 없음 (`LocalDateTime.now(UTC)`) | UTC | `users.created_at`·`updated_at`·`locked_until` |
@@ -396,6 +396,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 | 컬럼 | 뜻 |
 |---|---|
+| `id` | 저장 번호(PK, AUTOINCREMENT) — 문서마다 가장 큰 것이 마지막 저장이다 |
 | `doc_id` · `editor` · `created_at` | 문서 · 저장한 관리자 · 시각(UTC) |
 | `status` | `saving`(아무것도 안 바뀜) → `stored`(청크는 바뀌고 MD 를 옮기기 전) → `applied` → `undoing` → `undone`, 또는 `failed`. sqlite-vec 에서는 `stored` 가 청크와 한 트랜잭션이라, 기동 때 남은 상태만 보고 마저 할지 버릴지 정한다 |
 | `md_file` · `md_hash_before` · `md_hash_after` | `converted/` 의 파일 이름과 저장 전후의 해시 |
@@ -407,7 +408,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 ### 5.6 `change_proposal` — 유지보수 수정안 한 건 (V13)
 
-**검토 대기열일 뿐입니다** — 행을 만드는 것은 청크·벡터·FTS·변환 MD 어느 것도 바꾸지 않습니다. 바꾸는 곳은 관리자가 문서 단위로 승인한 뒤의 `ChangeApplyService` 하나입니다.
+**검토 대기열일 뿐입니다** — 행을 만드는 것은 청크·벡터·FTS·변환 MD 어느 것도 바꾸지 않습니다. 바꾸는 곳은 관리자가 승인한 뒤의 `ChangeApplyService` 하나입니다(승인은 검토 화면에서 수정안 하나씩, 원문에 안내만 넣는 수정은 한꺼번에도).
 
 | 컬럼 | 타입 | 제약·기본값 | 의미 |
 |---|---|---|---|
@@ -496,7 +497,19 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `deleted` | INTEGER | NOT NULL, 0 | 1 = 재기동 뒤 등록하지 않는다 |
 | `updated_at` | TEXT | NOT NULL | `DbTimestamp.now()` (UTC) |
 
-> **API 키 칸은 없습니다** — 키는 환경변수(.env)로만 받습니다. 앱은 기동할 때 이 테이블을 properties 목록 위에 얹어 **그 실행 동안 굳힙니다**(`ProviderCatalog`) — 컨텍스트 말고는 재기동해야 반영됩니다. 행을 지우면 그 프로바이더는 `application.properties` 정의로 돌아갑니다. 화면에서 고친 값이 기동 때 모델 검증에 실패하면 그 실행은 properties 정의로 뜨고 행은 그대로 남습니다.
+> **API 키 칸은 없습니다** — 키는 환경변수(`.env`)나 `boot_config`(§6.3.2 — OpenAI·Gemini 키)로만 받습니다. 앱은 기동할 때 이 테이블을 properties 목록 위에 얹어 **그 실행 동안 굳힙니다**(`ProviderCatalog`) — 컨텍스트 말고는 재기동해야 반영됩니다. 행을 지우면 그 프로바이더는 `application.properties` 정의로 돌아갑니다. 화면에서 고친 값이 기동 때 모델 검증에 실패하면 그 실행은 properties 정의로 뜨고 행은 그대로 남습니다.
+
+### 6.3.2 `boot_config` — 화면에서 넣은 기동 설정 (V21)
+
+| 컬럼 | 타입 | 제약·기본값 | 의미 |
+|---|---|---|---|
+| `key` | TEXT | PK | **환경변수 이름 그대로**(예: `EMBED_BASE_URLS`). `BootSettingCatalog` 에 있는 이름만 저장하고 읽는다 |
+| `value` | TEXT | NOT NULL | 값. `secret=1` 이면 암호문 `v1:<base64>` |
+| `secret` | INTEGER | NOT NULL, 0 | 1 = API 키처럼 가려야 하는 값. AES-256-GCM 으로 암호화하고 키는 **DB 밖** `{DATA_DIR}/secret.key` 에 둔다 — DB 사본만으로는 풀 수 없고, 그 파일을 잃으면 값을 다시 넣어야 한다 |
+| `updated_at` | TEXT | NOT NULL | `DbTimestamp.now()` (UTC) |
+| `updated_by` | TEXT | | 저장한 관리자 (`users.id`) |
+
+기동 전에 `BootConfigEnvironmentPostProcessor` 가 읽기 전용으로 읽어 환경변수 **바로 아래** 우선순위로 넣습니다 — 같은 이름의 환경변수가 있으면 그쪽이 이깁니다. 목록에 없는 이름과 틀린 값은 버리고 WARN 만 남깁니다. 쓰는 곳은 첫 실행 마법사(`/setup/complete`)와 `/settings` 의 「기동 설정」 카드 둘입니다. 표를 비우는 방법은 [OPERATOR_MANUAL §4.0](../OPERATOR_MANUAL.md#40-첫-실행--설정-없이-띄우기).
 
 ### 6.4 `users` · `persistent_logins` — 계정
 
