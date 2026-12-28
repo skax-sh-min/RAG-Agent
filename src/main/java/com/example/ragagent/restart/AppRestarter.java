@@ -15,7 +15,7 @@ import java.util.function.Supplier;
  * 앱을 다시 시작한다 — FIRST_RUN_SETUP_DESIGN §5.4. 위에서부터 되는 것을 쓴다:
  * <ol>
  *   <li><b>런처</b>가 관리하는 앱({@link LauncherClient} 가 {@code OK}) — {@code LauncherClient.restart()}. 런처는 진행 중인
- *       인덱싱·임베딩 재생성이 끝나기를 기다렸다가 다시 띄운다. 런처가 거절하면(재시작 미허용) 다음으로 — 단 이미 재시작·중지·업데이트를
+ *       작업(채팅 답변·인덱싱 등, {@code LauncherIntegration} 의 정지 확인)이 끝나기를 기다렸다가 다시 띄운다. 런처가 거절하면(재시작 미허용) 다음으로 — 단 이미 재시작·중지·업데이트를
  *       진행 중이라 거절한 것이면 거기서 멈춘다: 다음 방법(종료 코드 3)은 런처가 기다려 주던 작업을 끊는다</li>
  *   <li><b>감독 실행</b>({@code RAG_AGENT_SUPERVISED=1}) — 종료 코드 {@value #SUPERVISED_EXIT_CODE} 로 끝낸다. 실행 스크립트는 3 이면 다시 띄우고,
  *       Docker 는 {@code restart: unless-stopped} 가 다시 띄운다</li>

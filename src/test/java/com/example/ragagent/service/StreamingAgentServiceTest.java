@@ -662,4 +662,25 @@ class StreamingAgentServiceTest {
 
         verify(planner).planFor(eq(false), any(), eq("질문"), eq("u1"), eq(false), eq("t1"), any());
     }
+
+    // ── 런처의 정지 확인 ─────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("답변하는 동안만 '도는 작업'으로 적힌다 — 정상 종료 · 오류 · 중단 어느 쪽으로 끝나도 지워진다")
+    void run_isMarkedAsRunningWorkOnlyWhileAnswering() {
+        RunningWork work = new RunningWork();
+        service.setRunningWork(work);
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        when(agentGraph.runStreaming(any(), any()))
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); return resultState("답변"); })
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); throw new IllegalStateException("boom"); })
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); throw new InterruptedException("client gone"); });
+
+        for (int i = 0; i < 3; i++) {
+            service.run("u1", form(false, null), emitter);
+            Thread.interrupted();   // 세 번째는 이 스레드의 중단 표시를 다시 세운다
+            assertThat(work.describe()).as("%d번째 턴이 끝난 뒤", i + 1).isEmpty();
+        }
+        assertThat(seen).hasSize(3).containsOnly("채팅 답변 생성 중 (1개)");
+    }
 }

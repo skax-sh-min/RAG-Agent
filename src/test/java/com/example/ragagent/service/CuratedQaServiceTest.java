@@ -400,4 +400,23 @@ class CuratedQaServiceTest {
                 null, null, null, null, null, null, false, 0, null, 1));
         return p;
     }
+
+    @Test
+    @DisplayName("배경 임베딩은 시작한 순간부터 끝날 때까지 '도는 작업'이다(런처의 정지 확인)")
+    void backgroundEmbeddingIsMarkedAsRunningWork() throws Exception {
+        RunningWork work = new RunningWork();
+        service.setRunningWork(work);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        when(repository.upsertActive(anyLong(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
+        when(repository.findById(1L)).thenAnswer(inv -> {
+            release.await();
+            return Optional.empty();
+        });
+
+        approve();
+        assertThat(work.describe()).contains("지식 항목 색인 중 (1개)");
+        release.countDown();
+        for (int i = 0; i < 200 && work.describe().isPresent(); i++) Thread.sleep(10);
+        assertThat(work.describe()).isEmpty();
+    }
 }

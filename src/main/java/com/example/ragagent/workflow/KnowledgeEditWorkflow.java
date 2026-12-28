@@ -14,6 +14,7 @@ import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.service.AdminService;
 import com.example.ragagent.service.CrossEncoderReranker;
 import com.example.ragagent.service.HybridSearchService;
+import com.example.ragagent.service.RunningWork;
 import com.example.ragagent.web.MdcPropagation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -125,6 +126,14 @@ public class KnowledgeEditWorkflow {
     private final Duration maxWait;
     private KeywordExtractor keywordExtractor;
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     @Autowired
     public KnowledgeEditWorkflow(KeywordSearchRepository keywords, HybridSearchService hybrid, Optional<CrossEncoderReranker> reranker,
                                  AdminService adminService, LlmRouter llmRouter, ChangeJobRepository jobs,
@@ -179,7 +188,8 @@ public class KnowledgeEditWorkflow {
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 작업이 있습니다");
         long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, text, userId);
         String finalText = text;
-        Thread.ofVirtual().name("knowledge-edit-" + id).start(MdcPropagation.wrap(() -> run(id, finalText, intent, locale)));
+        Thread.ofVirtual().name("knowledge-edit-" + id).start(MdcPropagation.wrap(
+                runningWork.tracked(RunningWork.Kind.CHANGE_DRAFT, () -> run(id, finalText, intent, locale))));
         return new Started(id, ChangeJobRepository.RUNNING);
     }
 
@@ -208,7 +218,8 @@ public class KnowledgeEditWorkflow {
         long id = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, text, userId, chunkId);
         String finalText = text;
         Thread.ofVirtual().name("knowledge-edit-report-" + id)
-                .start(MdcPropagation.wrap(() -> runForReport(id, finalText, intent, chunkId, locale)));
+                .start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.CHANGE_DRAFT,
+                        () -> runForReport(id, finalText, intent, chunkId, locale))));
         return new Started(id, ChangeJobRepository.RUNNING);
     }
 

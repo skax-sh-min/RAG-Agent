@@ -61,6 +61,14 @@ public class CuratedSubmissionService {
      */
     private final KeywordExtractor keywordExtractor;
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     public CuratedSubmissionService(CuratedSubmissionRepository repository,
                                     CuratedQaService curatedQaService,
                                     CuratedImageStore imageStore,
@@ -370,6 +378,14 @@ public class CuratedSubmissionService {
      */
     public Optional<Long> approve(long submissionId, String reviewerUserId,
                                   String editedTitle, String editedBody, List<String> editedTags) {
+        // 그림마다 Vision 을 부르고 나서야 임베딩이 시작된다 — 그 사이도 통째로 "도는 중"이다
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.CURATED_INDEX)) {
+            return approveNow(submissionId, reviewerUserId, editedTitle, editedBody, editedTags);
+        }
+    }
+
+    private Optional<Long> approveNow(long submissionId, String reviewerUserId,
+                                      String editedTitle, String editedBody, List<String> editedTags) {
         Optional<Submission> rowOpt = repository.findById(submissionId);
         if (rowOpt.isEmpty() || !rowOpt.get().isPending()) return Optional.empty();
         Submission row = rowOpt.get();

@@ -99,6 +99,14 @@ public class AgentService {
         this.questionLimit = questionLimit;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /** §6.33 3단계 — Tool 선택. 세터 주입인 이유는 {@link #setQuestionLimit} 와 같다. null 이면 이 단계 없이 늘 하던 대로다. */
     private ToolPlanService toolPlanService;
 
@@ -116,6 +124,12 @@ public class AgentService {
     }
 
     public ChatResponse chat(ThreadContext ctx, ChatRequest raw) {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.CHAT)) {
+            return runTurn(ctx, raw);
+        }
+    }
+
+    private ChatResponse runTurn(ThreadContext ctx, ChatRequest raw) {
         ChatRequest request = raw.withRoutingDefault(RoutingMode.COST_FIRST);   // 진입점(ChatController)은 이미 채워 온다
         if (questionLimit != null) {
             questionLimit.validate(request.question(), request.directMode(), request.routingMode(),

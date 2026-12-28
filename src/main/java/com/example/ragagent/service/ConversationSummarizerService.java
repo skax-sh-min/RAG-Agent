@@ -104,6 +104,14 @@ public class ConversationSummarizerService {
         this.summaryCache = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true));
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /** 요약을 넣고 상한을 넘는 만큼 오래 안 쓴 것부터 지운다 — 상한이 줄면 하나가 아니라 넘치는 수만큼 지워야 해서 {@code removeEldestEntry} 로는 안 된다. */
     private void cacheSummary(Key key, CachedSummary summary) {
         int max = props.summarySafe().maxCachedThreads();
@@ -134,7 +142,9 @@ public class ConversationSummarizerService {
      * {@link #precomputeAfterTurn} is the primary trigger — see there.
      */
     public void precompute(String userId, String threadId, Locale locale) {
-        precompute(userId, threadId, null, locale);
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.AFTER_ANSWER)) {
+            precompute(userId, threadId, null, locale);
+        }
     }
 
     /**
@@ -154,7 +164,8 @@ public class ConversationSummarizerService {
      */
     public void precomputeAfterTurn(String userId, String threadId, Long turnId, Locale locale) {
         invalidate(userId, threadId);
-        Thread.ofVirtual().start(MdcPropagation.wrap(() -> precompute(userId, threadId, turnId, locale)));
+        Thread.ofVirtual().start(MdcPropagation.wrap(
+                runningWork.tracked(RunningWork.Kind.AFTER_ANSWER, () -> precompute(userId, threadId, turnId, locale))));
     }
 
     /** Package-private for unit testing (bypasses the {@link #precomputeAfterTurn} background thread). */

@@ -315,7 +315,7 @@
 
 <!--/* 앱 관리 카드 — 페이지를 열 때 /admin/update(LauncherClient, 30초 캐시)를 한 번 물어 그린다. 사유·버전은 런처가 준 글자라
      textContent 로만 넣는다. [재시작] 뒤에는 /api/v1/health(누구나 열림 — 재시작으로 세션이 사라져도 응답한다)의 bootId 가 바뀌면 새로
-     고친다. 런처(0.3.0 부터)는 인덱싱 등이 끝나기를 기다렸다가 재시작하므로, 앱이 아직 살아 있는 동안에는 /admin/update?fresh=true 의
+     고친다. 런처(0.3.0 부터)는 채팅 답변·인덱싱 등이 끝나기를 기다렸다가 재시작하므로, 앱이 아직 살아 있는 동안에는 /admin/update?fresh=true 의
      lifecycleOperation(기다리는 사유 · 한도)과 lastLifecycleResult(취소 · 시간 초과)를 함께 읽어 보인다. 페이지를 새로 열어도 기다리는
      요청이 있으면 이어서 따라간다. */-->
 <script th:if="${viewerAdmin}" th:inline="javascript">
@@ -656,7 +656,7 @@
 
 <!-- 기동 설정의 [다시 시작] — FIRST_RUN_SETUP_DESIGN §5.4. 카드는 HTMX 로 바뀌므로 문서에 위임한다. /api/v1/health 의 bootId 가
      바뀌면 끝난 것이다. 60초가 지나도 바뀌지 않으면 직접 다시 시작하라고 말한다. 런처가 다시 띄우는 경우(method=LAUNCHER)는 다르다 —
-     인덱싱 등이 끝나기를 기다리느라 30분까지 걸릴 수 있어, 60초로 끊지 않고 「앱 관리」 카드의 따라가기(followAppRestart)에 맡긴다. -->
+     채팅 답변·인덱싱 등이 끝나기를 기다리느라 30분까지 걸릴 수 있어, 60초로 끊지 않고 「앱 관리」 카드의 따라가기(followAppRestart)에 맡긴다. -->
 <script th:inline="javascript">
     (function () {
         const M = {

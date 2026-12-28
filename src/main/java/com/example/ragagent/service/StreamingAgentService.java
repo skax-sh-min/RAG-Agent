@@ -180,6 +180,14 @@ public class StreamingAgentService {
         this.readiness = readiness;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /** §6.33 3단계 — Tool 선택(블로킹 경로와 같다). null 이면 이 단계 없이 늘 하던 대로다. */
     private ToolPlanService toolPlanService;
 
@@ -204,6 +212,12 @@ public class StreamingAgentService {
      *              언어가 아니라 서버 컴퓨터의 언어가 나온다
      */
     public void run(String userId, boolean admin, Locale locale, ChatForm form, SseEmitter emitter) {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.CHAT)) {
+            runTurn(userId, admin, locale, form, emitter);
+        }
+    }
+
+    private void runTurn(String userId, boolean admin, Locale locale, ChatForm form, SseEmitter emitter) {
         // 공개 채팅 진입점의 첫 호출(AgentService.chat() 과 같은 규칙). 이 경로에만 빠져 있던 동안 화면의 질문은
         // 길이 제한(2,000자) 없이 들어갔다 — 17,500자 질문이 답변·검증 프롬프트를 창에 맞추느라 문서를 덜어냈다.
         try {

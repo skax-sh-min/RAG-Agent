@@ -59,6 +59,14 @@ public class RagService {
         this.backupCleaner = backupCleaner;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     // ── Public API ─────────────────────────────────────────────────────────
 
     public DocumentInfo indexDocument(String userId, Path filePath, String version) throws IOException {
@@ -126,6 +134,17 @@ public class RagService {
                                     String version, List<String> tags, boolean addImageDescriptions,
                                     boolean addHeadingNumbers, boolean skipLlmCorrection,
                                     Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
+        // REST 업로드는 요청 스레드에서 돌아 IndexingProgressService 가 모른다
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX)) {
+            return publishUpload(userId, staged, destination, version, tags, addImageDescriptions, addHeadingNumbers,
+                    skipLlmCorrection, onProgress, beginCommit);
+        }
+    }
+
+    private DocumentInfo publishUpload(String userId, Path staged, Path destination,
+                                       String version, List<String> tags, boolean addImageDescriptions,
+                                       boolean addHeadingNumbers, boolean skipLlmCorrection,
+                                       Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
         return indexer.index(IndexRequest.single(staged, destination.getFileName().toString(),
                 version, userId, tags, addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress),
                 new DocumentIndexer.UploadPublication() {
@@ -153,7 +172,9 @@ public class RagService {
                                     Consumer<IndexingProgressEvent> onProgress) throws IOException {
         Path documentsDir = userDocumentsDir(userId, version);
         Files.createDirectories(documentsDir);
-        return indexer.syncDirectory(userId, version, documentsDir, onProgress);
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_SYNC)) {
+            return indexer.syncDirectory(userId, version, documentsDir, onProgress);
+        }
     }
 
     public void deleteDocument(String userId, String docId, String version) throws IOException {

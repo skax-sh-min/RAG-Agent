@@ -93,6 +93,19 @@ public class CuratedQaService {
         this.keywordRepo = keywordRepo;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
+    /** 벡터·FTS 를 쓰고 지우는 배경 작업은 전부 여기서 띄운다 — 도는 동안 런처가 앱을 멈추지 않게 장부에 적힌다. */
+    private void inBackground(String name, Runnable work) {
+        Thread.ofVirtual().name(name).start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.CURATED_INDEX, work)));
+    }
+
     /**
      * Splits arbitrary curated text into embeddable pieces using the very same {@link ChunkSplitter}
      * the document pipeline uses — one {@code .md} "document" in, N chunks out, so
@@ -148,8 +161,7 @@ public class CuratedQaService {
         repository.deactivate(turnId);
         long curatedId = existing.get().id();
         int chunks = existing.get().chunkCount();
-        Thread.ofVirtual().name("curated-deindex-" + curatedId).start(MdcPropagation.wrap(() ->
-                deleteVectors(curatedId, chunks)));
+        inBackground("curated-deindex-" + curatedId, () -> deleteVectors(curatedId, chunks));
     }
 
     /**
@@ -197,12 +209,11 @@ public class CuratedQaService {
         // 한 스레드의 벡터를 한 번에 지우는 것은 그대로 두되, 지우는 문은 deindex() 하나다 —
         // 여기서 vectorStore 를 직접 부르던 동안 FTS 행이 남아, 대화를 지워도 그 항목이 BM25
         // 축에서 계속 근거로 붙었다.
-        Thread.ofVirtual().name("curated-deindex-thread-" + threadId)
-                .start(MdcPropagation.wrap(() -> {
-                    List<String> vectorIds = new java.util.ArrayList<>();
-                    for (CuratedQa row : rows) vectorIds.addAll(vectorsToRemove(row.id(), row.chunkCount()));
-                    deindex(vectorIds, "threadId=" + threadId);
-                }));
+        inBackground("curated-deindex-thread-" + threadId, () -> {
+            List<String> vectorIds = new java.util.ArrayList<>();
+            for (CuratedQa row : rows) vectorIds.addAll(vectorsToRemove(row.id(), row.chunkCount()));
+            deindex(vectorIds, "threadId=" + threadId);
+        });
         log.info("[CURATED] 대화 {} 삭제 — 큐레이션 {}건 회수", threadId, rows.size());
         return rows.size();
     }
@@ -257,8 +268,7 @@ public class CuratedQaService {
         if (hasQuestion)   repository.updateQuestion(curatedId, newQuestion.strip());
         if (hasAnswer)     repository.updateAnswer(curatedId, newAnswer);
         if (hasEnrichment) repository.updateEnrichment(curatedId, newSummary, newKeywords);
-        Thread.ofVirtual().name("curated-reembed-" + curatedId).start(MdcPropagation.wrap(() ->
-                embedActiveRow(curatedId, "edit")));
+        inBackground("curated-reembed-" + curatedId, () -> embedActiveRow(curatedId, "edit"));
         return true;
     }
 
@@ -287,8 +297,7 @@ public class CuratedQaService {
                     summary, keywords));
         }
         for (long curatedId : curatedIds) {
-            Thread.ofVirtual().name("curated-embed-" + curatedId).start(MdcPropagation.wrap(() ->
-                    embedActiveRow(curatedId, "submission")));
+            inBackground("curated-embed-" + curatedId, () -> embedActiveRow(curatedId, "submission"));
         }
         return List.copyOf(curatedIds);
     }
@@ -318,8 +327,7 @@ public class CuratedQaService {
                 .orElse(null);
         long curatedId = repository.upsertActive(turnId, userId, threadId, title, body, version,
                 tags, submissionId, summary, keywords);
-        Thread.ofVirtual().name("curated-embed-" + curatedId).start(MdcPropagation.wrap(() ->
-                embedActiveRow(curatedId, "submission-like")));
+        inBackground("curated-embed-" + curatedId, () -> embedActiveRow(curatedId, "submission-like"));
         return curatedId;
     }
 
@@ -336,7 +344,7 @@ public class CuratedQaService {
             repository.deactivateById(row.id());
             long curatedId = row.id();
             int chunks = row.chunkCount();
-            Thread.ofVirtual().name("curated-deindex-" + curatedId).start(MdcPropagation.wrap(() -> deleteVectors(curatedId, chunks)));
+            inBackground("curated-deindex-" + curatedId, () -> deleteVectors(curatedId, chunks));
         }
         if (!rows.isEmpty()) {
             log.info("[CURATED] 제안 {}의 청크 {}건 회수", submissionId, rows.size());
@@ -364,7 +372,7 @@ public class CuratedQaService {
         // WHERE source_turn_id = ? can ever match.
         repository.deactivateById(curatedId);
         int chunks = rowOpt.get().chunkCount();
-        Thread.ofVirtual().name("curated-deindex-" + curatedId).start(MdcPropagation.wrap(() -> deleteVectors(curatedId, chunks)));
+        inBackground("curated-deindex-" + curatedId, () -> deleteVectors(curatedId, chunks));
         return true;
     }
 

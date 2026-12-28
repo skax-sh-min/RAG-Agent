@@ -2198,7 +2198,7 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 
 | 엔드포인트 | 런처 설정 | 하는 일 |
 |------|------|------|
-| `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전, 그리고 런처 0.3.0 부터는 일반 재시작·중지 전에도 "지금 멈춰도 되는가"(런처의 `stop-all` 도 묻고, 런처 자신의 종료와 관리자의 `force=true` 는 묻지 않습니다). 문서 인덱싱·임베딩 재생성 중이면 `{"ready":false,"reason":"문서 인덱싱 중 (작업 2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다. |
+| `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전, 그리고 런처 0.3.0 부터는 일반 재시작·중지 전에도 "지금 멈춰도 되는가"(런처의 `stop-all` 도 묻고, 런처 자신의 종료와 관리자의 `force=true` 는 묻지 않습니다). 문서 인덱싱·동기화, 임베딩 재생성, 채팅 답변과 그 밖의 임베딩·LLM 작업(수정안 작성·적용, 영향도 분석, 청크 재인덱싱, 그림 옮기기, 지식 항목 색인, 성능 측정 …)이 돌고 있으면 `{"ready":false,"reason":"채팅 답변 생성 중 (2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다 — 새 질문도 계속 받으므로 답변이 끊이지 않는 배포에서는 한도까지 기다리다 포기할 수 있고, 그때는 한가한 시간에 다시 하거나 `force=true` 로 합니다. |
 | `POST /internal/launcher/shutdown` | `shutdown.url=http://127.0.0.1:8080/internal/launcher/shutdown` | 202 를 돌려주고 정상 종료합니다(Windows 에서 강제 종료 대신). 감사 로그 `launcher.shutdown`. |
 | `GET /internal/launcher/health` | (자동 등록이 알려 준다) | 앱이 떠 있는지만 답합니다. **토큰이 필요 없습니다**. 사람이 쓴 설정의 `health.url` 은 지금처럼 `/api/v1/health` 를 쓰면 됩니다. |
 

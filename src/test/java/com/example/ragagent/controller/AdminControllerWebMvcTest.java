@@ -59,7 +59,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 못 잡는 컨트롤러 배선 + Thymeleaf 백엔드 조건부 렌더 회귀를 보호한다.
  */
 @WebMvcTest(value = AdminController.class, properties = "app.auth.enabled=true")
-@Import({com.example.ragagent.context.WebMvcConfig.class, com.example.ragagent.security.SecurityConfig.class})
+@Import({com.example.ragagent.context.WebMvcConfig.class, com.example.ragagent.security.SecurityConfig.class,
+        com.example.ragagent.service.RunningWork.class})
 @ResourceLock("global-state")
 class AdminControllerWebMvcTest {
 
@@ -68,6 +69,7 @@ class AdminControllerWebMvcTest {
 
     @Autowired MockMvc mvc;
 
+    @Autowired com.example.ragagent.service.RunningWork runningWork;
     @MockitoBean AdminService adminService;
     @MockitoBean RagService ragService;
     @MockitoBean IndexingProgressService progressService;
@@ -591,6 +593,22 @@ class AdminControllerWebMvcTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"regenerateKeywords\":true}"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("POST /admin/chunks/{id}/reindex — 도는 동안 '도는 작업'으로 적히고(런처의 정지 확인) 실패해도 지워진다")
+    void reindexChunk_isMarkedAsRunningWork() throws Exception {
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        when(adminService.getChunk(anyString(), anyString())).thenReturn(documentChunk());
+        when(adminService.reindexChunk(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenAnswer(inv -> {
+            seen.add(runningWork.describe().orElse("-"));
+            throw new IllegalStateException("embedding down");
+        });
+
+        mvc.perform(post("/admin/chunks/c1/reindex").with(user(ADMIN)).with(csrf()).param("collection", "u_shared_latest"))
+                .andExpect(status().isInternalServerError());
+        org.assertj.core.api.Assertions.assertThat(seen).containsExactly("청크 재인덱싱 중 (1개)");
+        org.assertj.core.api.Assertions.assertThat(runningWork.describe()).isEmpty();
     }
 
     /**
