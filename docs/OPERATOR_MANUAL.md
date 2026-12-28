@@ -1329,7 +1329,7 @@ export VECTORSTORE_TYPE=sqlite-vec
 
 - [ ] 로그에 `Provider [local] disabled …` 경고 **없음** (있으면 LOCAL 미등록 — `LOCAL_LLM_URL` 확인)
 - [ ] `SqliteVecVerifier`가 `vec_version()` 출력 (vec0 로드 성공)
-- [ ] `EMBED_DIMENSIONS` 미설정 시 sqlite-vec 모드는 차원 필수 메시지로 기동 실패 → 값 설정
+- [ ] `EMBED_DIMENSIONS` 미설정 시 sqlite-vec 모드는 기동은 하지만 벡터 표를 만들지 않아 문서 검색이 "설정 필요"로 남는다 → 값 설정(환경변수 또는 `/settings` 기동 설정 카드) 후 재기동
 - [ ] 외부(인터넷) 소켓 시도 없음 — `LLM_ROUTING_MODE=LOCAL_ONLY` + 외부 프로바이더 키 전부 미설정
 - [ ] `http://<host>:8080/api/v1/health` → `{"status":"ok"}`
 
