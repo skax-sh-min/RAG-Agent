@@ -61,7 +61,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     private static final Logger log = LoggerFactory.getLogger(SettingsService.class);
 
     /** {@code CHOICE} — 허용 값 목록 중 하나(§6.29 ⑦-아: 생각 수준 off/low/medium/high). 목록에 없는 값은 400 이다. */
-    private enum Kind { DOUBLE, INT, BOOL, CHOICE }
+    private enum Kind { DOUBLE, INT, BOOL, CHOICE, ID_SET }
 
     /**
      * One editable setting's validation + input metadata. {@code labelKey} is an i18n message key.
@@ -193,6 +193,10 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             m.put(site.settingsKey(), new Spec(site.settingsKey(), Kind.CHOICE, 0, 0, 0,
                     "settings.thinking.site." + site.id(), THINKING_CHOICES));
         }
+        // 준비 상태의 [쓰지 않음] — 기능 id 집합. 고치는 자리는 준비 상태 카드뿐이라 격자에 넣지 않는다.
+        m.put(SettingsKeys.UI_READINESS_MUTED, new Spec(SettingsKeys.UI_READINESS_MUTED, Kind.ID_SET, 0, 0, 0,
+                "readiness.muted", java.util.Arrays.stream(com.example.ragagent.readiness.Feature.values())
+                        .map(com.example.ragagent.readiness.Feature::id).toList()));
         SPECS = Map.copyOf(m);
     }
 
@@ -405,6 +409,20 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 yield spec.choices().stream().filter(c -> c.equalsIgnoreCase(v)).findFirst()
                         .orElseThrow(() -> new IllegalArgumentException(
                                 "허용 값은 %s 입니다: %s".formatted(String.join(" / ", spec.choices()), raw)));
+            }
+            case ID_SET -> {
+                // 쉼표로 나눈 id — 모두 허용 목록에 있어야 하고, 저장은 목록 순서·중복 없이
+                java.util.Set<String> given = new java.util.HashSet<>();
+                for (String part : v.split(",")) {
+                    String id = part.strip();
+                    if (id.isEmpty()) continue;
+                    if (!spec.choices().contains(id)) {
+                        throw new IllegalArgumentException("허용 값은 %s 입니다: %s".formatted(String.join(" / ", spec.choices()), id));
+                    }
+                    given.add(id);
+                }
+                if (given.isEmpty()) throw new IllegalArgumentException("값이 비어 있습니다.");
+                yield String.join(",", spec.choices().stream().filter(given::contains).toList());
             }
             case DOUBLE -> {
                 double d;
@@ -959,9 +977,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                         null, "settings.desc.llm-default-provider-concurrency"),
                 readOnly("settings.item.llm-permit-wait-timeout", llm.permitWaitTimeoutSeconds() + "s", null,
                         "settings.desc.llm-permit-wait-timeout"),
-                readOnly("settings.item.llm-verify-local-models",
-                        Boolean.toString(llm.verifyLocalModelsOnStartup() == null || llm.verifyLocalModelsOnStartup()), null,
-                        "settings.desc.llm-verify-local-models"),
                 readOnly("settings.item.embed-usage-fallback",
                         Boolean.toString(props.embeddingSafe().usageFallbackEnabled() == null
                                 || props.embeddingSafe().usageFallbackEnabled()), null,
@@ -997,7 +1012,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 readOnly("settings.item.trust-forwarded-for", Boolean.toString(envBool("app.trust-forwarded-for", false)), null,
                         "settings.desc.trust-forwarded-for"),
                 readOnly("settings.item.secure-cookie",
-                        Boolean.toString(envBool("server.servlet.session.cookie.secure", true)), null,
+                        com.example.ragagent.web.AutoSecureCookieProcessor.parse(envString("app.session-cookie-secure", "auto"))
+                                .name().toLowerCase(java.util.Locale.ROOT), null,
                         "settings.desc.secure-cookie"),
                 readOnly("settings.item.mcp-server-enabled", Boolean.toString(envBool("spring.ai.mcp.server.enabled", false)),
                         null, "settings.desc.mcp-server-enabled"),
@@ -1353,6 +1369,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                     AppProperties.hotBool(key, envBool("app.backup.enabled", true)));
             case SettingsKeys.BACKUP_KEEP                     -> Integer.toString(
                     Math.max(1, AppProperties.hotInt(key, envInt("app.backup.keep", 7))));
+            case SettingsKeys.UI_READINESS_MUTED              -> AppProperties.hotString(key, "");
             default -> ThinkingSite.bySettingsKey(key)
                     .map(site -> props.llmSafe().thinkingLevel(site).value())
                     .orElse("");

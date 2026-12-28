@@ -135,13 +135,27 @@ class SqliteVecSchemaInitializerTest {
         }
 
         @Test
-        @DisplayName("차원 미설정: DDL 한 줄도 실행하지 않고 기동 실패")
-        void failsFastWithoutDimension() {
+        @DisplayName("차원 미설정: 기동을 막지 않고 벡터 표만 만들지 않는다 — 청크 표·인덱스는 만든다, 상태는 '설정 필요'")
+        void skipsVectorTableWithoutDimension() {
             JdbcTemplate jdbc = mock(JdbcTemplate.class);
-            assertThatThrownBy(() -> new SqliteVecSchemaInitializer(jdbc, propsWithDim(null)).init())
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("app.embedding.dimensions");
-            verify(jdbc, never()).execute(anyString());
+            SqliteVecStatus status = new SqliteVecStatus();
+            new SqliteVecSchemaInitializer(jdbc, propsWithDim(null), status).init();
+            ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+            verify(jdbc, times(3)).execute(sql.capture());
+            assertThat(sql.getAllValues()).noneMatch(x -> x.contains("vec_embeddings"));
+            assertThat(status.ready()).isFalse();
+            assertThat(status.notReady()).get().extracting(e -> e.errorCode()).isEqualTo("RAG-CFG-001");
+        }
+
+        @Test
+        @DisplayName("확장이 올라가지 않음: 벡터 표를 만들지 않는다")
+        void skipsVectorTableWithoutExtension() {
+            JdbcTemplate jdbc = mock(JdbcTemplate.class);
+            SqliteVecStatus status = new SqliteVecStatus();
+            status.extensionFailed("no such module");
+            new SqliteVecSchemaInitializer(jdbc, propsWithDim(1024), status).init();
+            verify(jdbc, times(3)).execute(anyString());
+            assertThat(status.notReady()).get().extracting(Throwable::getMessage).asString().contains("no such module");
         }
 
         @Test
@@ -171,6 +185,7 @@ class SqliteVecSchemaInitializerTest {
         private final ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withBean("vectorJdbcTemplate", JdbcTemplate.class, () -> mock(JdbcTemplate.class))
                 .withBean(AppProperties.class, () -> mock(AppProperties.class))
+                .withBean(SqliteVecStatus.class, SqliteVecStatus::new)
                 .withUserConfiguration(SqliteVecSchemaInitializer.class);
 
         @Test

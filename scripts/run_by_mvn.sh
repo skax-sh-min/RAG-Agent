@@ -14,14 +14,14 @@ echo "현재 경로: $(pwd)"
 
 ENV_FILE=".env"
 
-if [ ! -f "$ENV_FILE" ]; then
-  # .env 가 없으면 조용히 끝나지 않고 원인을 알리며 실패한다(예전 .bat 은 아무것도 하지 않고 끝나 원인을 알기 어려웠다).
-  echo "오류: $ENV_FILE 파일이 없습니다. 'cp .env.example .env' 후 값을 채우고 다시 실행하세요."
-  exit 1
+if [ -f "$ENV_FILE" ]; then
+  echo ".env 환경변수를 로딩합니다..."
+  set -a; . "./$ENV_FILE"; set +a
+else
+  # .env 없이도 뜬다 — 첫 실행이면 브라우저로 /setup 을 연다(FIRST_RUN_SETUP_DESIGN). mvn 으로 띄운 앱은 감독 실행이 아니라
+  # [다시 시작] 이 안내만 한다(Maven 은 앱의 종료 코드 3 을 1 로 바꾼다).
+  echo "알림: $ENV_FILE 파일이 없습니다 — 환경변수 없이 띄웁니다. 첫 실행이면 브라우저로 /setup 을 여세요."
 fi
-
-echo ".env 환경변수를 로딩합니다..."
-set -a; . "./$ENV_FILE"; set +a
 
 # .cmd 와 동일하게 .env 값을 덮어써서 8081 로 띄운다(다른 포트를 쓰려면 이 줄을 수정).
 SERVER_PORT=8081

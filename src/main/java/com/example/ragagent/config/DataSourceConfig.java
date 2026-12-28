@@ -180,7 +180,7 @@ public class DataSourceConfig {
      * <p>상대 경로는 예전과 같이 작업 디렉터리 기준이다({@code data-dir} 기준이 아니다) — 같은 파일이 열려야
      * 하므로. Package-private + static — 실제 커넥션 없이 단위 테스트한다.
      */
-    static Path resolveDbPath(String dataDir, String vectorStoreType, String legacyVectorDbPath) {
+    public static Path resolveDbPath(String dataDir, String vectorStoreType, String legacyVectorDbPath) {
         if (isSqliteVec(vectorStoreType) && legacyVectorDbPath != null && !legacyVectorDbPath.isBlank()) {
             return Path.of(legacyVectorDbPath.trim()).toAbsolutePath().normalize();
         }
@@ -201,16 +201,75 @@ public class DataSourceConfig {
      */
     @Bean
     @Primary
-    public DataSource dataSource() throws IOException {
-        Files.createDirectories(Path.of(dataDir));
+    public DataSource dataSource(SqliteVecStatus sqliteVecStatus) throws IOException {
         Path dbPath = resolveDbPath(dataDir, vectorStoreType, legacyVectorDbPath);
-        if (dbPath.getParent() != null) Files.createDirectories(dbPath.getParent());
+        verifyWritable(Path.of(dataDir));
+        if (dbPath.getParent() != null) verifyWritable(dbPath.getParent());
         if (!dbPath.equals(defaultDbPath(dataDir))) {
             warnLegacyPath(dbPath);
         }
-        return new HikariDataSource(buildHikariConfig(
-                dbPath, maxPoolSize, vectorStoreType, sqliteVecExtensionPath, sqliteVecEntrypoint,
-                bundledExtensionDir(dataDir)));
+        HikariConfig config;
+        try {
+            config = buildHikariConfig(dbPath, maxPoolSize, vectorStoreType, sqliteVecExtensionPath, sqliteVecEntrypoint,
+                    bundledExtensionDir(dataDir));
+        } catch (IllegalStateException e) {
+            if (!isSqliteVec(vectorStoreType)) throw e;
+            // 확장을 찾지·꺼내지 못했다 — DB 는 확장 없이 연다(FIRST_RUN_SETUP_DESIGN §5.1).
+            sqliteVecStatus.extensionFailed(e.getMessage());
+            log.error("[SQLITE-VEC] 확장을 준비하지 못해 확장 없이 DB 를 엽니다 — 벡터 기능만 쓸 수 없습니다: {}", e.getMessage());
+            config = buildHikariConfig(dbPath, maxPoolSize, "chroma", null, null, null);
+        }
+        if (config.getConnectionInitSql() != null) {
+            String problem = probeExtension(config.getConnectionInitSql());
+            if (problem != null) {
+                sqliteVecStatus.extensionFailed(problem);
+                log.error("[SQLITE-VEC] 확장을 올리지 못해 확장 없이 DB 를 엽니다 — 벡터 기능만 쓸 수 없습니다. "
+                        + "SQLITE_VEC_EXTENSION_PATH 가 이 플랫폼용 vec0 를 가리키는지 확인하세요(Alpine/musl 이면 번들이 맞지 않습니다): {}", problem);
+                config.setConnectionInitSql(null);
+            }
+        }
+        return new HikariDataSource(config);
+    }
+
+    /**
+     * 데이터 폴더를 만들고 실제로 써 본다 — FIRST_RUN_SETUP_DESIGN §5.8. 실패하면 <b>어느 폴더에 왜 못 쓰는지와 무엇을 정하면 되는지</b>를
+     * 한 문장으로 말하고 멈춘다. systemd 서비스는 작업 폴더가 {@code /} 라 기본값 {@code ./data} 가 {@code /data} 가 되어, 예전에는
+     * SQLite 드라이버의 낯선 오류로만 드러났다.
+     */
+    static void verifyWritable(Path dir) {
+        Path abs = dir.toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(abs);
+            Path probe = Files.createTempFile(abs, ".write-check", ".tmp");
+            Files.delete(probe);
+        } catch (IOException | SecurityException e) {
+            throw new IllegalStateException("데이터 폴더에 쓸 수 없습니다: " + abs + " (" + e.getClass().getSimpleName() + ": "
+                    + e.getMessage() + ") — DATA_DIR 를 쓸 수 있는 폴더로 정하세요(서비스로 띄웠다면 WorkingDirectory 나 "
+                    + "Environment=DATA_DIR=… 를 정하세요; 작업 폴더가 / 이면 기본값 ./data 는 /data 가 됩니다).", e);
+        }
+    }
+
+    /** 확장 상태 — {@code dataSource()} 가 채우고 벡터 저장소 쪽이 읽는다. */
+    @Bean
+    public SqliteVecStatus sqliteVecStatus() {
+        return new SqliteVecStatus();
+    }
+
+    /**
+     * 풀을 만들기 전에 메모리 DB 에서 확장을 한 번 올려 본다 — init SQL 이 실패하면 풀의 모든 커넥션이 실패해 DB 전체가 안 열리기
+     * 때문이다. 올라가면 {@code null}, 아니면 사유.
+     */
+    public static String probeExtension(String initSql) {
+        java.util.Properties p = new java.util.Properties();
+        p.setProperty("enable_load_extension", "true");
+        try (java.sql.Connection c = java.sql.DriverManager.getConnection("jdbc:sqlite::memory:", p);
+             java.sql.Statement st = c.createStatement()) {
+            st.execute(initSql);
+            st.executeQuery("SELECT vec_version()").close();
+            return null;
+        } catch (Exception | UnsatisfiedLinkError e) {
+            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
     }
 
     /** jar 에 든 sqlite-vec 확장을 꺼내 두는 곳 — {@code {data-dir}/native}. */

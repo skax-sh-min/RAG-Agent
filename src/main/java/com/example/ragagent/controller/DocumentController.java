@@ -127,6 +127,7 @@ public class DocumentController {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
+        requireUploadReady();
         // §6.15 — before stageToTemp(), so a doomed upload never writes a byte anywhere.
         // Propagates as 413 + ProblemDetail via GlobalExceptionHandler (RAG-UP-002).
         storageQuotaService.checkCanAccept(file.getSize(), file.getOriginalFilename());
@@ -365,6 +366,22 @@ public class DocumentController {
 
     private DocumentImageMoveService imageMoveService;
 
+    /** 문서를 넣을 수 있는가 — 없으면(슬라이스 테스트) 검사하지 않는다. */
+    private com.example.ragagent.readiness.FeatureReadinessService readiness;
+
+    @Autowired(required = false)
+    public void setReadiness(com.example.ragagent.readiness.FeatureReadinessService readiness) {
+        this.readiness = readiness;
+    }
+
+    /**
+     * 임베딩·벡터 저장소가 설정되지 않았으면 파일을 받기 전에 거절한다 — 503 {@code RAG-CFG-001}(FIRST_RUN_SETUP_DESIGN §6.4).
+     * 화면은 버튼을 끄지만 그것은 안내일 뿐이다. 받아 두고 인덱싱에서 실패하면 디렉터리에 파일만 남는다.
+     */
+    private void requireUploadReady() {
+        if (readiness != null) readiness.requireDocumentSearch();
+    }
+
     @Autowired(required = false)
     public void setImageMoveService(DocumentImageMoveService imageMoveService) {
         this.imageMoveService = imageMoveService;
@@ -477,6 +494,7 @@ public class DocumentController {
 
         if (file.isEmpty()) return ResponseEntity.badRequest().build();
 
+        requireUploadReady();
         storageQuotaService.checkCanAccept(file.getSize(), file.getOriginalFilename());   // §6.15
 
         // Same order as the HTMX path, for the same reason: tag validation can't leak a staged copy
@@ -513,6 +531,7 @@ public class DocumentController {
     public ResponseEntity<SyncResult> syncDocumentsApi(
             ThreadContext ctx,
             @RequestParam(value = "version", defaultValue = "latest") String version) throws IOException {
+        requireUploadReady();
         SyncResult result = ragService.syncDirectory(ctx.userId(), DocumentVersion.of(version));
         auditLogger.log("document.sync", null,
                 Map.of("indexed", result.indexed().size(),

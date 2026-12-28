@@ -74,16 +74,16 @@ public final class SettingsKeys {
 
     // ── Operations (apply immediately / on the next scheduled backup) ────────
     /**
-     * 로그 수준 — {@code LOGGING_LEVEL} 이 정하는 세 로거({@link #LOGGED_PACKAGES})에 같은 값을 건다. {@code app.} 아래 값이 아니라
+     * 로그 수준 — {@code LOGGING_LEVEL} 이 정하는 두 로거({@link #LOGGED_PACKAGES})에 같은 값을 건다. {@code app.} 아래 값이 아니라
      * {@code AppProperties} 가 읽지 않고, {@code SettingsService} 가 저장·초기화·기동 때 Spring 의 {@code LoggingSystem} 에 직접 건다.
      */
     public static final String LOGGING_LEVEL                  = "logging.level";
     public static final String BACKUP_ENABLED                 = "backup.enabled";   // DatabaseBackupService — 다음 정기 실행부터
     public static final String BACKUP_KEEP                    = "backup.keep";      // DatabaseBackupService — 다음 백업의 정리부터
 
-    /** {@code application.properties} 에서 {@code ${LOGGING_LEVEL}} 을 받는 로거들 — 화면의 로그 수준이 이 셋에 함께 걸린다. */
+    /** {@code application.properties} 에서 {@code ${LOGGING_LEVEL}} 을 받는 로거들 — 화면의 로그 수준이 이 둘에 함께 걸린다. */
     public static final List<String> LOGGED_PACKAGES = List.of(
-            "com.example.ragagent", "org.springframework.ai.openai", "reactor.netty.http.client");
+            "com.example.ragagent", "org.springframework.ai.openai");
 
     // ── LLM (apply on the next LLM call) ─────────────────────────────────────
     public static final String LLM_TEMPERATURE                = "llm.temperature";
@@ -100,6 +100,11 @@ public final class SettingsKeys {
     // ── UI (apply on next page render) ───────────────────────────────────────
     public static final String UI_SOURCE_PREVIEW_ENABLED      = "ui.source-preview-enabled";
     public static final String UI_RETRIEVAL_METRICS_ENABLED   = "ui.retrieval-metrics-enabled";
+    /**
+     * 준비 상태에서 "쓰지 않음"으로 표시한 기능 id(쉼표, {@code readiness.Feature.id()}) — FIRST_RUN_SETUP_DESIGN §6.5 ①.
+     * 일반 항목 격자·{@link #HOT_EDITABLE} 에는 넣지 않는다: 고치는 자리는 준비 상태 카드의 [쓰지 않음] 하나다(생각 수준 키와 같은 선례).
+     */
+    public static final String UI_READINESS_MUTED             = "ui.readiness-muted";
 
     // ── 호출 지점별 생각 수준 (PLAN §6.29 ⑦-아) ───────────────────────────────────────────────────
     // 키는 ThinkingSite 가 만든다(llm.thinking.<id>) — 사이트를 더할 때 여기·SPECS·llmSafe() 분기를 손으로 맞추지 않게 하기

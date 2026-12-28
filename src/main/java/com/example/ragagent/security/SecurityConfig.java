@@ -31,8 +31,11 @@ public class SecurityConfig {
             PATH.matcher(HttpMethod.POST, "/api/v1/documents"),
             PATH.matcher(HttpMethod.POST, "/api/v1/documents/sync"),
             PATH.matcher(HttpMethod.DELETE, "/api/v1/documents/*"));
-    private static final RequestMatcher CSRF_EXEMPT_API = new AndRequestMatcher(
-            PATH.matcher("/api/v1/**"), new NegatedRequestMatcher(DOCUMENT_REST_WRITE));
+    private static final RequestMatcher CSRF_EXEMPT_API = new OrRequestMatcher(
+            new AndRequestMatcher(PATH.matcher("/api/v1/**"), new NegatedRequestMatcher(DOCUMENT_REST_WRITE)),
+            // 첫 실행 마법사의 연결 시험·저장 — 요청마다 실리는 확인 코드가 CSRF 토큰 노릇을 한다(FIRST_RUN_SETUP_DESIGN §4.5).
+            // 세션·쿠키를 쓰지 않아 세션 쿠키 설정(Secure)과 무관하게 동작한다.
+            PATH.matcher("/setup/**"));
 
     private final AppProperties props;
 
@@ -136,7 +139,7 @@ public class SecurityConfig {
                     // ROLE_USER 만 만든다. 이게 없으면 아래 ROLE_ADMIN 게이트들이 <b>아무도</b>
                     // 통과할 수 없는 문이 된다. 페이지 자체가 "관리자가 이미 있으면 리다이렉트"로
                     // 스스로를 닫으므로 최초 1회만 열린다(평문 no-auth 모드와 같은 부트스트랩).
-                    .requestMatchers("/login", "/signup", "/setup", "/error").permitAll()
+                    .requestMatchers("/login", "/signup", "/setup", "/setup/**", "/error").permitAll()
                     .requestMatchers("/webjars/**", "/css/**", "/js/**", "/images/**", "/favicon.ico").permitAll()
                     .requestMatchers("/manifest.webmanifest", "/sw.js", "/offline.html", "/icons/**").permitAll()
                     .requestMatchers("/actuator/health", "/api/v1/health").permitAll()

@@ -29,13 +29,9 @@ import java.util.regex.Pattern;
 @Controller
 public class AuthController {
 
-    // 10–72 chars: BCrypt silently truncates beyond 72 bytes
-    private static final Pattern PASSWORD_PATTERN = Pattern.compile(
-            "^(?=.*[a-zA-Z])(?=.*\\d)(?=.*[!@#$%^&*()_+\\-=\\[\\]{};':\"\\\\|,.<>/?`~]).{10,72}$"
-    );
-    private static final Pattern EMAIL_PATTERN = Pattern.compile(
-            "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
-    );
+    // 규칙은 AccountRules 하나 — 첫 실행 마법사(SetupWizardController)도 같은 규칙을 쓴다.
+    private static final Pattern PASSWORD_PATTERN = com.example.ragagent.security.AccountRules.PASSWORD;
+    private static final Pattern EMAIL_PATTERN = com.example.ragagent.security.AccountRules.EMAIL;
 
     private final SqliteUserDetailsService userDetailsService;
     private final PasswordEncoder passwordEncoder;
@@ -64,11 +60,14 @@ public class AuthController {
      *
      * <p>관리자가 하나라도 있으면 리다이렉트한다. 실제 생성에는 초기화 토큰이 필요하다.
      */
+    /**
+     * 첫 실행 마법사(FIRST_RUN_SETUP_DESIGN §4.5) — 관리자가 있으면 스스로 닫힌다. 마법사의 연결 시험·저장은
+     * {@code SetupWizardController}({@code /setup/**}) 가 받는다.
+     */
     @GetMapping("/setup")
     public String setupPage(Model model) {
         if (userDetailsService.findFirstAdmin().isPresent()) return "redirect:/";
-        model.addAttribute("setupAvailable", setupAvailable());
-        return "auth/setup";
+        return "setup/wizard";
     }
 
     @PostMapping("/setup")
@@ -79,8 +78,11 @@ public class AuthController {
                         @RequestParam(defaultValue = "") String setupToken,
                         RedirectAttributes redirectAttributes) {
         if (userDetailsService.adminExists()) return "redirect:/";
-        if (!setupAvailable() || !MessageDigest.isEqual(
-                this.setupToken.getBytes(StandardCharsets.UTF_8), setupToken.getBytes(StandardCharsets.UTF_8))) {
+        // 관리자만 만드는 예전 폼 — 환경변수 토큰이나 앱이 만든 확인 코드(SetupCode) 둘 다 받는다.
+        boolean ok = setupCode != null ? setupCode.matches(setupToken)
+                : setupAvailable() && MessageDigest.isEqual(
+                        this.setupToken.getBytes(StandardCharsets.UTF_8), setupToken.getBytes(StandardCharsets.UTF_8));
+        if (!ok) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid or unavailable setup token");
         }
 
@@ -112,7 +114,16 @@ public class AuthController {
             redirectAttributes.addFlashAttribute("error", "auth.signup.error.email.taken");
             return "redirect:/setup";
         }
+        if (setupCode != null) setupCode.discard();
         return "redirect:/";
+    }
+
+    /** 앱이 만든 확인 코드 — 없으면(슬라이스 테스트) 환경변수 토큰만 본다. */
+    private com.example.ragagent.setup.SetupCode setupCode;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSetupCode(com.example.ragagent.setup.SetupCode setupCode) {
+        this.setupCode = setupCode;
     }
 
     private boolean setupAvailable() {

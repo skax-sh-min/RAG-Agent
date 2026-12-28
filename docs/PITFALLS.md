@@ -81,6 +81,8 @@ no-auth 모드의 방문자별 `userId`(`app.auth.guest-identity` = `shared`/`ip
 
 `AuditLogger.extractIp()` 가 한동안 이 클래스를 거치지 않고 헤더를 무조건 신뢰했다 — "누가 했는가"를 남기는 필드가 가장 위조하기 쉬웠다. 판정을 한 곳에 모아도 **새 소비자가 그것을 실제로 부르는지**를 따로 봐야 한다. 요청 스레드 밖(가상 스레드)에서는 `null` 이고 그 경우 `ip` 키 자체가 이벤트에 들어가지 않는다.
 
+**감싼 요청의 `getRemoteAddr()` 를 읽지 않는다(2026-12-28).** `server.request.header.forwarded.strategy=framework`(옛 이름 `server.forward-headers-strategy`)가 거는 Spring 의 `ForwardedHeaderFilter` 는 **누가 보냈든** `X-Forwarded-For` 로 주소를 바꾸고 그 헤더를 감춘 요청으로 감싼다. 이 클래스가 그 요청을 그대로 읽던 동안 `app.trust-forwarded-for=false` 는 이름뿐이었다 — 헤더 하나로 IP 당 요청 제한을 피하고 `ip`·`hybrid` 방문자 구분을 흔들 수 있었다(jar 에 `X-Forwarded-For: 10.9.9.9` 를 붙여 보내 앱이 그 주소를 본 것을 확인). 그래서 `raw()` 가 감싼 요청을 모두 벗겨 **실제 소켓 상대**와 원래 헤더를 읽는다(`ClientIpResolverTest` 가 주소를 바꾸는 래퍼로 고정). 첫 실행 마법사의 프록시 감지(`AccessDetector`)도 같은 이유로 헤더가 이미 사라져 늘 "프록시 아님"이었다. 함께 지운 `server.tomcat.remoteip.protocol-header` 는 **그 한 줄만으로** Tomcat 의 `RemoteIpValve` 를 켰다(Boot 4.2 — `protocol-header`·`remote-ip-header` 중 하나만 있어도) — 그 밸브는 모든 사설 대역을 프록시로 믿고 `X-Forwarded-For` 로 주소를 바꾼다. `server.tomcat.remoteip.*` 를 다시 넣지 말 것.
+
 ### `llm/CircuitBreaker.java` — 연속 실패와 소진 문구
 
 유일한 로컬 프로바이더는 실패해도 5초만 차단되므로(`NO_FALLBACK_BLOCK_SECONDS`) 소진 문구가 늘 "4초 후 다시 시도할 수 있습니다"였는데, 프로세스는 살고 엔진만 죽은 경우 이 문구는 **거짓**이다. 한 번의 실패로는 삐끗한 것과 죽은 것을 가를 수 없어 **횟수를 센다**: `block()` 마다 프로바이더별 연속 실패 +1, `recordSuccess()` 에 0. 성공 신호는 둘 — 라우터의 블로킹 성공 경로(`executeSingleTracked`)와 스트리밍의 `recordApproxUsage()`(스트리밍은 라우터 호출 메서드를 거치지 않으므로 비어 있지 않은 답변이 여기 온 것이 유일한 성공 신호). **차단이 풀려도 횟수는 줄지 않는다** — 만료와 함께 지우면 5초짜리 차단이 반복되는 죽은 서버가 매번 첫 실패처럼 보인다. `LlmRouter.exhausted()` 는 후보들의 최대 횟수를 `LlmProviderExhaustedException.consecutiveFailures` 로 싣고, `REPEATED_FAILURE_THRESHOLD`(3)부터 메시지를 "AI 서버가 연속 N회 응답하지 않습니다. 서버(모델) 상태를 확인해 주세요."로 바꾸며 `[REPEATED-FAILURE]` WARN 을 남긴다.
@@ -232,7 +234,7 @@ no-auth 모드의 방문자별 `userId`(`app.auth.guest-identity` = `shared`/`ip
 
 ### 검색 품질 하네스 (`evaluation/SearchQualityEvaluationTest`)
 
-recall@k/nDCG@k 하네스(결과는 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md)). 재측정에서 걸린 것들:
+recall@k/nDCG@k 하네스(결과는 [SEARCH_EVALUATION.md](test/SEARCH_EVALUATION.md)). 재측정에서 걸린 것들:
 
 - **숫자가 떨어지면 검색보다 골든셋을 먼저 의심한다** — 문서 개정으로 정답 문자열 26개 중 6개가 낡았었다. 매번 **코퍼스 점검**(`corpus: N/26` = 정답이 코퍼스에 있는 수 = recall 상한)을 찍는다. 표현이 바뀐 것은 정규화로 잡지 않고 골든셋에 지금 표현을 더한다(옛 표현은 지우지 않고, 질문에 직접 답하는 문장만).
 - **쓰는 하네스다** — Flyway·백필·이력·설정 오버라이드가 DB 에 쓴다. `-Dsearch-eval.data-dir=<스크래치>` 필수, 스크래치는 파일 복사가 아니라 **SQLite backup** 으로 만든다(`-wal` 의 미체크포인트 페이지). 출하 기본값으로 재려면 복사본의 `settings_override` 를 비운다.
@@ -241,7 +243,7 @@ recall@k/nDCG@k 하네스(결과는 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md)
 
 ### 생각 수준 실측과 출하 기본값 (§6.29 6단계)
 
-상수(`ThinkingSite.expectedOutputTokens` · `ThinkingBudget.headroom`)는 실측(llama.cpp + gemma-4-E2B)으로 정했다 — 환경·방법·숫자·재현은 [THINKING_EVALUATION.md](THINKING_EVALUATION.md), 하네스는 `ThinkingLevelEvaluationTest`(기본 skip). 출하값은 측정의 권고를 그대로 따르지 않는다.
+상수(`ThinkingSite.expectedOutputTokens` · `ThinkingBudget.headroom`)는 실측(llama.cpp + gemma-4-E2B)으로 정했다 — 환경·방법·숫자·재현은 [THINKING_EVALUATION.md](test/THINKING_EVALUATION.md), 하네스는 `ThinkingLevelEvaluationTest`(기본 skip). 출하값은 측정의 권고를 그대로 따르지 않는다.
 
 - **생각이 이득을 준 곳은 응답 검증과 C 답변의 코드뿐이다**(검증이 근거 없는 답을 걸러내는 비율 끔 6% → 낮게 26~44%). 나머지는 같은 품질에 10~40배 느렸다. **출하값은 속도를 택해 전부 끔** — 대가는 근거 없는 답을 잡는 비율이 6% 라는 것이다. 되찾으려면 `eval` 줄을 `low`.
 - **서버가 `--reasoning off` 여도 낮게인 사이트는 생각한다**(요청의 `enable_thinking=true` 가 덮는다) — 다중 사용자 배포는 `eval`·`eval-creative` 를 끔으로.
@@ -292,7 +294,8 @@ G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면
 - **너그러운 것은 장애 모양의 실패 하나, 그것도 복제본이 검증을 통과했을 때만이다.** 장애 모양 = 연결 안 됨(거부·타임아웃·DNS) / 응답 없음(읽기 타임아웃) / 5xx(`LlmConfig.isOutage`). **서버가 답을 했는데 4xx·모델 목록이 아닌 응답(HTML)이면 설정 오류**(경로·인증)라 복제본이 있어도 멈춘다 — 그런 서버를 차단한 채 띄우면 런타임 스트리밍이 4xx 를 다른 서버로 넘기지 않아(`failOver`) 차단이 풀릴 때마다 사용자 오류가 된다. 반대로 **주소·포트 오타는 서버가 꺼진 것과 구분할 수 없으므로**(둘 다 연결 거부) WARN 한 줄로 넘어간다 — 기동 로그를 볼 것. 복제본 = 같은 type·priority 의 등록될 LOCAL 프로바이더(`LocalReplicas`). priority 가 다른 서버(소형 `local-fast`)는 복제본이 아니라 **폴백**이라 예외에 들지 않는다. 닿은 서버에 모델이 없거나 모호하면 복제본이 있어도 멈춘다. 그래서 검증은 프로바이더를 만들기 **전에** 전부 끝낸다.
 - **닿지 않은 서버는 30초 차단된 채 시작한다** — 아니면 먼저 등록된 쪽이 죽어 있을 때 첫 사용자가 그 서버의 연결 타임아웃을 문다. 대가로 헤더 표시기가 그동안 `차단 중 Ns` 를 띄운다.
 - **모델명은 설정값 그대로다**(서버에 못 물었다). 살아 있는 복제본의 해석 결과를 빌려 쓰지 않는다 — 두 서버의 종류가 같다는 보장이 없고 추측은 검증이 아니다. 경고가 "다른 id 로 부르면 전체 id 로 적으라"고 말한다. 컨텍스트 창도 탐지하지 않고 서버가 돌아온 뒤 초과의 자동 재탐지나 재탐지 버튼이 채운다.
-- 로그: 닿지 않음은 **기동을 멈출 때만** `[LLM STARTUP CHECK FAILED]` ERROR, 복제본 덕에 이어 가면 WARN 한 줄이다. 4xx·모델 목록이 아닌 응답은 `got no model list` 로 찍힌다(고칠 곳이 주소가 아니라 경로·키).
+- 로그: 닿지 않음은 WARN 한 줄이다(복제본 덕이면 `… but its replica(s) [y] answered`, 아니면 `… starting anyway with [x] blocked`). `[LLM STARTUP CHECK FAILED]` ERROR 는 기동을 멈추는 설정 오류에만 남는다. 4xx·모델 목록이 아닌 응답은 `got no model list` 로 찍힌다(고칠 곳이 주소가 아니라 경로·키).
+- **2026-12-28 — 복제본이 없어도 닿지 않는 서버는 기동을 막지 않는다.** 예전에는 복제본이 없는 서버가 닿지 않으면 기동을 멈췄고, "LLM 서버가 앱보다 늦게 뜬다"를 피하려고 검증 전체를 끄는 `LLM_VERIFY_LOCAL_MODELS_ON_STARTUP` 이 있었다 — 그 옵션을 끄면 모델명 오타 검사까지 함께 꺼졌다. 첫 실행 설계의 원칙(FIRST_RUN_SETUP_DESIGN R4: 장애는 기동을 막지 않고 준비 상태로 알린다)에 맞춰 닿지 않는 서버는 언제나 차단된 채 등록하고(복제본 없으면 5초 — 라우터의 폴백 없는 차단과 같은 길이), 옵션은 없앴다. 설정 오류(모델 없음·모호함·4xx·목록 아님)는 그대로 기동을 멈춘다. 옛 `.env` 에 남은 그 변수는 읽히지 않을 뿐 해가 없다.
 
 ### `llm/EmbeddingConcurrencyTracker.java`
 
@@ -326,7 +329,7 @@ SQLite FTS5 `chunk_fts`(하이브리드 검색의 BM25 축), `tokenize='trigram'
 
 **검색 결과의 본문은 `chunk_fts.content` 다 — 원문이 아니다.** 이 `content` 는 검색용 파생 텍스트(`SearchTextBuilder` — 파일명·LLM 맥락 요약 + 장식을 걷은 본문)이다. 융합은 같은 청크가 벡터 축에도 있을 때만 원문 문서로 바꾸므로, **키워드 축에만 있던 청크의 파생 텍스트가 답변 프롬프트·검증 발췌·출처 미리보기·참여도로 그대로 갔다**(LLM 이 만든 요약이 문서 내용인 것처럼 근거가 됐다). 지금은 `RetrievalService.withStoredText()` 가 최종 컷에서 점수 없는(= 키워드 축에서만 온) 청크를 `VectorStoreProvider.findByIds()` 로 한 번에 원문으로 되돌린다. **이 표의 본문을 사람이나 LLM 에게 보여 줄 새 경로를 만들면 같은 되돌리기를 거칠 것.**
 
-**MATCH 식은 토큰의 원래 형태 + 조사·어미를 뗀 어간이다 — 어간으로 "바꾸지" 말 것.** 토큰은 따옴표로 묶인 글자 그대로의 연속이라 `"노드매니저는"` 은 본문의 `노드매니저` 를 놓친다(골든셋 질문의 3글자 이상 토큰 26% 가 0건이었다). `matchTerms()` 가 `QuestionKeywords.stem()` 의 어간을 **원래 형태 옆에 더한다.** 어간으로 바꾸기만 하면 `클래스는`→`클래스`(1,826개 청크)처럼 흔한 단어가 넓어져 정답 청크가 점수를 잃었다(nDCG 0.808 → 0.803; 둘 다 두면 0.835). 어간이 3글자 미만이면 더하지 않는다(trigram 이 없고 `likeSearch` 로 보내면 전체 스캔이 는다). 조사·어미 목록을 고치면 추천 검색과 이 축이 **함께** 바뀌므로 검색 하네스로 다시 잴 것([SEARCH_EVALUATION.md](SEARCH_EVALUATION.md) §3.5).
+**MATCH 식은 토큰의 원래 형태 + 조사·어미를 뗀 어간이다 — 어간으로 "바꾸지" 말 것.** 토큰은 따옴표로 묶인 글자 그대로의 연속이라 `"노드매니저는"` 은 본문의 `노드매니저` 를 놓친다(골든셋 질문의 3글자 이상 토큰 26% 가 0건이었다). `matchTerms()` 가 `QuestionKeywords.stem()` 의 어간을 **원래 형태 옆에 더한다.** 어간으로 바꾸기만 하면 `클래스는`→`클래스`(1,826개 청크)처럼 흔한 단어가 넓어져 정답 청크가 점수를 잃었다(nDCG 0.808 → 0.803; 둘 다 두면 0.835). 어간이 3글자 미만이면 더하지 않는다(trigram 이 없고 `likeSearch` 로 보내면 전체 스캔이 는다). 조사·어미 목록을 고치면 추천 검색과 이 축이 **함께** 바뀌므로 검색 하네스로 다시 잴 것([SEARCH_EVALUATION.md](test/SEARCH_EVALUATION.md) §3.5).
 
 ### `model/SourceRef.java`
 
@@ -465,7 +468,7 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 
 ### `service/CrossEncoderReranker.java`
 
-교차 인코더 리랭커 서버(`llama-server --reranking`)의 `POST /v1/rerank` 를 직접 부르는 클래스(Phase 1a, [AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §4.3 · §5.2). `app.reranker.base-url` 이 없으면 빈이 없고 검색은 변하지 않는다.
+교차 인코더 리랭커 서버(`llama-server --reranking`)의 `POST /v1/rerank` 를 직접 부르는 클래스(Phase 1a, [AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §4.3 · §5.2). `app.reranker.base-url` 이 없으면 빈이 없고 검색은 변하지 않는다.
 
 - **`LlmRouter` 밖이다.** Spring AI 에 리랭크 추상이 없고 LLM 호출이 아니라서 임베딩과 같은 위치다 — 게이트·차단·사용량 기록이 걸리지 않는다. 그래서 자체 세마포어(`max-concurrent`)와 건너뛰기 창이 있다.
 - **실패는 전부 `UnavailableException`, 건너뛰는 것은 연결 계열뿐이다.** 호출자가 할 일은 어느 실패든 같다(리랭크를 건너뛰고 RRF 순서로 자른다). 그 위에서 `LlmRouter.isConnectionFailure` 가 참인 실패만 30초 건너뛴다(죽은 서버가 질문마다 연결 타임아웃을 물리지 않게). 4xx·5xx·읽기 타임아웃은 건너뛰지 않는다 — 서버가 답했거나 느린 것이고, 입력이 크면 500 이 나는 **요청 모양 문제**라 멀쩡한 서버를 막는다(`LoadBalancingEmbeddingModel` 과 같은 판단).
@@ -486,7 +489,7 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 
 ### `service/SearchLoopService.java` · `service/SearchQueryRewriter.java` (재검색 루프, §6.33)
 
-교차 인코더가 있을 때 `RetrievalService` 가 부르는 **검색 → 리랭크 → 점수가 낮으면 새 검색어로 재검색** 루프([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §5.2). 판단은 코드가 점수로, LLM 은 새 검색어 한 줄만.
+교차 인코더가 있을 때 `RetrievalService` 가 부르는 **검색 → 리랭크 → 점수가 낮으면 새 검색어로 재검색** 루프([AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §5.2). 판단은 코드가 점수로, LLM 은 새 검색어 한 줄만.
 
 - **턴의 첫 `RETRIEVAL` 에서만 돈다**(`allowRewrite = retrievalRetries == 0`) — 재시도 안에서 또 돌면 최악의 호출 수가 곱해진다. 테스트가 "한 턴의 검색 ≤ 상한"과 "재시도 턴은 한 번"을 고정한다.
 - **종료는 전부 코드다**: 1위 점수 ≥ 문턱 · 횟수 소진(상한 5) · 새 검색어가 비었거나 이미 쓴 것 · 리랭커 장애. 작은 모델은 "다시 찾을까"를 스스로 못 정했다(설계서 부록 A.3).
@@ -501,7 +504,7 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 
 ### Tool 계층 (1b) — `ToolCatalog` · `ToolGuard` · Tool 넷
 
-Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool 과 그 위의 규칙. 채팅의 `TOOL` 노드(Phase 3)와 MCP 서버(Phase 2)가 같은 콜백을 쓰는 **전송 중립 토대**다.
+Phase 1b([AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool 과 그 위의 규칙. 채팅의 `TOOL` 노드(Phase 3)와 MCP 서버(Phase 2)가 같은 콜백을 쓰는 **전송 중립 토대**다.
 
 - **막는 곳은 `ToolGuard` 다, 목록이 아니다.** `forCaller()` 가 권한 없는 Tool 을 스키마째 빼는 것은 모델이 못 쓰는 도구로 헛돌지 않게 하는 편의다. 이름을 지어내 `call()` 하거나 Tool 메서드를 직접 불러도 막혀야 하므로 모든 `@Tool` 메서드가 **첫 줄에서** `guard.require()` 를 지나고, `ToolCatalog.call()` 도 실행 전에 같은 판정을 한다. 모르는 이름과 권한 없는 이름은 **같은 `ToolDeniedException`** 이다(존재 여부를 구별해 알려주지 않는다). 감사 기록이 실패해도 판단은 바뀌지 않는다.
 - **접근 등급은 `ToolCatalog.ACCESS` 에 선언한다.** `@Tool` 에는 등급을 실을 자리가 없다. 선언 없는 Tool 은 **기동 실패**(`IllegalStateException`)라 새 Tool 이 조용히 공개될 수 없다 — 새 Tool 을 만들면 이 표와 `ToolBoundaryConventionTest.TOOLS` 에 같이 올린다(안 올리면 `everyToolClassIsCovered` 가 실패한다).
@@ -515,7 +518,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### Tool 선택 (3단계) — `ToolPlanService` · `ToolDispatchService`
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §5.1 · [AGENT_EVALUATION](AGENT_EVALUATION.md). **기본 꺼짐**(`app.agent.enabled`) — 꺼져 있으면 추가 LLM 호출도 `TOOL` 노드도 없다.
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §5.1 · [AGENT_EVALUATION](test/AGENT_EVALUATION.md). **기본 꺼짐**(`app.agent.enabled`) — 꺼져 있으면 추가 LLM 호출도 `TOOL` 노드도 없다.
 
 - **프롬프트 JSON 이다, 네이티브가 아니다** — 사전 평가에서 네이티브 Tool Calling 0.20(형식 실패 0.59), 프롬프트 JSON 0.939. 요청에 `tools` 를 싣지 않아 서버의 `tools` 거부·계측 3곳의 Tool 메시지 문제가 생기지 않는다. 네이티브로 바꾸려면 큰 모델에서 같은 하네스로 다시 잰 뒤에.
 - **새 `ThinkingSite` 를 만들지 않았다**(`CONDENSE`). 대가: **라우팅이 대화 모드를 따르지 않는다**(분류기·독립화와 같은 한계 — LOCAL_ONLY 대화에서도 `COST_FIRST`).
@@ -528,7 +531,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 영향도 분석 (4a) — `ImpactAnalysisWorkflow`
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §5.4. 백엔드·Tool·채팅 연결·리포트 화면을 같은 날 이었다(볼 길 없이 Tool 을 열면 작업만 쌓인다).
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §5.4. 백엔드·Tool·채팅 연결·리포트 화면을 같은 날 이었다(볼 길 없이 Tool 을 열면 작업만 쌓인다).
 
 - **워크플로 Tool 은 근거 문서를 만들지 않는다** — `{jobId,status}` 를 문서로 읽히면 JSON 을 해설하는 답이 나온다. 정형 답을 남기고 `TOOL` 노드가 ANSWER 를 건너뛴다(검색 0건 경로와 같은 모양 · 모드 S). 이미 진행 중이면 예외가 아니라 `busy`(예외면 일반 검색으로 내려가 안내가 사라진다). 번호는 문자열로 포맷한다(`MessageFormat` 이 `1,234` 로 찍어 링크가 깨진다).
 - **남의 작업은 404, 존재를 알리지 않는다** — 번호가 순번이라 403 이면 남의 요청 대상을 엿볼 수 있다. `GlobalExceptionHandler` 에 `ResponseStatusException` 처리기가 없으면 의도한 404 가 500 이 된다.
@@ -540,7 +543,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 유지보수 (4b-1) — `MaintenanceWorkflow`
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §5.5. **수정안을 만들 뿐 코퍼스는 쓰지 않는다**(`neverWritesTheCorpus`) — 쓰는 곳은 승인 뒤 4b-2 하나다. 가장 위험한 쓰기를 가장 나중에 두고 "무엇을 어떻게 바꿀지"부터 사람이 보게 했다.
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §5.5. **수정안을 만들 뿐 코퍼스는 쓰지 않는다**(`neverWritesTheCorpus`) — 쓰는 곳은 승인 뒤 4b-2 하나다. 가장 위험한 쓰기를 가장 나중에 두고 "무엇을 어떻게 바꿀지"부터 사람이 보게 했다.
 
 - **치환은 코드가 한다**(`TermReplacement` — 글자 그대로가 기본, [대소문자 변형](#유지보수--대소문자-변형-termreplacement)은 옵트인). 함께 바뀌어야 할 내용은 선택 옵션인 [의미 변경](#유지보수--의미-변경-수정안-4b-선택).
 - **맥락·키워드에도 같은 치환** — 검색 텍스트가 `chunk_context + 본문` 이라 본문만 고치면 옛 말로 계속 검색된다.
@@ -552,7 +555,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 유지보수 (4b-2) — `ChangeApplyService` · `applyChunkEdit` · `MarkdownWriteBack`
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §5.5. 승인된 수정안을 코퍼스에 쓰는 **유일한 자리**(청크·벡터·FTS·변환 MD). 승인은 6e 부터 검토 화면에서 하나씩이 기본이다([6e](#수정안-검토-화면-6e--하나씩-확인--작업당-백업--강조-층)).
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §5.5. 승인된 수정안을 코퍼스에 쓰는 **유일한 자리**(청크·벡터·FTS·변환 MD). 승인은 6e 부터 검토 화면에서 하나씩이 기본이다([6e](#수정안-검토-화면-6e--하나씩-확인--작업당-백업--강조-층)).
 
 - **sqlite-vec `add()` 는 임베딩이 성공한 뒤에 옛 행을 지운다** — 예전엔 첫 줄에서 지우고 임베딩을 불러, 임베딩 서버가 죽으면 **청크가 사라졌다**(`reindexChunk`·문서 재인덱싱도 같은 위험이었다). 삭제는 `insertSubBatch` 의 트랜잭션 안이다(`SqliteVecVectorStoreProviderTest` — 실패하면 SQL 이 하나도 안 나간다).
 - **`applyChunkEdit` 은 `updateChunk` 가 아니다** — `updateChunk` 는 임베딩을 두고 본문만 바꿔(벡터와 본문이 어긋난다) 실패를 삼킨다. `applyChunkEdit` 은 해시 대조(`STALE`) → 임베딩 먼저 → FTS → 재사용 표시 순이고 결과를 돌려준다. 메타데이터는 허용 키만(요청의 `doc_id` 는 무시), 섹션 제목(`heading`)의 옛 말도 함께 치환한다(`APPLY_ONLY_META_KEYS` — 종단 확인이 잡았다; 단위 테스트 데이터에는 제목이 없었다). `edited_at` 이 찍혀 MD 되쓰기가 성공해도 재인덱싱 경고가 뜨는 것은 알려진 한계다.
@@ -597,7 +600,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 자연어 지식 수정 6a — 관리자 고치기 · 줄 구간 MD 되쓰기 · 청크 삭제 적용
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §10.7·§10.8·§10.11. LLM 이 없는 기반 단계(2026-11-17) — 수정안을 고치고 빼고, 새 종류(`edit`·`delete_chunk`)를 적용하는 자리. 6b~6e 의 모든 경로가 이 위에 있다.
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §10.7·§10.8·§10.11. LLM 이 없는 기반 단계(2026-11-17) — 수정안을 고치고 빼고, 새 종류(`edit`·`delete_chunk`)를 적용하는 자리. 6b~6e 의 모든 경로가 이 위에 있다.
 
 - **MD 되쓰기가 두 갈래다** — 기계가 낸 글자 치환만 있는 문서(`literalOnly`)는 발생 수 대조, 그 밖의 것이 **하나라도** 있으면 문서 전체를 줄 구간 대조(`applyEdits`). 판정 기준이 종류가 아니라 `literalOnly` 인 것은 고친 리터럴을 발생 수로 대조하면 고친 본문이 MD 에 안 들어가서다.
 - **구간 대조의 규칙** — 지운 줄 묶음이 MD 에 **정확히 한 번**(공백 정규화) 나와야 바꾸고, 넣기만 한 구간은 옆의 바뀌지 않은 줄을 한 번 찾는다. 문서 하나에서 하나라도 못 맞추면 **전부 아니면 전무**(`MD_CONFLICT`).
@@ -611,7 +614,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 자연어 지식 수정 6b — MCP 제안 Tool · 앵커 편집 · 가드
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §10.4·§10.5·§10.9. 외부 에이전트가 MCP 관리자 키로 청크를 찾고(`findChunks`), 읽고(`getChunkContext` + `contentHash`), 원문 인용 편집을 제안하고(`proposeChunkEdit`), 상태를 읽는다(`getChangeJob`). 2026-11-17.
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §10.4·§10.5·§10.9. 외부 에이전트가 MCP 관리자 키로 청크를 찾고(`findChunks`), 읽고(`getChunkContext` + `contentHash`), 원문 인용 편집을 제안하고(`proposeChunkEdit`), 상태를 읽는다(`getChangeJob`). 2026-11-17.
 
 - **쓰기·승인은 Tool 이 아니다 — 빌드가 지킨다.** `ToolBoundaryConventionTest.FORBIDDEN_CODE` 에 `applyChunkEdit`·`applyChunkDelete`·`approveAndApply`·`applyApproved`·`transitionDocument`·`ChangeApplyService`·`ChangeProposalRepository` 를 더했다. Tool 은 `ChangeProposalService`(workflow)만 부르고, 그 서비스도 `pending` 행만 만든다. 금지어 검사는 부분 문자열이라 이름을 고를 때 조심했다 — 인자 `deleteWholeChunk` 는 `deleteChunk` 를 품지 않는다(`deleteChunk` 는 오래된 금지어다).
 - **일부만 통과한 제안은 통째로 거절한다.** `AnchoredEdit` 자체는 버린 작업을 빼고 나머지를 적용할 수 있지만, 외부 에이전트가 의도한 편집의 일부만 대기열에 오르면 뜻이 달라질 수 있어 `proposeExternal` 은 버린 작업이 하나라도 있으면 받지 않고 작업별 사유를 돌려준다. 앱 안 워크플로(6c)는 다른 정책을 쓸 수 있다.
@@ -625,7 +628,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 자연어 지식 수정 6c — `KnowledgeEditWorkflow`
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §10.3·§10.6·§10.10. 2026-11-17 구현, 사전 평가는 뒤에 했다([KNOWLEDGE_EDIT_EVALUATION.md](KNOWLEDGE_EDIT_EVALUATION.md), 2026-11-20).
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §10.3·§10.6·§10.10. 2026-11-17 구현, 사전 평가는 뒤에 했다([KNOWLEDGE_EDIT_EVALUATION.md](test/KNOWLEDGE_EDIT_EVALUATION.md), 2026-11-20).
 
 - **해석 값은 지시문의 부분 문자열이어야 한다**(`EditIntent.groundingProblem`) — 모델이 대상·넣을 문장을 지어내면 작업이 실패한다(틀린 대상으로 전수 조회·수정하는 것보다 낫다). 별칭은 받지 않는다. 사람이 고른 의도(폼·MCP `type`·채팅에서 확인한 해석)는 이 검사를 하지 않는다.
 - **채팅은 사용자가 친 원문을 해석한다**(모델이 고쳐 쓴 `instruction` 이 아니라). 되물을 때 보여 준 해석을 `Pending` 에 저장하고 **확정 뒤 다시 해석하지 않는다**(사용자가 "네" 한 것과 다른 일이 시작될 수 있다).
@@ -641,7 +644,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 자연어 지식 수정 6d — 신고에서 수정안 만들기
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §10.12. 2026-11-18. `/admin` 청크 오류 신고 상세 → `POST /admin/chunk-reports/chunks/{chunkId}/propose` → `KnowledgeEditWorkflow.startFromReport`.
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §10.12. 2026-11-18. `/admin` 청크 오류 신고 상세 → `POST /admin/chunk-reports/chunks/{chunkId}/propose` → `KnowledgeEditWorkflow.startFromReport`.
 
 - **대상은 그 청크 하나로 고정한다** — 후보 찾기(전수 조회·하이브리드)와 판정을 건너뛰고 그 청크에만 편집 단계를 돌린다(판정 없이 역할 `describes`, 근거 인용 없음). 글자 바꾸기로 해석돼도 코퍼스 전체가 아니라 `MaintenanceWorkflow.proposeForChunk`(그 청크만, `semantic`·`caseVariants` 꺼짐)다. 관리자가 신고를 보고 고른 청크라 "어디를 고칠지"는 이미 정해졌고, 전수 조회로 넓히면 신고와 무관한 청크까지 수정안이 생긴다. 신고 작업에는 리포트의 "추가 후보"로 다른 청크를 더할 수 없다(`proposeForChunks` 가 거절).
 - **신고 코멘트는 지시문의 초기값일 뿐이다** — 신고자(게스트 포함)가 쓴 글이라 관리자가 고쳐 보내게 하고, 해석은 평소처럼 `wrap()` + 지시문 부분 문자열 검사를 지난다. 승인 전에는 아무것도 바뀌지 않는 것도 같다.
@@ -653,7 +656,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### 수정안 검토 화면 6e — 하나씩 확인 · 작업당 백업 · 강조 층
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §10.15. `AdminChangeReviewController` · `ChangeApplyService` 의 확인 경로 · `ReviewRules`(R10) · `ReviewDiff`(R5).
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §10.15. `AdminChangeReviewController` · `ChangeApplyService` 의 확인 경로 · `ReviewRules`(R10) · `ReviewDiff`(R5).
 
 - **강조 층은 `textarea` 와 글이 한 글자도 다르면 안 된다**(같은 글꼴·여백·테두리·`pre-wrap`). ① 줄마다 `div` + 구간 `span` 을 **한 줄에** 쓴다(템플릿 줄바꿈이 공백 텍스트로 끼면 줄이 밀린다) ② 바깥은 `white-space: normal`(`pre-wrap` 이면 `div` 사이 공백이 빈 줄이 된다) ③ `textarea` 는 스크롤하지 않고 내용만큼 자란다(스크롤바가 폭을 줄이면 줄바꿈이 갈린다). 서버는 이은 글이 입력과 다르면 강조를 끈다.
 - **사유 평문은 `text/plain;charset=UTF-8`** — 문자셋 없이 내보내면 ISO-8859-1 로 나가 한국어가 깨진다.
@@ -680,7 +683,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### MCP 서버 (Phase 2)
 
-[AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §4.2. 1b 의 `ToolCatalog` 를 `/api/v1/mcp` 로 공개한다. **기본 꺼짐** — `MCP_SERVER_ENABLED=false` 이면 `McpSecurityConfig`·`McpToolsConfig` 가 `@ConditionalOnProperty` 라 체인·필터·`ToolCallbackProvider` 가 없고, 스타터의 자동 구성도 `spring.ai.mcp.server.enabled` 로 꺼진다(`McpServerWiringTest.nothingIsRegisteredWhenDisabled`).
+[AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §4.2. 1b 의 `ToolCatalog` 를 `/api/v1/mcp` 로 공개한다. **기본 꺼짐** — `MCP_SERVER_ENABLED=false` 이면 `McpSecurityConfig`·`McpToolsConfig` 가 `@ConditionalOnProperty` 라 체인·필터·`ToolCallbackProvider` 가 없고, 스타터의 자동 구성도 `spring.ai.mcp.server.enabled` 로 꺼진다(`McpServerWiringTest.nothingIsRegisteredWhenDisabled`).
 
 - **전용 체인이 없으면 무인증으로 열린다.** `/api/v1/**` 는 모드별 체인이 정한다: 평문 no-auth 는 `anyRequest().permitAll()`, 세션 체인은 CSRF 토큰 + 로그인 리다이렉트. 그래서 `@Order(1)` + `securityMatcher("/api/v1/mcp", "/api/v1/mcp/**")` 의 체인이 먼저 이 경로를 가져간다. 네 모드 조합(전체 인증 · management-only · no-auth · **관리자 없는 no-auth**)에서 같은 계약을 `McpSecurityModesBase` 한 벌이 고정한다.
 - **`NoAuthAutoLoginFilter` 는 서블릿 필터로도 돈다.** 체인에 넣지 않아도 `@Component` 라 모든 요청 뒤에 실행되어, 관리자가 없으면 `/setup` 으로 302 하고 있으면 키로 만든 principal 을 게스트로 덮어쓴다. `isPassThrough` 에 `/api/v1/mcp` 를 넣었다 — `NoAuthNoAdminMcpSecurityTest` 가 같은 상태에서 일반 경로는 302 가 되고 MCP 는 안 된다는 **대조군**까지 본다(필터가 안 돌아서 통과한 것이 아님을 보이려고).
@@ -695,12 +698,12 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 
 ### `service/HybridSearchService.java`
 
-`RetrievalService.execute()` 의 검색부(축 실행 → RRF → 태그 필터 → 직전 시도 제외)를 **동작을 바꾸지 않고** 떼어 낸 것이다(Phase 1a, [AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §2.1) — `searchKnowledge` Tool 과 채팅 검색 루프가 같은 후보 풀을 쓰게 하려는 첫 단계다. 코드는 스크립트로 원문 그대로 옮겼다.
+`RetrievalService.execute()` 의 검색부(축 실행 → RRF → 태그 필터 → 직전 시도 제외)를 **동작을 바꾸지 않고** 떼어 낸 것이다(Phase 1a, [AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §2.1) — `searchKnowledge` Tool 과 채팅 검색 루프가 같은 후보 풀을 쓰게 하려는 첫 단계다. 코드는 스크립트로 원문 그대로 옮겼다.
 
 - **기존 테스트를 고치지 않으려고 남긴 것.** `RetrievalService` 의 생성자 시그니처(내부에서 `HybridSearchService` 를 직접 만든다 — 스프링용 생성자는 `HybridSearchService` 를 받고 `@Autowired` 가 붙어 있다), 정적 위임(`mergeRrf*`·`mergeRrfScored`·`docKey`·`gateCurated`·`matchedContentWords`), 인스턴스 위임(`shouldExpand`·`filterByTags`·`withStoredText`), 그리고 **`RrfResult`·`RrfMetrics` 레코드**. 레코드는 위임할 수 없어(테스트가 `RetrievalService.RrfResult` 로 부른다) 새 클래스가 거꾸로 `RetrievalService` 의 타입을 쓴다. 테스트를 고치는 단계가 오면 레코드를 옮긴다.
 - **융합 진단의 소실.** `search()` 가 융합 뒤 태그 필터·제외에서 예외를 던지면 `SearchResult` 가 돌아오지 않아 융합 진단(`RrfMetrics`)을 잃고 폴백 경로로 간다. 옛 코드는 융합 직후 진단을 변수에 담아 뒀다. 두 단계가 사실상 예외를 던지지 않는 순수 함수라 두었다.
 - **핫 설정은 호출마다 읽는다.** 하이브리드 켬·RRF k·가중치·큐레이션 켬/가중치는 `search()` 가 `props.xxxSafe()` 로 읽는다(옛 코드는 `execute()` 맨 앞에서 한 번 읽었다 — 한 턴 안에서 값이 바뀌는 경우는 없다고 본다). `candidateK` 는 `RetrievalService` 가 계산해 요청에 싣는다.
-- **회귀 판정.** 질의 확장을 켠 골든셋은 실행마다 흔들린다(arch-11 이 놓침·1위·8위). 추출 전후는 **확장을 끈 골든셋의 케이스별 순위와 후속 질문 raw·concat 순위**로 비교한다 — [SEARCH_EVALUATION §7.4](SEARCH_EVALUATION.md).
+- **회귀 판정.** 질의 확장을 켠 골든셋은 실행마다 흔들린다(arch-11 이 놓침·1위·8위). 추출 전후는 **확장을 끈 골든셋의 케이스별 순위와 후속 질문 raw·concat 순위**로 비교한다 — [SEARCH_EVALUATION §7.4](test/SEARCH_EVALUATION.md).
 
 ### `service/RetrievalService.java`
 
@@ -723,7 +726,7 @@ Phase 1b([AGENT_MCP_DESIGN](AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 Tool �
 - **재료는 이전 *질문*들뿐이고 답변은 절대 넣지 않는다** — 가장 쉽게 되돌려질 결정이며 되돌리면 셋이 깨진다: ① 답변은 2~3천 자라 `MICRO_TEXT` 에 무겁다 ② 답변의 표현이 질문에 섞이면 **검색이 자기 답변을 다시 찾는** 순환이 된다 ③ Direct 답변이 이력에 캡 없이 들어가므로 모델이 지어낸 용어가 검색어가 되고 그 위의 답변이 다시 이력이 되어 용어를 굳힌다. 사용자가 쓴 질문만 쓰면 그 오염 경로가 **구조적으로** 닫히므로 Direct 턴을 따로 거르지 않는다.
 - **게이트는 순수하다(길이만 본다)** — 분류는 독립화된 질문을 기다려야 하는데 이력 로딩과 분류는 병렬로 돈다. 게이트가 이력 없이 판단되면 긴 질문에서는 이미 완료된 future 라 분류가 즉시 출발한다. 이력을 읽어야 하는 모양이 되면 모든 턴의 분류가 DB 읽기 뒤로 밀린다.
 - **확장 게이트는 반드시 *원문* 길이로 잰다**(`shouldExpand(state.question())`). 독립화된 질의는 원문보다 길어지는 것이 정상이라 재작성 결과로 재면 확장도 같이 돌아 한 턴에 질의 전처리 LLM 호출이 둘이 된다 — 두 게이트가 정확한 여집합이어야 호출 순증 0 이다.
-- on/off 와 길이 임계값은 `app.search-multiquery-enabled`·`-min-length` 를 공유한다(별도 임계값 없음 — 게이트 10·12·15 로 바꿔도 성적이 같았고 출하값 15 가 가장 좋거나 같았다, [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md) §3.4). 출력은 `MAX_OUTPUT_TOKENS`(256)로 조인다. 응답이 `MAX_CONDENSED_CHARS`(400자)를 넘으면 **잘라 쓰지 않고 버린다**(앞부분만 쓰면 원문보다 나쁜 질의). 재료가 없거나·모델이 원문을 그대로 돌려주거나·호출이 실패하면 **원문으로 검색한다.**
+- on/off 와 길이 임계값은 `app.search-multiquery-enabled`·`-min-length` 를 공유한다(별도 임계값 없음 — 게이트 10·12·15 로 바꿔도 성적이 같았고 출하값 15 가 가장 좋거나 같았다, [SEARCH_EVALUATION.md](test/SEARCH_EVALUATION.md) §3.4). 출력은 `MAX_OUTPUT_TOKENS`(256)로 조인다. 응답이 `MAX_CONDENSED_CHARS`(400자)를 넘으면 **잘라 쓰지 않고 버린다**(앞부분만 쓰면 원문보다 나쁜 질의). 재료가 없거나·모델이 원문을 그대로 돌려주거나·호출이 실패하면 **원문으로 검색한다.**
 - **생각을 끄고 부른다**(사이트 `condense`, 출하값 끔). 추론 모델은 출력 상한 256 을 생각에 다 써 본문이 빈 채 `finish_reason=length` 로 끝난다(4건 모두 6~8초) — 켠 채로는 이 기능이 사실상 동작하지 않는다. 끄면 0.7~0.9초·11~15토큰이다. 스위치를 받지 않는 서버에서는 빈 응답 → 원문 검색으로 수렴한다. 프롬프트 번들은 줄 끝 `\n\` 가 빠져 한때 첫 문장만 나갔다([규약](#메시지-번들의-여러-줄-값)) — `QuestionCondenserTest` 가 실제 번들을 읽는다.
 - **재작성의 가드 셋 (2026-11-06)** — 소형 모델의 세 가지 실패를 코드가 거른다. ① **앞 질문 되풀이**: 재작성이 재료의 이전 질문 하나와 같으면(공백·문장부호·대소문자 무시, `repeatsPreviousQuestion`) 버리고 원문으로 검색한다 — 주제를 바꾼 질문을 앞 질문으로 "되돌려" 쓰는 것이 측정(21건)에서 가장 흔한 오류였다(10-13 에는 결과를 바꾼 케이스가 없어 가드를 넣지 않았으나, 리랭커를 켠 뒤 fu-15·17 이 이것으로 졌다). 앞 질문을 *포함해 새 내용을 더한* 재작성은 쓴다(같을 때만 버린다). ② **프롬프트 표지 따라 쓰기**: 출력 머리의 `[PREVIOUS_QUESTIONS]`/`[USER_QUESTION]` 는 벗기고 표지만 있는 줄은 건너뛴다(`parse`). ③ **사용자에게 말을 거는 응답**("…질문하셨습니다", "구체적으로 질문해 주시겠어요?")은 버린다 — 정규식이 좁아 새 문구는 빠질 수 있다. 셋 다 "재작성 없음"이 되어 원문 검색으로 수렴하므로 잘못 걸러도 예전 동작보다 나빠지지 않는다.
 
@@ -758,7 +761,7 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 - 칸 4 의 재료(직전 Direct 답변의 `## 요약`·`## 참고` 를 뗀 본문)는 이력 문자열에 없어 불러올 때 따로 싣는다(`MemoryService.lastDirectAnswerDigest`). 이전 RAG 턴은 이미 그 모양이다.
 - **재시도 모드는 순서만 바꾼다** — 직전 시도의 이력 절단(`SentPrompt.HistoryCut`)을 먼저 다시 하고, 넘치는 몫은 문서가 바닥까지 흡수하고, 그다음에야 나머지 이력 칸. 문서를 빼는 순서는 "직전에 봤지만 안 쓴 것 → 새로 들어온 것 → 쓴 것". PROGRESSIVE 2차는 창이 다른 호출이라 처음부터 돈다(`fresh`).
 - **§6.31 이력 제외는 사다리에 빈 이력을 넘긴다**(칸 5 의 결과를 넘기면 되돌려 채우기가 이력을 다시 싣는다) — [이력 제외](#이력-제외-631).
-- **검증이 쓴 문서를 보고하지 않았으면 직전에 실린 문서는 "쓴 것"으로 지킨다**(`retryRemovalOrder` — 빈 보고는 "안 썼다"가 아니라 "모른다", `RetrievalEviction` 가드 ①과 같은 규약). 반대로 설계했더니 "새로 들어온 문서"가 **직전에 실리지 않은 하위 문서**까지 포함해, 15개 중 7개만 들어가는 창의 재시도가 1위 + 8~13위로 갈아탔다 1~7위로 돌아오는 **왕복**을 했다(보낸 집합이 매번 달라 조기 종료도 안 걸렸다 — 12K 긴 질문에서 재시도 11 → 19회 · LLM 호출 48 → 64회, 고친 뒤 9 · 44). 근거 없음 반려는 대개 보고가 비어 오므로 드문 경우가 아니다. 이 규칙을 되돌리면 왕복이 돌아온다([PROMPT_LADDER_EVALUATION.md](PROMPT_LADDER_EVALUATION.md) §3.3).
+- **검증이 쓴 문서를 보고하지 않았으면 직전에 실린 문서는 "쓴 것"으로 지킨다**(`retryRemovalOrder` — 빈 보고는 "안 썼다"가 아니라 "모른다", `RetrievalEviction` 가드 ①과 같은 규약). 반대로 설계했더니 "새로 들어온 문서"가 **직전에 실리지 않은 하위 문서**까지 포함해, 15개 중 7개만 들어가는 창의 재시도가 1위 + 8~13위로 갈아탔다 1~7위로 돌아오는 **왕복**을 했다(보낸 집합이 매번 달라 조기 종료도 안 걸렸다 — 12K 긴 질문에서 재시도 11 → 19회 · LLM 호출 48 → 64회, 고친 뒤 9 · 44). 근거 없음 반려는 대개 보고가 비어 오므로 드문 경우가 아니다. 이 규칙을 되돌리면 왕복이 돌아온다([PROMPT_LADDER_EVALUATION.md](test/PROMPT_LADDER_EVALUATION.md) §3.3).
 
 ### `service/HistoryPolicy.java`
 
@@ -1017,7 +1020,10 @@ public class Deep {
 
 ### spring.autoconfigure.exclude must keep the Chroma ex
 
-`spring.autoconfigure.exclude` 는 Chroma 와 OpenAI 모델 여섯(chat/embedding/audio-speech/audio-transcription/image/moderation)을 모두 유지한다(CLAUDE.md "Spring AI auto-config excluded"). 앱이 채팅·임베딩 빈을 직접 만들어(`OpenAiClients`) 자동설정이 만드는 것은 어차피 쓰이지 않고, 1.x 에서는 하나라도 빼면 그 자동설정의 `openAiApi` 빈이 `Assert.hasText(api-key)` 로 `LOCAL_LLM_KEY` 가 빈 로컬 전용 기동을 깨뜨렸다. **2.0 에서도 그런지는 확인하지 않았다** — 2.0 에는 `OpenAiApi` 가 없고 자동설정은 SDK 클라이언트 빈(`openAiClient`)을 만든다(2.0.2 jar 로 확인; `OpenAiAutoConfigurationUtil` 에 `Assert.hasText` 가 없다). 그래서 풀 때는 `LOCAL_LLM_KEY` 를 비운 채 기동해 본 뒤에 푼다. FQCN 이 업그레이드로 바뀌면 exclude 가 **조용히 무효**가 되므로 `AutoConfiguration.imports` 로 확인한다(2.0.2 에서 7개 모두 유효).
+`spring.autoconfigure.exclude` 는 Chroma 와 Spring AI 가 등록하는 OpenAI 모델 자동설정 **전부**(chat/responses-chat/embedding/audio-speech/audio-transcription/image/moderation/decision)를 유지한다(CLAUDE.md "Spring AI auto-config excluded"). 앱이 채팅·임베딩 빈을 직접 만들어(`OpenAiClients`) 자동설정이 만드는 것은 어차피 쓰이지 않는다. 하나라도 빠지면 그 자동설정이 `spring.ai.openai.api-key` 를 요구한다 — 1.x 는 `openAiApi` 의 `Assert.hasText(api-key)` 로, **2.1 은 새로 생긴 `OpenAiDecisionAutoConfiguration` 이 `At least one credential source must be specified` 로 기동을 멈췄다**(2026-12-28 실기동).
+
+- **그 사실이 자리표시자에 가려져 있었다.** `application.properties` 에 "아무도 읽지 않는 잔재"라고 적힌 `spring.ai.openai.api-key=${LOCAL_LLM_KEY:sk-fake-key}` 가 있었고, 2.1 이 더한 자동설정 둘(`OpenAiResponsesChat`·`OpenAiDecision`)은 목록 밖이라 그 가짜 키로 쓰지 않는 클라이언트 빈을 만들고 있었다. 잔재를 지우자 기동이 멈췄다 — 단위 테스트는 전체 컨텍스트를 띄우지 않아 아무것도 깨지지 않았다. 지금은 둘을 빼고 `spring.ai.openai.*` 를 지웠다.
+- **업그레이드가 자동설정을 더하거나 이름을 바꾸면 `AutoConfigExclusionTest` 가 빌드를 깬다** — 클래스패스의 `AutoConfiguration.imports` 에서 `org.springframework.ai.model.openai.autoconfigure.*` 를 모아 exclude 와 대조하고, exclude 의 클래스가 모두 등록돼 있는지(이름이 바뀌면 exclude 가 **조용히 무효**) 본다. 새로 나온 자동설정이 정말 필요 없는지는 그때 판단할 것 — 테스트는 목록 밖이라는 사실만 알린다.
 
 ### DocumentIndexer.index
 
@@ -1398,10 +1404,10 @@ Spring Boot 3.5.15 → 4.1.2, Spring AI 1.1.8 → 2.0.2 (Spring Framework 7 · S
 - Boot 4 는 자동설정을 모듈로 쪼갰다 — 스타터 이름이 맞아야 자동설정이 붙는다(예: `flyway-core` 가 아니라 `spring-boot-starter-flyway`).
 - **`spring-boot-starter-security-test` 가 없으면 `@WebMvcTest` 에 `springSecurity()` 가 안 걸려** `@WithMockUser`·`csrf()` 가 무시되고 모든 요청이 302(로그인)가 된다.
 - **웹잡스: `webjars-locator-core` → `webjars-locator-lite`.** core 의 `WebJarsResourceResolver` 가 Spring 7 에서 없어져 템플릿의 버전 없는 `/webjars/bootstrap/css/…` 가 **전부 404**(화면이 스타일 없이 뜬다 — 단위 테스트는 못 본다, 실기동에서만 보였다).
-- `spring.autoconfigure.exclude` 의 FQCN 7개는 그대로 유효하다. 제외의 이유가 2.0 에서도 맞는지는 [아래 규약 항목](#springautoconfigureexclude-must-keep-the-chroma-ex)에 있다.
+- `spring.autoconfigure.exclude` 의 FQCN 은 2.1 에서 9개다(OpenAI 자동설정 둘이 늘었다 — [아래 규약 항목](#springautoconfigureexclude-must-keep-the-chroma-ex)).
 
 ### 정리하지 않은 것 · 확인하지 못한 것
-- **WebClient/Reactor Netty 잔재** — LLM 호출은 OkHttp 라 OpenAI 경로에서는 쓰이지 않지만 다른 Spring AI 모듈이 쓸 수 있어 남겼다: `pom.xml` 의 `reactor-netty-http`·macOS Netty DNS, `logging.level.reactor.netty.http.client`, `LlmRouter`·`LlmErrorText` 의 `WebClient*Exception`/`PrematureCloseException` 갈래와 그 테스트 케이스. 지우려면 실기동 확인이 먼저다. 와이어 로깅이 필요하면 `LlmCurlLogger`(DEBUG/TRACE).
+- **WebClient/Reactor Netty 잔재** — `pom.xml` 의 직접 의존성 `reactor-netty-http` 와 `logging.level.reactor.netty.http.client` 는 2026-12-28 에 지웠다. 그 의존성은 처음부터 중복이었다 — `spring-ai-starter-model-openai` → `spring-boot-starter-webclient` 가 같은 Reactor Netty·`spring-webflux` 를 끌어오므로 jar 의 내용은 그대로이고(macOS DNS 리졸버 둘은 그 경로에 `osx-x86_64` 만 있어 남겼다), 로거는 지나가는 호출이 없어 뺐다. Netty 를 통째로 빼려면 그 스타터에서 `reactor-netty-http` 를 제외해야 하는데, 실기동 확인이 필요해 하지 않았다. 남은 것: `LlmRouter`·`LlmErrorText` 의 `WebClient*Exception`/`PrematureCloseException` 갈래와 그 테스트 케이스(클래스 이름으로 가르므로 Netty 없이도 컴파일된다). 와이어 로깅이 필요하면 `LlmCurlLogger`(DEBUG/TRACE).
 - LM Studio 임베딩에서 `TrackingEmbeddingModel` 의 "did not report token usage" 경고 — 서버가 안 보낸 것인지 앱이 못 읽는 것인지 가리지 못했다(폴백 `TokenEstimator` 가 있어 동작 영향 없음).
 - **Chroma 백엔드의 실기동은 하지 못했다**(단위 테스트까지만). 실기동은 sqlite-vec + LM Studio 로 했다.
 

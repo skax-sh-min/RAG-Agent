@@ -301,13 +301,18 @@ public class OperationsController {
 
     // ── REST API ──────────────────────────────────────────────────────
 
+    /** 이 프로세스의 기동 id — 클래스가 올라갈 때 한 번 만든다. */
+    public static final String BOOT_ID = java.util.UUID.randomUUID().toString();
+
     @GetMapping("/api/v1/health")
     @ResponseBody
     public Map<String, Object> health() {
         return Map.of(
                 "status", "ok",
                 "service", "rag-agent",
-                "timestamp", Instant.now().toString()
+                "timestamp", Instant.now().toString(),
+                // 기동마다 새 값 — 재시작 화면이 바뀌는 것으로 끝을 안다(FIRST_RUN_SETUP_DESIGN §5.4). 공개해도 되는 값이다.
+                "bootId", BOOT_ID
         );
     }
 

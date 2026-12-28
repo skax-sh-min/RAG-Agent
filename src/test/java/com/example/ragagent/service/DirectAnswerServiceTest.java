@@ -68,7 +68,7 @@ class DirectAnswerServiceTest {
         AppProperties props = mock(AppProperties.class);
         // llmSafe() supplies the Direct temperature (§6.18); a real record so directTemperature() works.
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         service = new DirectAnswerService(llmRouter, messageSource, props);
     }
 
@@ -178,7 +178,7 @@ class DirectAnswerServiceTest {
         llmRouter = mock(LlmRouter.class);
         AppProperties props = mock(AppProperties.class);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         DirectAnswerService svc = new DirectAnswerService(llmRouter, messageSource, props);
         ArgumentCaptor<Function<ChatModel, ChatResponse>> callCaptor = ArgumentCaptor.forClass(Function.class);
         when(llmRouter.executeGatedWithUsage(eq(TaskType.TEXT), eq(RoutingMode.COST_FIRST), callCaptor.capture()))
@@ -331,7 +331,7 @@ class DirectAnswerServiceTest {
     private DirectAnswerService withWindow(int windowTokens) {
         AppProperties props = mock(AppProperties.class);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         when(llmRouter.findProviderName(eq(TaskType.TEXT), any())).thenReturn("local");
         var windows = new com.example.ragagent.llm.ProviderContextWindows();
         if (windowTokens > 0) {

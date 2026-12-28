@@ -82,7 +82,7 @@ class AnswerServiceTest {
     /** 전역 max-tokens 를 {@link #MAX_TOKENS} 로 고정한 설정 — 나머지 {@code app.llm} 은 폴백이고, 생각 수준은 {@code thinking} 의 줄이다. */
     private static AppProperties props(Map<String, String> thinking) {
         AppProperties.LlmConfig llm = new AppProperties.LlmConfig(List.of(), 2, 10, 180, "COST_FIRST", 3, 20,
-                null, null, null, null, null, MAX_TOKENS, null, null, thinking);
+                null, null, null, null, null, MAX_TOKENS, null, thinking);
         return new AppProperties(
                 "./data", MAX_RETRY, 800, 100, 100, 7, 0.0, true, 0, false,
                 true, false, 3,

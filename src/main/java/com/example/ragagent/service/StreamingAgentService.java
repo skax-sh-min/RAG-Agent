@@ -172,6 +172,14 @@ public class StreamingAgentService {
      */
     private QuestionLimit questionLimit;
 
+    /** 문서 검색이 설정됐는가 — 없으면(단위 테스트) 검사하지 않는다. 생성자가 여럿이라 세터 주입. */
+    private com.example.ragagent.readiness.FeatureReadinessService readiness;
+
+    @Autowired(required = false)
+    public void setReadiness(com.example.ragagent.readiness.FeatureReadinessService readiness) {
+        this.readiness = readiness;
+    }
+
     /** §6.33 3단계 — Tool 선택(블로킹 경로와 같다). null 이면 이 단계 없이 늘 하던 대로다. */
     private ToolPlanService toolPlanService;
 
@@ -205,6 +213,17 @@ public class StreamingAgentService {
             trySendError(emitter, e.getMessage());
             emitter.complete();
             return;
+        }
+        if (!Boolean.TRUE.equals(form.directMode()) && readiness != null) {
+            // 문서 검색이 설정되지 않았으면 Direct 로 몰래 바꾸지 않고 거절한다(FIRST_RUN_SETUP_DESIGN §6.4).
+            try {
+                readiness.requireDocumentSearch();
+            } catch (com.example.ragagent.exception.FeatureNotConfiguredException e) {
+                log.info("RAG turn refused — {}", e.getMessage());
+                trySendError(emitter, messageSource.getMessage(e.requirement().messageKey(), null, e.getMessage(), locale));
+                emitter.complete();
+                return;
+            }
         }
         long startNs = System.nanoTime();
         String askedAt = DB_FMT.format(Instant.now());

@@ -96,6 +96,11 @@ public class SqliteUserDetailsService implements UserDetailsService {
         }
     }
 
+    /** 계정이 하나라도 있는가 — "새 설치" 판정(FIRST_RUN_SETUP_DESIGN §5.2: 파일이 아니라 users 가 비었는가). */
+    public boolean anyUser() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM users)", Boolean.class));
+    }
+
     public boolean adminExists() {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM users WHERE role = 'ADMIN')", Boolean.class));

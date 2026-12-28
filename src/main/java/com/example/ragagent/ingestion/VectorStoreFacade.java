@@ -20,25 +20,54 @@ import java.util.function.BiConsumer;
 public class VectorStoreFacade {
 
     private final VectorStoreProvider provider;
+    /** sqlite-vec 가 쓸 수 없는 상태면 벡터 연산 앞에서 "설정 안 됨"으로 거절한다 — 없으면(chroma·테스트) 검사하지 않는다. */
+    private com.example.ragagent.config.SqliteVecStatus sqliteVecStatus;
+    private boolean sqliteVec;
 
     public VectorStoreFacade(VectorStoreProvider provider) {
         this.provider = provider;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSqliteVecStatus(com.example.ragagent.config.SqliteVecStatus status,
+                                   @org.springframework.beans.factory.annotation.Value("${app.vectorstore.type:chroma}") String type) {
+        this.sqliteVecStatus = status;
+        this.sqliteVec = "sqlite-vec".equalsIgnoreCase(type == null ? "" : type.trim());
+    }
+
+    /** 벡터를 읽고 쓸 수 있는가 — 준비 상태 계산이 읽는다. */
+    public boolean vectorsReady() {
+        return !sqliteVec || sqliteVecStatus == null || sqliteVecStatus.ready();
+    }
+
+    /** sqlite-vec 를 쓸 수 없으면 그 사유. */
+    public java.util.Optional<com.example.ragagent.exception.FeatureNotConfiguredException> notReady() {
+        return vectorsReady() ? java.util.Optional.empty() : sqliteVecStatus.notReady();
+    }
+
+    private void requireReady() {
+        java.util.Optional<com.example.ragagent.exception.FeatureNotConfiguredException> e = notReady();
+        if (e.isPresent()) throw e.get();
+    }
+
     public List<Document> search(String userId, String query, String version, int topK) {
+        requireReady();
         return provider.search(userId, query, orLatest(version), topK);
     }
 
     public List<List<Document>> searchBatch(String userId, List<String> queries, String version, int topK) {
+        requireReady();
         return provider.searchBatch(userId, queries, orLatest(version), topK);
     }
 
     public void add(String userId, String version, List<Document> docs) {
+        requireReady();
         provider.add(userId, orLatest(version), docs);
     }
 
     public void add(String userId, String version, List<Document> docs,
                      BiConsumer<Integer, Integer> onProgress) {
+        requireReady();
         provider.add(userId, orLatest(version), docs, onProgress);
     }
 
@@ -48,7 +77,9 @@ public class VectorStoreFacade {
 
     /** 문서 편집 저장 — 임베딩과 쓰기를 나눈다({@link VectorStoreProvider#embed}). */
     public List<float[]> embed(List<Document> docs) {
-        return docs == null || docs.isEmpty() ? List.of() : provider.embed(docs);
+        if (docs == null || docs.isEmpty()) return List.of();
+        requireReady();
+        return provider.embed(docs);
     }
 
     public void write(String version, List<Document> docs, List<float[]> embeddings) {

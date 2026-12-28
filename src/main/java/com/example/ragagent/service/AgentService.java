@@ -102,6 +102,14 @@ public class AgentService {
     /** §6.33 3단계 — Tool 선택. 세터 주입인 이유는 {@link #setQuestionLimit} 와 같다. null 이면 이 단계 없이 늘 하던 대로다. */
     private ToolPlanService toolPlanService;
 
+    private com.example.ragagent.readiness.FeatureReadinessService readiness;
+
+    /** 문서 검색이 설정됐는가 — 없으면(단위 테스트) 검사하지 않는다. */
+    @Autowired(required = false)
+    public void setReadiness(com.example.ragagent.readiness.FeatureReadinessService readiness) {
+        this.readiness = readiness;
+    }
+
     @Autowired(required = false)
     public void setToolPlanService(ToolPlanService toolPlanService) {
         this.toolPlanService = toolPlanService;
@@ -114,6 +122,9 @@ public class AgentService {
                     request.responseMode(), false);
         } else {
             PromptInjectionGuard.validateChat(request.question());
+        }
+        if (!request.directMode() && readiness != null) {
+            readiness.requireDocumentSearch();   // 설정 없는 검색은 Direct 로 바꾸지 않고 거절(FIRST_RUN_SETUP_DESIGN §6.4)
         }
         String userId = ctx.userId();
         log.debug("[AgentService] chat start — directMode={} routingMode={} thread={} locale={}",

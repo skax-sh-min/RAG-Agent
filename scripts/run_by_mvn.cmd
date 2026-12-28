@@ -19,10 +19,12 @@ echo =======================================================
 echo working directory: %CD%
 
 set "ENV_FILE=.env"
+REM No .env is fine: on a first run open /setup in a browser. An app started by
+REM Maven is not supervised (Maven turns exit code 3 into 1), so Restart only
+REM explains how.
 if not exist "%ENV_FILE%" (
-    echo ERROR: .env not found at %CD%\%ENV_FILE%
-    echo        copy .env.example .env, fill in the values and run again.
-    goto :end
+    echo NOTICE: no .env at %CD% - starting without environment variables. On a first run open /setup in a browser.
+    goto :env_done
 )
 
 REM The project's Maven wrapper runs the build: it pins the Maven version
@@ -35,6 +37,7 @@ if not exist "%CD%\mvnw.cmd" (
 
 echo Loading...
 for /f "usebackq tokens=1,* delims==" %%A in (`findstr /v "^#" .env`) do SET %%A=%%B
+:env_done
 
 REM overrides the .env value - change this line to use another port
 set "SERVER_PORT=8081"

@@ -30,6 +30,8 @@ import static org.mockito.Mockito.mock;
  * ({@code LlmConfig.verifyLocalModel()}). A real embedded {@link HttpServer} stands in for the
  * local LLM server so these tests exercise the actual HTTP round trip, not a mock.
  */
+// AppProperties 의 프로바이더 겹침(정적)을 묶는 ProviderCatalogStartupTest 와 겹쳐 돌면 서로의 프로바이더를 본다.
+@org.junit.jupiter.api.parallel.ResourceLock("global-state")
 class LlmConfigVerificationTest {
 
     private static final LlmUsageRepository USAGE = mock(LlmUsageRepository.class);
@@ -81,13 +83,13 @@ class LlmConfigVerificationTest {
                 "local", baseUrl, "", model, "BOTH", "LOCAL", 1, true, null, null, null);
     }
 
-    private AppProperties propsWith(AppProperties.ProviderConfig provider, boolean verifyOnStartup) {
-        return propsWith(List.of(provider), verifyOnStartup);
+    private AppProperties propsWith(AppProperties.ProviderConfig provider) {
+        return propsWith(List.of(provider));
     }
 
-    private AppProperties propsWith(List<AppProperties.ProviderConfig> providers, boolean verifyOnStartup) {
+    private AppProperties propsWith(List<AppProperties.ProviderConfig> providers) {
         var llm = new AppProperties.LlmConfig(
-                providers, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, verifyOnStartup);
+                providers, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 0, false, true, false, 3,
                 null, llm, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -99,7 +101,7 @@ class LlmConfigVerificationTest {
     void modelFound_registersProvider() throws IOException {
         String baseUrl = startModelsServer(
                 "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-e4b\"},{\"id\":\"other-model\"}]}", 200);
-        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"), true);
+        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"));
 
         LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
@@ -113,7 +115,7 @@ class LlmConfigVerificationTest {
         // LM Studio reports `google/gemma-4-e4b`; the operator wrote just `gemma-4-e4b`.
         String baseUrl = startModelsServer(
                 "{\"object\":\"list\",\"data\":[{\"id\":\"google/gemma-4-e4b\"},{\"id\":\"qwen3-8b\"}]}", 200);
-        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"), true);
+        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"));
 
         LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
@@ -129,7 +131,7 @@ class LlmConfigVerificationTest {
     void ambiguousModelName_failsStartup() throws IOException {
         String baseUrl = startModelsServer(
                 "{\"object\":\"list\",\"data\":[{\"id\":\"google/gemma-4-e4b\"},{\"id\":\"google/gemma-4-e2b\"}]}", 200);
-        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4"), true);
+        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4"));
 
         assertThatThrownBy(() -> new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations()))
@@ -144,7 +146,7 @@ class LlmConfigVerificationTest {
     void exactModelName_isNotAmbiguous() throws IOException {
         String baseUrl = startModelsServer(
                 "{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-e4b-it\"},{\"id\":\"gemma-4-e4b\"}]}", 200);
-        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"), true);
+        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"));
 
         LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations());
@@ -157,7 +159,7 @@ class LlmConfigVerificationTest {
     void modelMissing_failsStartup() throws IOException {
         String baseUrl = startModelsServer(
                 "{\"object\":\"list\",\"data\":[{\"id\":\"other-model\"}]}", 200);
-        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"), true);
+        AppProperties props = propsWith(localProvider(baseUrl, "gemma-4-e4b"));
 
         assertThatThrownBy(() -> new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), new ThinkingObservations()))
@@ -167,14 +169,20 @@ class LlmConfigVerificationTest {
     }
 
     @Test
-    @DisplayName("G3: server unreachable — startup fails")
-    void serverUnreachable_failsStartup() {
-        AppProperties props = propsWith(localProvider("http://127.0.0.1:1/v1", "gemma-4-e4b"), true);
+    @DisplayName("G3: 닿지 않는 서버는 기동을 막지 않는다 — 설정한 모델명 그대로 5초 차단된 채 등록하고, 서버가 답하면 쓴다")
+    void serverUnreachable_startsBlocked() {
+        AppProperties props = propsWith(localProvider("http://127.0.0.1:1/v1", "gemma-4-e4b"));
+        CircuitBreaker breaker = new CircuitBreaker(2);
 
-        assertThatThrownBy(() -> new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
-                new ProviderThinkingDialects(), new ThinkingObservations()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("unreachable");
+        LlmRouter router = new LlmConfig().llmRouter(props, USAGE, breaker, new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
+                new ProviderThinkingDialects(), new ThinkingObservations());
+
+        assertThat(router.allProviders()).singleElement().satisfies(p -> {
+            assertThat(p.name()).isEqualTo("local");
+            assertThat(p.model()).as("확인하지 못했으니 설정값 그대로").isEqualTo("gemma-4-e4b");
+        });
+        assertThat(breaker.isBlocked("local")).isTrue();
+        assertThat(breaker.secondsUntilUnblocked("local")).as("복제본이 없으면 짧게").isLessThanOrEqualTo(5);
     }
 
     // ── 복제본(같은 type·priority 의 LOCAL 서버)이 있을 때 ─────────────────────
@@ -198,7 +206,7 @@ class LlmConfigVerificationTest {
         CircuitBreaker breaker = new CircuitBreaker(2);
         AppProperties props = propsWith(List.of(
                 provider("local", UNREACHABLE, "gemma-4-e4b", "BOTH", 1),
-                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)));
 
         LlmRouter router = build(props, breaker);
 
@@ -211,29 +219,34 @@ class LlmConfigVerificationTest {
     }
 
     @Test
-    @DisplayName("G3: 복제본이 둘 다 닿지 않으면 예전처럼 기동을 멈춘다")
-    void allReplicasUnreachable_failsStartup() {
+    @DisplayName("G3: 복제본이 둘 다 닿지 않아도 기동한다 — 둘 다 차단된 채 등록")
+    void allReplicasUnreachable_startsBothBlocked() {
         AppProperties props = propsWith(List.of(
                 provider("local", UNREACHABLE, "gemma-4-e4b", "BOTH", 1),
-                provider("local-2", "http://127.0.0.1:2/v1", "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local-2", "http://127.0.0.1:2/v1", "gemma-4-e4b", "BOTH", 1)));
+        CircuitBreaker breaker = new CircuitBreaker(2);
 
-        assertThatThrownBy(() -> build(props, new CircuitBreaker(2)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("unreachable");
+        LlmRouter router = build(props, breaker);
+
+        assertThat(router.allProviders()).extracting(com.example.ragagent.llm.LlmProvider::name).containsExactly("local", "local-2");
+        assertThat(breaker.isBlocked("local")).isTrue();
+        assertThat(breaker.isBlocked("local-2")).isTrue();
     }
 
     @Test
-    @DisplayName("G3: priority 가 다른 LOCAL 서버는 복제본이 아니다 — 소형 모델 서버가 닿지 않으면 기동을 멈춘다")
-    void unreachableNonReplica_failsStartupEvenIfAnotherLocalAnswers() throws IOException {
+    @DisplayName("G3: priority 가 다른 LOCAL 서버는 복제본이 아니다 — 소형 모델 서버가 닿지 않아도 기동하고 그 서버만 짧게 차단")
+    void unreachableNonReplica_startsBlockedWithoutStoppingTheOthers() throws IOException {
         String live = startModelsServer("{\"object\":\"list\",\"data\":[{\"id\":\"gemma-4-e4b\"}]}", 200);
         AppProperties props = propsWith(List.of(
                 provider("local-fast", UNREACHABLE, "qwen-0.8b", "MICRO_TEXT", 0),
-                provider("local", live, "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local", live, "gemma-4-e4b", "BOTH", 1)));
+        CircuitBreaker breaker = new CircuitBreaker(2);
 
-        assertThatThrownBy(() -> build(props, new CircuitBreaker(2)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("local-fast")
-                .hasMessageContaining("unreachable");
+        build(props, breaker);
+
+        assertThat(breaker.isBlocked("local-fast")).isTrue();
+        assertThat(breaker.secondsUntilUnblocked("local-fast")).isLessThanOrEqualTo(5);
+        assertThat(breaker.isBlocked("local")).isFalse();
     }
 
     @Test
@@ -242,7 +255,7 @@ class LlmConfigVerificationTest {
         String live = startModelsServer("{\"object\":\"list\",\"data\":[{\"id\":\"other-model\"}]}", 200);
         AppProperties props = propsWith(List.of(
                 provider("local", UNREACHABLE, "gemma-4-e4b", "BOTH", 1),
-                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)));
 
         assertThatThrownBy(() -> build(props, new CircuitBreaker(2)))
                 .isInstanceOf(IllegalStateException.class)
@@ -257,7 +270,7 @@ class LlmConfigVerificationTest {
         CircuitBreaker breaker = new CircuitBreaker(2);
         AppProperties props = propsWith(List.of(
                 provider("local", loading, "gemma-4-e4b", "BOTH", 1),
-                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)));
 
         LlmRouter router = build(props, breaker);
 
@@ -272,7 +285,7 @@ class LlmConfigVerificationTest {
         String wrongPath = startExtraServer("{\"error\":\"not found\"}", 404, "application/json");
         AppProperties props = propsWith(List.of(
                 provider("local", wrongPath, "gemma-4-e4b", "BOTH", 1),
-                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)));
 
         assertThatThrownBy(() -> build(props, new CircuitBreaker(2)))
                 .isInstanceOf(IllegalStateException.class)
@@ -287,21 +300,10 @@ class LlmConfigVerificationTest {
         String otherService = startExtraServer("<html><body>dashboard</body></html>", 200, "text/html");
         AppProperties props = propsWith(List.of(
                 provider("local", otherService, "gemma-4-e4b", "BOTH", 1),
-                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)), true);
+                provider("local-2", live, "gemma-4-e4b", "BOTH", 1)));
 
         assertThatThrownBy(() -> build(props, new CircuitBreaker(2)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("without a model list");
-    }
-
-    @Test
-    @DisplayName("G3: verify-local-models-on-startup=false skips the check entirely")
-    void verificationDisabled_skipsCheckEvenOnUnreachableServer() {
-        AppProperties props = propsWith(localProvider("http://127.0.0.1:1/v1", "gemma-4-e4b"), false);
-
-        LlmRouter router = new LlmConfig().llmRouter(props, USAGE, new CircuitBreaker(2), new ProviderToggle(), new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
-                new ProviderThinkingDialects(), new ThinkingObservations());
-
-        assertThat(router.hasLocalProvider()).isTrue();
     }
 }

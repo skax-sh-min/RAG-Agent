@@ -36,15 +36,33 @@ public class ClientIpResolver {
      * reports no remote address, so callers can use the value as a map/hash key unconditionally.
      */
     public String resolve(HttpServletRequest req) {
+        HttpServletRequest raw = raw(req);
         if (trustForwardedFor) {
-            String forwarded = req.getHeader("X-Forwarded-For");
+            String forwarded = raw.getHeader("X-Forwarded-For");
             if (forwarded != null && !forwarded.isBlank()) {
                 // Left-most entry is the original client; the rest are proxy hops.
                 String first = forwarded.split(",")[0].trim();
                 if (!first.isEmpty()) return first;
             }
         }
-        String remote = req.getRemoteAddr();
+        String remote = raw.getRemoteAddr();
         return (remote == null || remote.isBlank()) ? "unknown" : remote;
+    }
+
+    /**
+     * 컨테이너가 준 요청 그대로 — 감싼 요청을 모두 벗긴다.
+     *
+     * <p><b>왜 필요한가.</b> {@code server.request.header.forwarded.strategy=framework} 가 거는 Spring 의
+     * {@code ForwardedHeaderFilter} 는 <b>누가 보냈든</b> {@code X-Forwarded-For} 로 {@code getRemoteAddr()} 를 바꾸고
+     * 그 헤더를 지운 요청으로 감싼다. 그래서 감싼 요청의 {@code getRemoteAddr()} 를 읽으면 {@code app.trust-forwarded-for=false}
+     * 여도 헤더 하나로 IP 를 꾸밀 수 있었다(2026-12-28 jar 로 확인 — 요청 제한 우회·IP 기반 방문자 구분 흔들림). 가장 안쪽 요청의
+     * 주소가 실제 소켓의 상대이고, 헤더도 거기에는 남아 있다.
+     */
+    public static HttpServletRequest raw(HttpServletRequest req) {
+        jakarta.servlet.ServletRequest cur = req;
+        while (cur instanceof jakarta.servlet.ServletRequestWrapper w) {
+            cur = w.getRequest();
+        }
+        return cur instanceof HttpServletRequest http ? http : req;
     }
 }

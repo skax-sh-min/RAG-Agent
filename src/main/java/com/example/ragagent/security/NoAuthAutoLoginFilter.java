@@ -153,6 +153,7 @@ public class NoAuthAutoLoginFilter extends OncePerRequestFilter {
 
     private boolean isPassThrough(String path) {
         return path.equals("/setup")
+                || path.startsWith("/setup/")      // 첫 실행 마법사의 연결 시험·저장(확인 코드로 지킨다)
                 || path.equals("/error")
                 // MCP 는 API 키로 인증하는 전용 체인이 맡는다(McpSecurityConfig). 이 필터는 서블릿 필터로도 돌아서, 통과시키지 않으면
                 // 관리자가 없을 때 /setup 으로 302 를 보내거나 키로 만든 principal 을 게스트로 덮어쓴다.

@@ -76,7 +76,7 @@ class ProviderCatalogStartupTest {
         var local = new AppProperties.ProviderConfig("local", baseUrl, "", "gemma-4-e4b", "BOTH", "LOCAL", 1,
                 true, null, null, null);
         var llm = new AppProperties.LlmConfig(
-                List.of(local), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 12_000, 1, true);
+                List.of(local), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 12_000, 1);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 0, false, true, false, 3,
                 null, llm, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -131,8 +131,8 @@ class ProviderCatalogStartupTest {
     }
 
     @Test
-    @DisplayName("화면에서 추가한 LOCAL 이 닿지 않으면 이번 기동에는 등록하지 않는다 — 나머지는 그대로 뜬다")
-    void anUnreachableAddedProviderIsSkipped() {
+    @DisplayName("화면에서 추가한 LOCAL 이 닿지 않으면 되돌리지 않고 차단된 채 등록한다 — 서버가 뜨면 저절로 쓴다(FIRST_RUN_SETUP_DESIGN §5.1)")
+    void anUnreachableAddedProviderStartsBlocked() {
         repo.upsert(new ProviderOverride("extra", "http://127.0.0.1:1/v1", "m", "TEXT", "LOCAL", 0, null, true, false));
         AppProperties props = props();
         ProviderContextWindows windows = new ProviderContextWindows();
@@ -141,8 +141,9 @@ class ProviderCatalogStartupTest {
         LlmRouter router = boot(props, catalog, windows);
 
         assertThat(router.hasLocalProvider()).isTrue();
-        assertThat(props.llmSafe().providers()).extracting(AppProperties.ProviderConfig::name).containsExactly("local");
-        assertThat(catalog.editOf("extra").startupFailure()).isNotBlank();
+        assertThat(props.llmSafe().providers()).extracting(AppProperties.ProviderConfig::name).contains("local", "extra");
+        assertThat(router.allProviders()).extracting(com.example.ragagent.llm.LlmProvider::name).contains("extra");
+        assertThat(catalog.editOf("extra").startupFailure()).isNullOrEmpty();
     }
 
     @Test

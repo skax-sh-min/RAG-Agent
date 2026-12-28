@@ -211,7 +211,7 @@ class AuthControllerTest {
 
         mvc.perform(get("/setup"))
                 .andExpect(status().isOk())
-                .andExpect(view().name("auth/setup"));
+                .andExpect(view().name("setup/wizard"));
     }
 
     @Test
@@ -246,7 +246,7 @@ class AuthControllerTest {
 
         mvc.perform(get("/setup"))
                 .andExpect(status().isOk())
-                .andExpect(view().name("auth/setup"));
+                .andExpect(view().name("setup/wizard"));
     }
 
     // ── POST /signup 입력 검증 ───────────────────────────────────────────────

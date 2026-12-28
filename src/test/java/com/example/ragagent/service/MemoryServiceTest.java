@@ -32,7 +32,7 @@ class MemoryServiceTest {
     private static AppProperties propsWithMaxTokens(int maxTokens, java.util.Map<String, String> thinking) {
         AppProperties props = mock(AppProperties.class);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                java.util.List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, maxTokens, 1, true, thinking));
+                java.util.List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, maxTokens, 1, thinking));
         return props;
     }
 

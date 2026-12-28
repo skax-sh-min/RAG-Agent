@@ -307,6 +307,12 @@ public class ChatController {
             model.addAttribute("errorMessage",
                     LlmOutageMessages.resolve(messageSource, e, LocaleContextHolder.getLocale()));
             return "fragments/message-error :: message";
+        } catch (com.example.ragagent.exception.FeatureNotConfiguredException e) {
+            // 장애가 아니라 설정이 없다(FIRST_RUN_SETUP_DESIGN §6.4) — 소진 문구로 덮지 않는다.
+            log.info("Feature not configured: {}", e.getMessage());
+            model.addAttribute("errorMessage", messageSource.getMessage(
+                    e.requirement().messageKey(), null, LocaleContextHolder.getLocale()));
+            return "fragments/message-error :: message";
         } catch (LlmBackpressureException e) {
             log.warn("LLM backpressure: {}", e.getMessage());       // 고장이 아니라 잠시 꽉 찬 것 — 기다리면 된다고 말한다
             model.addAttribute("errorMessage", messageSource.getMessage(

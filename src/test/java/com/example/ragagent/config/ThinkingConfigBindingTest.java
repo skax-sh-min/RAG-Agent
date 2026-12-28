@@ -69,7 +69,7 @@ class ThinkingConfigBindingTest {
     @DisplayName("편의 생성자(테스트용)는 수준 맵이 비어 출하값으로, dialect 는 auto 로 돈다")
     void convenienceConstructorsDefaultToShippedAndAuto() {
         var llm = new AppProperties.LlmConfig(List.of(), 2, 10, 180, "COST_FIRST", 3, 20,
-                0.0, 0.1, 0.0, 0.7, true, 6000, 1, false);
+                0.0, 0.1, 0.0, 0.7, true, 6000, 1);
         var provider = new AppProperties.ProviderConfig("p", "http://x/v1", "", "m", "BOTH", "LOCAL", 1, true,
                 null, null, null);
 

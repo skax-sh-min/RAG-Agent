@@ -80,7 +80,7 @@ class SettingsServiceTest {
                     n, "http://x/v1", "key", "model", "BOTH", "LOCAL", 1, true, null, null, null));
         }
         AppProperties.LlmConfig llm = new AppProperties.LlmConfig(
-                pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false);
+                pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 5, false,
                 true, false, 3, null,
@@ -94,7 +94,7 @@ class SettingsServiceTest {
         nameToRole.forEach((name, role) -> pcs.add(new AppProperties.ProviderConfig(
                 name, "http://x/v1", "key", "model", "BOTH", role, 1, true, null, null, null)));
         AppProperties.LlmConfig llm = new AppProperties.LlmConfig(
-                pcs, 2, 10, 180, routingMode, 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false);
+                pcs, 2, 10, 180, routingMode, 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 5, false,
                 true, false, 3, null,
@@ -463,7 +463,7 @@ class SettingsServiceTest {
                 new AppProperties.ProviderConfig("local", "http://x/v1", null, "m", "BOTH", "LOCAL", 1, true, null, null, null),
                 new AppProperties.ProviderConfig("openai", "https://y/v1", "", "m", "BOTH", "PREMIUM", 1, true, null, null, null));
         AppProperties p = mock(AppProperties.class);
-        when(p.llmSafe()).thenReturn(new AppProperties.LlmConfig(pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false));
+        when(p.llmSafe()).thenReturn(new AppProperties.LlmConfig(pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         ProviderToggle tg = new ProviderToggle();
         SettingsService svc = new SettingsService(repo, p, audit, circuitBreaker, tg, new ProviderContextWindows(), quotaService());
 
@@ -531,7 +531,7 @@ class SettingsServiceTest {
 
     private static AppProperties propsWithProviderConfigs(List<AppProperties.ProviderConfig> pcs) {
         AppProperties.LlmConfig llm = new AppProperties.LlmConfig(
-                pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false);
+                pcs, 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 5, false,
                 true, false, 3, null,
@@ -666,7 +666,7 @@ class SettingsServiceTest {
                 .satisfies(g -> assertThat(g.items()).extracting(SettingsView.SettingItem::label).containsExactly(
                         "settings.item.llm-connect-timeout", "settings.item.llm-read-timeout",
                         "settings.item.llm-default-provider-concurrency", "settings.item.llm-permit-wait-timeout",
-                        "settings.item.llm-verify-local-models", "settings.item.embed-usage-fallback",
+                        "settings.item.embed-usage-fallback",
                         "settings.item.rerank-max-concurrent", "settings.item.embed-api-key", "settings.item.rerank-api-key",
                         "settings.item.sqlite-vec-entrypoint", "settings.item.chroma-host", "settings.item.chroma-port"));
     }
@@ -755,12 +755,11 @@ class SettingsServiceTest {
     // ── 운영 카드: 로그 수준 · DB 백업 · 조회 전용 대화 설정 ─────────────────────────────────────────
 
     @Test
-    @DisplayName("로그 수준 — 저장하면 세 로거에 즉시 걸리고(대소문자 무관, 대문자로 저장), 기본값으로 되돌리면 각 로거의 설정값으로 돌아간다")
+    @DisplayName("로그 수준 — 저장하면 두 로거에 즉시 걸리고(대소문자 무관, 대문자로 저장), 기본값으로 되돌리면 각 로거의 설정값으로 돌아간다")
     void logLevel_appliesToTheThreeLoggersAndResetsToConfigured() {
         org.springframework.mock.env.MockEnvironment env = new org.springframework.mock.env.MockEnvironment()
                 .withProperty("logging.level.com.example.ragagent", "INFO")
-                .withProperty("logging.level.org.springframework.ai.openai", "WARN")
-                .withProperty("logging.level.reactor.netty.http.client", "INFO");
+                .withProperty("logging.level.org.springframework.ai.openai", "WARN");
         service.setEnvironment(env);
         Logger app = com.example.ragagent.LogbackTestSupport.logger("com.example.ragagent");
         Logger openai = com.example.ragagent.LogbackTestSupport.logger("org.springframework.ai.openai");
@@ -785,7 +784,6 @@ class SettingsServiceTest {
         } finally {
             app.setLevel(appBefore);
             openai.setLevel(openaiBefore);
-            (com.example.ragagent.LogbackTestSupport.logger("reactor.netty.http.client")).setLevel(null);
         }
     }
 
@@ -850,5 +848,18 @@ class SettingsServiceTest {
         assertThat(full.groups().stream().flatMap(g -> g.items().stream())
                 .filter(i -> i.label().equals("settings.item.embed-api-key")).findFirst().orElseThrow().value())
                 .isEqualTo("emb***456");
+    }
+
+    @Test
+    @DisplayName("ui.readiness-muted — 기능 id 집합: 목록 순서·중복 없이 저장, 모르는 id·빈 값은 400, 지우면 빈 값")
+    void readinessMutedIdSet() {
+        assertThat(service.update(SettingsKeys.UI_READINESS_MUTED, " rag, chat ,rag")).isEqualTo("chat,rag");
+        assertThat(AppProperties.hotString(SettingsKeys.UI_READINESS_MUTED, "")).isEqualTo("chat,rag");
+        assertThatThrownBy(() -> service.update(SettingsKeys.UI_READINESS_MUTED, "chat,bogus"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.update(SettingsKeys.UI_READINESS_MUTED, " , "))
+                .isInstanceOf(IllegalArgumentException.class);
+        service.reset(SettingsKeys.UI_READINESS_MUTED);
+        assertThat(AppProperties.hotString(SettingsKeys.UI_READINESS_MUTED, "")).isEmpty();
     }
 }

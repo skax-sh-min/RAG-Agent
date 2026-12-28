@@ -59,7 +59,7 @@ class RetrievalModeBoostTest {
         when(props.searchCandidateMultiplierSafe()).thenReturn(3);
         when(props.chunkSizeSafe()).thenReturn(chunkSize);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, MAX_TOKENS, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, MAX_TOKENS, 1));
 
         LlmRouter router = mock(LlmRouter.class);
         RouterTestSupport.executeOn(router, new LlmProvider(

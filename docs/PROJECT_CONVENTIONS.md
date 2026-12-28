@@ -73,7 +73,9 @@ Dockerfile / docker-compose.yml
 LICENSE / NOTICE
 README.md / README.kr.md ← 영어·한국어 두 벌
 CLAUDE.md                ← 에이전트·개발자용 프로젝트 가이드 (자주 안 바뀌는 것만)
-docs/                    ← 상세 문서
+docs/                    ← 상세 문서 (매뉴얼·PLAN·PITFALLS 같은 주요 문서)
+  design/                ← 설계·구조 문서(DB 표·처리 흐름·UI·오류 코드)와 화면 시안(mockups/)
+  test/                  ← 측정·평가 기록 (*_EVALUATION.md)
 scripts/                 ← 실행·릴리즈·평가 스크립트, hooks/
 src/main/java, src/main/resources (application.properties, messages*.properties, db/migration, templates, static)
 src/test/...
@@ -87,11 +89,12 @@ data/                    ← 런타임 데이터 (gitignore)
 | `CLAUDE.md` | 스택·구조·파일 역할 한 줄·규약·하드 제약 | **자주 바뀌지 않는 것만**. 근거·사고 기록은 링크(`↗`)로 PITFALLS 에 보낸다 |
 | `docs/PITFALLS.md` | 각 규칙의 결정 근거 · 함정 · 실패 기록 | "불필요해 보이는 코드가 왜 거기 있는지" 를 설명하는 곳. 해당 파일을 고치기 전에 읽는다 |
 | `docs/PLAN.md` | 개발 계획(마스터) | 대시보드 먼저, 완료 항목은 제자리에서 요약, **섹션 번호는 바꾸지 않는다**(소스 주석이 `§6.29` 처럼 인용한다) |
-| `docs/DATABASE.md` | 테이블·컬럼·메타데이터 키 | 스키마를 바꾸면 같은 커밋에서 고친다 |
+| `docs/design/DATABASE.md` | 테이블·컬럼·메타데이터 키 | 스키마를 바꾸면 같은 커밋에서 고친다 |
 | `docs/OPERATOR_MANUAL.md` | 설치·환경변수·실행·백업·업데이트·릴리즈 절차 | 운영자가 그대로 따라 할 수 있는 명령 단위 |
 | `docs/ADMIN_MANUAL.md` / `docs/USER_MANUAL.md` | 화면 사용법 | |
-| `docs/*_EVALUATION.md` | 기본값·상수를 **측정으로 정한 결과**(환경·방법·표·재현 방법) | 값을 바꾸려면 같은 하네스로 다시 재고 문서도 고친다 |
-| `docs/UI.md` / `docs/ERROR_CODES.md` | UI 구조 · 오류 코드 표 | |
+| `docs/design/` | 큰 기능의 설계(근거·화면·단계·정할 것) · 구조 참조(DB 표·처리 흐름·LLM 라우팅·UI·오류 코드) · 화면 시안(`mockups/`) | 구현하며 달라진 점은 그 문서에 적는다 |
+| `docs/test/*_EVALUATION.md` | 기본값·상수를 **측정으로 정한 결과**(환경·방법·표·재현 방법) | 값을 바꾸려면 같은 하네스로 다시 재고 문서도 고친다 |
+| `docs/design/UI.md` / `docs/design/ERROR_CODES.md` | UI 구조 · 오류 코드 표 | |
 
 - 기본값을 바꾸면 그 값이 복제된 곳(코드 상수·`application.properties`·`.env.example*`·README 두 벌·매뉴얼 표·테스트)을 **전부 grep 해서** 함께 고친다. 측정 기록·사고 기록의 옛 숫자는 고치지 말고 "이후 바뀌었다" 메모를 단다.
 - 큰 문서를 일괄 편집한 뒤에는 `git diff HEAD -- <파일> | grep -E "^[-+]#{2,4} "` 로 **헤더가 의도치 않게 사라지지 않았는지** 확인한다.
@@ -157,7 +160,7 @@ data/                    ← 런타임 데이터 (gitignore)
 - 업로드는 매직바이트 검증(422) · 크기 상한(413) · 저장 용량 상한(413)을 **쓰기 전에** 확인한다.
 - 레이트 리밋 버킷 키는 "진짜 사용자 하나" 일 때만 userId, 아니면 IP. 클라이언트 IP 판정은 클래스 하나(`ClientIpResolver`)가 맡고 `X-Forwarded-For` 는 설정으로 신뢰할 때만 읽는다.
 - 신뢰 경계 밖 텍스트(업로드 문서·LLM 출력·사용자 입력)를 HTML 로 렌더할 때는 살균기(DOMPurify)가 **있을 때만** 렌더하고 없으면 평문(§4).
-- 오류 응답은 RFC 9457 `ProblemDetail` + 앱 오류 코드(`docs/ERROR_CODES.md`).
+- 오류 응답은 RFC 9457 `ProblemDetail` + 앱 오류 코드(`docs/design/ERROR_CODES.md`).
 
 ---
 
@@ -223,7 +226,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 | DB 테스트 | 손으로 만든 축소 스키마 금지 — 앱과 **같은 마이그레이션을 적용한** 임시 DB(`SqliteTestDatabase.open()`) |
 | Web 테스트 | `@WebMvcTest` 에는 `spring-boot-starter-webmvc-test`·`security-test` 의존성(없으면 보안이 안 걸려 전부 302) |
 | 결과 확인 | `mvn -q test` 는 성공 시 아무것도 안 찍는다 — 합계는 `target/surefire-reports/TEST-*.xml` 에서 |
-| 측정형 테스트 | 기본값을 정하는 평가 하네스는 일반 테스트와 분리(시스템 프로퍼티로 켤 때만)하고 결과를 `*_EVALUATION.md` 에 남긴다 |
+| 측정형 테스트 | 기본값을 정하는 평가 하네스는 일반 테스트와 분리(시스템 프로퍼티로 켤 때만)하고 결과를 `docs/test/*_EVALUATION.md` 에 남긴다 |
 
 ---
 

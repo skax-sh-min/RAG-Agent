@@ -779,7 +779,7 @@
 }
 #app-manage-card .btn:disabled .am-lock { display: inline; }
 
-/* ── 문서 편집(docs/DOCUMENT_EDITOR_DESIGN.md) ────────────────────────────
+/* ── 문서 편집(docs/design/DOCUMENT_EDITOR_DESIGN.md) ────────────────────────────
    제목 목록 : 이어진 문서 : 도구와 저장. 화면 전체를 쓰고 칸마다 따로 스크롤한다.
    바뀐 청크의 종류는 색 + 글로 함께 말한다(고침 · 새 청크 · 지움 · 따라 바뀜). */
 :root {

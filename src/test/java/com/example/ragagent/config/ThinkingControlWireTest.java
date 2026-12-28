@@ -47,6 +47,14 @@ import static org.mockito.Mockito.mock;
 @ResourceLock("global-state")   // 수준을 정적 오버라이드 계층을 거쳐 읽는다 — AppPropertiesOverrideTest 가 같은 키를 바꾼다
 class ThinkingControlWireTest {
 
+    /** 기동 검증(G3)을 끈 설정 — 이 테스트는 가짜 주소·HTTP 서버로 라우터를 만든다(검증 자체는 LlmConfigVerificationTest). */
+    private static LlmConfig unverified() {
+        LlmConfig c = new LlmConfig();
+        c.skipStartupVerificationForTests();
+        return c;
+    }
+
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String KWARGS = ThinkingDialect.TEMPLATE_KWARGS_FIELD;
 
@@ -103,7 +111,7 @@ class ThinkingControlWireTest {
 
     private static AppProperties props(AppProperties.ProviderConfig provider, Map<String, String> thinking) {
         var llm = new AppProperties.LlmConfig(
-                List.of(provider), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, false, thinking);
+                List.of(provider), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, thinking);
         return new AppProperties(
                 "./data", 2, 800, 100, 100, 7, 0.0, true, 0, false, true, false, 3,
                 null, llm, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -111,7 +119,7 @@ class ThinkingControlWireTest {
     }
 
     private static LlmRouter router(AppProperties props, CircuitBreaker breaker, ThinkingObservations observations) {
-        return new LlmConfig().llmRouter(props, mock(LlmUsageRepository.class), breaker, new ProviderToggle(),
+        return unverified().llmRouter(props, mock(LlmUsageRepository.class), breaker, new ProviderToggle(),
                 new BackgroundLlmConcurrencyTracker(), new ProviderContextWindows(), new TokenEstimateCalibration(),
                 new ProviderThinkingDialects(), observations);
     }

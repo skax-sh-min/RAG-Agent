@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<body>
+
+<!--/* 설정 화면 맨 위 「준비 상태」 카드 — FIRST_RUN_SETUP_DESIGN §6.5 ①. 관리자 전용(GET /admin/readiness · POST /admin/readiness/refresh).
+       상태 다섯과 판정 순서는 ReadinessRules, 문구 키는 readiness.* 이다. */-->
+<div th:fragment="card" id="readiness-card" class="card mb-4">
+    <div class="card-header d-flex align-items-center gap-2">
+        <span class="fw-semibold" th:text="#{readiness.title}">준비 상태</span>
+        <span class="small text-muted"
+              th:text="#{readiness.core.count(${readiness.coreReady()}, ${readiness.core().size()})}">핵심 1/3</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto"
+                hx-post="/admin/readiness/refresh" hx-target="#readiness-card" hx-swap="outerHTML"
+                th:text="#{readiness.refresh}">다시 확인</button>
+    </div>
+    <div class="card-body py-2">
+        <div th:if="${readiness.coreProblems().isEmpty()}" class="small text-success mb-2"
+             th:text="#{readiness.core.all-ok}">모든 핵심 기능을 쓸 수 있습니다</div>
+        <table class="table table-sm align-middle mb-0 small">
+            <tbody th:with="groups=${ {readiness.core(), readiness.optional()} }">
+            <th:block th:each="group, gStat : ${groups}">
+                <tr th:if="${gStat.index == 1}" class="table-light">
+                    <td colspan="4" class="text-muted" th:text="#{readiness.optional}">부가</td>
+                </tr>
+                <tr th:each="r : ${group}" th:data-feature="${r.feature().id()}" th:data-status="${r.status().name()}"
+                    th:with="muted=${readiness.isMuted(r.feature())}" th:classappend="${muted} ? 'opacity-50'">
+                    <td style="width:1.5rem" th:switch="${r.status().name()}">
+                        <span th:case="'AVAILABLE'" class="text-success" th:title="#{readiness.status.AVAILABLE}">●</span>
+                        <span th:case="'LIMITED'" class="text-warning" th:title="#{readiness.status.LIMITED}">◐</span>
+                        <span th:case="'NOT_CONFIGURED'" class="text-secondary" th:title="#{readiness.status.NOT_CONFIGURED}">○</span>
+                        <span th:case="'UNREACHABLE'" class="text-danger" th:title="#{readiness.status.UNREACHABLE}">✕</span>
+                        <span th:case="'RESTART_PENDING'" class="text-primary" th:title="#{readiness.status.RESTART_PENDING}">↻</span>
+                    </td>
+                    <td style="width:12rem" th:text="#{${r.feature().messageKey()}}">일반 답변</td>
+                    <td>
+                        <span th:text="#{${'readiness.status.' + r.status().name()}}">사용 가능</span>
+                        <th:block th:each="b : ${r.blocking()}">
+                            · <span th:text="#{${b.requirement().labelKey()}}">임베딩</span>
+                            <span th:if="${b.detail() != null}" class="text-muted" th:text="'(' + ${b.detail()} + ')'"></span>
+                        </th:block>
+                        <th:block th:each="o : ${r.missingOptional()}">
+                            · <span class="text-muted" th:text="#{readiness.without(${#messages.msg(o.labelKey())})}">LLM 없이</span>
+                        </th:block>
+                        <a th:if="${!muted and r.status().name() == 'NOT_CONFIGURED' and !r.blocking().isEmpty()}"
+                           class="ms-2" th:href="${r.blocking()[0].requirement().fixHref()}"
+                           th:text="#{readiness.fix}">설정하기</a>
+                        <span th:if="${muted}" class="badge text-bg-light ms-1" th:text="#{readiness.muted}">쓰지 않음</span>
+                    </td>
+                    <td class="text-end" style="width:7rem">
+                        <!--/* 알림에서 빼고 흐리게 — 사용 가능한 줄에는 둘 이유가 없다(이미 알리지 않는다) */-->
+                        <form th:if="${muted or r.status().name() != 'AVAILABLE'}" class="d-inline"
+                              hx-post="/admin/readiness/mute" hx-target="#readiness-card" hx-swap="outerHTML">
+                            <input type="hidden" name="feature" th:value="${r.feature().id()}"/>
+                            <input type="hidden" name="muted" th:value="${!muted}"/>
+                            <button type="submit" class="btn btn-link btn-sm p-0"
+                                    th:text="${muted} ? #{readiness.unmute} : #{readiness.mute}">쓰지 않음</button>
+                        </form>
+                    </td>
+                </tr>
+            </th:block>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!--/* 모든 화면 위 알림줄 — §6.5 ②. 관리자: 핵심 기능 중 쓸 수 없는 것. 그 밖: 자기가 쓰는 기능이 막힐 때만, 안쪽 사정 없이.
+       닫으면 같은 상태인 동안은 그 탭에서 다시 뜨지 않는다(sessionStorage, 열쇠는 상태로 만든다). */-->
+<div th:fragment="banner(b)" th:if="${b != null and b.visible()}" id="readiness-banner"
+     class="alert alert-warning rounded-0 mb-0 py-2 small d-flex align-items-center gap-2" role="status"
+     th:data-dismiss-key="${b.dismissKey()}">
+    <i class="bi bi-exclamation-triangle"></i>
+    <span th:if="${b.adminView()}">
+        <span th:if="${!b.problems().isEmpty()}" th:text="#{readiness.banner.admin}">설정이 끝나지 않았습니다</span>
+        <th:block th:each="p : ${b.problems()}">
+            · <span th:text="#{${p.feature().messageKey()}}">문서 기반 답변</span>:
+            <span th:text="#{${'readiness.status.' + p.status().name()}}">설정 필요</span>
+            <span th:if="${!p.blocking().isEmpty()}" th:text="'(' + #{${p.blocking()[0].requirement().labelKey()}} + ')'"></span>
+        </th:block>
+        <a th:if="${!b.problems().isEmpty()}" href="/settings#readiness-card" class="ms-2 alert-link" th:text="#{readiness.banner.finish}">설정 마무리</a>
+        <a th:if="${b.pendingRestart() > 0}" href="/settings#boot-settings-card" class="ms-2 alert-link"
+           th:text="#{readiness.banner.pending(${b.pendingRestart()})}">재시작하면 반영되는 변경 1개</a>
+    </span>
+    <span th:if="${!b.adminView() and b.chatBlocked()}" th:text="#{readiness.banner.user.chat}">지금은 답변할 수 없습니다.</span>
+    <span th:if="${!b.adminView() and !b.chatBlocked() and b.searchBlocked()}" th:text="#{readiness.banner.user.search}">문서 검색을 아직 쓸 수 없어 일반 답변만 합니다.</span>
+    <button type="button" class="btn-close ms-auto" th:attr="aria-label=#{readiness.banner.close}" data-readiness-dismiss></button>
+</div>
+
+<!--/* GET /ui/readiness/banner 가 쓰는 문 — 알림줄을 모델의 readinessBanner 로 그린다(없으면 빈 조각). */-->
+<th:block th:fragment="bannerFromModel"><div th:replace="~{::banner(${readinessBanner})}"></div></th:block>
+
+</body>
+</html>

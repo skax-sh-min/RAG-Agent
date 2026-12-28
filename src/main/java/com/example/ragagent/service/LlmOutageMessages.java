@@ -26,6 +26,11 @@ public final class LlmOutageMessages {
     private LlmOutageMessages() {}
 
     public static String resolve(MessageSource messages, LlmProviderExhaustedException e, Locale locale) {
+        if (e instanceof com.example.ragagent.exception.FeatureNotConfigured nc) {
+            // 장애가 아니라 설정이 없다 — "잠시 후 다시"는 거짓이다(FIRST_RUN_SETUP_DESIGN §6.4).
+            return messages.getMessage(nc.requirement().messageKey(), null,
+                    "답변 모델이 설정되지 않았습니다. 관리자가 설정을 마친 뒤 사용할 수 있습니다.", locale);
+        }
         int wait = e.retryAfterSeconds();
         if (e.repeated()) {
             String base = messages.getMessage("error.llm.exhausted.repeated",

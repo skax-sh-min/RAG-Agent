@@ -81,11 +81,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
      * <p>경로의 <b>앞부분</b>으로만 가른다. 문서 이름이 경로에 들어가므로({@code /admin/documents/sync-job.md_…/edit/save}) "글자가 들어 있는가"로 보면, 이름이
      * {@code sync} 로 시작하는 문서의 편집이 분당 3번 버킷에, {@code chat} 으로 시작하는 문서의 편집이 실제 채팅과 같은 버킷에 떨어진다.
      */
+    /** 첫 실행 마법사의 쓰기 요청 한도 — 설정값이 아니다(관리자가 생기기 전에 쓰이는 문이라 고칠 사람이 없다). */
+    static final int SETUP_PER_MINUTE = 10;
+
     String policyFor(HttpServletRequest req) {
         String path = req.getRequestURI().substring(req.getContextPath().length());
         boolean write = isWrite(req.getMethod());
         // MCP 는 chat 도 default 도 아닌 전용 버킷이다 — 안 그러면 /api/v1/** 라서 default 로 떨어져 한도가 따로 없는 것과 같다.
         if (under(path, "/api/v1/mcp")) return "mcp";
+        // 첫 실행 마법사 — 확인 코드를 맞히는 쓰기 요청을 IP 당 분당 10번으로(FIRST_RUN_SETUP_DESIGN §5.5)
+        if (write && under(path, "/setup")) return "setup";
         if (under(path, "/ui/chat") || under(path, "/api/v1/chat") || under(path, "/chat")) return "chat";
         if (write && (path.equals("/api/v1/documents/sync") || path.equals("/ui/documents/sync"))) return "sync";
         if (write && isFileUpload(path)) return "upload";
@@ -128,6 +133,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             case "sync"   -> cfg.syncPerMinute();
             case "image"  -> cfg.imagePerMinute();
             case "mcp"    -> cfg.mcpLimit();
+            case "setup"  -> SETUP_PER_MINUTE;
             default       -> cfg.defaultPerMinute();
         };
     }

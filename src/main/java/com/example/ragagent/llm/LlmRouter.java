@@ -2,6 +2,7 @@ package com.example.ragagent.llm;
 
 import com.example.ragagent.exception.LlmBackpressureException;
 import com.example.ragagent.exception.LlmContextOverflowException;
+import com.example.ragagent.exception.LlmNotConfiguredException;
 import com.example.ragagent.exception.LlmProviderExhaustedException;
 import com.example.ragagent.repository.LlmUsageRepository;
 import org.slf4j.Logger;
@@ -692,6 +693,10 @@ public class LlmRouter {
      * {@code Retry-After} 헤더도 {@code RagException.retryAfterSeconds()} 를 통해 같은 값에서 나간다.
      */
     private LlmProviderExhaustedException exhausted(TaskType taskType, List<ProviderRole> roleOrder) {
+        if (!anyCandidateConfigured(taskType, roleOrder)) {
+            // 차단·실패가 아니라 처음부터 받을 프로바이더가 없다 — "잠시 후 다시"는 거짓이다(FIRST_RUN_SETUP_DESIGN §5.1).
+            return new LlmNotConfiguredException("이 작업을 맡을 LLM 프로바이더가 설정되지 않았습니다 (task=" + taskType + ")");
+        }
         int wait = secondsUntilAnyUnblocks(taskType, roleOrder);
         int streak = maxConsecutiveFailures(taskType, roleOrder);
         String detail = " (task=" + taskType + ")";
@@ -711,6 +716,14 @@ public class LlmRouter {
         }
         return new LlmProviderExhaustedException(
                 "AI 서버가 일시적으로 응답하지 않아 " + wait + "초 후 다시 시도할 수 있습니다." + detail, wait, streak);
+    }
+
+    /**
+     * 이 작업을 받을 프로바이더가 <b>등록돼 있기는 한가</b> — 차단·화면 토글은 보지 않는다(그것은 장애·운영 판단이지 "설정 안 됨"이
+     * 아니다). 로컬 전용 배포의 원격 프로바이더는 {@code roleOrder} 가 빼므로 후보가 아니다.
+     */
+    boolean anyCandidateConfigured(TaskType taskType, List<ProviderRole> roleOrder) {
+        return providers.stream().anyMatch(p -> roleOrder.contains(p.role()) && p.supports(taskType) && p.hasValidApiKey());
     }
 
     /** 이 작업을 받을 수 있었을 프로바이더들 중 가장 긴 연속 실패 횟수 — 후보가 없으면 0. */

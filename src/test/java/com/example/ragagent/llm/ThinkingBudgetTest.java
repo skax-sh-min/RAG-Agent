@@ -150,7 +150,7 @@ class ThinkingBudgetTest {
         AppProperties.ProviderConfig cfg = new AppProperties.ProviderConfig(
                 "p", "http://x/v1", "", "m", "BOTH", local ? "LOCAL" : "NORMAL", 1, true, null, null, providerMaxTokens);
         AppProperties.LlmConfig llm = new AppProperties.LlmConfig(
-                List.of(cfg), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 10_000, 1, false, Map.of());
+                List.of(cfg), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 10_000, 1, Map.of());
         AppProperties props = org.mockito.Mockito.mock(AppProperties.class);
         org.mockito.Mockito.when(props.llmSafe()).thenReturn(llm);
         ProviderThinkingDialects dialects = new ProviderThinkingDialects();

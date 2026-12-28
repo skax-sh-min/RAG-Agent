@@ -31,6 +31,11 @@
         <span th:text="#{settings.title}">Settings</span>
     </h5>
 
+    <!-- ── 준비 상태 — FIRST_RUN_SETUP_DESIGN §6.5 ①, 실제 관리자에게만(GET /admin/readiness 가 카드로 바꾼다) ── -->
+    <div th:if="${viewerAdmin}" id="readiness-card" hx-get="/admin/readiness" hx-trigger="load" hx-swap="outerHTML"></div>
+    <!-- ── 기동 설정 — FIRST_RUN_SETUP_DESIGN §7, 실제 관리자에게만(GET /admin/boot-settings) ── -->
+    <div th:if="${viewerAdmin}" id="boot-settings-card" hx-get="/admin/boot-settings" hx-trigger="load" hx-swap="outerHTML"></div>
+
     <!-- ── 화면 표시 — 이 브라우저에만 저장되고 누구나 바꾼다(아래 서버 설정과 달리 관리자 권한과 무관하다).
          적용·저장은 base.html 의 setChatFontSize(), 단계별 크기는 app.css '채팅 글자 크기'. ─────────────── -->
     <div class="card mb-4" id="display-settings">
@@ -528,6 +533,41 @@
             });
             var unsaved = row.querySelector('.thinking-unsaved');
             if (unsaved) unsaved.hidden = (level === row.getAttribute('data-saved'));
+        });
+    })();
+</script>
+
+<!-- 기동 설정의 [다시 시작] — FIRST_RUN_SETUP_DESIGN §5.4. 카드는 HTMX 로 바뀌므로 문서에 위임한다. /api/v1/health 의 bootId 가
+     바뀌면 끝난 것이다. 60초가 지나도 바뀌지 않으면 직접 다시 시작하라고 말한다. -->
+<script th:inline="javascript">
+    (function () {
+        const M = {
+            confirm: /*[[#{boot.restart.confirm}]]*/ 'Restart the app now?',
+            waiting: /*[[#{boot.restart.waiting}]]*/ 'Restarting...',
+            manual: /*[[#{boot.restart.timeout}]]*/ 'The app did not come back within 60 seconds.'
+        };
+        async function bootId() {
+            try { const r = await fetch('/api/v1/health', { cache: 'no-store' }); return r.ok ? (await r.json()).bootId : null; }
+            catch (e) { return null; }
+        }
+        document.addEventListener('click', async function (ev) {
+            const btn = ev.target.closest('[data-boot-restart]');
+            if (!btn || !confirm(M.confirm)) return;
+            btn.disabled = true;
+            const before = await bootId();
+            const r = await fetch('/admin/boot/restart', { method: 'POST', headers: { ...getCsrfHeaders() } });
+            if (!r.ok) { btn.disabled = false; showToast(M.manual, 'danger'); return; }
+            const body = await r.json();
+            if (!body.restarting) { btn.disabled = false; showToast(M.manual, 'warning'); return; }
+            btn.textContent = M.waiting;
+            const started = Date.now();
+            const tick = async () => {
+                const now = await bootId();
+                if (now && now !== before) { location.reload(); return; }
+                if (Date.now() - started > 60000) { showToast(M.manual, 'warning'); btn.disabled = false; return; }
+                setTimeout(tick, 2000);
+            };
+            setTimeout(tick, 2000);
         });
     })();
 </script>

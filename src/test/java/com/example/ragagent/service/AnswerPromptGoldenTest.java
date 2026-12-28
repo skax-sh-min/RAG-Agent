@@ -87,7 +87,7 @@ class AnswerPromptGoldenTest {
         when(props.maxRetryCount()).thenReturn(2);
         when(props.searchTopKSafe()).thenReturn(10);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, 1));
         List<String> prompts = new ArrayList<>();
         when(router.executeGatedWithUsage(eq(TaskType.TEXT), any(), any())).thenAnswer(inv -> {
             Function<ChatModel, ChatResponse> fn = inv.getArgument(2);

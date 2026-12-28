@@ -1,7 +1,7 @@
 # RAG-Agent 온라인 확장 개발 계획
 
 > Java 개발자 관점 · Spring Boot 4.1 + Spring AI 2.0 + Java 21 · 작성일 2026-05-11  
-> **개발 기준 문서**: 이 파일(docs/PLAN.md)이 마스터. 살아 있는 동작 명세는 코드와 [CLAUDE.md](../CLAUDE.md), 결정 근거·실패 기록은 [PITFALLS.md](PITFALLS.md), 생각 수준 실측 결과는 [THINKING_EVALUATION.md](THINKING_EVALUATION.md), Agent·MCP 전환 설계는 [AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md).
+> **개발 기준 문서**: 이 파일(docs/PLAN.md)이 마스터. 살아 있는 동작 명세는 코드와 [CLAUDE.md](../CLAUDE.md), 결정 근거·실패 기록은 [PITFALLS.md](PITFALLS.md), 생각 수준 실측 결과는 [THINKING_EVALUATION.md](test/THINKING_EVALUATION.md), Agent·MCP 전환 설계는 [AGENT_MCP_DESIGN.md](design/AGENT_MCP_DESIGN.md).
 
 ---
 
@@ -13,11 +13,11 @@
 
 > **최근 완료 요약 (최신순)** — 날짜별 한두 문장. 상세는 각 § 절과 [PITFALLS.md](PITFALLS.md), 측정 보고서.
 >
-> - **2026-11-17~18 §6.33 6단계 자연어 지식 수정(6a~6d)** — 관리자 고치기·줄 구간 MD 되쓰기(V16) · MCP 제안 Tool(`findChunks`·`proposeChunkEdit`) · 앱 안 워크플로(사용 중단·내용 삭제·주의 사항·설명 수정) · 신고에서 수정안 만들기(대상 청크 고정, 적용되면 신고 해결, V17). 6c 사전 평가는 2026-11-20 세 모델로 쟀다(사람 수용률 E4B 55.9% · `deprecate`+`add_note` 76.9% → `deprecate`·`add_note` 만, [KNOWLEDGE_EDIT_EVALUATION.md](KNOWLEDGE_EDIT_EVALUATION.md)).
+> - **2026-11-17~18 §6.33 6단계 자연어 지식 수정(6a~6d)** — 관리자 고치기·줄 구간 MD 되쓰기(V16) · MCP 제안 Tool(`findChunks`·`proposeChunkEdit`) · 앱 안 워크플로(사용 중단·내용 삭제·주의 사항·설명 수정) · 신고에서 수정안 만들기(대상 청크 고정, 적용되면 신고 해결, V17). 6c 사전 평가는 2026-11-20 세 모델로 쟀다(사람 수용률 E4B 55.9% · `deprecate`+`add_note` 76.9% → `deprecate`·`add_note` 만, [KNOWLEDGE_EDIT_EVALUATION.md](test/KNOWLEDGE_EDIT_EVALUATION.md)).
 > - **2026-11-12 열린 항목 정리** — 질문 한도의 열린 전제 둘(요약 입력의 과거 질문 500자 · Direct 축소 재시도) · §6.24 `4-c`(C 만 +3, 검증 발췌 예산 안에서만 — C 답변 품질 전후 비교와 64K 이상 창은 미측정) · §6.29 (e) 유휴 워치독의 블로킹 호출 · (f) 측정 못 한 사이트 셋(모두 끔 유지).
 > - **2026-11-06~11 §6.33 Agent·MCP 전환(0~5단계 구현)** — 0단계(블로킹 호출 `model` 누락 → `ModelPinningChatModel`) · 1a 검색 개선(`HybridSearchService` 추출 · 교차 인코더 리랭커 · 재검색 루프 · 독립화한 후속 질문의 원문 후보 풀 합치기) · 1b 읽기 Tool 계층 · 2 MCP 서버 · 3 Tool 선택(프롬프트 JSON, `TOOL` 노드, 기본 꺼짐) · 4 영향도 분석(인용은 코드가 검증, 단어 경계 가드)·유지보수(수정안 → 문서 단위 승인 → DB 백업·임베딩 먼저·변환 MD 되쓰기) · 5 `agent_tool_call`(V14)과 `/admin` "Tool 호출 추적" 패널. 11-11 실측: 영향도 판정 회수 24/24 · 후속 질문 recall@5 0.857 · Tool 선택 47/49(비관리자). 남은 것은 §6.33 절.
 > - **2026-11-04 §6.32 긴 질문 검색 · 그림 설명 · 청크 그림 편집** — 질문 한도 10,000자(`QuestionLimit` 가 창 기준으로도 거절) · 500자 초과 질문의 2단계 검색 질의 · 프롬프트 전용 이미지 마커 축약 · 그림 설명 `형식: 한두 문장` · `/admin` 청크 그림 편집 · `/settings`·`/admin` 화면 정리.
-> - **2026-10-26~27 §6.30 프롬프트 축소 사다리**(`PromptLadder` + 검증 실패 재시도 A~D) · **§6.31 이력 제외 체크박스** — 측정은 [PROMPT_LADDER_EVALUATION.md](PROMPT_LADDER_EVALUATION.md).
+> - **2026-10-26~27 §6.30 프롬프트 축소 사다리**(`PromptLadder` + 검증 실패 재시도 A~D) · **§6.31 이력 제외 체크박스** — 측정은 [PROMPT_LADDER_EVALUATION.md](test/PROMPT_LADDER_EVALUATION.md).
 > - **2026-09-01 ~ 10-23 (한 줄 요약)** — `/settings` 프로바이더 편집(`ProviderCatalog`, V10) · 시각의 단일 규칙(DB UTC · `app.time-zone` · 화면은 브라우저 변환) · 후속 질문 독립화 재측정(그대로 둠) · 유사도 임계값 폴백 · SQLite 정기 백업(`DatabaseBackupService`) · 로컬 LLM 이중화·장애 전환(`StreamFailover`) · 프로바이더 상태 열 · §6.29 생각 수준 제어 · §6.28 장애 가시성 · §10.15 질문 추천 · §6.19.4 폐쇄망 하드닝 · §6.26 컨텍스트 초과 대응 · §6.15 저장 상한 · §6.27 재시도 개선 · §10.11 지식 제안 경유 · §10.12 독립화 · §10.13 Direct 이력 확대 · §10.14 청크 오류 신고. **운영 결정 두 건**: 출하값을 `temperature` 0.2 · `direct-temperature` 0.5 · `max-tokens` 12,000 · 생각 수준 전부 끔으로 바꿨고(10-07, 커밋 `390a8a4`), `max-tokens` 허용 범위를 지원하는 최소 창 16K 기준으로 줄였다(10-23, PITFALLS §6.26 A6). 생각 토큰 예산은 구현하지 않기로 했다(10-12).
 
 | Phase | 완료 항목 | 상세 |
@@ -37,7 +37,7 @@
 
 | 순위 | 항목 | 현재 상태 |
 |---|---|---|
-| 1 | **§6.33 Agent·MCP 전환** 마무리 | 🟡 0~6단계 구현 · 실코퍼스 종단 확인 · 백업 되돌리기 리허설 완료(2026-11-23). **남은 것**: `AGENT_ENABLED=true` 실사용 2주 관측(폴백 비율·턴 지연) → 기본값 판단 · 실제 질문 로그로 Tool 선택 재측정 · MCP Inspector·Claude Code 연결 확인 · 영향도 실측의 가짜 인용 걸러냄 확인 · 6e 검토 화면의 한글 IME 확인. [AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md) |
+| 1 | **§6.33 Agent·MCP 전환** 마무리 | 🟡 0~6단계 구현 · 실코퍼스 종단 확인 · 백업 되돌리기 리허설 완료(2026-11-23). **남은 것**: `AGENT_ENABLED=true` 실사용 2주 관측(폴백 비율·턴 지연) → 기본값 판단 · 실제 질문 로그로 Tool 선택 재측정 · MCP Inspector·Claude Code 연결 확인 · 영향도 실측의 가짜 인용 걸러냄 확인 · 6e 검토 화면의 한글 IME 확인. [AGENT_MCP_DESIGN.md](design/AGENT_MCP_DESIGN.md) |
 | 2 | 운영 준비 잔여 — Caddy 인증서 만료 모니터링 | 미착수. (SQLite 정기 백업은 2026-10-13 완료 — 앱 안의 `DatabaseBackupService`, 담지 않는 것은 문서 파일·Chroma 벡터, OPERATOR_MANUAL §6.2.2) |
 | 3 | §9.4 — CADDY 하위호환 별칭 | 선택, 낮은 우선순위 |
 | 4 | Phase 2 남은 실기기 검증 2건 (키보드 하단 고정 · 홈 화면 standalone) | 좌우 스크롤·다크모드는 자동 검증 완료, 나머지는 실기기 필요 |
@@ -108,7 +108,7 @@ Caddy 리버스 프록시(자동 TLS, 보안 헤더, `forward-headers-strategy=f
 
 ## 5. Phase 2 — 모바일 UI 개선 ✅ 완료
 
-반응형 레이아웃(`chat.html` 사이드바 `offcanvas-md`, `.chat-shell`(`100dvh`)로 입력창 하단 고정, 모바일 폼 `font-size:16px`) · PWA(`manifest.webmanifest`·`sw.js` NETWORK-FIRST — GET 내비게이션만 가로채 오프라인 fallback, RAG/HTMX/SSE/인증 응답은 캐시하지 않는다) · 다크모드 자동 감지 · 접근성(`aria-label`, 44px 터치 영역, `:focus-visible`). 상세 UI 구조는 [UI.md](UI.md) §9. ⚠️ Bootstrap `.offcanvas-md` 는 ≥md 에서 `background-color:transparent!important` 를 강제하므로 데스크톱 사이드바 배경을 `var(--bg-elevated)` 로 복구해야 한다(`app.css`).
+반응형 레이아웃(`chat.html` 사이드바 `offcanvas-md`, `.chat-shell`(`100dvh`)로 입력창 하단 고정, 모바일 폼 `font-size:16px`) · PWA(`manifest.webmanifest`·`sw.js` NETWORK-FIRST — GET 내비게이션만 가로채 오프라인 fallback, RAG/HTMX/SSE/인증 응답은 캐시하지 않는다) · 다크모드 자동 감지 · 접근성(`aria-label`, 44px 터치 영역, `:focus-visible`). 상세 UI 구조는 [UI.md](design/UI.md) §9. ⚠️ Bootstrap `.offcanvas-md` 는 ≥md 에서 `background-color:transparent!important` 를 강제하므로 데스크톱 사이드바 배경을 `var(--bg-elevated)` 로 복구해야 한다(`app.css`).
 
 ---
 
@@ -269,13 +269,13 @@ no-auth 배포에서 모든 방문자가 게스트 id 하나를 공유해 스레
 
 ### 6.21 소형(경량) LLM 분리 — 태스크별 모델 라우팅 + 멀티 LLM 처리량 확장 ✅ 완료
 
-추론이 필요 없는 고빈도 백그라운드 호출(키워드+맥락 추출·대화 요약·제목 생성·MultiQuery 확장)을 신규 `TaskType.MICRO_TEXT`(`LIGHT_TEXT`/`BOTH`에 폴백)로 분리해 500MB급 소형 로컬 모델로 오프로딩 — 분류·직답은 품질 유지를 위해 큰 모델에 남김. 임베딩은 `LoadBalancingEmbeddingModel`(다중 엔드포인트 least-in-flight)+서브배치 병렬화로 처리량 확장, 대화 응답 쪽은 §6.12 재사용. **전부 opt-in(미등록 시 기존 동작 그대로) → 회귀 0**. 설정·런북: [LLM_ROUTING.md §9](LLM_ROUTING.md) · [OPERATOR_MANUAL §3.2·§5.4](OPERATOR_MANUAL.md).
+추론이 필요 없는 고빈도 백그라운드 호출(키워드+맥락 추출·대화 요약·제목 생성·MultiQuery 확장)을 신규 `TaskType.MICRO_TEXT`(`LIGHT_TEXT`/`BOTH`에 폴백)로 분리해 500MB급 소형 로컬 모델로 오프로딩 — 분류·직답은 품질 유지를 위해 큰 모델에 남김. 임베딩은 `LoadBalancingEmbeddingModel`(다중 엔드포인트 least-in-flight)+서브배치 병렬화로 처리량 확장, 대화 응답 쪽은 §6.12 재사용. **전부 opt-in(미등록 시 기존 동작 그대로) → 회귀 0**. 설정·런북: [LLM_ROUTING.md §9](design/LLM_ROUTING.md) · [OPERATOR_MANUAL §3.2·§5.4](OPERATOR_MANUAL.md).
 
 **주의**: 임베딩 다중 엔드포인트는 **동일 모델·차원이어야 한다**(섞으면 인덱스 손상). 소형+대형 co-located 시 VRAM/RAM 합산 확인. 검증은 부분적이다(골든셋 중 색인된 6건 recall@10 1.0).
 
 ### 6.29 호출 지점별 생각(추론) 수준 제어 ✅ 완료 2026-10-07 (1~6단계) — 설계 2026-10-02
 
-> 설계 원문(소스 주석의 `⑦-다`~`⑦-바` 세부 라벨 포함)은 커밋 `02f308b`·`c9a9ec4`. 동작은 CLAUDE.md, 함정은 PITFALLS, 실측은 [THINKING_EVALUATION.md](THINKING_EVALUATION.md).
+> 설계 원문(소스 주석의 `⑦-다`~`⑦-바` 세부 라벨 포함)은 커밋 `02f308b`·`c9a9ec4`. 동작은 CLAUDE.md, 함정은 PITFALLS, 실측은 [THINKING_EVALUATION.md](test/THINKING_EVALUATION.md).
 
 **요약.** LLM 호출 지점 21곳마다 생각을 끔/낮게/중간/높게로 정하고 `/settings`(관리자 전용)에서 핫 편집한다. 실측(gemma-4-E2B)에서 생각이 이득을 준 곳은 응답 검증과 C 답변의 코드뿐이고 나머지는 같은 품질에 10~40배 느렸다 — **출하값은 속도를 택해 21곳 전부 끔**(2026-10-07 운영 결정, `ThinkingSiteTest` 가 고정). llama.cpp·gemma-4·Qwen3 는 켬/끔만 받아 세 단계가 켬으로 접히고, 접힘은 화면에 보인다.
 
@@ -287,7 +287,7 @@ no-auth 배포에서 모든 방문자가 게스트 id 하나를 공유해 스레
 
 ### 6.30 프롬프트 축소 사다리 — 바닥값이 있는 단계형 (RAG 답변) ✅ 완료 2026-10-26 (설계 2026-10-21)
 
-> 설계 전문은 커밋 `d1f7290`. 결정·함정은 [PITFALLS](PITFALLS.md#servicepromptladderjava), 측정은 [PROMPT_LADDER_EVALUATION.md](PROMPT_LADDER_EVALUATION.md).
+> 설계 전문은 커밋 `d1f7290`. 결정·함정은 [PITFALLS](PITFALLS.md#servicepromptladderjava), 측정은 [PROMPT_LADDER_EVALUATION.md](test/PROMPT_LADDER_EVALUATION.md).
 
 **요약.** 넘치면 늘 하위 문서부터 버리던 규칙을 **잃는 것이 작은 조각부터 자르고 문서에 top-k 50% 바닥**을 두는 사다리(`PromptLadder`, 순수 클래스)로 바꿨다. 사전 예산·축소 재시도·`/settings` 미리보기가 같은 `Plan` 을 부른다. **칸 1~7**(라벨은 소스 주석): 과거 질문 500자 → 직전 1턴 → 문서를 바닥까지 → 직전 Direct 답변 요약 → 이력 전부 → 문서 1개 → 최상위만(거절되면 축소 재시도). 멈춘 칸에서 앞 칸들을 되돌려 채운다. 범위는 RAG 답변만(Direct 는 2026-11-12 에 이력 칸만의 축소 재시도를 따로 받았다).
 
@@ -297,7 +297,7 @@ no-auth 배포에서 모든 방문자가 게스트 id 하나를 공유해 스레
 
 ### 6.31 이력 제외 체크박스 — 이전 대화 대신 문서를 더 (RAG 답변) ✅ 완료 2026-10-27 (설계 2026-10-23)
 
-> 설계 전문은 커밋 `d1f7290`. 결정·함정은 [PITFALLS](PITFALLS.md#이력-제외-631), 측정은 [PROMPT_LADDER_EVALUATION.md §8](PROMPT_LADDER_EVALUATION.md), 사용법은 USER_MANUAL §2.2.
+> 설계 전문은 커밋 `d1f7290`. 결정·함정은 [PITFALLS](PITFALLS.md#이력-제외-631), 측정은 [PROMPT_LADDER_EVALUATION.md §8](test/PROMPT_LADDER_EVALUATION.md), 사용법은 USER_MANUAL §2.2.
 
 **요약.** 입력줄 체크박스(기본 꺼짐)를 켜면 그 턴의 `[이전 대화]` 를 빼고 그 자리만큼(`이력 상한 ÷ chunk-size`, 기본 +4) 문서를 더 싣는다 — §6.30 의 수동 쪽. 부스트는 검증 쪽 상한 둘(발췌 글자 상한 · 검색 뒤 실제 발췌 예산) 안에서만. Direct 는 이력만 뺀다(2026-11-13). 꺼진 상태 프롬프트는 `AnswerPromptGoldenTest` 가 바이트 단위로 고정, 저장은 켠 턴만(V11).
 
@@ -313,7 +313,7 @@ no-auth 배포에서 모든 방문자가 게스트 id 하나를 공유해 스레
 
 ### 6.33 Agent·MCP 전환 — 검색 개선 · Tool · 고정 워크플로 🟡 구현 완료(0~6단계, 2026-11-06~23) — 실사용 2주 관측·기본값 판단이 남음
 
-> 구조·Tool 명세·시퀀스·클래스·리스크·실측 표는 [AGENT_MCP_DESIGN.md](AGENT_MCP_DESIGN.md), 측정은 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md) §7 · [AGENT_EVALUATION.md](AGENT_EVALUATION.md) · [KNOWLEDGE_EDIT_EVALUATION.md](KNOWLEDGE_EDIT_EVALUATION.md), 동작은 CLAUDE.md 표, 함정은 PITFALLS, 사용은 ADMIN_MANUAL §10.
+> 구조·Tool 명세·시퀀스·클래스·리스크·실측 표는 [AGENT_MCP_DESIGN.md](design/AGENT_MCP_DESIGN.md), 측정은 [SEARCH_EVALUATION.md](test/SEARCH_EVALUATION.md) §7 · [AGENT_EVALUATION.md](test/AGENT_EVALUATION.md) · [KNOWLEDGE_EDIT_EVALUATION.md](test/KNOWLEDGE_EDIT_EVALUATION.md), 동작은 CLAUDE.md 표, 함정은 PITFALLS, 사용은 ADMIN_MANUAL §10.
 
 **무엇을 왜.** 고정 순서 `AgentGraph` 위에서 LLM 이 Tool 을 골라 문서 검색·카탈로그 조회로 답하고, 영향도 분석·문서 유지보수·자연어 지식 수정까지 하게 한다.
 
@@ -445,13 +445,13 @@ Google/GitHub 제공자 등록. 가입 흐름은 **기존 폼 가입과 동등**
 
 세부 산출물은 위 표 참고. 보완 메모: §10.8.2 배치 실패 시 곧장 개별 TF 폴백 · §10.8.3 트랜잭션 결합으로 고아 `vec_embeddings` 행 방지 · §10.9.2 BLOB 직렬화는 기존 데이터와 호환(백필 불필요, 백엔드 전환 시 문서 1건으로 먼저 확인 권장) · §10.9.4 캐시 키는 SHA-256 해시로 고정 크기화.
 
-§10.7.5 의 골든셋(26문항) + recall@k/nDCG@k 하네스(`-Dsearch-eval.enabled=true`)가 검색 튜닝의 기준이다. baseline recall@10 0.962(2026-07-16) → 키워드 검색어에 어간 추가 뒤 **1.000**(2026-10-13). **질의 확장(MultiQuery)은 켠 채 유지** — 되찾는 것은 1건뿐이지만 대가(검색당 약 1.1초)가 답변 생성(12~50초)에 비해 작다. 측정 이력은 [SEARCH_EVALUATION.md](SEARCH_EVALUATION.md).
+§10.7.5 의 골든셋(26문항) + recall@k/nDCG@k 하네스(`-Dsearch-eval.enabled=true`)가 검색 튜닝의 기준이다. baseline recall@10 0.962(2026-07-16) → 키워드 검색어에 어간 추가 뒤 **1.000**(2026-10-13). **질의 확장(MultiQuery)은 켠 채 유지** — 되찾는 것은 1건뿐이지만 대가(검색당 약 1.1초)가 답변 생성(12~50초)에 비해 작다. 측정 이력은 [SEARCH_EVALUATION.md](test/SEARCH_EVALUATION.md).
 
 ---
 
 ### 10.10 좋아요 기반 큐레이션 Q&A 지식화 ✅ 완료 (유입 경로는 §10.11 로 대체됨)
 
-좋아요한 답변을 `curated_qa` 로 스냅샷 → 예약 네임스페이스 `"curated"` 에 임베딩 → **가중 RRF 축**으로 융합 → 관리자(`/admin`)가 편집·삭제. §10.5 에서 제외한 "시맨틱 응답 캐시"의 **인간 검수 가능 버전**이다 — verbatim 반환이 아니라 검색 축의 근거로만 주입하므로 stale 위험·무효화 복잡도가 낮다. 구현은 CLAUDE.md `CuratedQaService`/`CuratedQaRepository`, 운영은 [ADMIN_MANUAL §5.1·§5.2](ADMIN_MANUAL.md), UI 는 [UI.md](UI.md).
+좋아요한 답변을 `curated_qa` 로 스냅샷 → 예약 네임스페이스 `"curated"` 에 임베딩 → **가중 RRF 축**으로 융합 → 관리자(`/admin`)가 편집·삭제. §10.5 에서 제외한 "시맨틱 응답 캐시"의 **인간 검수 가능 버전**이다 — verbatim 반환이 아니라 검색 축의 근거로만 주입하므로 stale 위험·무효화 복잡도가 낮다. 구현은 CLAUDE.md `CuratedQaService`/`CuratedQaRepository`, 운영은 [ADMIN_MANUAL §5.1·§5.2](ADMIN_MANUAL.md), UI 는 [UI.md](design/UI.md).
 
 **확정된 정책**: 가시성 = 전체 공유, 답변은 **LLM 근거로 주입**(오답 증폭 방지) · 편집은 §10.11 에서 바뀌었다(본인은 **지식 제안 페이지**에서만, 관리자는 `/admin` 에서 전부) · **대화 삭제 시 큐레이션도 함께 회수**(§6.25 — 최초 정책은 반대였다; 대화가 사라진 뒤에도 그 답변이 검색 근거로 남는 쪽이 더 혼란스럽고 턴 삭제는 처음부터 회수하고 있었다. `CuratedQaService.onThreadDeleted()` 를 사용자·관리자 경로가 함께 부르고 `origin='manual'` 제안은 제외) · **문서 삭제와는 연동 없음**.
 
@@ -473,7 +473,7 @@ Google/GitHub 제공자 등록. 가입 흐름은 **기존 폼 가입과 동등**
 
 **유지해야 할 결정**: 재작성은 검색에만 쓰고 답변 프롬프트의 `[현재 질문]` 은 **원문**이다(재작성이 빗나가도 검색만 틀리게 하는 격리) · 재료는 이전 **질문**들뿐(답변은 무겁고, 검색이 자기 답변을 다시 찾고, Direct 답변의 지어낸 용어가 검색어가 된다) · **두 게이트는 여집합**이고 확장 게이트는 **원문 길이**로 잰다(재작성 결과로 재면 한 턴에 전처리 호출이 둘이 된다) · 게이트는 길이만 본다(긴 질문의 분류는 즉시 출발해 이력 로딩과의 병렬성이 유지된다) · 실패하면 원문으로 검색한다 · 재작성을 진단 패널에 보이고 `VerificationSnapshot` 에 저장한다 · 출력 상한 `MAX_OUTPUT_TOKENS`(256) · on/off 키는 `app.search-multiquery-enabled` 를 공유한다. **계획이 틀렸던 지점**: 이전 턴이 Direct 일 때의 오염은 턴 필터가 아니라 **재료에서 답변을 뺀 것**으로 닫혔다.
 
-**측정과 결정(2026-10-13, [SEARCH_EVALUATION.md §3.4](SEARCH_EVALUATION.md))**: 같은 주제 14 + 주제 전환 7문항에서 독립화는 원문보다 1~2건 낫고 주제 전환에서 손해가 없다 — 10-12 의 반대 결론은 하네스가 같은 스레드에 앞 질문을 쌓던 결함 위의 것이라 철회했다. 게이트 길이(10·12·15)는 출하값 15 가 가장 좋거나 같다. **게이트 아래의 대안은 그대로 두기로 결정**(앞 질문 이어 붙이기는 주제 전환에서 무너지고, 원문과 함께 검색은 비기면서 깊은 순위를 잃고, 되풀이 가드는 결과를 바꾼 케이스가 없다). 후속 개선은 §6.33 1a(독립화 가드 셋 · 원문 후보 풀 합치기). 다시 열 신호: 생성 모델을 바꿀 때 · 실사용에서 재작성이 앞 질문을 되풀이해 엉뚱한 문서가 검색될 때.
+**측정과 결정(2026-10-13, [SEARCH_EVALUATION.md §3.4](test/SEARCH_EVALUATION.md))**: 같은 주제 14 + 주제 전환 7문항에서 독립화는 원문보다 1~2건 낫고 주제 전환에서 손해가 없다 — 10-12 의 반대 결론은 하네스가 같은 스레드에 앞 질문을 쌓던 결함 위의 것이라 철회했다. 게이트 길이(10·12·15)는 출하값 15 가 가장 좋거나 같다. **게이트 아래의 대안은 그대로 두기로 결정**(앞 질문 이어 붙이기는 주제 전환에서 무너지고, 원문과 함께 검색은 비기면서 깊은 순위를 잃고, 되풀이 가드는 결과를 바꾼 케이스가 없다). 후속 개선은 §6.33 1a(독립화 가드 셋 · 원문 후보 풀 합치기). 다시 열 신호: 생성 모델을 바꿀 때 · 실사용에서 재작성이 앞 질문을 되풀이해 엉뚱한 문서가 검색될 때.
 
 ---
 
@@ -529,7 +529,7 @@ Spring Boot 4 · Spring AI 2.0 업그레이드는 2026-11-05 완료(근거·실�
 
 ## 12. 의존성 · DB 스키마 — 단일 출처는 다른 곳이다
 
-의존성 이력과 설정 덤프는 **pom.xml/application.properties 가 단일 출처**이고, DB 스키마(테이블·컬럼·Flyway 규약·baseline)는 **[DATABASE.md](DATABASE.md)** 가 단일 출처다(§2.1 이 "새 테이블·컬럼·인덱스는 `V5` 이후 SQL 마이그레이션으로"를 다룬다). 이 파일에 복제해 두면 드리프트만 생겨 걷었다. 코드에서 바로 확인 안 되는 사실만 남긴다:
+의존성 이력과 설정 덤프는 **pom.xml/application.properties 가 단일 출처**이고, DB 스키마(테이블·컬럼·Flyway 규약·baseline)는 **[DATABASE.md](design/DATABASE.md)** 가 단일 출처다(§2.1 이 "새 테이블·컬럼·인덱스는 `V5` 이후 SQL 마이그레이션으로"를 다룬다). 이 파일에 복제해 두면 드리프트만 생겨 걷었다. 코드에서 바로 확인 안 되는 사실만 남긴다:
 
 - **`flyway-database-sqlite` 는 불필요** — SQLite 마이그레이션 지원은 `flyway-core` 에 내장돼 있다.
 - **`app.security.*` 외부화는 미착수** — BCrypt cost(12)는 `SecurityConfig.java`, 로그인 잠금(5회/15분)은 `AuthEventListener.java`(`MAX_ATTEMPTS`/`LOCK_MINUTES`)에 상수로 있다. 외부화하려면 `AppProperties` 에 `SecurityConfig` record + `securitySafe()` 가드를 추가하고 두 지점을 프로퍼티 참조로 바꾼다.
@@ -547,7 +547,7 @@ Spring Boot 4 · Spring AI 2.0 업그레이드는 2026-11-05 완료(근거·실�
 | DB | SQLite 유지 (WAL+busy_timeout) | PostgreSQL (한계 신호 발생 시) |
 | SQLite 파일 구성 | 단일 파일 `memory.db` (2026-09-28, Step 5.10 환원) | 운영/벡터 파일 분리 — Step 5.10 이 시도했으나 배선 사고로 실효된 적 없음. 재개 신호: 대량 인덱싱 중 채팅 지연이 **실측**될 때. 선행: `QuestionReuseRepository.findSourcePreviewRows()` 교차 조인 해소(ATTACH/2단계 조회) + 기존 배포 운영 테이블 이전 |
 | 마이그레이션 | Flyway + ANSI SQL | Liquibase |
-| 운영 테이블 스키마 | Flyway 일원화 (2026-09-29) — V4(Java)가 옛 런타임 DDL 상태들을 한 모양으로 모으고, 이후 변경은 V5+ SQL 파일 ([DATABASE.md](DATABASE.md) §2.1) | 저장소별 런타임 멱등 DDL(`CREATE TABLE IF NOT EXISTS` + 방어적 `ALTER`) — 스키마가 V1–V3 와 저장소 11곳에 흩어지고 저장소 테스트가 손으로 만든 축소 스키마로 돌았다 |
+| 운영 테이블 스키마 | Flyway 일원화 (2026-09-29) — V4(Java)가 옛 런타임 DDL 상태들을 한 모양으로 모으고, 이후 변경은 V5+ SQL 파일 ([DATABASE.md](design/DATABASE.md) §2.1) | 저장소별 런타임 멱등 DDL(`CREATE TABLE IF NOT EXISTS` + 방어적 `ALTER`) — 스키마가 V1–V3 와 저장소 11곳에 흩어지고 저장소 테스트가 손으로 만든 축소 스키마로 돌았다 |
 | 멀티테넌시 | Row-level(`user_id`) — 대화·사용량만. 문서·벡터는 공유(`DocRegistry.SHARED`) | 사용자별 컬렉션(처음 계획, 버림) · Schema/DB per tenant |
 | 세션 저장소 | 인메모리 (단일 인스턴스) | Spring Session + Redis (스케일아웃 시) |
 | CSRF | Spring Security 기본 + HTMX 자동 주입 | Double-submit cookie |

@@ -77,7 +77,7 @@ class ConversationSummarizerServiceTest {
         // 프롬프트에 싣는 턴 수 상한의 출처 — 10턴 창이면 5턴(HistoryPolicy.promptTurnCap).
         when(props.memorySafe()).thenReturn(new AppProperties.MemoryConfig(10));
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         service = new ConversationSummarizerService(memoryService, llmRouter, messageSource, props);
     }
 
@@ -465,7 +465,7 @@ class ConversationSummarizerServiceTest {
         when(props.summarySafe()).thenReturn(new AppProperties.SummaryConfig(3, 2_000, 2, 1));
         when(props.memorySafe()).thenReturn(new AppProperties.MemoryConfig(10));
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
-                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 6000, 1));
         ConversationSummarizerService shortTtl = new ConversationSummarizerService(memoryService, llmRouter, messageSource, props);
         when(memoryService.getRecentTurns(anyString(), anyString())).thenReturn(threeTurns());
         when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("요약");

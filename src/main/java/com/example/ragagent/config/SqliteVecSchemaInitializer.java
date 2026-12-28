@@ -50,16 +50,37 @@ public class SqliteVecSchemaInitializer {
 
     private final JdbcTemplate jdbc;
     private final AppProperties props;
+    private final SqliteVecStatus status;
 
     public SqliteVecSchemaInitializer(@Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc, AppProperties props) {
+        this(jdbc, props, new SqliteVecStatus());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SqliteVecSchemaInitializer(@Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc, AppProperties props,
+                                      SqliteVecStatus status) {
         this.jdbc = jdbc;
         this.props = props;
+        this.status = status;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     void init() {
-        // Fail fast BEFORE touching the DB so a misconfigured dimension executes no statements.
-        int dim = resolveDimension(props.embeddingSafe().dimensions());
+        Integer configured = props.embeddingSafe().dimensions();
+        if (configured == null || configured <= 0 || !status.extensionLoaded()) {
+            // 기동을 막지 않는다(FIRST_RUN_SETUP_DESIGN §5.1) — 차원이 없거나 확장이 없으면 벡터 표만 만들지 않고, 차원이 필요 없는
+            // 청크 표는 만든다(운영 쿼리가 그 표와 조인한다). 벡터 연산은 SqliteVecStatus 를 읽어 RAG-CFG-001 로 거절된다.
+            if (configured == null || configured <= 0) {
+                status.dimensionMissing();
+                log.warn("[SQLITE-VEC] app.embedding.dimensions(EMBED_DIMENSIONS)가 없어 벡터 표를 만들지 않았습니다 — "
+                        + "문서 올리기·검색은 임베딩을 설정하고 다시 시작할 때까지 쓸 수 없습니다.");
+            }
+            jdbc.execute(CHUNK_TABLE_DDL);
+            jdbc.execute(IDX_VERSION_DDL);
+            jdbc.execute(IDX_DOCID_DDL);
+            return;
+        }
+        int dim = resolveDimension(configured);
         // 이미 있는 vec_embeddings 의 차원이 설정과 다르면(임베딩 모델을 바꿨는데 테이블은 그대로) 크게 알린다 — 아래
         // CREATE ... IF NOT EXISTS 는 기존 테이블이 있으면 아무것도 하지 않아서, 알리지 않으면 앱이 조용히 뜨고 색인·검색의
         // 첫 호출에서야 "Dimension mismatch" 로 실패한다. 기동을 막지는 않는다: 이 상태를 고치는 도구가 앱 안에 있다

@@ -539,10 +539,20 @@ public class AdminController {
      * of an answer prompt — the review UI shows the body in full for exactly that reason, and there
      * is deliberately no bulk-approve or auto-approve path.
      */
+    /** 준비 상태 — 없으면(슬라이스 테스트) 검사하지 않는다. 생성자가 길어 세터 주입. */
+    private com.example.ragagent.readiness.FeatureReadinessService readiness;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReadiness(com.example.ragagent.readiness.FeatureReadinessService readiness) {
+        this.readiness = readiness;
+    }
+
     @PostMapping("/admin/submissions/{id}/approve")
     @ResponseBody
     public ResponseEntity<Map<String, Object>> approveSubmission(
             @PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
+        // 임베딩·벡터 저장소가 설정 필요면 승인(=임베딩)을 받지 않는다 — 받아 두면 "임베딩 실패"로만 남는다(FIRST_RUN_SETUP_DESIGN §6.4)
+        if (readiness != null) readiness.requireDocumentSearch();
 
         String title = (body != null && body.get("title") instanceof String s) ? s : null;
         String text  = (body != null && body.get("body")  instanceof String s) ? s : null;

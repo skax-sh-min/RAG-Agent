@@ -275,7 +275,7 @@ class AppPropertiesOverrideTest {
         // app.llm 자체가 없을 때(base())와, 있되 값이 비었을 때 — 폴백이 두 갈래에 따로 있어서 둘 다 본다.
         AppProperties.LlmConfig absent = base().llmSafe();
         AppProperties.LlmConfig unset = withLlm(new AppProperties.LlmConfig(List.of(), 2, 10, 180, "COST_FIRST", 3, 20,
-                null, null, null, null, null, null, null, null)).llmSafe();
+                null, null, null, null, null, null, null)).llmSafe();
 
         for (AppProperties.LlmConfig llm : List.of(absent, unset)) {
             assertThat(llm.temperature()).isEqualTo(0.2);
@@ -289,7 +289,7 @@ class AppPropertiesOverrideTest {
     void ragTemperature_isClampedToPointThree() {
         AppProperties p = withLlm(new AppProperties.LlmConfig(
                 java.util.List.of(), 2, 10, 180, "COST_FIRST", 3, 20,
-                1.2, 0.1, 0.0, 0.7, true, 6000, 1, true));
+                1.2, 0.1, 0.0, 0.7, true, 6000, 1));
 
         assertThat(p.llmSafe().temperature()).isEqualTo(0.3);
     }
@@ -313,7 +313,7 @@ class AppPropertiesOverrideTest {
     void thinkingLevel_overrideThenFileThenShipped() {
         // 출하값은 전부 끔이라 "끔이 나왔다" 만으로는 어느 층에서 왔는지 알 수 없다 — 층마다 끔이 아닌 값을 둬서 가른다.
         AppProperties p = withLlm(new AppProperties.LlmConfig(List.of(), 2, 10, 180, "COST_FIRST", 3, 20,
-                0.0, 0.1, 0.0, 0.7, true, 6000, 1, false,
+                0.0, 0.1, 0.0, 0.7, true, 6000, 1,
                 Map.of("eval", "high", "answer-rag-c", "bogus", "condense", "medium")));
         assertThat(p.llmSafe().thinkingLevel(ThinkingSite.EVAL)).as("파일의 줄").isEqualTo(ThinkingLevel.HIGH);
         assertThat(p.llmSafe().thinkingLevel(ThinkingSite.ANSWER_RAG_C)).as("틀린 값 → 출하값")
