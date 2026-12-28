@@ -14,6 +14,8 @@
         <div th:if="${bootPending > 0}" id="boot-restart-bar"
              class="alert alert-info py-2 small d-flex align-items-center gap-2 mb-3">
             <span th:text="#{boot.pending(${bootPending})}">재시작하면 반영되는 변경 1개</span>
+            <!--/* 런처가 다시 띄울 때의 진행(기다리는 사유 등) — 취소 버튼이 있는 「앱 관리」 카드로 간다 */-->
+            <a id="boot-restart-note" href="#app-manage-card" class="d-none"></a>
             <button th:if="${restartMethod != 'MANUAL'}" type="button" class="btn btn-sm btn-primary ms-auto"
                     data-boot-restart th:text="#{boot.restart}">다시 시작</button>
             <span th:if="${restartMethod == 'MANUAL'}" class="ms-auto text-muted" th:text="#{boot.restart.manual}">앱을 직접 다시 시작하세요</span>

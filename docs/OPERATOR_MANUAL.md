@@ -713,7 +713,7 @@ EMBED_MODEL=text-embedding-3-large
 | `settings.update` / `settings.reset` / `settings.provider.toggle` / `.save` / `.delete` / `.revert` / `settings.context-window.reprobe` | `/settings` 변경 · 프로바이더 켜고 끄기·편집·삭제·되돌리기 · 컨텍스트 창 재탐지(§8) |
 | `setup.complete` / `boot.update` / `boot.reset` / `admin.boot.restart` | 첫 실행 마법사 완료 · 「기동 설정」 카드의 저장·지우기 · 다시 시작 |
 | `admin.db-backup.run` / `admin.embedding-rebuild.start` / `.cancel` | 수동 DB 백업(§6.2.2) · 임베딩 재생성 시작·중단(§7.3) |
-| `admin.update.check` / `.apply` / `.cancel` / `admin.app.restart` / `admin.launcher.connect` / `launcher.shutdown` | 새 버전 확인·적용·취소 · 앱 재시작 · 런처 접속 · 런처의 종료 요청 |
+| `admin.update.check` / `.apply` / `.cancel` / `admin.app.restart` / `admin.app.restart.cancel` / `admin.launcher.connect` / `launcher.shutdown` | 새 버전 확인·적용·취소 · 앱 재시작·재시작 취소 · 런처 접속 · 런처의 종료 요청 |
 | `llm-usage.delete-orphan` | orphan 사용 기록 삭제 |
 | **`admin.thread.delete`** | 관리자가 **다른 사용자의** 대화를 삭제 (소유자·턴 수·회수된 큐레이션 수, 관리자 매뉴얼 §4.8) |
 | **`admin.thread.read`** | 관리자가 **다른 사용자의** 답변 전문을 열람 (소유자·턴 id, 관리자 매뉴얼 §4.8) — "누가 남의 대화를 읽었는가"를 확인하는 유일한 근거입니다 |
@@ -2178,7 +2178,7 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 별도 저장소의 작은 Java 서비스(JDK 만 사용)로, 같은 PC 의 여러 앱을 띄우고 감독합니다. 설치·설정·서비스 등록은 그 저장소의 `README.md` 와
 `docs/DESIGN.md`, RAG Agent 용 앱 설정 예시는 그쪽 `examples/apps/rag-agent.properties` 입니다.
 
-**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-integration` 0.2.0 — jar 하나, 그쪽 DESIGN §9.5·§9.6)**가 합니다.** 이 앱은
+**앱 쪽 연동은 app-launcher 저장소의 라이브러리**(`app-launcher-integration` 0.3.0 — jar 하나, 그쪽 DESIGN §9.5·§9.6)**가 합니다.** 이 앱은
 의존성으로 넣고 "지금 멈춰도 되는가"만 답합니다. 런처와 이어지는 길은 둘입니다 — **런처가 이 앱을 띄우거나**(설정 파일을 사람이 쓴다, 아래),
 **먼저 뜬 이 앱이 스스로 등록하거나**([자동 등록](#자동-등록--런처-밖에서-java--jar-로-띄웠을-때)).
 
@@ -2189,13 +2189,16 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
    아래 자동 등록이 한 번 묻습니다.
    `/settings` 의 「앱 관리」 카드(관리자 전용)도 같은 API 로 **[업데이트 확인]** 과 **[재시작]**(`POST /admin/update/restart` → 런처
    `POST /apps/{id}/restart`)을 합니다. 재시작은 런처 설정 `app-api.allow-restart=true` 가 있어야 켜지고, 런처가 약 5초 뒤 이 앱만 정상 종료
-   (`shutdown.url`)하고 다시 띄웁니다 — 정지 확인은 묻지 않습니다. 30초 안의 재요청은 429 입니다.
+   (`shutdown.url`)하고 다시 띄웁니다. **런처 0.3.0 부터는** 그 전에 아래 정지 확인을 묻고 작업이 끝나기를 기다립니다(기본 최대 30분, 넘기면
+   재시작하지 않고 앱은 그대로 돕니다). 기다리는 동안 카드에 사유와 한도가 보이고 **[재시작 취소]** 로 그만둘 수 있습니다
+   (`POST /admin/update/restart/cancel`) — 런처 관리자가 요청한 재시작·중지는 런처에서만 취소합니다. 30초 안의 재요청은 429, 이미 처리 중인 요청이
+   있으면 409 입니다. 0.2.0 이하 런처는 묻지 않고 바로 재시작합니다.
 2. **런처가 부르는 세 엔드포인트** — 이 PC(다른 PC 의 런처에 등록했으면 그 런처의 주소)에서 온 접속만 받고 프록시를 거친 요청
    (`X-Forwarded-For`)은 거절합니다. 앞의 둘은 같은 토큰(`X-Launcher-Token`)도 있어야 하고, 앱에 토큰이 없으면 404 입니다.
 
 | 엔드포인트 | 런처 설정 | 하는 일 |
 |------|------|------|
-| `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전 "지금 멈춰도 되는가". 문서 인덱싱·임베딩 재생성 중이면 `{"ready":false,"reason":"문서 인덱싱 중 (작업 2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다. |
+| `GET /internal/launcher/stop-check` | `stop-check.url=http://127.0.0.1:8080/internal/launcher/stop-check` | 업데이트 전, 그리고 런처 0.3.0 부터는 일반 재시작·중지 전에도 "지금 멈춰도 되는가"(런처의 `stop-all` 도 묻고, 런처 자신의 종료와 관리자의 `force=true` 는 묻지 않습니다). 문서 인덱싱·임베딩 재생성 중이면 `{"ready":false,"reason":"문서 인덱싱 중 (작업 2개)"}` — 런처가 10초마다 다시 묻고 끝나면 진행합니다(기본 최대 30분, `stop-check.timeout`). 아무것도 바꾸지 않습니다. |
 | `POST /internal/launcher/shutdown` | `shutdown.url=http://127.0.0.1:8080/internal/launcher/shutdown` | 202 를 돌려주고 정상 종료합니다(Windows 에서 강제 종료 대신). 감사 로그 `launcher.shutdown`. |
 | `GET /internal/launcher/health` | (자동 등록이 알려 준다) | 앱이 떠 있는지만 답합니다. **토큰이 필요 없습니다**. 사람이 쓴 설정의 `health.url` 은 지금처럼 `/api/v1/health` 를 쓰면 됩니다. |
 

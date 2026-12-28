@@ -19,8 +19,9 @@ import java.util.Optional;
  * 이 앱이 app-launcher 연동 라이브러리(app-launcher-integration)에 알려 주는 것 — 엔드포인트·보안 체인·토큰 확인·런처 클라이언트는
  * 라이브러리가 한다(app-launcher DESIGN §9.5).
  * <ul>
- *   <li>{@link StopGuard} 둘 — 업데이트 전 정지 확인({@code GET /internal/launcher/stop-check})에 "지금 멈추면 안 되는 작업"을 답한다:
- *       문서 인덱싱 · 임베딩 재생성. 그 작업 중에는 런처가 10초마다 다시 묻고 끝나면 업데이트를 진행한다(앱은 아무것도 막지 않는다).</li>
+ *   <li>{@link StopGuard} 둘 — 업데이트·재시작·중지 전 정지 확인({@code GET /internal/launcher/stop-check})에 "지금 멈추면 안 되는
+ *       작업"을 답한다: 문서 인덱싱 · 임베딩 재생성. 그 작업 중에는 런처가 10초마다 다시 묻고 끝나면 진행한다(앱은 아무것도 막지 않는다).
+ *       재시작·중지까지 묻는 것은 런처 0.3.0 부터다 — 그 전에는 업데이트만 물었다.</li>
  *   <li>종료 요청({@code POST /internal/launcher/shutdown})의 감사 기록.</li>
  * </ul>
  * 런처 밖에서 뜬 앱의 자동 등록, 스스로 끝날 때의 종료 예고, 5분마다의 생존 알림도 라이브러리가 한다 — 앱 쪽 코드는 없고 설정만

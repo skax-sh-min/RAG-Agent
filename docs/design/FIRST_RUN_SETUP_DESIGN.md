@@ -197,7 +197,7 @@ CREATE TABLE boot_config (
 
 | 순서 | 조건 | 방법 |
 |---|---|---|
-| 1 | 런처가 관리하는 앱(`LauncherClient` 가 관리 중이고 `allow-restart`) | `LauncherClient.restart()` — 지금 「앱 관리」 카드의 재시작과 같다 |
+| 1 | 런처가 관리하는 앱(`LauncherClient` 가 관리 중이고 `allow-restart`) | `LauncherClient.restart()` — 지금 「앱 관리」 카드의 재시작과 같다. 런처가 이미 재시작·중지·업데이트를 처리하는 중이라 거절하면 아래로 내려가지 않고 그것을 기다린다 |
 | 2 | 감독되는 실행(`RAG_AGENT_SUPERVISED=1`) | 종료 코드 3으로 끝낸다. 실행 스크립트는 3이면 다시 띄우고(루프를 더한다), Docker 는 `restart: unless-stopped` 가 다시 띄운다 |
 | 3 | 그 밖(IDE · 맨 `java -jar`) | 안내만 한다 — "앱을 다시 시작하세요"와 띄운 방식별 방법. [다시 시작] 버튼 대신 이 안내가 나온다(D3) |
 

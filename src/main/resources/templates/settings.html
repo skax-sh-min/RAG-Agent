@@ -243,7 +243,14 @@
                     </button>
                 </div>
             </div>
-            <div id="am-state" class="mt-2 text-muted" th:text="#{settings.app-manage.loading}">Loading…</div>
+            <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
+                <div id="am-state" class="text-muted" th:text="#{settings.app-manage.loading}">Loading…</div>
+                <!--/* 런처가 작업이 끝나기를 기다리는 재시작에만 보인다 */-->
+                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="am-restart-cancel">
+                    <i class="bi bi-x-circle me-1"></i><span th:text="#{settings.app-manage.restart-cancel}">Cancel restart</span>
+                </button>
+            </div>
+            <div id="am-last" class="mt-1 text-muted d-none"></div>
             <div id="am-hint" class="mt-1 text-muted d-none"></div>
             <!--/* 런처 접속 — 자동 등록의 진행·결과(LauncherConnection). 버튼은 등록을 지금 한 번 더 묻는다. */-->
             <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
@@ -307,8 +314,10 @@
 </script>
 
 <!--/* 앱 관리 카드 — 페이지를 열 때 /admin/update(LauncherClient, 30초 캐시)를 한 번 물어 그린다. 사유·버전은 런처가 준 글자라
-     textContent 로만 넣는다. [재시작] 뒤에는 /api/v1/health(누구나 열림 — 재시작으로 세션이 사라져도 응답한다)를 2초마다 물어,
-     한 번 끊겼다가 다시 응답하면 새로 고친다. 끊김을 못 봤어도 90초가 지나면 새로 고친다(재기동이 폴링 사이에 끝난 경우). */-->
+     textContent 로만 넣는다. [재시작] 뒤에는 /api/v1/health(누구나 열림 — 재시작으로 세션이 사라져도 응답한다)의 bootId 가 바뀌면 새로
+     고친다. 런처(0.3.0 부터)는 인덱싱 등이 끝나기를 기다렸다가 재시작하므로, 앱이 아직 살아 있는 동안에는 /admin/update?fresh=true 의
+     lifecycleOperation(기다리는 사유 · 한도)과 lastLifecycleResult(취소 · 시간 초과)를 함께 읽어 보인다. 페이지를 새로 열어도 기다리는
+     요청이 있으면 이어서 따라간다. */-->
 <script th:if="${viewerAdmin}" th:inline="javascript">
     (function () {
         const card = document.getElementById('app-manage-card');
@@ -332,7 +341,18 @@
             requestFailed: /*[[#{settings.app-manage.js.request-failed}]]*/ 'Request failed ({0})',
             confirmRestart: /*[[#{settings.app-manage.js.confirm-restart}]]*/ 'Restart this app?',
             restarting: /*[[#{settings.app-manage.js.restarting}]]*/ 'Restart requested… ({0}s)',
-            restartSlow: /*[[#{settings.app-manage.js.restart-slow}]]*/ 'No response for 10 minutes.'
+            restartSlow: /*[[#{settings.app-manage.js.restart-slow}]]*/ 'No response for 10 minutes.',
+            waitRestart: /*[[#{settings.app-manage.js.wait-restart}]]*/ 'Waiting to restart until the work in progress ends',
+            waitStop: /*[[#{settings.app-manage.js.wait-stop}]]*/ 'The launcher administrator asked to stop this app',
+            waitDeadline: /*[[#{settings.app-manage.js.wait-deadline}]]*/ 'until {0}',
+            updating: /*[[#{settings.app-manage.js.updating}]]*/ 'Updating to {0}',
+            stopping: /*[[#{settings.app-manage.js.stopping}]]*/ 'The launcher is stopping this app',
+            stopped: /*[[#{settings.app-manage.js.stopped}]]*/ 'The launcher stopped this app',
+            lastRestart: /*[[#{settings.app-manage.js.last-restart}]]*/ 'Last restart request',
+            lastStop: /*[[#{settings.app-manage.js.last-stop}]]*/ 'Last stop request',
+            resultOk: /*[[#{settings.app-manage.js.result-ok}]]*/ 'done',
+            resultCancelled: /*[[#{settings.app-manage.js.result-cancelled}]]*/ 'cancelled',
+            resultTimeout: /*[[#{settings.app-manage.js.result-timeout}]]*/ 'gave up'
         };
         const CONN = {
             NOT_READY: /*[[#{settings.app-manage.js.conn-not-ready}]]*/ 'The app is not ready yet',
@@ -347,7 +367,8 @@
         };
         const el = id => document.getElementById(id);
         const fmt = (s, v) => s.replace('{0}', v);
-        let restarting = false;
+        let following = null;      // 재시작·중지를 따라가는 중(follow) — 그동안 버튼을 잠그고 render 가 상태 줄을 덮지 않는다
+        const listeners = [];
         let conn = null;           // 마지막으로 읽은 접속 상태
 
         function connText(c) {
@@ -363,13 +384,13 @@
             el('am-conn').textContent = connText(c);
             el('am-conn').className = c.state === 'REFUSED' ? 'text-danger'
                 : c.state === 'CONNECTED' || c.state === 'MANAGED' ? 'text-success' : 'text-muted';
-            el('am-connect').disabled = restarting || !c.canConnect;
+            el('am-connect').disabled = !!following || !c.canConnect;
         }
 
         function setState(text, cls) {
             const box = el('am-state');
             box.textContent = text;
-            box.className = 'mt-2 ' + (cls || 'text-muted');
+            box.className = cls || 'text-muted';
         }
 
         function render(s) {
@@ -378,14 +399,21 @@
             el('am-current').textContent = ok ? (u.current || '-') : '-';
             el('am-latest').textContent = ok ? (u.latest || '-') : '-';
             el('am-latest').className = ok && u.available ? 'text-success' : '';
-            el('am-check').disabled = restarting || !ok || !u.canCheck;
-            el('am-restart').disabled = restarting || !ok || !u.canRestart;
+            el('am-check').disabled = !!following || !ok || !u.canCheck;
+            el('am-restart').disabled = !!following || !ok || !u.canRestart || !!u.job;
             const hints = [];
             if (ok && !u.canCheck) hints.push(M.noCheck);
             if (ok && !u.canRestart) hints.push(M.noRestart);
             el('am-hint').textContent = hints.join(' ');
             el('am-hint').classList.toggle('d-none', hints.length === 0);
-            if (restarting) return;
+            if (following) return;
+            const last = ok ? u.lastLifecycleResult : null;
+            el('am-last').textContent = last ? lastText(last) : '';
+            el('am-last').classList.toggle('d-none', !last);
+            if (ok && u.lifecycleOperation) {                          // 기다리는 요청이 있다(다른 화면이나 런처에서 눌렀거나 새로 고침)
+                follow(null, last ? last.finishedAt : null);
+                return;
+            }
             if (!ok) {
                 // 런처가 감시는 하지만 앱용 API 를 열지 않은 앱도 라이브러리는 UNMANAGED 라고 답한다 — "연결할 수 없음" 은 틀린 말이다
                 const watched = conn && (conn.state === 'CONNECTED' || conn.state === 'MANAGED');
@@ -460,36 +488,125 @@
             el('am-restart').disabled = true;
             el('am-check').disabled = true;
             post('/admin/update/restart')
-                .then(() => { restarting = true; el('am-connect').disabled = true; waitForRestart(); })
+                .then(() => follow())
                 .catch(e => { showToast(e.message, 'danger'); refresh(); });
         });
 
-        function waitForRestart() {
-            const started = Date.now();
-            let sawDown = false;
-            let downSince = null;
-            const tick = () => {
-                const waited = Math.round((Date.now() - started) / 1000);
-                fetch('/api/v1/health', { cache: 'no-store' })
-                    .then(r => r.ok ? r.json() : Promise.reject(r.status))
-                    .then(() => {
-                        if (sawDown || waited >= 90) { location.reload(); return; }
-                        setState(fmt(M.restarting, waited), 'text-warning');
-                        setTimeout(tick, 2000);
-                    })
-                    .catch(() => {
-                        sawDown = true;
-                        downSince = downSince || Date.now();
-                        const down = (Date.now() - downSince) / 1000;
-                        setState(down < 600 ? fmt(M.restarting, waited) : M.restartSlow, down < 600 ? 'text-warning' : 'text-danger');
-                        setTimeout(tick, 2000);
-                    });
-            };
-            setState(fmt(M.restarting, 0), 'text-warning');
-            setTimeout(tick, 2000);
+        el('am-restart-cancel').addEventListener('click', () => {
+            el('am-restart-cancel').disabled = true;
+            post('/admin/update/restart/cancel')          // 결과(취소됨)는 따라가기가 곧 읽는다 — 런처가 기다림을 푸는 데 잠깐 걸린다
+                .catch(e => showToast(e.message, 'danger'))
+                .finally(() => { el('am-restart-cancel').disabled = false; });
+        });
+
+        // ── 런처가 처리 중인 재시작·중지를 끝까지 따라간다 ──────────────────────────────────────────
+        // 끝은 셋이다: 앱이 새로 떴다(bootId 가 바뀜 → 새로 고침) · 런처가 그만뒀다(취소 · 시간 초과 → 버튼을 되돌린다) ·
+        // 기다리는 것 없이 90초가 지났다(새로 고침 — 0.3.0 전의 런처는 대기 상태를 알려 주지 않는다).
+        async function health() {
+            try { const r = await fetch('/api/v1/health', { cache: 'no-store' }); return r.ok ? await r.json() : null; }
+            catch (e) { return null; }
         }
 
-        refresh();
+        async function freshUpdate() {
+            try {
+                const r = await fetch('/admin/update?fresh=true', { cache: 'no-store' });
+                const s = r.ok ? await r.json() : null;
+                return s && s.mode === 'OK' ? s : null;
+            } catch (e) { return null; }
+        }
+
+        // listener: { text(문구), stop() } — 카드 밖의 버튼(기동 설정의 [다시 시작])이 같은 진행을 보일 때.
+        // baseline: 이 요청보다 먼저 끝난 결과의 시각 — 모르면 첫 조회의 값(요청 뒤 5초 동안은 아직 이전 결과다)
+        function follow(listener, baseline) {
+            if (listener) listeners.push(listener);
+            if (following) return;
+            following = { started: Date.now(), quietSince: Date.now(), boot: null, baseline: baseline, downSince: null, stopping: false };
+            ['am-check', 'am-restart', 'am-connect'].forEach(id => { el(id).disabled = true; });
+            el('am-last').classList.add('d-none');
+            progress(fmt(M.restarting, 0));
+            tick();
+        }
+        window.followAppRestart = follow;
+
+        function progress(text, cls) {
+            setState(text, cls || 'text-warning');
+            listeners.forEach(l => l.text(text));
+        }
+
+        async function tick() {
+            const f = following;
+            const h = await health();
+            const waited = Math.round((Date.now() - f.started) / 1000);
+            if (!h) {
+                f.downSince = f.downSince || Date.now();
+                el('am-restart-cancel').classList.add('d-none');
+                if (f.stopping) progress(M.stopped);
+                else if (Date.now() - f.downSince < 600000) progress(fmt(M.restarting, waited));
+                else progress(M.restartSlow, 'text-danger');
+                setTimeout(tick, 2000);
+                return;
+            }
+            f.boot = f.boot || h.bootId;
+            if (h.bootId !== f.boot || f.downSince) { location.reload(); return; }
+
+            const s = await freshUpdate();
+            const u = s && s.update;
+            const pending = u && (u.lifecycleOperation || u.job);
+            const last = u && u.lastLifecycleResult;
+            const lastAt = last ? last.finishedAt : null;
+            if (u && f.baseline === undefined) f.baseline = lastAt;
+            if (pending) {
+                f.quietSince = Date.now();
+                f.stopping = !!u.lifecycleOperation && u.lifecycleOperation.operation === 'stop';
+                progress(pendingText(u, waited));
+            } else if (last && lastAt !== f.baseline && last.status !== 'ok') {
+                unfollow(s);
+                return;
+            } else if (Date.now() - f.quietSince >= 90000) {
+                location.reload();
+                return;
+            } else {
+                progress(f.stopping ? M.stopping : fmt(M.restarting, waited));
+            }
+            el('am-restart-cancel').classList.toggle('d-none', !cancellable(u));
+            setTimeout(tick, waiting(u) ? 4000 : 2000);
+        }
+
+        // 런처가 재시작·중지를 그만뒀다 — 앱은 그대로 돈다
+        function unfollow(s) {
+            following = null;
+            el('am-restart-cancel').classList.add('d-none');
+            if (conn) renderConnection(conn);
+            render(s);
+            const text = lastText(s.update.lastLifecycleResult);
+            showToast(text, 'warning');
+            listeners.splice(0).forEach(l => { l.text(text); l.stop(); });
+        }
+
+        const waiting = u => !!(u && u.lifecycleOperation && u.lifecycleOperation.stage === 'waiting-stop');
+        // 중지는 늘 런처 관리자가 요청한 것이라 여기서 취소할 수 없다
+        const cancellable = u => waiting(u) && u.lifecycleOperation.operation === 'restart' && u.canRestart;
+
+        function pendingText(u, waited) {
+            const op = u.lifecycleOperation;
+            if (!op) return fmt(M.updating, u.job.version || '');
+            if (op.stage !== 'waiting-stop') return op.operation === 'stop' ? M.stopping : fmt(M.restarting, waited);
+            return (op.operation === 'stop' ? M.waitStop : M.waitRestart) + (op.waitReason ? ' — ' + op.waitReason : '')
+                + (op.waitDeadline ? ' (' + fmt(M.waitDeadline, formatLocalTime(op.waitDeadline, 'time')) + ')' : '');
+        }
+
+        function lastText(r) {
+            const status = r.status || '';
+            const what = status === 'ok' ? M.resultOk
+                : status === '' || status.startsWith('cancelled') ? M.resultCancelled
+                : status.startsWith('busy-timeout') ? M.resultTimeout : status;
+            return (r.operation === 'stop' ? M.lastStop : M.lastRestart) + ' — ' + what
+                + (status !== 'ok' && r.waitReason ? ': ' + r.waitReason : '')
+                + (r.finishedAt ? ' (' + formatLocalTime(r.finishedAt, 'second') + ')' : '');
+        }
+
+        // 시각을 그리는 formatLocalTime 은 이 블록보다 뒤(base.html)에서 정의된다 — 바로 부르면 응답이 먼저 와 그리다가 멈춘다
+        document.addEventListener('DOMContentLoaded', refresh);
     })();
 </script>
 
@@ -538,7 +655,8 @@
 </script>
 
 <!-- 기동 설정의 [다시 시작] — FIRST_RUN_SETUP_DESIGN §5.4. 카드는 HTMX 로 바뀌므로 문서에 위임한다. /api/v1/health 의 bootId 가
-     바뀌면 끝난 것이다. 60초가 지나도 바뀌지 않으면 직접 다시 시작하라고 말한다. -->
+     바뀌면 끝난 것이다. 60초가 지나도 바뀌지 않으면 직접 다시 시작하라고 말한다. 런처가 다시 띄우는 경우(method=LAUNCHER)는 다르다 —
+     인덱싱 등이 끝나기를 기다리느라 30분까지 걸릴 수 있어, 60초로 끊지 않고 「앱 관리」 카드의 따라가기(followAppRestart)에 맡긴다. -->
 <script th:inline="javascript">
     (function () {
         const M = {
@@ -559,7 +677,16 @@
             if (!r.ok) { btn.disabled = false; showToast(M.manual, 'danger'); return; }
             const body = await r.json();
             if (!body.restarting) { btn.disabled = false; showToast(M.manual, 'warning'); return; }
+            const label = btn.textContent;
             btn.textContent = M.waiting;
+            if (body.method === 'LAUNCHER' && window.followAppRestart) {
+                const note = document.getElementById('boot-restart-note');
+                window.followAppRestart({
+                    text: t => { if (note) { note.textContent = t; note.classList.remove('d-none'); } },
+                    stop: () => { btn.disabled = false; btn.textContent = label; }
+                });
+                return;
+            }
             const started = Date.now();
             const tick = async () => {
                 const now = await bootId();

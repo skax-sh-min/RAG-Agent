@@ -302,7 +302,11 @@ class SettingsControllerRenderTest {
                     .andReturn().getResponse().getContentAsString();
             assertThat(html).contains("id=\"app-manage-card\"", "id=\"am-check\"", "id=\"am-restart\"",
                     "fetch('/admin/update'", "post('/admin/update/restart')", "post('/admin/update/check')", "/api/v1/health",
-                    "id=\"am-connect\"", "fetch('/admin/update/connection'", "post('/admin/update/connect')");
+                    "id=\"am-connect\"", "fetch('/admin/update/connection'", "post('/admin/update/connect')",
+                    "id=\"am-restart-cancel\"", "fetch('/admin/update?fresh=true'", "post('/admin/update/restart/cancel')");
+            // formatLocalTime 은 이 카드의 스크립트보다 뒤(base.html)에서 정의된다 — 첫 조회를 바로 시작하면 응답이 먼저 와서
+            // 지난 재시작의 시각을 그리다 예외가 나고 카드가 "불러오지 못했습니다" 라 한다(2026-12-29 실측)
+            assertThat(html).contains("document.addEventListener('DOMContentLoaded', refresh);");
             // 메시지 키가 빠지면 Thymeleaf 가 ??키_로케일?? 을 그린다 — 카드와 스크립트의 문구가 전부 풀려야 한다
             assertThat(html).doesNotContain("??settings.app-manage");
         }
