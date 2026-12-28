@@ -81,4 +81,38 @@ class SetupSmallPartsTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("데이터 폴더에 쓸 수 없습니다").hasMessageContaining("DATA_DIR");
     }
+
+    @Test
+    @DisplayName("LLM 시험 — 모델이 목록에 있으면 1토큰을 한 번 묻는다: 답하면 시간, 500 이면 inference 실패")
+    void inferenceProbe() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger chatStatus = new java.util.concurrent.atomic.AtomicInteger(200);
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/models", ex -> {
+            byte[] b = "{\"data\":[{\"id\":\"google/gemma-test\"}]}".getBytes();
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+        });
+        server.createContext("/v1/chat/completions", ex -> {
+            byte[] b = "{\"choices\":[{\"message\":{\"content\":\"\"}}]}".getBytes();
+            ex.sendResponseHeaders(chatStatus.get(), b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var ok = SetupProbe.llm(base, "gemma-test");
+            assertThat(ok.ok()).isTrue();
+            assertThat(ok.data()).containsEntry("model", "google/gemma-test").containsKey("inferenceMs");
+            chatStatus.set(500);
+            var bad = SetupProbe.llm(base, "gemma-test");
+            assertThat(bad.ok()).isFalse();
+            assertThat(bad.failure()).isEqualTo("inference");
+            assertThat(SetupProbe.llm(base, null).ok()).as("모델을 안 고르면 묻지 않는다").isTrue();
+        } finally {
+            server.stop(0);
+        }
+    }
 }

@@ -20,9 +20,10 @@
             <tbody th:with="groups=${ {readiness.core(), readiness.optional()} }">
             <th:block th:each="group, gStat : ${groups}">
                 <tr th:if="${gStat.index == 1}" class="table-light">
-                    <td colspan="3" class="text-muted" th:text="#{readiness.optional}">부가</td>
+                    <td colspan="4" class="text-muted" th:text="#{readiness.optional}">부가</td>
                 </tr>
-                <tr th:each="r : ${group}" th:data-feature="${r.feature().id()}" th:data-status="${r.status().name()}">
+                <tr th:each="r : ${group}" th:data-feature="${r.feature().id()}" th:data-status="${r.status().name()}"
+                    th:with="muted=${readiness.isMuted(r.feature())}" th:classappend="${muted} ? 'opacity-50'">
                     <td style="width:1.5rem" th:switch="${r.status().name()}">
                         <span th:case="'AVAILABLE'" class="text-success" th:title="#{readiness.status.AVAILABLE}">●</span>
                         <span th:case="'LIMITED'" class="text-warning" th:title="#{readiness.status.LIMITED}">◐</span>
@@ -40,9 +41,20 @@
                         <th:block th:each="o : ${r.missingOptional()}">
                             · <span class="text-muted" th:text="#{readiness.without(${#messages.msg(o.labelKey())})}">LLM 없이</span>
                         </th:block>
-                        <a th:if="${r.status().name() == 'NOT_CONFIGURED' and !r.blocking().isEmpty()}"
+                        <a th:if="${!muted and r.status().name() == 'NOT_CONFIGURED' and !r.blocking().isEmpty()}"
                            class="ms-2" th:href="${r.blocking()[0].requirement().fixHref()}"
                            th:text="#{readiness.fix}">설정하기</a>
+                        <span th:if="${muted}" class="badge text-bg-light ms-1" th:text="#{readiness.muted}">쓰지 않음</span>
+                    </td>
+                    <td class="text-end" style="width:7rem">
+                        <!--/* 알림에서 빼고 흐리게 — 사용 가능한 줄에는 둘 이유가 없다(이미 알리지 않는다) */-->
+                        <form th:if="${muted or r.status().name() != 'AVAILABLE'}" class="d-inline"
+                              hx-post="/admin/readiness/mute" hx-target="#readiness-card" hx-swap="outerHTML">
+                            <input type="hidden" name="feature" th:value="${r.feature().id()}"/>
+                            <input type="hidden" name="muted" th:value="${!muted}"/>
+                            <button type="submit" class="btn btn-link btn-sm p-0"
+                                    th:text="${muted} ? #{readiness.unmute} : #{readiness.mute}">쓰지 않음</button>
+                        </form>
                     </td>
                 </tr>
             </th:block>
@@ -72,6 +84,9 @@
     <span th:if="${!b.adminView() and !b.chatBlocked() and b.searchBlocked()}" th:text="#{readiness.banner.user.search}">문서 검색을 아직 쓸 수 없어 일반 답변만 합니다.</span>
     <button type="button" class="btn-close ms-auto" th:attr="aria-label=#{readiness.banner.close}" data-readiness-dismiss></button>
 </div>
+
+<!--/* GET /ui/readiness/banner 가 쓰는 문 — 알림줄을 모델의 readinessBanner 로 그린다(없으면 빈 조각). */-->
+<th:block th:fragment="bannerFromModel"><div th:replace="~{::banner(${readinessBanner})}"></div></th:block>
 
 </body>
 </html>

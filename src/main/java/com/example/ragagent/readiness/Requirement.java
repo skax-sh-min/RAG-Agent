@@ -15,7 +15,11 @@ public enum Requirement {
     RERANKER("reranker"),
     OCR("ocr"),
     AGENT("agent"),
-    MCP("mcp");
+    MCP("mcp"),
+    /** 런처 연동이 켜져 있고 닿는다(감시·등록). */
+    LAUNCHER("launcher"),
+    /** 런처의 앱용 API(업데이트 적용·재시작)가 열려 있다 — 등록만 된 앱에는 없다(§5.9). */
+    LAUNCHER_API("launcher-api");
 
     private final String id;
 
@@ -37,6 +41,7 @@ public enum Requirement {
         return switch (this) {
             case LLM, EMBEDDING, VISION, MICRO_TEXT, RERANKER -> "/settings#llm-providers";
             case DOCUMENTS -> "/documents";
+            case LAUNCHER, LAUNCHER_API -> "/settings#app-manage-card";
             default -> "/settings";
         };
     }

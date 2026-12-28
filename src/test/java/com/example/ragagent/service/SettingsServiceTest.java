@@ -851,4 +851,17 @@ class SettingsServiceTest {
                 .filter(i -> i.label().equals("settings.item.embed-api-key")).findFirst().orElseThrow().value())
                 .isEqualTo("emb***456");
     }
+
+    @Test
+    @DisplayName("ui.readiness-muted — 기능 id 집합: 목록 순서·중복 없이 저장, 모르는 id·빈 값은 400, 지우면 빈 값")
+    void readinessMutedIdSet() {
+        assertThat(service.update(SettingsKeys.UI_READINESS_MUTED, " rag, chat ,rag")).isEqualTo("chat,rag");
+        assertThat(AppProperties.hotString(SettingsKeys.UI_READINESS_MUTED, "")).isEqualTo("chat,rag");
+        assertThatThrownBy(() -> service.update(SettingsKeys.UI_READINESS_MUTED, "chat,bogus"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.update(SettingsKeys.UI_READINESS_MUTED, " , "))
+                .isInstanceOf(IllegalArgumentException.class);
+        service.reset(SettingsKeys.UI_READINESS_MUTED);
+        assertThat(AppProperties.hotString(SettingsKeys.UI_READINESS_MUTED, "")).isEmpty();
+    }
 }

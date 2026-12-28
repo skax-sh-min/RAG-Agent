@@ -85,4 +85,36 @@ class FeatureReadinessServiceTest {
         assertThat(svc2.snapshot().of(Feature.RAG).status()).isEqualTo(ReadinessStatus.UNREACHABLE);
         assertThatCode(svc2::requireDocumentSearch).as("연결 안 됨은 막지 않는다").doesNotThrowAnyException();
     }
+
+    @Test
+    @DisplayName("런처 — 상태는 뒤에서 묻고(요청 스레드에서 묻지 않는다) 다음 계산에 쓴다: 등록만 됨이면 새 버전 일부 제한")
+    void launcherAskedInBackground() throws Exception {
+        var router = new LlmRouter(List.of(), null, new CircuitBreaker(2), RoutingMode.COST_FIRST);
+        var svc = new FeatureReadinessService(props(""), router, docs(Set.of()), new MockEnvironment(),
+                provider((ProviderConnectivity) null), provider((SqliteVecStatus) null));
+        com.applauncher.client.LauncherClient client = mock(com.applauncher.client.LauncherClient.class);
+        when(client.status()).thenReturn(new com.applauncher.client.LauncherClient.Status(
+                com.applauncher.client.LauncherClient.Mode.UNMANAGED, null, "rag-agent", "http://127.0.0.1:7070",
+                java.time.Instant.now(), null));
+        svc.setLauncher(provider(client));
+        assertThat(svc.compute(java.time.Instant.now()).of(Feature.NEW_VERSION).status())
+                .as("처음에는 모른다 — 막지 않는다").isEqualTo(ReadinessStatus.AVAILABLE);
+        FeatureReadiness later = null;
+        for (int i = 0; i < 50; i++) {
+            later = svc.compute(java.time.Instant.now()).of(Feature.NEW_VERSION);
+            if (later.status() != ReadinessStatus.AVAILABLE) break;
+            Thread.sleep(20);
+        }
+        assertThat(later.status()).isEqualTo(ReadinessStatus.LIMITED);
+        assertThat(later.missingOptional()).containsExactly(Requirement.LAUNCHER_API);
+    }
+
+    @Test
+    @DisplayName("런처 연동이 없으면 새 버전은 설정 필요")
+    void noLauncher() {
+        var router = new LlmRouter(List.of(), null, new CircuitBreaker(2), RoutingMode.COST_FIRST);
+        var svc = new FeatureReadinessService(props(""), router, docs(Set.of()), new MockEnvironment(),
+                provider((ProviderConnectivity) null), provider((SqliteVecStatus) null));
+        assertThat(svc.snapshot().of(Feature.NEW_VERSION).status()).isEqualTo(ReadinessStatus.NOT_CONFIGURED);
+    }
 }

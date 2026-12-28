@@ -66,10 +66,38 @@ public class ReadinessController {
         return body;
     }
 
+    /**
+     * 알림줄만 다시 그린다 — {@code layout/base.html} 의 자리가 60초마다 부른다. 값은 {@code GlobalModelAdvice.readinessBanner} 가
+     * 모든 화면에 싣는 그것(보는 사람에 따라 관리자용·사용자용). 그릴 것이 없으면 빈 조각.
+     */
+    @GetMapping("/ui/readiness/banner")
+    public String banner() {
+        return "fragments/readiness :: bannerFromModel";
+    }
+
     @GetMapping("/admin/readiness")
     public String card(Model model) {
         model.addAttribute("readiness", readiness.snapshot());
         return "fragments/readiness :: card";
+    }
+
+    /**
+     * 줄마다의 [쓰지 않음]/[다시 쓰기] — 핫 설정 {@code ui.readiness-muted} 를 고친다(§6.5 ①). 알림에서 빠지고 카드에서 흐려질 뿐,
+     * 기능 자리를 막는 판정은 바꾸지 않는다.
+     */
+    @PostMapping("/admin/readiness/mute")
+    public String mute(@org.springframework.web.bind.annotation.RequestParam String feature,
+                       @org.springframework.web.bind.annotation.RequestParam boolean muted, Model model) {
+        Feature f = Feature.byId(feature).orElseThrow(() -> new IllegalArgumentException("모르는 기능입니다: " + feature));
+        SettingsService svc = settings.getObject();
+        java.util.Set<Feature> set = java.util.EnumSet.noneOf(Feature.class);
+        set.addAll(readiness.snapshot().muted());
+        if (muted) set.add(f); else set.remove(f);
+        String key = com.example.ragagent.config.SettingsKeys.UI_READINESS_MUTED;
+        if (set.isEmpty()) svc.reset(key);
+        else svc.update(key, String.join(",", set.stream().map(Feature::id).toList()));
+        readiness.invalidate();
+        return card(model);
     }
 
     @PostMapping("/admin/readiness/refresh")

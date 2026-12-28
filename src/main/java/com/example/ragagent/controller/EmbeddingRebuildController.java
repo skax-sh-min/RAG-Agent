@@ -30,6 +30,14 @@ public class EmbeddingRebuildController {
         this.auditLogger = auditLogger;
     }
 
+    /** 준비 상태 — 없으면(슬라이스 테스트) 검사하지 않는다. */
+    private com.example.ragagent.readiness.FeatureReadinessService readiness;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReadiness(com.example.ragagent.readiness.FeatureReadinessService readiness) {
+        this.readiness = readiness;
+    }
+
     @GetMapping("/admin/embedding-rebuild")
     public EmbeddingRebuildService.Status status() {
         return service.status();
@@ -38,6 +46,8 @@ public class EmbeddingRebuildController {
     /** {@code mode=rebuild}(벡터 테이블을 다시 만들고 전체) 또는 {@code resume}(벡터 없는 청크만). */
     @PostMapping("/admin/embedding-rebuild/start")
     public EmbeddingRebuildService.Status start(@RequestParam String mode) {
+        // 임베딩 주소·차원이 없으면 다시 만들 수 없다 — 설정 필요로 거절(§6.5 ③)
+        if (readiness != null) readiness.requireDocumentSearch();
         EmbeddingRebuildService.Mode m;
         try {
             m = EmbeddingRebuildService.Mode.valueOf(mode.trim().toUpperCase(Locale.ROOT));

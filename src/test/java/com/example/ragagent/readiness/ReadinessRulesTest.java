@@ -73,4 +73,28 @@ class ReadinessRulesTest {
         m.put(Requirement.VECTOR_STORE, RequirementState.missing(Requirement.VECTOR_STORE, null));
         assertThat(ReadinessRules.evaluate(Feature.UPLOAD, m).status()).isEqualTo(ReadinessStatus.NOT_CONFIGURED);
     }
+
+    @Test
+    @DisplayName("새 버전 — 런처가 감시만 하면(앱용 API 없음) 일부 제한, 닿지 않으면 연결 안 됨")
+    void newVersion() {
+        var m = allOk();
+        m.put(Requirement.LAUNCHER_API, RequirementState.missing(Requirement.LAUNCHER_API, "watch only"));
+        assertThat(ReadinessRules.evaluate(Feature.NEW_VERSION, m).status()).isEqualTo(ReadinessStatus.LIMITED);
+        m.put(Requirement.LAUNCHER, RequirementState.unreachable(Requirement.LAUNCHER, "down"));
+        assertThat(ReadinessRules.evaluate(Feature.NEW_VERSION, m).status()).isEqualTo(ReadinessStatus.UNREACHABLE);
+    }
+
+    @Test
+    @DisplayName("쓰지 않음 — 알림(핵심 문제 목록)에서 빠진다, 판정 자체는 그대로")
+    void mutedLeavesTheBanner() {
+        var m = new java.util.EnumMap<Requirement, RequirementState>(Requirement.class);
+        for (Requirement r : Requirement.values()) m.put(r, RequirementState.missing(r, null));
+        var f = new java.util.LinkedHashMap<Feature, FeatureReadiness>();
+        for (Feature x : Feature.values()) f.put(x, ReadinessRules.evaluate(x, m));
+        var snap = new FeatureReadinessService.Snapshot(java.time.Instant.EPOCH, m, f, 0,
+                Feature.parseSet("rag,upload,bogus"));
+        assertThat(snap.coreProblems()).extracting(FeatureReadiness::feature).containsExactly(Feature.CHAT);
+        assertThat(snap.of(Feature.RAG).status()).isEqualTo(ReadinessStatus.NOT_CONFIGURED);
+        assertThat(snap.isMuted(Feature.RAG)).isTrue();
+    }
 }

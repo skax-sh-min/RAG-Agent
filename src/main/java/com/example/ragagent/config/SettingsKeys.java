@@ -100,6 +100,11 @@ public final class SettingsKeys {
     // ── UI (apply on next page render) ───────────────────────────────────────
     public static final String UI_SOURCE_PREVIEW_ENABLED      = "ui.source-preview-enabled";
     public static final String UI_RETRIEVAL_METRICS_ENABLED   = "ui.retrieval-metrics-enabled";
+    /**
+     * 준비 상태에서 "쓰지 않음"으로 표시한 기능 id(쉼표, {@code readiness.Feature.id()}) — FIRST_RUN_SETUP_DESIGN §6.5 ①.
+     * 일반 항목 격자·{@link #HOT_EDITABLE} 에는 넣지 않는다: 고치는 자리는 준비 상태 카드의 [쓰지 않음] 하나다(생각 수준 키와 같은 선례).
+     */
+    public static final String UI_READINESS_MUTED             = "ui.readiness-muted";
 
     // ── 호출 지점별 생각 수준 (PLAN §6.29 ⑦-아) ───────────────────────────────────────────────────
     // 키는 ThinkingSite 가 만든다(llm.thinking.<id>) — 사이트를 더할 때 여기·SPECS·llmSafe() 분기를 손으로 맞추지 않게 하기

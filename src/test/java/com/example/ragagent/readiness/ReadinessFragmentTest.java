@@ -95,4 +95,22 @@ class ReadinessFragmentTest {
         assertThat(b.visible()).isFalse();
         assertThat(b.searchBlocked()).isFalse();
     }
+
+    @Test
+    @DisplayName("카드 — 쓸 수 없는 줄에는 [쓰지 않음], 쓰지 않음으로 둔 줄은 흐리게·[다시 쓰기]")
+    void cardMuteButtons() {
+        var base = nothingConfigured();
+        var snap = new FeatureReadinessService.Snapshot(base.computedAt(), base.requirements(), base.features(), 0,
+                java.util.Set.of(Feature.OCR_SCAN));
+        String html = render("card", Locale.KOREAN, Map.of("readiness", snap));
+        assertThat(html).doesNotContain("??").contains("hx-post=\"/admin/readiness/mute\"")
+                .contains("쓰지 않음").contains("다시 쓰기").contains("opacity-50");
+    }
+
+    @Test
+    @DisplayName("알림줄 다시 그리기 문 — 모델의 readinessBanner 로 그린다")
+    void bannerFromModel() {
+        String html = render("bannerFromModel", Locale.KOREAN, Map.of("readinessBanner", ReadinessBanner.of(nothingConfigured(), true)));
+        assertThat(html).contains("id=\"readiness-banner\"").contains("설정이 끝나지 않았습니다");
+    }
 }

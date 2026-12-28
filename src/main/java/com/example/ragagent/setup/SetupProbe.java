@@ -115,8 +115,37 @@ public final class SetupProbe {
             String apiBase = base.substring(0, base.length() - 3);
             ContextWindowProbe.probe(apiBase, res.resolved(), (int) CONNECT.toSeconds(), (int) READ.toSeconds())
                     .ifPresent(ctx -> data.put("contextTokens", ctx));
+            // 목록에 있어도 답을 못 할 수 있다(모델이 로드되지 않음 · GPU 소실) — 1토큰 한 번으로 확인한다(§4.3)
+            Result inference = infer(base, res.resolved());
+            if (!inference.ok()) return inference;
+            data.put("inferenceMs", inference.data().get("ms"));
         }
         return Result.ok(data);
+    }
+
+    /** 모델이 첫 요청에 로드되는 서버(LM Studio 의 JIT)는 몇 초가 걸린다 — 이 한 번만 길게 기다린다. */
+    static final Duration INFERENCE = Duration.ofSeconds(30);
+
+    /** {@code max_tokens=1} 로 한 번 묻는다. 200 이면 내용이 비어도 된다(생각하는 모델은 1토큰 안에 답을 못 낸다). */
+    static Result infer(String base, String model) {
+        try {
+            String body = LenientJson.MAPPER.writeValueAsString(Map.of(
+                    "model", model, "max_tokens", 1, "stream", false,
+                    "messages", List.of(Map.of("role", "user", "content", "ping"))));
+            long t0 = System.nanoTime();
+            HttpResponse<String> r = CLIENT.send(HttpRequest.newBuilder(URI.create(base + "/chat/completions"))
+                    .timeout(INFERENCE).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() / 100 != 2) {
+                return Result.fail("inference", "모델이 답하지 못했습니다(HTTP " + r.statusCode() + ") — 서버에서 모델이 로드됐는지 확인하세요");
+            }
+            return Result.ok(Map.of("ms", (System.nanoTime() - t0) / 1_000_000));
+        } catch (Exception e) {
+            Result c = classify(e);
+            return c.failure().equals("timeout")
+                    ? Result.fail("inference", "모델이 " + INFERENCE.toSeconds() + "초 안에 답하지 않았습니다 — 서버에서 모델이 로드됐는지 확인하세요")
+                    : c;
+        }
     }
 
     /** 임베딩 — 모델 목록과 시험 임베딩 한 번(돌아온 벡터의 길이가 차원). */

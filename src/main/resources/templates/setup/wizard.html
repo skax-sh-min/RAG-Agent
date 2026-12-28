@@ -183,6 +183,7 @@
         context: /*[[#{setup.js.context}]]*/ 'context {0}',
         dim: /*[[#{setup.js.dim}]]*/ '{0} dimensions',
         ok: /*[[#{setup.js.ok}]]*/ 'OK',
+        answered: /*[[#{setup.js.answered}]]*/ 'answered in {0} ms',
         candidate: /*[[#{setup.js.candidate}]]*/ 'The server sends this test. If the LLM runs on your PC, try {0}',
         https: /*[[#{setup.js.https}]]*/ 'Connected over HTTPS',
         http: /*[[#{setup.js.http}]]*/ 'Connected over HTTP - passwords travel unencrypted; an HTTPS proxy is recommended for long-term use',
@@ -310,7 +311,8 @@
             const r = await post('/setup/test/llm', { baseUrl: $('f-llm-url').value, model: $('f-llm-model').value || '' });
             if (!r.ok) { result(el, false, r.message); return; }
             fillSelect($('f-llm-model'), r.models || [], r.model);
-            result(el, true, fmt(M.models, (r.models || []).length) + (r.contextTokens ? ' · ' + fmt(M.context, r.contextTokens) : ''));
+            result(el, true, fmt(M.models, (r.models || []).length) + (r.contextTokens ? ' · ' + fmt(M.context, r.contextTokens) : '')
+                + (r.inferenceMs !== undefined ? ' · ' + fmt(M.answered, r.inferenceMs) : ''));
             if (!$('f-embed-url').value) $('f-embed-url').value = $('f-llm-url').value;
         } catch (e) { result(el, false, e.message); }
     });

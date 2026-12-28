@@ -756,6 +756,10 @@ const OPEN_CHUNK_COLLECTION   = /*[[${openChunkCollection}]]*/ null;
 const OPEN_CURATED_ID         = /*[[${openCuratedId}]]*/ null;
 const OPEN_CHUNK_MISSING      = /*[[${openChunkMissing}]]*/ null;
 const OPEN_CHUNK_NOTFOUND_MSG = /*[[#{chat.chunk.edit.notfound}]]*/ '이 청크를 찾을 수 없습니다.';
+// 준비 상태 — 임베딩·벡터 저장소가 설정 필요면 넣는 기능(제안 임베딩 실행 · 임베딩 재생성)을 끄고 이유를 쓴다(FIRST_RUN_SETUP_DESIGN §6.5 ③).
+// 서버도 같은 판정으로 거절한다(FeatureReadinessService.requireDocumentSearch).
+const SEARCH_SETUP_MISSING     = /*[[${readinessBanner != null and readinessBanner.uploadBlocked()}]]*/ false;
+const SEARCH_SETUP_MISSING_MSG = /*[[#{readiness.search.setup-missing}]]*/ '임베딩·벡터 저장소가 설정되지 않아 쓸 수 없습니다.';
 </script>
 <script>
 // DB 파일 경로 hover 팝오버 (Vector Store 상태 카드) — 관례는 message-assistant.html의 출처 팝오버와 동일
@@ -1087,7 +1091,7 @@ function openChunkEdit(chunkId, collection) {
                             onclick="reindexChunkInline(this.dataset.id, this.dataset.collection)">
                         <i class="bi bi-arrow-repeat me-1"></i>이 청크만 재인덱싱
                     </button>
-                </div>`;
+                </div>${SEARCH_SETUP_MISSING ? '<div class="form-text text-warning">' + escHtml(SEARCH_SETUP_MISSING_MSG) + '</div>' : ''}`;
 
             if (isWide) {
                 body.className = 'offcanvas-body d-flex flex-row gap-3';
@@ -2308,6 +2312,7 @@ function openSubmissionReview(id) {
             const actions = !pending ? '' : `
                 <div class="d-flex gap-2">
                     <button class="btn btn-primary btn-sm flex-grow-1" id="submission-approve-btn"
+                            ${SEARCH_SETUP_MISSING ? 'disabled title="' + escHtml(SEARCH_SETUP_MISSING_MSG) + '"' : ''}
                             data-id="${escHtml(id)}" onclick="approveSubmission(this.dataset.id)">
                         <i class="bi bi-database-add me-1"></i>임베딩 실행
                     </button>
@@ -3039,6 +3044,10 @@ if (OPEN_CHUNK_ID && OPEN_CHUNK_COLLECTION) {
         const rebuild = el('erb-rebuild');
         rebuild.textContent = s.dimensionMismatch ? '벡터 테이블을 다시 만들고 전체 재임베딩' : '처음부터 전체 재임베딩';
         rebuild.className = 'btn btn-sm ' + (s.dimensionMismatch ? 'btn-danger' : 'btn-outline-danger') + (running ? ' d-none' : '');
+        // 임베딩·벡터 저장소가 설정 필요면 시작하지 못한다 — 끄고 이유를 쓴다(서버도 거절한다)
+        rebuild.disabled = SEARCH_SETUP_MISSING;
+        el('erb-resume').disabled = SEARCH_SETUP_MISSING;
+        if (SEARCH_SETUP_MISSING && !running) { el('erb-message').textContent = SEARCH_SETUP_MISSING_MSG; el('erb-message').className = 'mt-2 text-warning'; }
 
         // 머리 배지
         if (running && job) {

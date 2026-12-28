@@ -18,7 +18,9 @@ public enum Feature {
     SUMMARY_OFFLOAD("micro-text", false, List.of(MICRO_TEXT), List.of()),
     CURATED("curated", false, List.of(EMBEDDING, VECTOR_STORE), List.of()),
     AGENT_TOOLS("agent", false, List.of(Requirement.LLM, EMBEDDING, VECTOR_STORE, DOCUMENTS, AGENT), List.of()),
-    MCP_SERVER("mcp", false, List.of(MCP), List.of());
+    MCP_SERVER("mcp", false, List.of(MCP), List.of()),
+    /** 새 버전 알림·적용 — 런처가 감시만 하면(앱용 API 없음) 일부 제한(§5.9 표). */
+    NEW_VERSION("launcher", false, List.of(LAUNCHER), List.of(LAUNCHER_API));
 
     private final String id;
     private final boolean core;
@@ -41,4 +43,17 @@ public enum Feature {
     public List<Requirement> optional() { return optional; }
 
     public String messageKey() { return "readiness.feature." + id; }
+
+    public static java.util.Optional<Feature> byId(String id) {
+        for (Feature f : values()) if (f.id.equals(id)) return java.util.Optional.of(f);
+        return java.util.Optional.empty();
+    }
+
+    /** 저장된 쉼표 목록 → 기능 집합. 모르는 id 는 버린다. */
+    public static java.util.Set<Feature> parseSet(String csv) {
+        java.util.Set<Feature> out = java.util.EnumSet.noneOf(Feature.class);
+        if (csv == null) return out;
+        for (String part : csv.split(",")) byId(part.strip()).ifPresent(out::add);
+        return out;
+    }
 }

@@ -583,4 +583,16 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 ### 12.7 남은 일
 
 - 전체 테스트(`./mvnw test`, 2026-12-28 4단계 커밋 뒤 한 번): **3,972개 통과 · 실패 0 · 건너뜀 45**. 릴리즈 빌드의 오래 걸리는 테스트(`-Pall-tests`)는 돌리지 않았다 — 실행 스크립트를 고쳤으므로 릴리즈 스크립트 테스트와는 무관하지만 `run_by_*` 는 테스트가 없어 손으로만 확인했다.
-- 설계와 다르게 하거나 미룬 것: 기동 설정을 기존 카드마다가 아니라 「기동 설정」 카드 하나에서 고친다(§12.4) · 마법사의 LLM 시험은 모델 목록·창까지이고 1토큰 추론은 하지 않는다 · 알림줄의 60초 폴링 갱신 · [쓰지 않음](`ui.readiness-muted`) · 지식 제안 승인·`/admin` 카드의 기능 자리 · Chroma 하트비트·리랭커 상태를 준비 상태에 넣기 · 화면에서 넣은 LOCAL 이 아닌 환경변수 LOCAL 의 기동 실패(R4) · "설정을 `.env` 로 내보내기"(R2).
+- 설계와 다르게 한 것: 기동 설정을 기존 카드마다가 아니라 「기동 설정」 카드 하나에서 고친다(§12.4). 화면에서 넣은 LOCAL 이 아닌 환경변수 LOCAL 의 기동 실패(R4)와 "설정을 `.env` 로 내보내기"(R2)는 그대로 미뤘다.
+
+### 12.8 미룬 항목 마무리 (2026-12-28)
+
+| 항목 | 구현 |
+|---|---|
+| 알림줄 갱신 | `layout/base.html` 의 `#readiness-banner-slot` 이 `hx-get="/ui/readiness/banner" hx-trigger="every 60s"`(헤더 배지와 같은 주기) — 조각은 `fragments/readiness :: bannerFromModel`. 다시 그린 뒤에도 닫기(`sessionStorage`) 규칙을 다시 건다 |
+| [쓰지 않음] | 핫 설정 `ui.readiness-muted`(`SettingsKeys.UI_READINESS_MUTED`, 기능 id 쉼표 목록) — `SettingsService` 의 `Kind.ID_SET`(허용 id 만, 목록 순서·중복 없이 저장, 빈 값은 `reset`). 생각 수준 키처럼 일반 항목 격자·`HOT_EDITABLE` 에 넣지 않고 고치는 자리는 카드의 버튼(`POST /admin/readiness/mute`) 하나. 알림줄의 핵심 문제에서 빠지고 카드에서 흐려질 뿐, 기능 자리를 막는 판정은 그대로 |
+| 남은 기능 자리 | `/admin` 지식 제안의 [임베딩 실행] · 「임베딩 재생성」의 시작 버튼 둘 — 임베딩·벡터 저장소가 설정 필요면 끄고 이유(`SEARCH_SETUP_MISSING`). 서버도 거절한다(`AdminController.approveSubmission` · `EmbeddingRebuildController.start` → `requireDocumentSearch`) |
+| 입력 보강 | 리랭커 주소별 상태(`ProviderConnectivity.lastEndpoint(RERANKER_KEY, …)`) · Chroma 하트비트 · 「새 버전 알림·적용」 기능(`Feature.NEW_VERSION`, 요건 `LAUNCHER`·`LAUNCHER_API` — §5.9 표: 연동 꺼짐·설정 오류 → 설정 필요, 닿지 않음 → 연결 안 됨, 등록만 됨 → 일부 제한). **네트워크가 필요한 둘(Chroma · `LauncherClient.status()` — 캐시가 낡으면 런처에 묻는다)은 `FeatureReadinessService.Background` 가 가상 스레드에서 묻고 지난 답을 쓴다** — 아직 답이 없으면 "모름"이라 막지 않는다 |
+| 1토큰 추론 | `SetupProbe.infer()` — 모델을 고르면 `max_tokens=1` 한 번(30초 — 첫 요청에 모델을 올리는 서버), 200 이면 내용이 비어도 통과, 아니면 `inference` 실패. 원격 API 시험에는 하지 않는다(키 확인은 모델 목록으로) |
+
+실측: 앞 단계 인스턴스에서 Chroma 가 꺼져 있어 첫 계산은 "모름", 5초 뒤 "연결 안 됨"으로 바뀌었다. 카드에서 OCR 줄을 [쓰지 않음] → 흐려지고 [다시 쓰기], 핵심 기능 `rag` 를 쓰지 않음으로 두면 `/ui/readiness/banner` 에서 빠지고 되돌리면 다시 나왔다.
