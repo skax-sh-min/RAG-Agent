@@ -54,7 +54,7 @@ class AnswerNoDocumentsTest {
         when(llmRouter.findProviderName(any(), any())).thenReturn("lm");
 
         AppProperties props = mock(AppProperties.class);
-        when(props.maxRetryCount()).thenReturn(2);
+        when(props.maxRetryCountSafe()).thenReturn(2);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
                 List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, 1));
 

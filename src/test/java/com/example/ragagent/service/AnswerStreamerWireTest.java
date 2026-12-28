@@ -224,7 +224,7 @@ class AnswerStreamerWireTest {
         when(router.routeProvider(any(), any())).thenReturn(provider);
         when(router.findProviderName(any(), any())).thenReturn("local");
         AppProperties props = mock(AppProperties.class);
-        when(props.maxRetryCount()).thenReturn(2);
+        when(props.maxRetryCountSafe()).thenReturn(2);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
                 List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, 1));
         MessageSource messages = mock(MessageSource.class);

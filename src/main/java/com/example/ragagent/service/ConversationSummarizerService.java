@@ -68,20 +68,23 @@ public class ConversationSummarizerService {
     private final MessageSource messageSource;
     private final AppProperties props;
 
-    // §6.11: previously hardcoded constants, now sourced from app.summary.* (null-safe defaults).
-    private final int maxSummaryChars;
-    private final int recentRawTurns;
-    /** 프롬프트에 싣는 턴 수 상한 — 기동 시 1회(`app.memory.fetch-limit-turns` 는 핫 편집 대상이
-     *  아니고, 저장소도 같은 값을 생성자에서 읽는다). */
-    private final int promptTurnCap;
+    // §6.11: 분량·원문 턴 수·캐시 크기(app.summary.*)와 이력 조회 턴 수(app.memory.*)는 핫 설정이라 쓸 때마다 props 에서 읽는다.
+    // 기동 때 굳는 것은 아래 TTL 캐시의 시간 하나다.
     private final long precomputeTtlMillis;
 
-    // Bounded to the most recently used threads — access-order LinkedHashMap evicts the
-    // least-recently-used entry once size exceeds maxCachedThreads.
+    /**
+     * 만들어 둔 요약과 <b>그 요약이 뺀 원문 턴 수</b>. 요약은 뒤쪽 {@code rawTurns} 개를 뺀 나머지로 만들고 {@link #buildContext} 가 그
+     * 개수를 원문으로 싣는다 — 둘이 한 값이어야 맞물린다. 설정({@code summary.recent-raw-turns}·{@code memory.fetch-limit-turns})이
+     * 그 사이에 바뀌어도 요약이 자기 값을 들고 있으므로 어느 턴도 빠지거나 두 번 실리지 않는다.
+     */
+    private record CachedSummary(String text, int rawTurns) {}
+
+    // Bounded to the most recently used threads — access-order LinkedHashMap; cacheSummary() evicts the
+    // least-recently-used entries beyond the current max-cached-threads.
     // 키에 사용자가 든다 — 대화 id 만으로는 유일하지 않다: thread_id 를 보내지 않은 REST 요청은 전부 "default" 라, 사용자를 빼면
     // 한 사람의 요약이 다른 사람의 프롬프트에 실린다.
     private record Key(String userId, String threadId) {}
-    private final Map<Key, String> summaryCache;
+    private final Map<Key, CachedSummary> summaryCache;
     // 같은 스레드의 precompute 를 TTL 동안 한 번으로 줄이는 표시. 항목은 TTL 이 지나면 쓸모가 없으므로 그때 사라진다 —
     // 예전의 ConcurrentHashMap 은 대화마다 마지막 항목이 영원히 남았고, 그 키는 게스트에게 열린
     // /ui/chat/summary/precompute 가 받는 아무 threadId 라 호출하는 쪽이 크기를 정했다.
@@ -94,22 +97,29 @@ public class ConversationSummarizerService {
         this.messageSource = messageSource;
         this.props = props;
 
-        AppProperties.SummaryConfig cfg = props.summarySafe();
-        int maxCachedThreads = cfg.maxCachedThreads();
-        this.maxSummaryChars = cfg.maxSummaryChars();
-        this.recentRawTurns = cfg.recentRawTurns();
-        this.promptTurnCap = HistoryPolicy.promptTurnCap(props.memorySafe().fetchLimitTurns());
-        this.precomputeTtlMillis = cfg.precomputeTtlSeconds() * 1_000L;
+        this.precomputeTtlMillis = props.summarySafe().precomputeTtlSeconds() * 1_000L;
         this.lastPrecomputeAt = Caffeine.newBuilder()
                 .expireAfterWrite(Duration.ofMillis(precomputeTtlMillis))
                 .build();
-        this.summaryCache = Collections.synchronizedMap(
-                new LinkedHashMap<>(maxCachedThreads + 1, 0.75f, true) {
-                    @Override
-                    protected boolean removeEldestEntry(Map.Entry<Key, String> eldest) {
-                        return size() > maxCachedThreads;
-                    }
-                });
+        this.summaryCache = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true));
+    }
+
+    /** 요약을 넣고 상한을 넘는 만큼 오래 안 쓴 것부터 지운다 — 상한이 줄면 하나가 아니라 넘치는 수만큼 지워야 해서 {@code removeEldestEntry} 로는 안 된다. */
+    private void cacheSummary(Key key, CachedSummary summary) {
+        int max = props.summarySafe().maxCachedThreads();
+        synchronized (summaryCache) {
+            summaryCache.put(key, summary);
+            var oldestFirst = summaryCache.keySet().iterator();
+            while (summaryCache.size() > max) {
+                oldestFirst.next();
+                oldestFirst.remove();
+            }
+        }
+    }
+
+    /** 프롬프트에 싣는 턴 수 상한 — 원본 폴백({@code SqliteMemoryRepository.getHistory})과 같은 값을 같은 때에 읽는다. */
+    private int promptTurnCap() {
+        return HistoryPolicy.promptTurnCap(props.memorySafe().fetchLimitTurns());
     }
 
     /**
@@ -158,8 +168,10 @@ public class ConversationSummarizerService {
         // 요약과 [Recent] 는 서로 겹치지 않게 나눈다: 뒤쪽 recentRawTurns 개는 buildContext() 가
         // 직접 담당하므로 요약 대상에서 뺀다. 안 빼면 같은 턴이 양쪽에 들어가는데, RAG 턴은 이제
         // [Recent] 도 '## 요약' 을 쓰므로 문자 그대로 동일한 중복이 된다(3턴 대화 기준 문맥의 약 40%).
+        // 원문으로 실리는 수는 promptTurnCap() 도 누르므로 뺄 때도 같은 값이어야 한다 — 아니면 그 차이만큼의 턴이 어디에도 없다.
+        int rawTurns = Math.min(props.summarySafe().recentRawTurns(), promptTurnCap());
         List<MemoryRepository.Turn> older =
-                turns.subList(0, Math.max(0, turns.size() - recentRawTurns));
+                turns.subList(0, Math.max(0, turns.size() - rawTurns));
 
         try {
             String summary;
@@ -189,7 +201,7 @@ public class ConversationSummarizerService {
                 return;
             }
 
-            summaryCache.put(new Key(userId, threadId), truncate(summary));
+            cacheSummary(new Key(userId, threadId), new CachedSummary(truncate(summary), rawTurns));
             log.debug("[SUMMARY] precomputed thread={} summaryChars={}", threadId, summary.length());
         } catch (Exception e) {
             // LOCAL provider missing/unavailable/timed out — leave no cache entry, caller falls back.
@@ -241,7 +253,7 @@ public class ConversationSummarizerService {
         ThinkingSite site = ThinkingSite.SUMMARY;   // §6.29 — 생각 수준과 라우팅(LOCAL_ONLY)이 여기서 나온다
         OpenAiChatOptions.Builder builder = ThinkingControl.mark(OpenAiChatOptions.builder()
                 .temperature(props.llmSafe().indexingTemperature()), site);
-        int base = baseReservation(props.llmSafe().maxTokens(), maxSummaryChars); // 0 = 프로바이더 기본값 유지
+        int base = baseReservation(props.llmSafe().maxTokens(), props.summarySafe().maxSummaryChars()); // 0 = 프로바이더 기본값 유지
         if (base > 0) builder.maxTokens(base);
         OpenAiChatOptions options = builder.build();
         return llmRouter.executeWithTracking(site.taskType(), site.fixedRoutingMode(),
@@ -339,8 +351,9 @@ public class ConversationSummarizerService {
      * 같은 두 값을 같은 규칙으로 쓴다.
      */
     public String buildContext(String userId, String threadId, int budgetChars, boolean askingDirect) {
-        String summary = summaryCache.get(new Key(userId, threadId));
-        if (summary == null) return null;
+        CachedSummary cached = summaryCache.get(new Key(userId, threadId));
+        if (cached == null) return null;
+        String summary = cached.text();
 
         // dedupeTurns() 필수 — getRecentTurns()의 SQL 에는 feedback 조건이 없다. 이걸 빠뜨리면
         // 싫어요를 누른 턴이 요약(dedupeTurns 경유)에서는 빠지면서 아래 [Recent] 에는 **원문 그대로**
@@ -364,8 +377,8 @@ public class ConversationSummarizerService {
         //
         // 다만 예산만으로 두지는 않는다 — HistoryPolicy.promptTurnCap() 이 양쪽 모드에 같은 턴 수
         // 상한을 건다(창이 넉넉해도 열 턴 전 이야기가 원문으로 들어오면 지금 질문의 맥락이 흐려진다).
-        // RAG 는 recentRawTurns(기본 2)가 이미 그보다 작아 사실상 그대로다.
-        int recentCount = askingDirect ? promptTurnCap : Math.min(recentRawTurns, promptTurnCap);
+        // RAG 는 요약이 뺀 만큼(recent-raw-turns, 기본 2 — 만들 때 이미 그 상한으로 눌렸다)을 싣는다.
+        int recentCount = askingDirect ? Math.max(cached.rawTurns(), promptTurnCap()) : cached.rawTurns();
         List<MemoryRepository.Turn> recent =
                 turns.subList(Math.max(0, turns.size() - recentCount), turns.size());
 
@@ -434,6 +447,7 @@ public class ConversationSummarizerService {
     }
 
     private String truncate(String s) {
-        return s.length() > maxSummaryChars ? s.substring(0, maxSummaryChars) : s;
+        int max = props.summarySafe().maxSummaryChars();
+        return s.length() > max ? s.substring(0, max) : s;
     }
 }

@@ -1,6 +1,7 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.config.SettingsKeys;
 import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.PromptBudget;
 import com.example.ragagent.llm.ProviderContextWindows;
@@ -45,6 +46,7 @@ public class QuestionLimit {
     static final int MIN_CONFIGURED = LongQuestionQuery.SHORT_LIMIT;
     static final int MAX_CONFIGURED = 100_000;
 
+    /** 기동 때의 설정값 — 화면에서 고친 값이 없을 때 쓴다({@link #configuredMax()}). */
     private final int configuredMax;
     private final LlmRouter llmRouter;
     private final ProviderContextWindows contextWindows;
@@ -54,16 +56,20 @@ public class QuestionLimit {
     public QuestionLimit(@Value("${app.chat.max-question-chars:" + PromptInjectionGuard.MAX_CHAT_QUESTION_LEN + "}") int configuredMax,
                          LlmRouter llmRouter, ProviderContextWindows contextWindows,
                          ThinkingBudget thinkingBudget, AppProperties props) {
-        this.configuredMax = Math.max(MIN_CONFIGURED, Math.min(MAX_CONFIGURED, configuredMax));
+        this.configuredMax = clamp(configuredMax);
         this.llmRouter = llmRouter;
         this.contextWindows = contextWindows;
         this.thinkingBudget = thinkingBudget;
         this.props = props;
     }
 
-    /** 설정한 상한(글자) — 입력창의 글자 수 표시가 읽는다. */
+    private static int clamp(int chars) {
+        return Math.max(MIN_CONFIGURED, Math.min(MAX_CONFIGURED, chars));
+    }
+
+    /** 설정한 상한(글자) — 입력창의 글자 수 표시도 읽는다. {@code /settings} 에서 바뀌므로 매번 다시 읽는다. */
     public int configuredMax() {
-        return configuredMax;
+        return clamp(AppProperties.hotInt(SettingsKeys.CHAT_MAX_QUESTION_CHARS, configuredMax));
     }
 
     /**
@@ -78,7 +84,7 @@ public class QuestionLimit {
 
     public String validate(String question, boolean directMode, RoutingMode routingMode,
                            ResponseMode responseMode, boolean streaming) {
-        PromptInjectionGuard.validate(question, configuredMax);
+        PromptInjectionGuard.validate(question, configuredMax());
         if (!LongQuestionQuery.isLong(question)) return question;
         try {
             int allowedTokens = allowedQuestionTokens(directMode, routingMode, responseMode, streaming);

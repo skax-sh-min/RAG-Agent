@@ -181,7 +181,6 @@ public class MarkdownCorrectionService {
     private final ProviderContextWindows contextWindows;
     /** 재작성의 생각 여유 — 섹션 크기에서 미리 비워 둔다(§6.29 ④). */
     private final ThinkingBudget thinkingBudget;
-    private final String defaultCodeLanguage;
 
     /**
      * {@code app.llm.max-tokens} 에서 나온 섹션 크기 상한 — <b>창을 모를 때의 값</b>이다.
@@ -203,7 +202,6 @@ public class MarkdownCorrectionService {
         this.props = props;
         this.contextWindows = contextWindows;
         this.thinkingBudget = thinkingBudget;
-        this.defaultCodeLanguage = props.mdCorrectionDefaultCodeLanguageSafe();
     }
 
     /**
@@ -835,7 +833,7 @@ public class MarkdownCorrectionService {
 
                 [DOCUMENT]
                 %s
-                [/DOCUMENT]""").formatted(defaultCodeLanguage, boundaryNote, tableExtraction.protectedText());
+                [/DOCUMENT]""").formatted(props.mdCorrectionDefaultCodeLanguageSafe(), boundaryNote, tableExtraction.protectedText());
         RewriteGuard guard = new RewriteGuard();
         try {
             String result = llmRouter.executeWithTracking(

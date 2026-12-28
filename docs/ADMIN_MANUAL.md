@@ -158,8 +158,9 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | PPTX 그림·주석 합성 | `app.pptx-image.merge-annotated-pictures` (`PPTX_IMAGE_MERGE_ANNOTATED_PICTURES`) | true/false |
 | PPTX 흩어진 도형 그림화 | `app.pptx-image.rasterize-shapes` (`PPTX_IMAGE_RASTERIZE_SHAPES`) | true/false |
 | DOCX 그림·도형 합성 (실험적) | `app.docx-image.merge-annotated-shapes` (`DOCX_IMAGE_MERGE_ANNOTATED_SHAPES`) | true/false |
+| 코드 블록 기본 언어 | `app.md-correction.default-code-language` (`MD_CORRECTION_DEFAULT_CODE_LANGUAGE`) | java / bash / sql |
 
-> 같은 카드 아래쪽에 **조회 전용** 줄이 있습니다: 코드 블록 기본 언어(`MD_CORRECTION_DEFAULT_CODE_LANGUAGE`) · 이미지 설명(`IMAGE_DESCRIPTION_ENABLED`) · 스캔 PDF OCR(`IMAGE_OCR_ENABLED`) · DOCX EMF/WMF 그림 변환(`DOCX_EMF_CONVERT`·`DOCX_WMF_CONVERT`). 이미지·OCR·EMF/WMF 는 그 기능의 빈 자체를 켜고 끄는 값이라, 코드 언어는 아직 `.env` 로만 정하는 값이라 화면에서 고칠 수 없습니다.
+> 같은 카드 아래쪽에 **조회 전용** 줄이 있습니다: 이미지 설명(`IMAGE_DESCRIPTION_ENABLED`) · 스캔 PDF OCR(`IMAGE_OCR_ENABLED`) · DOCX EMF/WMF 그림 변환(`DOCX_EMF_CONVERT`·`DOCX_WMF_CONVERT`). 그 기능의 빈 자체를 켜고 끄는 값이라 바꾸는 곳은 「기동 설정」 카드이고 다시 시작해야 반영됩니다.
 
 **운영 카드 (로그·백업·저장 공간)** — 고칠 수 있는 줄과 조회 전용 줄이 한 카드에 섞여 있습니다.
 
@@ -169,9 +170,9 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | DB 정기 백업 | `app.backup.enabled` (`DB_BACKUP_ENABLED`) | true/false — 다음 정기 실행부터 |
 | DB 백업 보관 개수 | `app.backup.keep` (`DB_BACKUP_KEEP`) | 1 ~ 365 — 다음 백업이 끝날 때 정리부터 |
 | 문서 저장 사용량 | (측정값) | 조회 전용 |
-| 저장 상한 | `app.upload.max-total-size` (`UPLOAD_MAX_TOTAL_SIZE`) | 조회 전용 |
-| 문서 백업 총 용량 상한 | `app.upload.backup-max-size` (`BACKUP_MAX_SIZE`) | 조회 전용 |
-| DB 백업 시각 | `app.backup.cron` (`DB_BACKUP_CRON`) — 시간대(`APP_TIME_ZONE`)와 함께 | 조회 전용 |
+| 저장 상한 | `app.upload.max-total-size` (`UPLOAD_MAX_TOTAL_SIZE`) | `20GB` 처럼 단위(MB · GB · TB)를 붙여서, 0 = 무제한 — 다음 업로드부터. 지금 사용량보다 낮추면 지울 때까지 새 업로드가 모두 거절됩니다(이미 있는 문서는 지워지지 않습니다) |
+| 문서 백업 총 용량 상한 | `app.upload.backup-max-size` (`BACKUP_MAX_SIZE`) | 위와 같은 모양 — 다음 문서 삭제 때나 재기동할 때의 정리부터(줄이면 오래된 원본이 지워집니다) |
+| DB 백업 시각 | `app.backup.cron` (`DB_BACKUP_CRON`) — 시간대(`APP_TIME_ZONE`)와 함께 | 조회 전용 — 바꾸는 곳은 「기동 설정」 카드 |
 | 문서 백업 보관 일수 | `app.upload.backup-retention-days` (`BACKUP_RETENTION_DAYS`) | 0(기간으로는 지우지 않음) ~ 3650 — 다음 문서 삭제 때나 재기동할 때의 정리부터 |
 | app-launcher 연동 · app-launcher API · 런처의 앱 id · 런처 앱 토큰 | `app-launcher.*` (`LAUNCHER_ENABLED` · 나머지 셋은 app-launcher 가 넘긴다 — 토큰은 앞뒤 세 글자만, 관리자에게만) | 조회 전용 |
 | 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | true/false — 다음 이벤트부터. **끈 사실 자체는 누가 언제 했는지와 함께 마지막으로 남습니다.** 파일 크기·보관(`AUDIT_MAX_*`)은 화면에 없습니다(재기동) |
@@ -219,8 +220,15 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 출력 상한 (max-tokens) | `app.llm.max-tokens` (`LLM_MAX_TOKENS`) | 8000 ~ 64000 |
 | 답변 무진행 제한(초) | `app.sse-idle-timeout-seconds` (`SSE_IDLE_TIMEOUT_SECONDS`) | 30 ~ 1800 — 다음 질문부터(진행 중인 답변은 시작할 때의 값 그대로) |
 | 답변 연결 절대 상한(초) | `app.sse-timeout-seconds` (`SSE_TIMEOUT_SECONDS`) | 600 ~ 14400 — 다음에 여는 연결부터. 무진행 제한보다 넉넉하게 둡니다 |
+| 동시 호출 대기 상한(초) | `app.llm.permit-wait-timeout-seconds` (`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) | 5 ~ 600 — 이미 기다리는 요청에는 적용되지 않습니다 |
+| 답변 재시도 상한 | `app.max-retry-count` (`MAX_RETRY_COUNT`) | 0(재시도 안 함) ~ 4 |
+| 질문 최대 글자 수 | `app.chat.max-question-chars` (`CHAT_MAX_QUESTION_CHARS`) | 500 ~ 100000 — 이미 열린 채팅 화면의 글자 수 표시는 새로 고쳐야 바뀝니다 |
+| 이력 조회 턴 수 | `app.memory.fetch-limit-turns` (`MEMORY_FETCH_LIMIT_TURNS`) | 5 ~ 200 — 프롬프트에 싣는 턴은 그 절반까지 |
+| 요약 캐시 대화 수 | `app.summary.max-cached-threads` (`SUMMARY_MAX_CACHED_THREADS`) | 1 ~ 100 |
+| 요약 최대 글자 수 | `app.summary.max-summary-chars` (`SUMMARY_MAX_SUMMARY_CHARS`) | 500 ~ 5000 — 다음에 만드는 요약부터 |
+| 요약 뒤 원문 턴 수 | `app.summary.recent-raw-turns` (`SUMMARY_RECENT_RAW_TURNS`) | 1 ~ 5 — 다음에 만드는 요약부터 |
 
-같은 카드 아래쪽에는 **조회 전용** 줄이 있습니다(기동 때 굳는 값이라 `.env` 를 고치고 재기동해야 바뀝니다): 답변 재시도 상한(`MAX_RETRY_COUNT`) · 이력 조회 턴 수(`MEMORY_FETCH_LIMIT_TURNS`) · 질문 최대 글자 수(`CHAT_MAX_QUESTION_CHARS` — 앱이 실제로 쓰는 500~100,000 으로 누른 값) · Tool 선택(`AGENT_ENABLED`) · 요약 캐시 대화 수 · 요약 최대 글자 수 · 요약 뒤 원문 턴 수(`SUMMARY_MAX_CACHED_THREADS` · `SUMMARY_MAX_SUMMARY_CHARS` · `SUMMARY_RECENT_RAW_TURNS`).
+같은 카드 아래쪽에는 **조회 전용** 줄이 하나 있습니다: Tool 선택(`AGENT_ENABLED`) — 바꾸는 곳은 「기동 설정」 카드입니다.
 
 > **답변 뒤 질문 다듬기·추가 질문**은 답변이 끝날 때마다 소형 모델 계층(`MICRO_TEXT`)으로 LLM 을 **한 번 더** 부릅니다. 둘 다 켜져 있으면 **한 번의 호출**로 다듬은 질문과 추가 질문(`llm.follow-up-questions-count` 개, 기본 3)을 함께 받고(JSON), 추가 질문만 켜져 있으면 같은 호출에서 추가 질문만 쓰며, 질문 다듬기만 켜져 있으면 재사용될 수 있는 턴(문서를 검색한 N 답변)에서만 한 줄을 받습니다. 다듬은 질문은 `conversation_turns.clarified_question` 에 저장되고 질문 추천·재사용이 그 문장을 씁니다(§8) — 원문으로 충분했거나 결과를 버린 턴은 원문 사본을 저장하지 않고 **빈 문자열**("시도함" 표시)만 남깁니다 — 추가 질문이 켜져 있으면 S·C·Direct 턴에도 저장되지만 화면 표시용이고 재사용 후보가 되지는 않습니다. **추가 질문은 대화마다 마지막 답변의 것만 DB(`thread_follow_up`)에 저장합니다** — 채팅 화면이 가장 최근 답변 아래에 칩으로 보여 주고, 대화를 다시 열면 다시 붙습니다. 새 답변이 덮어쓰고, 제안을 만들지 않은 답변(대상 아님·꺼짐·호출 실패)은 지난 제안을 지웁니다. 끄면 저장된 제안도 내보내지 않습니다. 검색 0건 정형 답변·인사 뒤에는 부르지 않습니다. 사용량은 `/llm-usage` 에 `postanswer` 카드로 따로 잡힙니다. 출력이 짧아 **모델의 생각(thinking)을 끄고** 부르며, llama.cpp + gemma-4-E2B 실측으로 다듬기만은 턴마다 1초 안팎, 추가 질문까지 받으면 3~4초입니다. 응답을 JSON 으로 읽지 못하면 그 턴은 아무것도 저장하지 않으며(다듬은 질문은 NULL 로 남아 다시 시도할 수 있다) Spring AI 가 `BeanOutputConverter` ERROR 한 줄을 남깁니다. 다만 이 스위치는 **LOCAL 프로바이더에만** 실리고(아래 "추론 모델의 생각 끄기"), LM Studio 의 OpenAI 호환 경로처럼 스위치를 모르는 서버에서는 모델이 여전히 생각합니다 — 켠 채로는 턴마다 400~700 토큰, 10~17초의 백그라운드 생성이었습니다. 그 사이에 보낸 다음 질문은 같은 서버를 나눠 쓰므로(병렬 1 이면 기다리므로) 답이 그만큼 늦어질 수 있습니다. 소형 모델을 `type=MICRO_TEXT` 로 따로 등록하면 답변 모델에는 영향이 없고, 부담되면 끄십시오. 끄면 다음 턴부터 호출하지 않습니다(이미 다듬은 질문은 그대로 쓰입니다).
 
@@ -273,20 +281,22 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 묶음 | 항목 |
 |------|----|
 | 접속·보안 | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` · `AUTH_GUEST_IDENTITY` · `TRUST_FORWARDED_FOR` · `USE_CADDY_REVERSE_PROXY_HTTPS` |
-| 문서 검색 | 임베딩(`EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_DIMENSIONS` · 연결 타임아웃 `EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · 응답 타임아웃 `EMBED_READ_TIMEOUT_SECONDS` 10~3600) · 벡터 저장소(`VECTORSTORE_TYPE` · `CHROMA_HOST` · `CHROMA_PORT` · `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600) · 리랭커(`RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600) |
-| 운영 | `LLM_ROUTING_MODE` · LLM 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) · `APP_TIME_ZONE` · `IMAGE_OCR_ENABLED` · `IMAGE_OCR_TESSDATA_PATH` · `AGENT_ENABLED` |
+| 답변 LLM | 기본 답변 전략(`LLM_ROUTING_MODE`) · 연결 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS` 1~120초) · 응답 타임아웃(`LLM_READ_TIMEOUT_SECONDS` 10~3600초) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY` 1~64) · 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) · Tool 선택(`AGENT_ENABLED`) |
+| 문서 검색 | 임베딩(`EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_DIMENSIONS` · 연결 타임아웃 `EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · 응답 타임아웃 `EMBED_READ_TIMEOUT_SECONDS` 10~3600) · 벡터 저장소(`VECTORSTORE_TYPE` · `CHROMA_HOST` · `CHROMA_PORT` · `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600) · 리랭커(`RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600 · 동시 호출 수 `RERANK_MAX_CONCURRENT` 1~64) · LLM 리랭크(`SEARCH_RERANK_ENABLED` — 리랭커 서버가 있으면 쓰이지 않습니다) · 질문 임베딩 캐시(`SEARCH_QUERY_EMBED_CACHE_ENABLED` · `_MAX_SIZE` 1~100000 · `_TTL_SECONDS` 1~86400) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) |
+| 문서 변환·그림 | 이미지 설명(`IMAGE_DESCRIPTION_ENABLED`) · 스캔 PDF OCR(`IMAGE_OCR_ENABLED` · `IMAGE_OCR_TESSDATA_PATH`) · DOCX EMF 변환(`DOCX_EMF_CONVERT`) · DOCX WMF 변환(`DOCX_WMF_CONVERT` — 서버에 LibreOffice 의 `soffice` 명령이 있어야 합니다) |
+| 운영 | `APP_TIME_ZONE` · DB 백업 시각(`DB_BACKUP_CRON` — 초 분 시 일 월 요일 여섯 칸, 틀린 식은 저장되지 않습니다) |
 | 키·비밀 값 | `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `GEMINI_API_KEY2` · `EMBED_API_KEY` · `RERANK_API_KEY` · `MCP_SERVER_ENABLED` · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY` — 암호화해 두고 다시 보이지 않습니다 |
 
-**조회 전용** — 그 카드에서 고칠 수 없는 값입니다. 위 「기동 설정」 카드에 있는 값은 거기서, 나머지는 `.env`(또는 환경변수)를 고치고 재기동해야 바뀝니다. 고칠 수 없는 줄에는 **재기동 필요** 배지를 달지 않습니다 — 그 배지는 화면에서 고칠 수 있지만 재기동해야 반영되는 칸(LLM 라우팅 표의 프로바이더 편집)에만 붙습니다.
+**조회 전용** — 그 카드에서 고칠 수 없는 값입니다. 바꾸는 곳은 위 「기동 설정」 카드이고, 거기에도 없는 것(sqlite-vec 진입점 · 런처 연동)은 `.env` 나 런처가 정합니다. 고칠 수 없는 줄에는 **재기동 필요** 배지를 달지 않습니다 — 그 배지는 LLM 라우팅 표의 프로바이더 편집에만 붙습니다.
 
 | 카드 | 항목 (환경변수) |
 |------|----|
-| 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 동시 호출 대기 상한(`LLM_PERMIT_WAIT_TIMEOUT_SECONDS`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
+| 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
 | 보안·접속 (관리자에게만) | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) |
 
 > **키 값의 표시**: API 키(임베딩 · 리랭커 · MCP 둘)는 **앞뒤 3글자만** 보이고 가운데는 `***` 입니다(예: `abc***xyz`, 6글자 이하는 `***` 만, 없으면 "미설정"). 키에 관한 줄과 LLM 라우팅 표의 **API 키** 칸은 관리자에게만 보입니다 — 이 화면은 게스트도 열 수 있습니다.
 
-그 밖의 조회 전용 값: `rerank-enabled`(빈 생성 시점 `@ConditionalOnProperty`로 결정)·쿼리 임베딩 캐시(빈 생성 시점 결정), 임베딩 차원·벡터 스토어 백엔드(DDL/빈 구성). 기본 라우팅 모드도 조회 전용입니다(대화별 라우팅은 채팅 화면에서 설정). LLM temperature 4종(일반·Direct·인덱싱·응용(C))은 모두 위 "핫 수정 가능 — LLM" 표로 옮겨져 있습니다 — 단, 일반 temperature는 프레임워크 내부 호출(예: 멀티쿼리 확장)에는 여전히 기동 시점에 고정된 값이 적용됩니다.
+그 밖의 조회 전용 값: LLM 리랭크·쿼리 임베딩 캐시·임베딩 차원·벡터 스토어 백엔드·기본 라우팅 모드 — 모두 「기동 설정」 카드에서 바꿉니다(대화별 라우팅은 채팅 화면에서). 일반 temperature 는 핫이지만 프레임워크 내부 호출(예: 멀티쿼리 확장)에는 기동 때의 값이 계속 적용됩니다.
 
 **권장 프로파일 (PLAN §6.29 6단계 실측)** — 아래 표의 "실측 권고" 열은 **실측이 권하는 값**이고, 실제 출하값은 21곳 전부 `off` 입니다(검증·응용 답변을 `off` 로 둔 것은 속도를 택한 의도적인 선택 — 아래 "빠르게" 프로파일이 출하 상태입니다). llama.cpp b11433 + gemma-4-E2B-it(창 32,768)에서 같은 입력을 호출 지점마다 끔/낮게로 번갈아 부른 결과이고, 모델이 크거나 서버가 다르면 몫이 달라질 수 있습니다 — 소스의 `ThinkingLevelEvaluationTest`(기본 skip, 스크래치 DB 복사본 필요)와 `scripts/thinking_eval_summary.py` 로 같은 방식으로 다시 잴 수 있습니다. 측정의 환경·표·재현 방법 전체는 [THINKING_EVALUATION.md](test/THINKING_EVALUATION.md) 에 있습니다.
 

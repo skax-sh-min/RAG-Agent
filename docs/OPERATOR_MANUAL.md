@@ -257,7 +257,7 @@ copy .env.example .env
 | `SEARCH_SIMILARITY_THRESHOLD` | `0.3` | 0.0 ~ 0.75 | 청크 유지 최소 코사인 유사도. `0.0`=전체 수용. 기본 `0.3`은 **관련 있는 청크는 걸리지 않으면서 `topK`가 그만큼 요구했다는 이유만으로 딸려 오는 꼬리를 잘라내는** 수준의 바닥값이다. `VectorStoreProvider` 내부에 걸리므로 **벡터 축에만** 적용된다(큐레이션 축의 벡터 쪽도 함께 걸러지지만, BM25 축은 — 문서든 큐레이션이든 — 걸러지지 않는다) — 즉 이 값을 올리면 키워드 축의 상대 비중이 자동으로 올라간다. `SEARCH_RRF_KEYWORD_WEIGHT`와 **같은 단계에 함께 올리지 말 것**. 더 올릴 때(0.5~0.75)는 골든셋 recall 확인 후 적용. **통과한 청크가 `SEARCH_TOP_K` 의 70% 보다 적으면** 그 질의에서만 임계값을 **0.05 낮춰 한 번 더** 거른다(더 내려가지 않는다 · 이미 가져온 후보를 다시 거르므로 추가 조회 없음 · 큐레이션 축은 제외 — `LOGGING_LEVEL=DEBUG` 의 `[SEARCH] 유사도 임계값 … 로 낮춰` 줄) |
 | `SEARCH_MULTIQUERY_ENABLED` | `true` | true/false | 검색 전 질의 다중 확장(LLM) 여부. `false`면 임계 경로 첫 LLM 콜 제거 |
 | `SEARCH_MULTIQUERY_MIN_LENGTH` | `15` | 0 ~ 20 | 이 길이(trim) 미만 질의는 확장 생략. `0`=항상 확장. 짧은 키워드 질의 TTFT↓(§10.8.1) |
-| `CHAT_MAX_QUESTION_CHARS` | `10000` | 500 ~ 100000 | 채팅 질문의 최대 글자 수(재기동). **실제 상한은 이것과 "이 모델의 창에 들어가는 길이" 중 작은 쪽**입니다(`QuestionLimit` — 입력 예산에서 고정 몫 2,000토큰과 문서 한 개를 뺀 값, 창을 모르면 이 값만). 500자를 넘는 질문은 검색에 전문이 아니라 짧은 검색 질의가 쓰입니다(관리자 매뉴얼 §9) |
+| `CHAT_MAX_QUESTION_CHARS` | `10000` | 500 ~ 100000 | 채팅 질문의 최대 글자 수(핫 — `/settings` LLM 튜닝 카드, 다음 질문부터). **실제 상한은 이것과 "이 모델의 창에 들어가는 길이" 중 작은 쪽**입니다(`QuestionLimit` — 입력 예산에서 고정 몫 2,000토큰과 문서 한 개를 뺀 값, 창을 모르면 이 값만). 500자를 넘는 질문은 검색에 전문이 아니라 짧은 검색 질의가 쓰입니다(관리자 매뉴얼 §9) |
 | `SEARCH_HYBRID_ENABLED` | `true` | true/false | RRF에 BM25(FTS5) 키워드 축 추가(§10.7.2 — 이 플래그와 무관하게 `chunk_fts`는 항상 채워지므로 **활성화해도 기존 색인 문서 재인덱싱 불필요**, FTS5/하이브리드 검색 도입 이전에 색인된 아주 오래된 문서만 예외) |
 | `SEARCH_RETRY_ESCALATE` | `true` | true/false | **재검색** 에스컬레이션 두 축을 한 플래그로 제어. ① 후보 풀 `candidateK = min(round(topK×(1+0.5×재검색횟수)), topK×3)` — 예전 ×2에서 낮췄다(재시도가 이제 자리를 비우므로). ② 최종 컷 `effectiveTopK = topK + 재검색횟수`, **단 검증 호출에 여유가 있을 때만** — 발췌가 잘리면 근거 판정이 `null`로 떨어져 재시도를 거듭할수록 판정을 잃는다. 세는 것은 재시도가 아니라 **재검색** 횟수다(근거 이탈 재시도는 검색을 건너뛴다). 이와 별개로 **응용(C) 모드는 최종 컷에 +3** 을 더한다(코드 상수 `ResponseMode.retrievalBoost`) — 컨텍스트 창을 알 때만, 검증 발췌 예산(발췌 글자 상한 32,000자 · 창에 들어가는 문서 수) 안에서만 들어가고 검색 뒤에는 꼬리부터 덜어낸다(창을 모르거나 작으면 0). N·S 는 0 재시도는 근거로 쓰이지 않은 하위 청크를 최대 1/3 **교체**하기도 한다 — PIPELINE.md §5.1 |
 | `SEARCH_RERANK_ENABLED` | `false` | true/false | RRF 후 LLM 리랭킹 단계 (opt-in). **턴당 LLM 1콜 추가** → 정밀도↑/레이턴시 트레이드오프. **권장하지 않는다** — 이득이 작고 느리다: 답변 전 지연이 p50 약 15.7초(생각 끔), 생각을 낮게로 올리면 p50 60.7초·p95 123초이고 점수가 없어 재검색 판단에도 못 쓴다(리랭크 없음 ≈ 1초, 교차 인코더 ≈ 2.4초 — SEARCH_EVALUATION §7.5·7.6, THINKING_EVALUATION §3). 순서: ① `RERANK_BASE_URLS`(교차 인코더) ② 리랭크 없이 RRF 만 ③ LLM 리랭크는 **리랭커 서버를 둘 수 없고, 지연이 늘어도 되며, 순서 품질이 꼭 필요할 때만**(그때는 `llm.thinking.rerank` 를 `off` 로 두고 빠른 모델로 라우팅 — 작은 모델은 순서 판단 품질이 떨어질 수 있다). 교차 인코더가 설정돼 있으면 이 값은 쓰이지 않는다 |
@@ -278,7 +278,7 @@ copy .env.example .env
 | `SEARCH_CURATED_QA_ENABLED` | `true` | true/false | §10.10 — 큐레이션 Q&A를 RRF 축에 포함할지 여부. `false`면 해당 검색(벡터·BM25 **둘 다**)을 아예 실행하지 않음(비용 절감) |
 | `SEARCH_CURATED_QA_WEIGHT` | `1.0` | 0.5 ~ 5.0 | §10.10 — 큐레이션 Q&A 축 가중치 (§10.11 에서 좋아요 축과 제안 축이 이 값 하나로 합쳐졌다 — 모든 항목이 같은 심사를 거치므로 신뢰 근거가 갈리지 않는다). 키워드축과 동일하게 그룹 정규화 없이 그대로 적용됨(벡터축 그룹은 항상 `1/축개수`). **기본 `1.0` = 정규화된 벡터 축 그룹과 동등** — 예전 기본값 `1.2`에서 질문과 크게 관련 없는 큐레이션 항목이 상위로 올라오는 것이 관측됐다. 이 축은 후보가 적어 웬만하면 자기 축에서 상위 랭크를 받는데, 거기에 가산점까지 주면 "이 축에 무엇이든 있으면 끌어올린다"에 가까워진다. **이 축은 이제 벡터와 BM25 를 함께 본다**(관리자 매뉴얼 §5.1) — 가중치는 여전히 하나지만 후보 풀에 등장할 확률 자체가 올라갔으므로, 큐레이션이 과하게 올라온다고 느껴지면 먼저 볼 값이 이것이다 |
 | `SEARCH_CURATED_QA_MIN_SIMILARITY` | `0.5` | 0.0 ~ 1.0 | 큐레이션 축 벡터 절반의 최소 코사인 유사도 — `SEARCH_SIMILARITY_THRESHOLD` 위에 한 번 더 건다. 큐레이션 풀은 작아서 문턱만 넘으면 그 축의 1위가 되고, RRF 는 순위만 보므로 그 1위는 상위 문서와 비슷한 점수를 받는다. bge-m3 에서는 무관한 한국어 질문도 0.35~0.44 를 내서, 문서 임계값만으로는 큐레이션 1건이 골든셋 26문항 중 25문항의 상위 10개에 끼었다. 키워드로만 찾힌 큐레이션 항목도 질문의 내용어 둘(내용어가 더 적으면 전부)이 들어 있어야 받는다. `0` = 문서 임계값만. 핫 수정 가능 |
-| `MAX_RETRY_COUNT` | `2` | 0 ~ 4 | 증거 부족 시 재검색 최대 횟수 |
+| `MAX_RETRY_COUNT` | `2` | 0 ~ 4 | 증거 부족 시 재검색 최대 횟수 (핫 — `/settings`, 다음 질문부터) |
 
 > **검색이 0건이면 그 턴은 LLM 을 아예 부르지 않습니다.** 답변·검증 두 호출을 건너뛰고 `## 요약 / 문서에 관련 정보가 확인되지 않습니다.` 정형 응답을 그대로 내보냅니다(문구는 `chat.answer.no-documents` 메시지 키 — 번들에서 바꿀 수 있고 `## 요약` 헤더는 한/영 공통으로 두어야 합니다). 그 턴은 **`RS` + 미검증**으로 저장되며(대화 목록·`/admin` 에서 그 표기로 보입니다), 검색 튜닝(`SEARCH_TOP_K`·`SEARCH_SIMILARITY_THRESHOLD`·태그 스코프)이 지나치게 좁은지 판단하는 신호로 쓰기 좋습니다. 임계값을 올린 뒤 이 표기가 늘었다면 되돌릴 때입니다.
 
@@ -294,6 +294,8 @@ copy .env.example .env
 | `SUMMARY_RECENT_RAW_TURNS` | `2` | 1 ~ 5 | 요약 뒤에 원문 그대로 덧붙일 최근 turn 수 — 이 turn들도 위 문자 예산 안에서 최신 우선으로 채워지며, 예산 초과분은 잘리지 않고 통째로 드롭됨 |
 | `SUMMARY_PRECOMPUTE_TTL_SECONDS` | `15` | 5 ~ 60 | 동일 thread에 대한 중복 요약 사전계산(precompute) 억제 창(초). 프런트엔드가 이미 debounce하므로 이 값은 안전장치 성격 |
 
+> `MEMORY_FETCH_LIMIT_TURNS` 와 `SUMMARY_*` 앞의 셋은 `/settings` 의 LLM 튜닝 카드에서 재기동 없이 바꿀 수 있습니다(요약은 다음에 만드는 것부터). `SUMMARY_PRECOMPUTE_TTL_SECONDS` 만 재기동이 필요합니다.
+>
 > 모두 미설정 시 기존 하드코딩 값과 동일하게 동작합니다(회귀 없음). 로컬 소형 모델처럼 요약 생성이 느리거나 부정확한 환경에서는 `SUMMARY_MAX_CACHED_THREADS`/`SUMMARY_RECENT_RAW_TURNS`를 낮춰 컨텍스트 품질보다 속도를 우선할 수 있습니다.
 
 #### 인덱싱 병렬 처리
@@ -304,7 +306,7 @@ copy .env.example .env
 | `INDEXING_MAX_LLM` | `3` | 1 ~ 8 (`/settings` 상한) | 인덱싱 중 LLM 병렬 호출 수 — 키워드 추출뿐 아니라 MD 교정·TXT 구조화·지연 Vision 설명이 모두 사용. 로컬 LLM 서버의 `--parallel` 값에 맞춘다 |
 | `INDEXING_KEYWORD_TIMEOUT_SECONDS` | `600` | 30 ~ 1800 | 청크 키워드 추출 1회당(§10.8.2 배치 시 배치 1회당) 최대 대기 시간. 초과 시 TF fallback |
 | `INDEXING_KEYWORD_BATCH_SIZE` | `2` | 1 ~ 8 | §10.8.2 — 청크 N개를 한 LLM 호출로 묶어 요청(왕복 ≈ ceil(청크수/N)). `1`=배치 없음(청크당 1콜, 이전 동작). 배치가 클수록 응답 길이도 늘어나므로 로컬 모델에서 타임아웃이 잦으면 `INDEXING_KEYWORD_TIMEOUT_SECONDS`를 함께 올리세요 |
-| `MD_CORRECTION_DEFAULT_CODE_LANGUAGE` | `java` | `java` / `bash` / `sql` | MD 교정 LLM 이 **펜스 없는 코드·로그·CLI 출력**을 코드 블록으로 감싸면서 언어를 판단하지 못할 때 쓰라고 지시받는 언어 태그(`app.md-correction.default-code-language`, `MarkdownCorrectionService`). 이 셋 외의 값·빈 값은 `java` 로 떨어진다. 재기동 필요 |
+| `MD_CORRECTION_DEFAULT_CODE_LANGUAGE` | `java` | `java` / `bash` / `sql` | MD 교정 LLM 이 **펜스 없는 코드·로그·CLI 출력**을 코드 블록으로 감싸면서 언어를 판단하지 못할 때 쓰라고 지시받는 언어 태그(`app.md-correction.default-code-language`, `MarkdownCorrectionService`). 이 셋 외의 값·빈 값은 `java` 로 떨어진다. 핫 — `/settings` 문서 변환 카드, 다음 업로드부터 |
 
 #### 질의 경로 동시성 제어
 
@@ -313,11 +315,11 @@ copy .env.example .env
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
 | `LLM_DEFAULT_PROVIDER_CONCURRENCY` | `3` | 1 ~ 16 | 프로바이더별 동시 처리 상한 기본값(`app.llm.default-provider-concurrency`) — LLM 서버의 실제 `--parallel` 값과 일치시키는 것이 원칙. 개별 프로바이더는 `application.properties`의 `app.llm.providers[N].concurrency`로 오버라이드 가능 |
-| `LLM_PERMIT_WAIT_TIMEOUT_SECONDS` | `60` | 5 ~ 120 | 동시성 슬롯 대기 상한(초, `app.llm.permit-wait-timeout-seconds`). 초과 시 `LLM_READ_TIMEOUT_SECONDS`(기본 600초)까지 기다리지 않고 즉시 HTTP 429 + `Retry-After` 응답 |
+| `LLM_PERMIT_WAIT_TIMEOUT_SECONDS` | `60` | 5 ~ 120 | 동시성 슬롯 대기 상한(초, `app.llm.permit-wait-timeout-seconds`). 초과 시 `LLM_READ_TIMEOUT_SECONDS`(기본 600초)까지 기다리지 않고 즉시 HTTP 429 + `Retry-After` 응답 (핫 — `/settings`, 다음 호출부터) |
 
 #### HTTP Timeout 튜닝
 
-> `SSE_*` 둘은 `/settings` 의 LLM 튜닝 카드에서 재기동 없이(다음 질문부터), `EMBED_*`·`CHROMA_*`·`RERANK_*` 타임아웃은 「기동 설정」 카드에서(재기동 뒤 반영) 고칠 수 있습니다. `LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS` 는 환경변수로만 정합니다.
+> `SSE_*` 둘은 `/settings` 의 LLM 튜닝 카드에서 재기동 없이(다음 질문부터), `LLM_*`·`EMBED_*`·`CHROMA_*`·`RERANK_*` 타임아웃은 「기동 설정」 카드에서(재기동 뒤 반영) 고칠 수 있습니다.
 
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
@@ -594,7 +596,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | `spring.servlet.multipart.max-request-size` | — | `200MB` | 멀티파트 요청 전체 최대 크기 |
 | `app.upload.max-total-size` | `UPLOAD_MAX_TOTAL_SIZE` | `0` (무제한) | **배포 전체 저장 상한** (§6.15). 초과 시 413 (`RAG-UP-002`) |
 | `app.upload.backup-retention-days` | `BACKUP_RETENTION_DAYS` | `30` | `documents/backup/` 보관 일수. `0` = 기간 규칙 해제 (핫 — `/settings` 운영 카드, 다음 정리부터) |
-| `app.upload.backup-max-size` | `BACKUP_MAX_SIZE` | `2GB` | `documents/backup/` 총 용량 상한. 초과 시 오래된 것부터 삭제. `0` = 용량 규칙 해제 |
+| `app.upload.backup-max-size` | `BACKUP_MAX_SIZE` | `2GB` | `documents/backup/` 총 용량 상한. 초과 시 오래된 것부터 삭제. `0` = 용량 규칙 해제 (핫 — `/settings` 운영 카드, 다음 정리부터) |
 
 > **두 상한은 다른 축입니다.** 위의 per-file 상한은 "이 파일 하나가 너무 크다", `max-total-size`는 "더 넣을
 > 자리가 없다"입니다. 후자는 `20GB`처럼 단위를 붙여 쓸 수 있고, 단위가 없으면 바이트로 읽습니다. `0`(기본)은
@@ -634,7 +636,8 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 > **적용 범위**: 문서 업로드 2경로(`POST /ui/documents/upload`, `POST /api/v1/documents`)와 지식 제안 본문
 > 이미지 업로드(`POST /curated/submissions/images`). `POST /api/v1/documents/sync`는 이미 디스크에 있는 파일을
 > 인덱싱하는 것이라 검사하지 않습니다. 현재 사용량과 상한은 `/settings`의 **저장 용량** 카드에서 볼 수 있으며,
-> 상한 변경은 재기동이 필요합니다(핫 수정 불가).
+> 상한은 `/settings` 의 **운영** 카드에서 재기동 없이 바꿀 수 있습니다(다음 업로드부터). 화면에서는 단위가 필수입니다 — 단위 없는
+> 숫자는 바이트라, `20` 이 20바이트 상한이 되어 모든 업로드를 막는 실수를 거절합니다.
 
 #### Rate Limiting (`app.rate-limit.*`)
 
@@ -2120,7 +2123,7 @@ Rename-Item data/vector.db memory.db
 | `app.backup.keep` | `DB_BACKUP_KEEP` | `7` | 남길 최근 사본 수(최소 1). 이 수만큼의 최근 날짜는 하루에 하나씩 더 남깁니다(많아야 두 배). 디스크는 DB 크기 × 두 배 수로 잡으세요 |
 | `app.backup.dir` | `DB_BACKUP_DIR` | (빈 값 = `DATA_DIR/db-backups`) | 사본 위치 |
 
-`app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron·폴더는 **재기동 필요**입니다.
+`app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron 은 「기동 설정」 카드에서 넣을 수 있고(재기동 뒤 반영, 틀린 식은 저장되지 않습니다), 폴더는 환경변수로만 정합니다.
 
 **문서 유지보수가 뜨는 사본** — 수정안을 적용하기 직전(관리자 매뉴얼 §10.2)에도 같은 방식으로 사본을 뜹니다. **작업당 한 번**, 그 작업의 첫 적용 직전에만 뜨고 이름을 작업에 남깁니다(`change_job.backup_name`) — 검토 화면에서 청크를 수십 번 확인해도 사본은 하나입니다(정기 백업과 보존 개수 `keep` 을 함께 쓰므로, 확인마다 뜨면 정기 백업이 밀려납니다). 그 사본이 보존 정리로 지워졌으면 다음 적용 때 새로 뜹니다. **되돌릴 때 주의**: 그 사본은 "그 작업의 첫 적용 직전" 시점이라, 작업이 여러 날에 걸쳤다면 그 사이의 다른 변경(대화·업로드·다른 수정)까지 함께 되돌아갑니다. 한두 청크만 되돌리려면 복원 대신 `/admin` 청크 화면에서 다시 고치세요.
 

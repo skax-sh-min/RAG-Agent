@@ -24,6 +24,13 @@ public final class BootSettingCatalog {
             choice("AUTH_GUEST_IDENTITY", "security", "shared", "ip", "cookie", "hybrid"),
             bool("TRUST_FORWARDED_FOR", "security"),
             choice("USE_CADDY_REVERSE_PROXY_HTTPS", "security", "auto", "true", "false"),
+            // 답변 LLM — 라우터·HTTP 클라이언트·동시 호출 자리가 기동 때 만들어진다
+            choice("LLM_ROUTING_MODE", "llm", "COST_FIRST", "QUALITY_FIRST", "PROGRESSIVE", "LOCAL_ONLY"),
+            integer("LLM_CONNECT_TIMEOUT_SECONDS", "llm", 1, 120),
+            integer("LLM_READ_TIMEOUT_SECONDS", "llm", 10, 3600),
+            integer("LLM_DEFAULT_PROVIDER_CONCURRENCY", "llm", 1, 64),
+            integer("LLM_CIRCUIT_BREAKER_MINUTES", "llm", 1, 60),
+            bool("AGENT_ENABLED", "llm"),
             // 문서 검색 — 임베딩·벡터 저장소·리랭커
             urls("EMBED_BASE_URLS", "search"),
             text("EMBED_MODEL", "search"),
@@ -39,13 +46,21 @@ public final class BootSettingCatalog {
             text("RERANK_MODEL", "search"),
             integer("RERANK_CONNECT_TIMEOUT_SECONDS", "search", 1, 120),
             integer("RERANK_TIMEOUT_SECONDS", "search", 1, 600),
+            integer("RERANK_MAX_CONCURRENT", "search", 1, 64),
+            bool("SEARCH_RERANK_ENABLED", "search"),
+            bool("SEARCH_QUERY_EMBED_CACHE_ENABLED", "search"),
+            integer("SEARCH_QUERY_EMBED_CACHE_MAX_SIZE", "search", 1, 100_000),
+            integer("SEARCH_QUERY_EMBED_CACHE_TTL_SECONDS", "search", 1, 86_400),
+            bool("EMBED_USAGE_FALLBACK_ENABLED", "search"),
+            // 문서 변환·그림 — 변환기 빈이 있느냐를 정한다
+            bool("IMAGE_DESCRIPTION_ENABLED", "conversion"),
+            bool("IMAGE_OCR_ENABLED", "conversion"),
+            text("IMAGE_OCR_TESSDATA_PATH", "conversion"),
+            bool("DOCX_EMF_CONVERT", "conversion"),
+            bool("DOCX_WMF_CONVERT", "conversion"),
             // 운영
-            choice("LLM_ROUTING_MODE", "operations", "COST_FIRST", "QUALITY_FIRST", "PROGRESSIVE", "LOCAL_ONLY"),
-            integer("LLM_CIRCUIT_BREAKER_MINUTES", "operations", 1, 60),
             zone("APP_TIME_ZONE", "operations"),
-            bool("IMAGE_OCR_ENABLED", "operations"),
-            text("IMAGE_OCR_TESSDATA_PATH", "operations"),
-            bool("AGENT_ENABLED", "operations"),
+            cron("DB_BACKUP_CRON", "operations"),
             // 비밀 값(D1) — 암호화해 두고 화면에 다시 보이지 않는다
             secret("OPENAI_API_KEY", "secrets", 8),
             secret("GEMINI_API_KEY1", "secrets", 8),
@@ -87,7 +102,20 @@ public final class BootSettingCatalog {
             Map.entry("RERANK_MODEL", "app.reranker.model"),
             Map.entry("RERANK_CONNECT_TIMEOUT_SECONDS", "app.reranker.connect-timeout-seconds"),
             Map.entry("RERANK_TIMEOUT_SECONDS", "app.reranker.timeout-seconds"),
+            Map.entry("RERANK_MAX_CONCURRENT", "app.reranker.max-concurrent"),
+            Map.entry("SEARCH_RERANK_ENABLED", "app.search-rerank-enabled"),
+            Map.entry("SEARCH_QUERY_EMBED_CACHE_ENABLED", "app.search-query-embed-cache-enabled"),
+            Map.entry("SEARCH_QUERY_EMBED_CACHE_MAX_SIZE", "app.search-query-embed-cache-max-size"),
+            Map.entry("SEARCH_QUERY_EMBED_CACHE_TTL_SECONDS", "app.search-query-embed-cache-ttl-seconds"),
+            Map.entry("EMBED_USAGE_FALLBACK_ENABLED", "app.embedding.usage-fallback-enabled"),
             Map.entry("LLM_CIRCUIT_BREAKER_MINUTES", "app.llm.circuit-breaker-minutes"),
+            Map.entry("LLM_CONNECT_TIMEOUT_SECONDS", "app.llm.connect-timeout-seconds"),
+            Map.entry("LLM_READ_TIMEOUT_SECONDS", "app.llm.read-timeout-seconds"),
+            Map.entry("LLM_DEFAULT_PROVIDER_CONCURRENCY", "app.llm.default-provider-concurrency"),
+            Map.entry("DB_BACKUP_CRON", "app.backup.cron"),
+            Map.entry("IMAGE_DESCRIPTION_ENABLED", "app.image-description.enabled"),
+            Map.entry("DOCX_EMF_CONVERT", "app.image-description.docx-emf-convert"),
+            Map.entry("DOCX_WMF_CONVERT", "app.image-description.docx-wmf-convert"),
             Map.entry("LLM_ROUTING_MODE", "app.llm.default-routing-mode"),
             Map.entry("APP_TIME_ZONE", "app.time-zone"),
             Map.entry("IMAGE_OCR_ENABLED", "app.image-description.ocr-enabled"),
@@ -103,5 +131,5 @@ public final class BootSettingCatalog {
             Map.entry("MCP_ADMIN_API_KEY", "app.mcp.admin-api-key"));
 
     /** 화면 순서의 칸 이름. */
-    public static final List<String> GROUPS = List.of("security", "search", "operations", "secrets");
+    public static final List<String> GROUPS = List.of("security", "llm", "search", "conversion", "operations", "secrets");
 }

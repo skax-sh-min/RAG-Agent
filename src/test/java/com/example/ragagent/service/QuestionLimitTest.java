@@ -20,6 +20,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** 채팅 질문 길이 한도 — 설정 상한과 이 모델의 창 기준 상한 중 작은 쪽. */
+// 정적 설정 오버라이드를 읽는 접근자를 쓴다 — 오버라이드를 거는 테스트(SettingsServiceTest 등)와 겹치지 않게
+@org.junit.jupiter.api.parallel.ResourceLock(value = "global-state", mode = org.junit.jupiter.api.parallel.ResourceAccessMode.READ)
 class QuestionLimitTest {
 
     private static final int WINDOW = 16_384;

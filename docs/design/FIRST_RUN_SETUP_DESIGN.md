@@ -539,7 +539,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | 자리 | 구현 |
 |---|---|
 | 저장 | `V21__boot_config.sql` · `config/boot/BootConfigRepository` |
-| 허용 목록 | `config/boot/BootSettingCatalog`(처음 18개 — 접속·보안 5 · 문서 검색 8 · 운영 5. 뒤에 임베딩·Chroma·리랭커 타임아웃 6 · `LLM_CIRCUIT_BREAKER_MINUTES` 를 더해 25개) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
+| 허용 목록 | `config/boot/BootSettingCatalog`(처음 18개 — 접속·보안 5 · 문서 검색 8 · 운영 5. 뒤에 임베딩·Chroma·리랭커 타임아웃 6 · `LLM_CIRCUIT_BREAKER_MINUTES`, 그 뒤 조회 전용이던 13개(LLM 연결·동시성 3 · 리랭크 2 · 질문 임베딩 캐시 3 · 임베딩 사용량 추정 · 이미지 설명 · EMF/WMF · `DB_BACKUP_CRON`)를 더하고 묶음을 답변 LLM·문서 변환으로 나눴다) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
 | 기동 전 읽기 | `BootConfigEnvironmentPostProcessor`(`META-INF/spring.factories`, `ConfigDataEnvironmentPostProcessor.ORDER + 1`) — 읽기 전용 연결, 허용 목록 밖·틀린 값·비밀 값(4단계 전)은 버리고 WARN, `systemEnvironment` 바로 뒤 |
 | 출처·대기 | `BootSettingSources` — 기동 때 값과 출처(ENV/SCREEN/DEFAULT)를 떠 두고 저장값과 비교해 줄마다 재시작 대기·잠김·가려짐 |
 | 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다 |

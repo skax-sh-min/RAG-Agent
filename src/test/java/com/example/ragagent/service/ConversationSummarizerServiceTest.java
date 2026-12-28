@@ -55,6 +55,7 @@ class ConversationSummarizerServiceTest {
     private LlmRouter llmRouter;
     private MessageSource messageSource;
     private ConversationSummarizerService service;
+    private AppProperties props;
 
     private static final String UID = "u1";
     private static final String TID = "t1";
@@ -72,7 +73,7 @@ class ConversationSummarizerServiceTest {
         // Default for the existing cases: the MICRO_TEXT offload model (LOCAL_FAST_LLM_URL) is
         // configured, so the LLM summarization path is allowed to run.
         when(llmRouter.hasMicroTextOffloadProvider()).thenReturn(true);
-        AppProperties props = mock(AppProperties.class);
+        props = mock(AppProperties.class);
         when(props.summarySafe()).thenReturn(new AppProperties.SummaryConfig(3, 2_000, 2, 15));
         // 프롬프트에 싣는 턴 수 상한의 출처 — 10턴 창이면 5턴(HistoryPolicy.promptTurnCap).
         when(props.memorySafe()).thenReturn(new AppProperties.MemoryConfig(10));
@@ -456,6 +457,45 @@ class ConversationSummarizerServiceTest {
         service.precompute(UID, TID, Locale.KOREAN);
 
         verify(llmRouter, times(1)).executeWithTracking(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("원문 턴 수 설정이 요약을 만든 뒤에 바뀌어도 어느 턴도 빠지거나 두 번 실리지 않는다 — 요약이 자기가 뺀 수를 들고 있다")
+    void changedRawTurns_neverDropsOrRepeatsATurn() {
+        when(memoryService.getRecentTurns(anyString(), anyString())).thenReturn(threeTurns());
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("첫 턴의 요약");
+        service.precompute(UID, TID, Locale.KOREAN);   // 원문 2턴을 빼고 1턴을 요약
+
+        for (int changed : new int[] {1, 5}) {
+            when(props.summarySafe()).thenReturn(new AppProperties.SummaryConfig(3, 2_000, changed, 15));
+            String context = service.buildContext(UID, TID);
+            assertThat(context).as("raw-turns → " + changed).contains("첫 턴의 요약", "답변2", "답변3").doesNotContain("Q: 질문\n");
+        }
+    }
+
+    @Test
+    @DisplayName("이력 조회 턴 수가 작아 원문이 1턴으로 눌리면 요약도 1턴만 뺀다 — 그 사이의 턴이 사라지지 않는다")
+    void smallFetchLimit_leavesNoGapBetweenSummaryAndRecent() {
+        when(props.memorySafe()).thenReturn(new AppProperties.MemoryConfig(3));   // promptTurnCap = 1
+        when(memoryService.getRecentTurns(anyString(), anyString())).thenReturn(threeTurns());
+        when(llmRouter.hasMicroTextOffloadProvider()).thenReturn(false);          // LLM 없이 조립 — 요약 본문을 그대로 본다
+        service.precompute(UID, TID, Locale.KOREAN);
+
+        assertThat(service.buildContext(UID, TID)).contains("답변", "답변2", "답변3");
+    }
+
+    @Test
+    @DisplayName("요약 캐시 상한을 줄이면 다음에 넣을 때 넘치는 만큼 오래된 것부터 지운다")
+    void shrunkCache_evictsDownToTheNewLimit() {
+        when(memoryService.getRecentTurns(anyString(), anyString())).thenReturn(threeTurns());
+        when(llmRouter.executeWithTracking(any(), any(), any(), any())).thenReturn("요약");
+        for (String t : List.of("a", "b", "c")) service.precompute(UID, t, Locale.KOREAN);
+
+        when(props.summarySafe()).thenReturn(new AppProperties.SummaryConfig(1, 2_000, 2, 15));
+        service.precompute(UID, "d", Locale.KOREAN);
+
+        for (String gone : List.of("a", "b", "c")) assertThat(service.buildContext(UID, gone)).as(gone).isNull();
+        assertThat(service.buildContext(UID, "d")).isNotNull();
     }
 
     @Test

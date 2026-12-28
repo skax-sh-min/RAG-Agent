@@ -60,8 +60,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     private static final Logger log = LoggerFactory.getLogger(SettingsService.class);
 
-    /** {@code CHOICE} — 허용 값 목록 중 하나(§6.29 ⑦-아: 생각 수준 off/low/medium/high). 목록에 없는 값은 400 이다. */
-    private enum Kind { DOUBLE, INT, BOOL, CHOICE, ID_SET }
+    /** {@code SIZE} — {@code 20GB} 같은 용량({@code 0} = 무제한). {@code CHOICE} — 허용 값 목록 중 하나(§6.29 ⑦-아: 생각 수준 off/low/medium/high). 목록에 없는 값은 400 이다. */
+    private enum Kind { DOUBLE, INT, BOOL, CHOICE, ID_SET, SIZE }
 
     /**
      * One editable setting's validation + input metadata. {@code labelKey} is an i18n message key.
@@ -124,6 +124,9 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             new Spec(SettingsKeys.IMAGE_STORAGE,                   Kind.CHOICE, 0,   0,    0,    "settings.item.image-storage", IMAGE_STORAGE_CHOICES)
     );
 
+    /** 코드 블록 기본 언어의 허용 값 — {@code AppProperties.mdCorrectionDefaultCodeLanguageSafe()} 가 받는 셋. */
+    static final List<String> CODE_LANGUAGE_CHOICES = List.of("java", "bash", "sql");
+
     // Insertion order = render order in the "문서 변환" group. Apply on the next upload — the converters
     // read them per conversion; documents already converted don't change.
     // DOCX EMF/WMF 변환은 여기에 없다: @ConditionalOnProperty 빈(EmfToPngConverter·LibreOfficeConverter)의
@@ -137,7 +140,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             new Spec(SettingsKeys.PPTX_IMAGE_CLUSTER_PADDING,      Kind.DOUBLE, 0.0, 100.0, 1.0, "settings.item.pptx-image-cluster-padding"),
             new Spec(SettingsKeys.PPTX_IMAGE_MERGE_ANNOTATED,      Kind.BOOL,   0,   0,    0,    "settings.item.pptx-image-merge-annotated"),
             new Spec(SettingsKeys.PPTX_IMAGE_RASTERIZE_SHAPES,     Kind.BOOL,   0,   0,    0,    "settings.item.pptx-image-rasterize-shapes"),
-            new Spec(SettingsKeys.DOCX_IMAGE_MERGE_ANNOTATED,      Kind.BOOL,   0,   0,    0,    "settings.item.docx-image-merge-annotated")
+            new Spec(SettingsKeys.DOCX_IMAGE_MERGE_ANNOTATED,      Kind.BOOL,   0,   0,    0,    "settings.item.docx-image-merge-annotated"),
+            new Spec(SettingsKeys.MD_DEFAULT_CODE_LANGUAGE,        Kind.CHOICE, 0,   0,    0,    "settings.item.md-code-language", CODE_LANGUAGE_CHOICES)
     );
 
     /** 추가 질문 개수의 허용 범위와 기본값 — 화면 스펙과 followUpQuestionsCount()가 같은 값을 쓴다. */
@@ -161,7 +165,16 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                     AppProperties.MIN_MAX_TOKENS, AppProperties.MAX_MAX_TOKENS, 500, "settings.item.max-tokens"),
             // 답변 스트림의 타임아웃 둘 — 스트림을 열 때 읽는다(다음 질문부터)
             new Spec(SettingsKeys.SSE_IDLE_TIMEOUT,               Kind.INT,    30,  1800,  10,  "settings.item.sse-idle-timeout"),
-            new Spec(SettingsKeys.SSE_TIMEOUT,                    Kind.INT,    600, 14400, 60,  "settings.item.sse-timeout")
+            new Spec(SettingsKeys.SSE_TIMEOUT,                    Kind.INT,    600, 14400, 60,  "settings.item.sse-timeout"),
+            new Spec(SettingsKeys.LLM_PERMIT_WAIT_TIMEOUT,        Kind.INT,    5,   600,   5,   "settings.item.llm-permit-wait-timeout"),
+            // 대화 — 다음 질문부터. 요약 셋은 다음에 만드는 요약부터
+            new Spec(SettingsKeys.MAX_RETRY_COUNT,                Kind.INT,    0,   4,     1,   "settings.item.max-retry-count"),
+            new Spec(SettingsKeys.CHAT_MAX_QUESTION_CHARS,        Kind.INT,
+                    QuestionLimit.MIN_CONFIGURED, QuestionLimit.MAX_CONFIGURED, 100, "settings.item.chat-max-question-chars"),
+            new Spec(SettingsKeys.MEMORY_FETCH_LIMIT_TURNS,       Kind.INT,    5,   200,   1,   "settings.item.memory-fetch-limit-turns"),
+            new Spec(SettingsKeys.SUMMARY_MAX_CACHED_THREADS,     Kind.INT,    1,   100,   1,   "settings.item.summary-max-cached-threads"),
+            new Spec(SettingsKeys.SUMMARY_MAX_SUMMARY_CHARS,      Kind.INT,    500, 5000,  100, "settings.item.summary-max-summary-chars"),
+            new Spec(SettingsKeys.SUMMARY_RECENT_RAW_TURNS,       Kind.INT,    1,   5,     1,   "settings.item.summary-recent-raw-turns")
     );
 
         // Insertion order = render order in the "UI" group. Apply on next page render.
@@ -180,6 +193,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             new Spec(SettingsKeys.BACKUP_ENABLED, Kind.BOOL,   0, 0,   0, "settings.item.backup-enabled"),
             new Spec(SettingsKeys.BACKUP_KEEP,    Kind.INT,    1, 365, 1, "settings.item.backup-keep"),
             new Spec(SettingsKeys.BACKUP_RETENTION_DAYS, Kind.INT, 0, 3650, 1, "settings.item.backup-retention-days"),
+            new Spec(SettingsKeys.BACKUP_MAX_SIZE,       Kind.SIZE, 0, 0, 0, "settings.item.backup-max-size"),
+            new Spec(SettingsKeys.UPLOAD_MAX_TOTAL_SIZE, Kind.SIZE, 0, 0, 0, "settings.item.storage-limit"),
             new Spec(SettingsKeys.AUDIT_ENABLED,  Kind.BOOL,   0, 0,   0, "settings.item.audit-enabled")
     );
 
@@ -438,6 +453,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                         .orElseThrow(() -> new IllegalArgumentException(
                                 "허용 값은 %s 입니다: %s".formatted(String.join(" / ", spec.choices()), raw)));
             }
+            case SIZE -> canonicalSize(v);
             case ID_SET -> {
                 // 쉼표로 나눈 id — 모두 허용 목록에 있어야 하고, 저장은 목록 순서·중복 없이
                 java.util.Set<String> given = new java.util.HashSet<>();
@@ -463,6 +479,33 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 yield trimNum(d);
             }
         };
+    }
+
+    private static final java.util.regex.Pattern SIZE =
+            java.util.regex.Pattern.compile("(\\d{1,6})\\s*(MB|GB|TB)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 용량의 저장 모양({@code 20GB}, 무제한은 {@code 0}). <b>단위 없는 숫자는 거절한다</b> — 설정 파일에서는 바이트로 읽히는 값이라, 20 을 넣은
+     * 관리자가 20바이트짜리 상한을 만들어 모든 업로드를 막게 된다.
+     */
+    static String canonicalSize(String v) {
+        if (v.matches("0+")) return "0";
+        java.util.regex.Matcher m = SIZE.matcher(v);
+        long n = m.matches() ? Long.parseLong(m.group(1)) : -1;
+        if (n < 0) throw new IllegalArgumentException("숫자와 단위(MB · GB · TB)로 적어야 합니다(예: 20GB, 0 = 무제한): " + v);
+        return n == 0 ? "0" : n + m.group(2).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** 바이트 수를 {@link #canonicalSize} 가 받는 모양으로 — 나누어떨어지는 가장 큰 단위. MB 로도 떨어지지 않는 설정값은 바이트 그대로 보인다. */
+    static String sizeText(long bytes) {
+        if (bytes <= 0) return "0";
+        String[] units = {"TB", "GB", "MB"};
+        long unit = 1L << 40;
+        for (String u : units) {
+            if (bytes % unit == 0) return bytes / unit + u;
+            unit >>= 10;
+        }
+        return bytes + "B";
     }
 
     // ── View ─────────────────────────────────────────────────────────────────
@@ -860,17 +903,18 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         if (spec == null) throw new IllegalArgumentException("알 수 없는 설정 키입니다: " + key);
         boolean bool = spec.kind() == Kind.BOOL;
         boolean choice = spec.kind() == Kind.CHOICE;
+        boolean number = spec.kind() == Kind.INT || spec.kind() == Kind.DOUBLE;
         return new SettingItem(
                 spec.key(),
                 spec.labelKey(),
                 effectiveValue(spec.key()),
-                bool ? "bool" : choice ? "choice" : "number",
+                bool ? "bool" : choice ? "choice" : number ? "number" : "size",
                 true,
                 cache.containsKey(spec.key()),
                 null,
-                bool || choice ? null : spec.min(),
-                bool || choice ? null : spec.max(),
-                bool || choice ? null : spec.step(),
+                number ? spec.min() : null,
+                number ? spec.max() : null,
+                number ? spec.step() : null,
                 descriptionKey(spec.labelKey()),
                 spec.choices());
     }
@@ -953,12 +997,10 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     /** PPTX/DOCX conversion knobs — apply on the next upload; already-converted documents are untouched. */
     private List<SettingItem> conversionItems() {
-        List<SettingItem> items = new ArrayList<>(CONVERSION_HOT_SPECS.size() + 5);
+        List<SettingItem> items = new ArrayList<>(CONVERSION_HOT_SPECS.size() + 4);
         for (Spec s : CONVERSION_HOT_SPECS) items.add(editableItem(s.key()));
-        // 조회 전용 — 이미지 설명·OCR·EMF/WMF 는 빈 자체를 켜고 끄는 값(@ConditionalOnProperty)이고, 코드 언어는 아직 .env 로만 정한다
+        // 조회 전용 — 이미지 설명·OCR·EMF/WMF 는 빈 자체를 켜고 끄는 값(@ConditionalOnProperty)이라 고치는 자리가 「기동 설정」 카드다
         AppProperties.ImageDescriptionProperties image = props.imageDescriptionSafe();
-        items.add(readOnly("settings.item.md-code-language", envString("app.md-correction.default-code-language", "java"), null,
-                "settings.desc.md-code-language"));
         items.add(readOnly("settings.item.image-description-enabled", Boolean.toString(image.enabled()), null,
                 "settings.desc.image-description-enabled"));
         items.add(readOnly("settings.item.image-ocr-enabled", Boolean.toString(image.ocrEnabled()), null,
@@ -983,9 +1025,11 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
      *  (§6.26 A6); only each provider bean's defaultOptions still needs a restart, and that is just
      *  the fallback for callers that attach no options of their own. */
     private List<SettingItem> llmHotItems() {
-        List<SettingItem> items = new ArrayList<>(LLM_HOT_SPECS.size() + 7);
+        List<SettingItem> items = new ArrayList<>(LLM_HOT_SPECS.size() + 1);
         for (Spec s : LLM_HOT_SPECS) items.add(editableItem(s.key()));
-        items.addAll(chatFixedItems());
+        // Tool 선택은 기동 때 굳는다(ToolPlanService 가 받는 app.agent.enabled) — 고치는 자리는 「기동 설정」 카드
+        items.add(readOnly("settings.item.agent-enabled", Boolean.toString(envBool("app.agent.enabled", false)), null,
+                "settings.desc.agent-enabled"));
         return items;
     }
 
@@ -1003,8 +1047,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                         "settings.desc.llm-read-timeout"),
                 readOnly("settings.item.llm-default-provider-concurrency", Integer.toString(llm.defaultProviderConcurrency()),
                         null, "settings.desc.llm-default-provider-concurrency"),
-                readOnly("settings.item.llm-permit-wait-timeout", llm.permitWaitTimeoutSeconds() + "s", null,
-                        "settings.desc.llm-permit-wait-timeout"),
                 readOnly("settings.item.embed-usage-fallback",
                         Boolean.toString(props.embeddingSafe().usageFallbackEnabled() == null
                                 || props.embeddingSafe().usageFallbackEnabled()), null,
@@ -1066,36 +1108,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     }
 
     /**
-     * 대화 흐름을 정하지만 기동 때 굳는 값 넷 — 같은 카드에 조회 전용으로 붙는다(조회 전용 줄에는 "재기동 필요" 배지를 달지 않는다 —
-     * 고칠 수 없는 줄에 붙이면 뜻이 없다. 그 배지는 고칠 수 있는데 재기동해야 반영되는 칸(프로바이더 편집)만의 것이다). 값은 소비자가 실제로
-     * 쓰는 것과 같은 출처에서 읽는다: 재시도 상한은 {@code AgentGraph}·{@code AnswerService} 가 기동 때 받는 {@code maxRetryCount()},
-     * 이력 조회 상한은 {@code memorySafe()}, 질문 길이는 {@code QuestionLimit} 과 같은 범위(500~100,000)로 누른 값, Tool 선택은
-     * {@code ToolPlanService} 가 받는 {@code app.agent.enabled}.
-     */
-    private List<SettingItem> chatFixedItems() {
-        AppProperties.SummaryConfig summary = props.summarySafe();
-        int questionMax = Math.max(QuestionLimit.MIN_CONFIGURED, Math.min(QuestionLimit.MAX_CONFIGURED,
-                envInt("app.chat.max-question-chars", com.example.ragagent.security.PromptInjectionGuard.MAX_CHAT_QUESTION_LEN)));
-        return List.of(
-                readOnly("settings.item.max-retry-count", Integer.toString(props.maxRetryCount()), null,
-                        "settings.desc.max-retry-count"),
-                readOnly("settings.item.memory-fetch-limit-turns", Integer.toString(props.memorySafe().fetchLimitTurns()),
-                        null, "settings.desc.memory-fetch-limit-turns"),
-                readOnly("settings.item.chat-max-question-chars", Integer.toString(questionMax), null,
-                        "settings.desc.chat-max-question-chars"),
-                readOnly("settings.item.agent-enabled", Boolean.toString(envBool("app.agent.enabled", false)), null,
-                        "settings.desc.agent-enabled"),
-                readOnly("settings.item.summary-max-cached-threads", Integer.toString(summary.maxCachedThreads()), null,
-                        "settings.desc.summary-max-cached-threads"),
-                readOnly("settings.item.summary-max-summary-chars", Integer.toString(summary.maxSummaryChars()), null,
-                        "settings.desc.summary-max-summary-chars"),
-                readOnly("settings.item.summary-recent-raw-turns", Integer.toString(summary.recentRawTurns()), null,
-                        "settings.desc.summary-recent-raw-turns"));
-    }
-
-    /**
-     * 운영 카드 — 고칠 수 있는 다섯(로그 수준 · DB 백업 켜기 · 남길 개수 · 문서 백업 보관 일수 · 감사 로그)과 조회 전용(백업 시각 ·
-     * 문서 저장 사용량 · 저장 상한 · 문서 백업 상한 · 런처 연동)이 한 카드에 섞인다. 감사 로그 파일의 크기·보관은 화면에 두지 않는다.
+     * 운영 카드 — 고칠 수 있는 줄(로그 수준 · DB 백업 켜기 · 남길 개수 · 문서 백업 보관 일수·용량 · 저장 상한 · 감사 로그)과 조회 전용(백업 시각 —
+     * 고치는 자리는 「기동 설정」 카드 · 문서 저장 사용량 · 런처 연동)이 한 카드에 섞인다. 감사 로그 파일의 크기·보관은 화면에 두지 않는다.
      */
     private List<SettingItem> operationsItems() {
         List<SettingItem> items = new ArrayList<>(OPERATIONS_HOT_SPECS.size() + 10);
@@ -1103,7 +1117,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         String zone = envString("app.time-zone", "Asia/Seoul");
         items.add(readOnly("settings.item.db-backup-cron",
                 envString("app.backup.cron", "0 30 3 * * *") + " (" + zone + ")", null, "settings.desc.db-backup-cron"));
-        items.addAll(storageItems());
+        items.add(storageUsedItem());
         // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
         items.add(readOnly("settings.item.launcher-enabled", Boolean.toString(envBool("app-launcher.enabled", true)), null,
                 "settings.desc.launcher-enabled"));
@@ -1279,30 +1293,17 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     }
 
     /**
-     * §6.15 저장 상한 — 조회 전용 2행: 지금 쓰고 있는 양과 상한.
-     *
-     * <p>편집 가능하게 만들지 않은 이유는 두 가지다 — 다음 호출부터 적용되는 종류의 값이 아니라
-     * 배포 정책이고, 무엇보다 {@code Spec} 의 수치 종류가 {@code int} 라 GB 단위(20GB = 2.1e10)를
-     * 담지 못한다. 대신 <b>사용량</b>을 함께 보여준다: 상한만 적혀
-     * 있으면 운영자가 어디쯤 와 있는지 알 방법이 업로드가 거부되는 순간뿐이다.
+     * §6.15 — 지금 쓰고 있는 양(조회 전용). 상한 둘은 고칠 수 있는 줄이고({@code UPLOAD_MAX_TOTAL_SIZE}·{@code BACKUP_MAX_SIZE}), 사용량을 함께
+     * 보이는 이유는 상한만 적혀 있으면 운영자가 어디쯤 와 있는지 알 방법이 업로드가 거부되는 순간뿐이어서다.
      */
-    private List<SettingItem> storageItems() {
+    private SettingItem storageUsedItem() {
         long used = storageQuotaService.usedBytesCached();   // guest-open page — never an on-demand disk walk
         long limit = storageQuotaService.limitBytes();
         String usage = limit > 0
                 ? "%s / %s (%d%%)".formatted(StorageQuotaService.formatBytes(used),
                         StorageQuotaService.formatBytes(limit), Math.round(used * 100.0 / limit))
                 : StorageQuotaService.formatBytes(used);
-        long backupMax = props.uploadSafe().backupMaxBytes();
-        return List.of(
-                readOnly("settings.item.storage-used", usage, null, "settings.tooltip.storage-used"),
-                readOnly("settings.item.storage-limit",
-                        limit > 0 ? StorageQuotaService.formatBytes(limit) : "무제한",
-                        null, "settings.desc.storage-limit"),
-                readOnly("settings.item.backup-max-size",
-                        backupMax > 0 ? StorageQuotaService.formatBytes(backupMax) : "무제한",
-                        null, "settings.desc.backup-max-size")
-        );
+        return readOnly("settings.item.storage-used", usage, null, "settings.tooltip.storage-used");
     }
 
     private List<SettingItem> cacheItems() {
@@ -1384,6 +1385,18 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                     AppProperties.hotBool(key, envBool("app.backup.enabled", true)));
             case SettingsKeys.BACKUP_KEEP                     -> Integer.toString(
                     Math.max(1, AppProperties.hotInt(key, envInt("app.backup.keep", 7))));
+            case SettingsKeys.MAX_RETRY_COUNT                 -> Integer.toString(props.maxRetryCountSafe());
+            case SettingsKeys.CHAT_MAX_QUESTION_CHARS         -> Integer.toString(Math.max(QuestionLimit.MIN_CONFIGURED,
+                    Math.min(QuestionLimit.MAX_CONFIGURED, AppProperties.hotInt(key, envInt("app.chat.max-question-chars",
+                            com.example.ragagent.security.PromptInjectionGuard.MAX_CHAT_QUESTION_LEN)))));
+            case SettingsKeys.MEMORY_FETCH_LIMIT_TURNS        -> Integer.toString(props.memorySafe().fetchLimitTurns());
+            case SettingsKeys.SUMMARY_MAX_CACHED_THREADS      -> Integer.toString(props.summarySafe().maxCachedThreads());
+            case SettingsKeys.SUMMARY_MAX_SUMMARY_CHARS       -> Integer.toString(props.summarySafe().maxSummaryChars());
+            case SettingsKeys.SUMMARY_RECENT_RAW_TURNS        -> Integer.toString(props.summarySafe().recentRawTurns());
+            case SettingsKeys.LLM_PERMIT_WAIT_TIMEOUT         -> Integer.toString(props.llmSafe().permitWaitTimeoutSeconds());
+            case SettingsKeys.MD_DEFAULT_CODE_LANGUAGE        -> props.mdCorrectionDefaultCodeLanguageSafe();
+            case SettingsKeys.UPLOAD_MAX_TOTAL_SIZE           -> sizeText(props.uploadSafe().maxTotalBytes());
+            case SettingsKeys.BACKUP_MAX_SIZE                 -> sizeText(props.uploadSafe().backupMaxBytes());
             case SettingsKeys.BACKUP_RETENTION_DAYS           -> Integer.toString(props.uploadSafe().backupRetentionDaysOrZero());
             case SettingsKeys.AUDIT_ENABLED                   -> Boolean.toString(props.auditSafe().enabled());
             case SettingsKeys.SSE_IDLE_TIMEOUT                -> Long.toString(props.sseIdleTimeoutMs() / 1000);

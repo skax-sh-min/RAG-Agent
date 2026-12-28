@@ -46,7 +46,8 @@ public class AgentGraph {
     private final FinalizeService finalizeService;
     /** null = TOOL 노드 없음(테스트·구 구성) — Tool 계획이 있어도 RETRIEVAL 로 간다. */
     private final ToolDispatchService toolDispatchService;
-    private final int maxRetryCount;
+    /** 재시도 상한({@code maxRetryCountSafe()})을 판정할 때마다 다시 읽는다 — {@code /settings} 에서 바뀐다. */
+    private final AppProperties props;
 
     public AgentGraph(
             ClassifierService classifierService,
@@ -77,7 +78,7 @@ public class AgentGraph {
         this.criticService = criticService;
         this.finalizeService = finalizeService;
         this.toolDispatchService = toolDispatchService;
-        this.maxRetryCount = appProperties.maxRetryCount();
+        this.props = appProperties;
     }
 
     /** Existing blocking path — no listener overhead. */
@@ -184,7 +185,7 @@ public class AgentGraph {
                         // sufficient=false — "질문에 답하지 못했다". 근거가 모자라거나 잘못 검색된
                         // 것이므로 검색을 다시 한다. retrievalRetries 가 함께 오르고, 그 값이
                         // RetrievalService 의 escalation·교체 입력이 된다.
-                        if (state.needsRetry() && state.retryCount() < maxRetryCount) {
+                        if (state.needsRetry() && state.retryCount() < props.maxRetryCountSafe()) {
                             if (state.repeatsLastRejection(AgentState.RetryGate.INSUFFICIENT)) {
                                 // 재검색이 청크를 하나도 바꾸지 못한 채 같은 이유로 또 반려됐다 — 한 바퀴 더 돌아도 같은
                                 // 재료다. 소진과 같이 다룬다(아래로 내려가 CRITIC — 그 게이트는 다른 실패라 따로 판단한다).
@@ -219,7 +220,7 @@ public class AgentGraph {
                         // 한다 — 프롬프트가 그대로면 온도 0에서 같은 답변이 그대로 다시 나온다.
                         // retrievalRetries 는 올리지 않는다: 검색을 다시 하지 않았으므로 escalation 이
                         // 한 칸 앞서 나가면 안 된다.
-                        if (state.needsRetry() && state.retryCount() < maxRetryCount) {
+                        if (state.needsRetry() && state.retryCount() < props.maxRetryCountSafe()) {
                             if (state.repeatsLastRejection(AgentState.RetryGate.UNGROUNDED)) {
                                 // 같은 근거로 다시 썼는데 또 문서 밖으로 나갔다 — 메모를 보고 한 번 고쳐 쓴 뒤의 반려라
                                 // 같은 재료로 한 번 더 써 봐야 같은 쪽으로 기운다.

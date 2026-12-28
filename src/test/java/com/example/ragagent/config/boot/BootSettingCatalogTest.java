@@ -46,6 +46,27 @@ class BootSettingCatalogTest {
     }
 
     @Test
+    @DisplayName("DB 백업 cron — 여섯 칸 식만 받는다. 틀린 식은 @Scheduled 가 기동을 멈추므로 저장도 기동 전 읽기도 거절한다")
+    void cronIsValidated() throws Exception {
+        BootSetting cron = BootSettingCatalog.find("DB_BACKUP_CRON").orElseThrow();
+        assertThat(cron.normalize(" 0 30 3 * * * ")).isEqualTo("0 30 3 * * *");
+        assertThat(cron.normalize("0 0 */6 * * MON-FRI")).isEqualTo("0 0 */6 * * MON-FRI");
+        for (String bad : new String[] {"30 3 * * *", "매일 3시", "0 99 3 * * *", "0 0 0 30 2 *"}) {
+            assertThatThrownBy(() -> cron.normalize(bad)).as(bad)
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("DB_BACKUP_CRON");
+        }
+        String raw = load("/application.properties").getProperty("app.backup.cron");
+        String shipped = raw.substring(raw.indexOf(':') + 1, raw.lastIndexOf('}'));
+        assertThat(cron.normalize(shipped)).isEqualTo(shipped);
+    }
+
+    @Test
+    @DisplayName("모든 줄이 화면에 그려지는 칸에 속한다 — 모르는 칸 이름이면 저장할 수 있어도 보이지 않는다")
+    void everySettingBelongsToARenderedGroup() {
+        assertThat(BootSettingCatalog.ALL).extracting(BootSetting::group).allMatch(BootSettingCatalog.GROUPS::contains);
+    }
+
+    @Test
     @DisplayName("라벨·설명이 두 번들에 다 있다")
     void labelsInBothBundles() throws Exception {
         for (String bundle : new String[] {"/messages.properties", "/messages_ko.properties"}) {
