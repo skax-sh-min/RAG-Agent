@@ -95,10 +95,13 @@
                                th:text="#{doc.upload.skip_llm.option}"
                                th:title="#{doc.upload.skip_llm.tooltip}">LLM 교정 건너뛰기</label>
                     </div>
-                    <button id="upload-btn" class="btn btn-sm btn-primary" disabled>
+                    <button id="upload-btn" class="btn btn-sm btn-primary" disabled
+                            th:data-blocked="${readinessBanner != null and readinessBanner.uploadBlocked()}">
                         <i class="bi bi-upload me-1"></i>
                         <span th:text="#{doc.btn.upload}">Upload &amp; Index</span>
                     </button>
+                    <span th:if="${readinessBanner != null and readinessBanner.uploadBlocked()}" id="readiness-upload-note"
+                          class="small text-warning ms-2" th:text="#{readiness.upload.blocked}">문서를 올릴 수 없습니다.</span>
                 </div>
                 <!-- 기존 태그 칩 (클릭하면 위 입력칸에 추가) -->
                 <div id="tag-suggest" class="d-none mt-2">
@@ -299,7 +302,9 @@
         syncHeadingNumbersCheckbox();
         syncSkipLlmCheckbox();
         warnIfPptxMixed();
-        document.getElementById('upload-btn').disabled = false;
+        /* 준비 상태 — 임베딩·벡터 저장소가 설정 필요면 켜지 않는다(FIRST_RUN_SETUP_DESIGN §6.5 ③, 서버도 거절한다) */
+        const uploadBtn = document.getElementById('upload-btn');
+        uploadBtn.disabled = uploadBtn.dataset.blocked === 'true';
     }
 
     function extOf(filename) {

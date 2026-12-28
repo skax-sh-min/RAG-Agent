@@ -523,7 +523,18 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 
 준비 상태에서 아직 비운 곳: 닿는지는 `ProviderConnectivity` 캐시만 읽는다(LLM·임베딩 — `/settings` 를 연 적이 없으면 "모름" = 막지 않음). Chroma 하트비트·리랭커 주소 상태·"재시작 후 반영"(2단계)·런처(「새 버전」 기능)는 아직 넣지 않았다. 기능 이름의 번들 키(`readiness.feature.<id>`)는 1단계에서 화면과 함께 만든다.
 
-### 12.3 그 뒤 단계
+### 12.3 1단계 — 준비 상태 표시 (2026-12-28)
+
+| 자리 | 구현 |
+|---|---|
+| ① 설정 화면 카드 | `fragments/readiness :: card` — `settings.html` 맨 위에 실제 관리자에게만 자리를 두고 `GET /admin/readiness` 가 채운다. [다시 확인] = `POST /admin/readiness/refresh`(LLM·임베딩·리랭커 서버에 실제로 묻고 캐시를 비운다). [설정하기] 는 `Requirement.fixHref()` |
+| ② 알림줄 | `fragments/readiness :: banner` — `layout/base.html` 네트워크 배너 아래. 값은 `GlobalModelAdvice.readinessBanner`(`ReadinessBanner.of(snapshot, viewerIsAdmin())`). 관리자는 핵심 문제 목록, 그 밖은 일반 답변·문서 검색이 막혔을 때만 한 문장. 닫으면 같은 상태인 동안 그 탭에서 다시 뜨지 않는다(`sessionStorage`, 열쇠 = 상태) |
+| ③ 기능 자리 | 채팅: 일반 답변이 설정 필요면 입력·보내기를 끄고 이유 · 문서 검색이 설정 필요면 RAG 토글을 Direct 로 돌리고 잠근다. 문서 관리: [업로드 & 인덱싱] 을 끄고 이유. 서버도 거절한다 — `DocumentController.requireUploadReady()`(업로드 둘 · 동기화) |
+| ④ API | `GET /api/v1/readiness` — 관리자에게만 요건·사유, 그 밖에는 id·상태. 거절 예외의 본문에는 환경변수 이름을 싣지 않는다 |
+
+확인: `ReadinessFragmentTest`(실제 템플릿·한/영 번들로 카드·알림줄을 그린다) 와 jar 를 로그인 없는 모드로 띄워 브라우저로 채팅·설정·문서 화면을 봤다. 아직 안 한 것: 알림줄을 헤더 배지 폴링(60초)에 실어 갱신하기(지금은 페이지를 그릴 때만), 줄마다 [쓰지 않음](`ui.readiness-muted`), 지식 제안 승인·`/admin` 카드(임베딩 재생성 등)의 기능 자리.
+
+### 12.4 그 뒤 단계
 
 §9 그대로 — 1 준비 상태 표시 넷(§6.5) · 2 `boot_config`(V21) + `BootConfigEnvironmentPostProcessor` + 설정 화면 편집 + `AppRestarter` + health `bootId` · 3 마법사 + 확인 코드 + `SetupGateFilter` + 실행 스크립트 + `SetupBanner` + `DataDirCheck` · 4 `SecretBox`(D1). 마지막에 전체 테스트(`./mvnw test`)를 한 번 돌린다.
 

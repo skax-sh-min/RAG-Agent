@@ -75,6 +75,20 @@ public class FeatureReadinessService {
             return features.get(f);
         }
 
+        public List<FeatureReadiness> core() {
+            return features.values().stream().filter(r -> r.feature().core()).toList();
+        }
+
+        public List<FeatureReadiness> optional() {
+            return features.values().stream().filter(r -> !r.feature().core()).toList();
+        }
+
+        /** 핵심 기능 중 쓸 수 있는(사용 가능·일부 제한) 수 — 카드 제목의 "핵심 n/m". */
+        public long coreReady() {
+            return core().stream().filter(r -> r.status() == ReadinessStatus.AVAILABLE
+                    || r.status() == ReadinessStatus.LIMITED).count();
+        }
+
         /** 핵심 기능 중 쓸 수 없는 것 — 알림줄이 읽는다(§6.5 ②). */
         public List<FeatureReadiness> coreProblems() {
             return features.values().stream()
@@ -108,7 +122,8 @@ public class FeatureReadinessService {
         for (Requirement r : List.of(Requirement.EMBEDDING, Requirement.VECTOR_STORE)) {
             RequirementState st = s.requirements().get(r);
             if (st != null && !st.configured()) {
-                throw new FeatureNotConfiguredException(r, st.detail() != null ? st.detail() : r.id() + " not configured");
+                // 무엇이 빠졌는지(환경변수 이름·주소)는 관리자에게만 — 그 사유는 준비 상태 카드·API 가 보인다(§6.4).
+                throw new FeatureNotConfiguredException(r, "document search is not configured (" + r.id() + ")");
             }
         }
     }

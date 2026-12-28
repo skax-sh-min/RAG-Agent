@@ -27,6 +27,20 @@ public enum Requirement {
         return id;
     }
 
+    /** 화면 문구 키 — 요건의 이름. */
+    public String labelKey() {
+        return "readiness.requirement." + id;
+    }
+
+    /** [설정하기] 가 가는 곳 — 그 값을 고치는 자리(§6.5 ① — 한 값은 한 곳에서만 고친다). */
+    public String fixHref() {
+        return switch (this) {
+            case LLM, EMBEDDING, VISION, MICRO_TEXT, RERANKER -> "/settings#llm-providers";
+            case DOCUMENTS -> "/documents";
+            default -> "/settings";
+        };
+    }
+
     public String messageKey() {
         return "error.feature.not-configured." + id;
     }

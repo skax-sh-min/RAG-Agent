@@ -31,6 +31,9 @@
         <span th:text="#{settings.title}">Settings</span>
     </h5>
 
+    <!-- ── 준비 상태 — FIRST_RUN_SETUP_DESIGN §6.5 ①, 실제 관리자에게만(GET /admin/readiness 가 카드로 바꾼다) ── -->
+    <div th:if="${viewerAdmin}" id="readiness-card" hx-get="/admin/readiness" hx-trigger="load" hx-swap="outerHTML"></div>
+
     <!-- ── 화면 표시 — 이 브라우저에만 저장되고 누구나 바꾼다(아래 서버 설정과 달리 관리자 권한과 무관하다).
          적용·저장은 base.html 의 setChatFontSize(), 단계별 크기는 app.css '채팅 글자 크기'. ─────────────── -->
     <div class="card mb-4" id="display-settings">

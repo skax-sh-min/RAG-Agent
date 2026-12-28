@@ -463,6 +463,7 @@
                     <div class="input-group">
                         <label for="question-input" class="visually-hidden" th:text="#{chat.question.current}">Question</label>
                         <textarea id="question-input" name="question"
+                                  th:disabled="${readinessBanner != null and readinessBanner.chatBlocked()}"
                                   class="form-control"
                                   th:placeholder="#{chat.input.placeholder}"
                                   rows="1"
@@ -474,6 +475,7 @@
                             <div class="form-check form-switch mb-0 d-flex align-items-center gap-1">
                                 <input class="form-check-input mt-0" type="checkbox"
                                        id="direct-mode-toggle" role="switch"
+                                       th:data-search-blocked="${readinessBanner != null and readinessBanner.searchBlocked()}"
                                        style="cursor:pointer;"/>
                                 <label class="form-check-label small text-muted mb-0"
                                        for="direct-mode-toggle"
@@ -483,12 +485,24 @@
                             </div>
                         </span>
                         <button id="send-btn" type="submit" class="btn btn-primary btn-icon"
+                                th:disabled="${readinessBanner != null and readinessBanner.chatBlocked()}"
                                 th:data-send-label="#{chat.send}" th:data-stop-label="#{chat.stop}"
                                 th:data-interrupted-label="#{chat.stream.interrupted}"
                                 th:data-busy-label="#{chat.stream.busy}"
                                 th:attr="aria-label=#{chat.send}" aria-label="Send">
                             <i class="bi bi-send-fill"></i>
                         </button>
+                    </div>
+                    <!-- 준비 상태 — FIRST_RUN_SETUP_DESIGN §6.5 ③. 설정 필요일 때만 끄고 이유를 쓴다(연결 안 됨은 막지 않는다). -->
+                    <div th:if="${readinessBanner != null and readinessBanner.chatBlocked()}" id="readiness-chat-note"
+                         class="form-text text-warning mt-1">
+                        <span th:text="#{readiness.chat.blocked}">답변 모델이 설정되지 않았습니다.</span>
+                        <a th:if="${readinessBanner.adminView()}" href="/settings#readiness-card" th:text="#{readiness.fix}">설정하기</a>
+                    </div>
+                    <div th:if="${readinessBanner != null and !readinessBanner.chatBlocked() and readinessBanner.searchBlocked()}"
+                         id="readiness-search-note" class="form-text text-muted mt-1">
+                        <span th:text="#{readiness.search.blocked}">문서 검색이 설정되지 않아 일반 답변으로 둡니다.</span>
+                        <a th:if="${readinessBanner.adminView()}" href="/settings#readiness-card" th:text="#{readiness.fix}">설정하기</a>
                     </div>
                     <!-- 글자 수 — 긴 질문(500자 초과)부터만 보인다. 막지는 않는다: 상한·모델 창 기준 거절은 서버가 문구와 함께 한다. -->
                     <div id="question-counter" class="form-text text-end mt-0 d-none"
@@ -1062,6 +1076,17 @@
         }
     }
     updateResponseModeAvailability(directToggle.checked);
+    /* FIRST_RUN_SETUP_DESIGN §6.5 ③ — 문서 검색이 설정 필요면 RAG 를 끄고 Direct 로 둔다(서버도 RAG 요청을 거절한다). */
+    if (directToggle.dataset.searchBlocked === 'true') {
+        directToggle.disabled = true;
+        /* 이 스크립트가 끝난 뒤에 — change 처리기가 이 블록보다 아래에서 선언되는 변수(이력 제외 토글 등)를 쓴다. */
+        setTimeout(function () {
+            if (!directToggle.checked) {
+                directToggle.checked = true;
+                directToggle.dispatchEvent(new Event('change'));
+            }
+        }, 0);
+    }
     /* 브라우저에 남아 있던 옛 'M'/'L' 선택도 여기서 기본값 N으로 흡수된다(마이그레이션 불필요). */
     applyResponseMode(localStorage.getItem(RESPONSE_MODE_KEY));
     responseModeRadios.forEach(radio => radio.addEventListener('change', function () {

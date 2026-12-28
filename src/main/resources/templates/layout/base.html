@@ -195,6 +195,22 @@
             onclick="document.getElementById('network-banner').classList.add('d-none')"></button>
 </div>
 
+<!-- ── 준비 상태 알림줄 — FIRST_RUN_SETUP_DESIGN §6.5 ②. 값은 GlobalModelAdvice.readinessBanner, 그릴 것이 없으면 아무것도 없다. ── -->
+<div th:replace="~{fragments/readiness :: banner(${readinessBanner})}"></div>
+<script>
+    (function () {
+        const banner = document.getElementById('readiness-banner');
+        if (!banner) return;
+        const key = 'readiness-dismissed:' + banner.dataset.dismissKey;
+        try { if (sessionStorage.getItem(key)) { banner.remove(); return; } } catch (e) { /* 저장소를 못 쓰면 늘 보인다 */ }
+        const close = banner.querySelector('[data-readiness-dismiss]');
+        if (close) close.addEventListener('click', function () {
+            try { sessionStorage.setItem(key, '1'); } catch (e) { /* 무시 */ }
+            banner.remove();
+        });
+    })();
+</script>
+
 <!-- ── Page content ───────────────────────────────────────────────────── -->
 <main>
     <th:block layout:fragment="content">
