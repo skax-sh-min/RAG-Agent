@@ -755,12 +755,11 @@ class SettingsServiceTest {
     // ── 운영 카드: 로그 수준 · DB 백업 · 조회 전용 대화 설정 ─────────────────────────────────────────
 
     @Test
-    @DisplayName("로그 수준 — 저장하면 세 로거에 즉시 걸리고(대소문자 무관, 대문자로 저장), 기본값으로 되돌리면 각 로거의 설정값으로 돌아간다")
+    @DisplayName("로그 수준 — 저장하면 두 로거에 즉시 걸리고(대소문자 무관, 대문자로 저장), 기본값으로 되돌리면 각 로거의 설정값으로 돌아간다")
     void logLevel_appliesToTheThreeLoggersAndResetsToConfigured() {
         org.springframework.mock.env.MockEnvironment env = new org.springframework.mock.env.MockEnvironment()
                 .withProperty("logging.level.com.example.ragagent", "INFO")
-                .withProperty("logging.level.org.springframework.ai.openai", "WARN")
-                .withProperty("logging.level.reactor.netty.http.client", "INFO");
+                .withProperty("logging.level.org.springframework.ai.openai", "WARN");
         service.setEnvironment(env);
         Logger app = com.example.ragagent.LogbackTestSupport.logger("com.example.ragagent");
         Logger openai = com.example.ragagent.LogbackTestSupport.logger("org.springframework.ai.openai");
@@ -785,7 +784,6 @@ class SettingsServiceTest {
         } finally {
             app.setLevel(appBefore);
             openai.setLevel(openaiBefore);
-            (com.example.ragagent.LogbackTestSupport.logger("reactor.netty.http.client")).setLevel(null);
         }
     }
 

@@ -442,7 +442,7 @@ app.embedding.max-concurrent-batches=4
 
 | 변수 | 기본값 | 설명 |
 |------|--------|------|
-| `LOGGING_LEVEL` | `INFO` | 앱 전체 로그 레벨을 일괄 설정합니다. `com.example.ragagent`(앱 코드), `org.springframework.ai.openai`(Spring AI 내부), `reactor.netty.http.client` 세 로거가 이 값을 공유합니다(LLM 요청은 앱 코드 로거에만 찍힙니다 — 뒤의 둘은 지금 남기는 줄이 거의 없습니다).<br>• `INFO` — 인덱싱 시작/완료, 동기화 결과, 프로바이더 등록 이벤트만 출력 (운영 환경 기본값)<br>• `DEBUG` — 에이전트 흐름(Classifier→Retrieval→Answer→Critic), 프로바이더 라우팅 결정, LLM 요청의 주소와 본문(JSON) 출력. 질문 1건마다 `[PROMPT]` 두 줄(**답변**·**검증**)이 구성 요소별 토큰·바이트로 찍혀 무엇이 창을 채웠는지 바로 보입니다 — 문서가 크면 `SEARCH_TOP_K`/`CHUNK_SIZE`, 이력이 크면 `SUMMARY_RECENT_RAW_TURNS`/`MEMORY_FETCH_LIMIT_TURNS` 를 조절합니다(검증 줄이 답변 줄보다 큰 것이 정상입니다 — 답변 전문과 응답 스키마가 더 얹히므로). **프롬프트 원문·검색 문서·대화 이력이 포함**되므로 운영 환경에서는 사용 금지<br>• `TRACE` — 같은 LLM 요청을 그대로 다시 보낼 수 있는 **curl 명령** 모양으로 출력(API 키는 가립니다). 짧은 디버깅 후 즉시 해제 권장<br>재시작 없이 레벨을 바꾸려면 `/settings` 의 **운영** 카드 「로그 수준」(관리자, 세 로거에 함께 · 재기동 뒤에도 유지 · [기본값]으로 이 환경변수 값에 복귀) 또는 Actuator → [§8 런타임 레벨 변경](#8-문제-해결) 참조 |
+| `LOGGING_LEVEL` | `INFO` | 앱 전체 로그 레벨을 일괄 설정합니다. `com.example.ragagent`(앱 코드), `org.springframework.ai.openai`(Spring AI 내부) 두 로거가 이 값을 공유합니다(LLM 요청은 앱 코드 로거에만 찍힙니다 — 뒤의 것은 지금 남기는 줄이 거의 없습니다).<br>• `INFO` — 인덱싱 시작/완료, 동기화 결과, 프로바이더 등록 이벤트만 출력 (운영 환경 기본값)<br>• `DEBUG` — 에이전트 흐름(Classifier→Retrieval→Answer→Critic), 프로바이더 라우팅 결정, LLM 요청의 주소와 본문(JSON) 출력. 질문 1건마다 `[PROMPT]` 두 줄(**답변**·**검증**)이 구성 요소별 토큰·바이트로 찍혀 무엇이 창을 채웠는지 바로 보입니다 — 문서가 크면 `SEARCH_TOP_K`/`CHUNK_SIZE`, 이력이 크면 `SUMMARY_RECENT_RAW_TURNS`/`MEMORY_FETCH_LIMIT_TURNS` 를 조절합니다(검증 줄이 답변 줄보다 큰 것이 정상입니다 — 답변 전문과 응답 스키마가 더 얹히므로). **프롬프트 원문·검색 문서·대화 이력이 포함**되므로 운영 환경에서는 사용 금지<br>• `TRACE` — 같은 LLM 요청을 그대로 다시 보낼 수 있는 **curl 명령** 모양으로 출력(API 키는 가립니다). 짧은 디버깅 후 즉시 해제 권장<br>재시작 없이 레벨을 바꾸려면 `/settings` 의 **운영** 카드 「로그 수준」(관리자, 두 로거에 함께 · 재기동 뒤에도 유지 · [기본값]으로 이 환경변수 값에 복귀) 또는 Actuator → [§8 런타임 레벨 변경](#8-문제-해결) 참조 |
 | `SPRING_SECURITY_LOGGING_LEVEL` | `WARN` | Spring Security 로그 레벨 (`logging.level.org.springframework.security`). `DEBUG`로 변경하면 인증 필터·세션 생성·권한 결정 과정이 상세하게 출력됨. 인증 이슈 디버깅 시에만 임시 사용 권장 |
 
 #### 설정 예시
@@ -703,7 +703,7 @@ LLM_ROUTING_MODE=QUALITY_FIRST
 | `spring.threads.virtual.enabled` | `true` | ⚠️ 변경 비권장 | Java 21 Virtual Thread 활성화. LLM I/O 동시성에 핵심적 |
 | `spring.datasource.hikari.maximum-pool-size` | `1` | ❌ 변경 금지 | SQLite는 동시 쓰기 불가 — 반드시 1 유지 |
 | SQLite 세션 PRAGMA (`DataSourceConfig.SESSION_PRAGMAS`) | `journal_mode=WAL` · `busy_timeout=5000` · `synchronous=NORMAL` · `cache_size=-32768` · `mmap_size=268435456` | ⚠️ 조건부 | JDBC URL 파라미터로만 건다(`connection-init-sql`은 statement 하나만 실행되고 sqlite-vec에서는 그 자리를 `load_extension()`이 쓴다). **`mmap_size`는 DB 파일이 네트워크 공유(NFS/SMB)에 있으면 `0`으로 되돌릴 것** — 매핑된 페이지에서 I/O 오류가 나면 오류 코드가 아니라 SIGBUS로 프로세스가 죽는다. 로컬 디스크 전제로 켜 둔 값이다 |
-| `spring.autoconfigure.exclude` | Chroma 자동구성 + OpenAI 모델 자동구성 6종 제외 | ❌ 변경 금지 | `ChromaConfig`/`VectorStoreRegistry`가 직접 Chroma 빈을 관리하고, 채팅·임베딩 빈은 `LlmConfig`/`EmbeddingBeanConfig`가 직접 만든다. OpenAI 자동구성을 되살리면 `LOCAL_LLM_KEY` 가 빈 로컬 전용 배포가 `OpenAI API key must be set` 로 기동 실패([§8](#8-문제-해결)) |
+| `spring.autoconfigure.exclude` | Chroma 자동구성 + OpenAI 모델 자동구성 전부(2.1 기준 8종) 제외 | ❌ 변경 금지 | `ChromaConfig`/`VectorStoreRegistry`가 직접 Chroma 빈을 관리하고, 채팅·임베딩 빈은 `LlmConfig`/`EmbeddingBeanConfig`가 직접 만든다. OpenAI 자동구성을 하나라도 되살리면 `spring.ai.openai.api-key` 가 없어 기동이 실패한다(`OpenAI API key must be set` / `At least one credential source must be specified`, [§8](#8-문제-해결)) |
 
 ---
 
@@ -815,7 +815,7 @@ docker compose down
 
 호스트에서 LLM 서버(LM Studio·llama-server)를 함께 돌리는 배포라면 한도를 걸어 두는 편이 예측 가능합니다 — `docker-compose.yml`의 `app` 서비스 주석 참조.
 
-나머지 30%는 여유분이 아니라 **실제로 쓰이는 몫**입니다: OCR(tess4j)은 별도 프로세스가 아니라 JNA로 같은 프로세스에 붙는 네이티브 메모리이고, sqlite-vec 확장도 마찬가지이며, 여기에 reactor-netty의 direct buffer와 가상 스레드 스택이 더해집니다. LibreOffice를 추가한 이미지라면 `soffice`가 자식 프로세스로 같은 한도를 나눠 씁니다. 이 몫을 힙으로 끌어다 쓰면 **애플리케이션 로그에 아무것도 남기지 않고 컨테이너가 OOM kill됩니다.**
+나머지 30%는 여유분이 아니라 **실제로 쓰이는 몫**입니다: OCR(tess4j)은 별도 프로세스가 아니라 JNA로 같은 프로세스에 붙는 네이티브 메모리이고, sqlite-vec 확장도 마찬가지이며, 여기에 HTTP 클라이언트의 direct buffer와 가상 스레드 스택이 더해집니다. LibreOffice를 추가한 이미지라면 `soffice`가 자식 프로세스로 같은 한도를 나눠 씁니다. 이 몫을 힙으로 끌어다 쓰면 **애플리케이션 로그에 아무것도 남기지 않고 컨테이너가 OOM kill됩니다.**
 
 **직접 지정하려면** `.env`에 `JAVA_OPTS`를 두세요(컨테이너 실행 시 준 값이 이미지 기본값을 이깁니다).
 
@@ -2640,7 +2640,7 @@ curl http://localhost:8001/api/v2/heartbeat   # v1 경로는 1.x 서버에서 40
 | 포트 충돌 | `lsof -i :8080`으로 점유 프로세스 확인 후 종료 |
 | JDK 버전 | `java -version` → 21 이상인지 확인 |
 | 기동 로그의 `[SQLITE-VEC] 벡터 테이블(vec_embeddings)은 N차원으로 만들어져 있는데 app.embedding.dimensions(EMBED_DIMENSIONS)는 M 입니다` ERROR (앱은 뜬다 — 벡터 색인·검색만 실패) | 임베딩 모델을 바꾸고 벡터 테이블을 다시 만들지 않은 상태(또는 `EMBED_DIMENSIONS` 오타). 모델을 바꾼 것이면 `/admin` 의 「임베딩 재생성」 카드에서 [§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 3단계를, 모델은 그대로이고 설정만 틀렸으면 `EMBED_DIMENSIONS` 를 N 으로 되돌리고 재기동 |
-| `OpenAI API key must be set` (`openAiApi`/`OpenAiAudioSpeechModel` 등 빈 생성 실패) | 앱은 채팅·임베딩 모델과 SDK 클라이언트를 전부 직접 만들고(`LlmConfig`/`EmbeddingBeanConfig`) Spring AI의 OpenAI 자동설정 빈은 **하나도 쓰지 않는다**. 자동설정을 켜두면 각 autoconfig가 기동 시 `openAiApi` 빈을 무조건 만들고 `spring.ai.openai.api-key`에 `Assert.hasText`를 걸어, `LOCAL_LLM_KEY`가 비어 있으면 죽는다(채팅·임베딩 자동설정도 마찬가지 — 모델 빈은 `@ConditionalOnMissingBean`으로 스킵되지만 `openAiApi` 빈은 아님). `application.properties`의 `spring.autoconfigure.exclude`에 **OpenAI 모델 자동설정 6종**(`OpenAiChat`/`OpenAiEmbedding`/`OpenAiAudioSpeech`/`OpenAiAudioTranscription`/`OpenAiImage`/`OpenAiModeration`AutoConfiguration)이 모두 제외돼 있어야 한다. 이 줄이 지워졌는지 확인 |
+| `OpenAI API key must be set` 또는 `At least one credential source must be specified` (`openAiApi`/`openAiDecisionModel` 등 빈 생성 실패) | 앱은 채팅·임베딩 모델과 SDK 클라이언트를 전부 직접 만들고(`LlmConfig`/`EmbeddingBeanConfig`) Spring AI의 OpenAI 자동설정 빈은 **하나도 쓰지 않는다**. 자동설정이 하나라도 켜지면 기동 때 클라이언트 빈을 만들면서 `spring.ai.openai.api-key` 를 요구하는데, 앱은 그 값을 두지 않으므로 기동이 멈춘다. `application.properties`의 `spring.autoconfigure.exclude`에 **OpenAI 모델 자동설정 전부**(2.1 기준 `OpenAiChat`/`OpenAiResponsesChat`/`OpenAiEmbedding`/`OpenAiAudioSpeech`/`OpenAiAudioTranscription`/`OpenAiImage`/`OpenAiModeration`/`OpenAiDecision`AutoConfiguration)가 제외돼 있어야 한다. 이 줄이 지워졌는지, Spring AI 를 올리며 새 자동설정이 생기지 않았는지 확인(빌드에서는 `AutoConfigExclusionTest` 가 잡는다) |
 
 ---
 
@@ -3042,7 +3042,6 @@ srv send_error: ... error: input (706 tokens) is too large to process. increase 
 | `com.example.ragagent` | `DEBUG` | ↑ + 에이전트 노드 흐름, 프로바이더 라우팅 결정, **LLM 요청의 주소와 본문 JSON** (모델명·시스템 프롬프트·검색 문서·사용자 질문·temperature 등 전체 포함) |
 | `com.example.ragagent` | `TRACE` | ↑ 의 LLM 요청을 **그대로 다시 보낼 수 있는 curl 명령** 모양으로 (API 키는 앞 4글자만 남기고 가림) |
 | `org.springframework.ai.openai` | `DEBUG` | 거의 없음 — Spring AI 2.x 는 요청·응답 본문을 로그로 남기지 않습니다(도구 스키마 해석 실패 같은 경고뿐) |
-| `reactor.netty.http.client` | `DEBUG`·`TRACE` | 없음 — LLM·임베딩 호출은 OpenAI Java SDK(OkHttp), Chroma·상태 확인은 JDK 의 HTTP 클라이언트를 써서 이 로거를 지나지 않습니다 |
 
 > `com.example.ragagent=DEBUG`(또는 `TRACE`) 활성화 시 `LoggingChatModel`·`LlmCurlLogger`가 LLM에 전송한 프롬프트 전체(RAG 검색 문서 원문·대화 이력 포함)를 출력합니다. 민감 정보가 포함될 수 있으므로 운영 로그 취급에 주의하세요.
 

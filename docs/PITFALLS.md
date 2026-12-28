@@ -1020,7 +1020,10 @@ public class Deep {
 
 ### spring.autoconfigure.exclude must keep the Chroma ex
 
-`spring.autoconfigure.exclude` 는 Chroma 와 OpenAI 모델 여섯(chat/embedding/audio-speech/audio-transcription/image/moderation)을 모두 유지한다(CLAUDE.md "Spring AI auto-config excluded"). 앱이 채팅·임베딩 빈을 직접 만들어(`OpenAiClients`) 자동설정이 만드는 것은 어차피 쓰이지 않고, 1.x 에서는 하나라도 빼면 그 자동설정의 `openAiApi` 빈이 `Assert.hasText(api-key)` 로 `LOCAL_LLM_KEY` 가 빈 로컬 전용 기동을 깨뜨렸다. **2.0 에서도 그런지는 확인하지 않았다** — 2.0 에는 `OpenAiApi` 가 없고 자동설정은 SDK 클라이언트 빈(`openAiClient`)을 만든다(2.0.2 jar 로 확인; `OpenAiAutoConfigurationUtil` 에 `Assert.hasText` 가 없다). 그래서 풀 때는 `LOCAL_LLM_KEY` 를 비운 채 기동해 본 뒤에 푼다. FQCN 이 업그레이드로 바뀌면 exclude 가 **조용히 무효**가 되므로 `AutoConfiguration.imports` 로 확인한다(2.0.2 에서 7개 모두 유효).
+`spring.autoconfigure.exclude` 는 Chroma 와 Spring AI 가 등록하는 OpenAI 모델 자동설정 **전부**(chat/responses-chat/embedding/audio-speech/audio-transcription/image/moderation/decision)를 유지한다(CLAUDE.md "Spring AI auto-config excluded"). 앱이 채팅·임베딩 빈을 직접 만들어(`OpenAiClients`) 자동설정이 만드는 것은 어차피 쓰이지 않는다. 하나라도 빠지면 그 자동설정이 `spring.ai.openai.api-key` 를 요구한다 — 1.x 는 `openAiApi` 의 `Assert.hasText(api-key)` 로, **2.1 은 새로 생긴 `OpenAiDecisionAutoConfiguration` 이 `At least one credential source must be specified` 로 기동을 멈췄다**(2026-12-28 실기동).
+
+- **그 사실이 자리표시자에 가려져 있었다.** `application.properties` 에 "아무도 읽지 않는 잔재"라고 적힌 `spring.ai.openai.api-key=${LOCAL_LLM_KEY:sk-fake-key}` 가 있었고, 2.1 이 더한 자동설정 둘(`OpenAiResponsesChat`·`OpenAiDecision`)은 목록 밖이라 그 가짜 키로 쓰지 않는 클라이언트 빈을 만들고 있었다. 잔재를 지우자 기동이 멈췄다 — 단위 테스트는 전체 컨텍스트를 띄우지 않아 아무것도 깨지지 않았다. 지금은 둘을 빼고 `spring.ai.openai.*` 를 지웠다.
+- **업그레이드가 자동설정을 더하거나 이름을 바꾸면 `AutoConfigExclusionTest` 가 빌드를 깬다** — 클래스패스의 `AutoConfiguration.imports` 에서 `org.springframework.ai.model.openai.autoconfigure.*` 를 모아 exclude 와 대조하고, exclude 의 클래스가 모두 등록돼 있는지(이름이 바뀌면 exclude 가 **조용히 무효**) 본다. 새로 나온 자동설정이 정말 필요 없는지는 그때 판단할 것 — 테스트는 목록 밖이라는 사실만 알린다.
 
 ### DocumentIndexer.index
 
@@ -1401,10 +1404,10 @@ Spring Boot 3.5.15 → 4.1.2, Spring AI 1.1.8 → 2.0.2 (Spring Framework 7 · S
 - Boot 4 는 자동설정을 모듈로 쪼갰다 — 스타터 이름이 맞아야 자동설정이 붙는다(예: `flyway-core` 가 아니라 `spring-boot-starter-flyway`).
 - **`spring-boot-starter-security-test` 가 없으면 `@WebMvcTest` 에 `springSecurity()` 가 안 걸려** `@WithMockUser`·`csrf()` 가 무시되고 모든 요청이 302(로그인)가 된다.
 - **웹잡스: `webjars-locator-core` → `webjars-locator-lite`.** core 의 `WebJarsResourceResolver` 가 Spring 7 에서 없어져 템플릿의 버전 없는 `/webjars/bootstrap/css/…` 가 **전부 404**(화면이 스타일 없이 뜬다 — 단위 테스트는 못 본다, 실기동에서만 보였다).
-- `spring.autoconfigure.exclude` 의 FQCN 7개는 그대로 유효하다. 제외의 이유가 2.0 에서도 맞는지는 [아래 규약 항목](#springautoconfigureexclude-must-keep-the-chroma-ex)에 있다.
+- `spring.autoconfigure.exclude` 의 FQCN 은 2.1 에서 9개다(OpenAI 자동설정 둘이 늘었다 — [아래 규약 항목](#springautoconfigureexclude-must-keep-the-chroma-ex)).
 
 ### 정리하지 않은 것 · 확인하지 못한 것
-- **WebClient/Reactor Netty 잔재** — LLM 호출은 OkHttp 라 OpenAI 경로에서는 쓰이지 않지만 다른 Spring AI 모듈이 쓸 수 있어 남겼다: `pom.xml` 의 `reactor-netty-http`·macOS Netty DNS, `logging.level.reactor.netty.http.client`, `LlmRouter`·`LlmErrorText` 의 `WebClient*Exception`/`PrematureCloseException` 갈래와 그 테스트 케이스. 지우려면 실기동 확인이 먼저다. 와이어 로깅이 필요하면 `LlmCurlLogger`(DEBUG/TRACE).
+- **WebClient/Reactor Netty 잔재** — `pom.xml` 의 직접 의존성 `reactor-netty-http` 와 `logging.level.reactor.netty.http.client` 는 2026-12-28 에 지웠다. 그 의존성은 처음부터 중복이었다 — `spring-ai-starter-model-openai` → `spring-boot-starter-webclient` 가 같은 Reactor Netty·`spring-webflux` 를 끌어오므로 jar 의 내용은 그대로이고(macOS DNS 리졸버 둘은 그 경로에 `osx-x86_64` 만 있어 남겼다), 로거는 지나가는 호출이 없어 뺐다. Netty 를 통째로 빼려면 그 스타터에서 `reactor-netty-http` 를 제외해야 하는데, 실기동 확인이 필요해 하지 않았다. 남은 것: `LlmRouter`·`LlmErrorText` 의 `WebClient*Exception`/`PrematureCloseException` 갈래와 그 테스트 케이스(클래스 이름으로 가르므로 Netty 없이도 컴파일된다). 와이어 로깅이 필요하면 `LlmCurlLogger`(DEBUG/TRACE).
 - LM Studio 임베딩에서 `TrackingEmbeddingModel` 의 "did not report token usage" 경고 — 서버가 안 보낸 것인지 앱이 못 읽는 것인지 가리지 못했다(폴백 `TokenEstimator` 가 있어 동작 영향 없음).
 - **Chroma 백엔드의 실기동은 하지 못했다**(단위 테스트까지만). 실기동은 sqlite-vec + LM Studio 로 했다.
 

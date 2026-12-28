@@ -176,7 +176,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | app-launcher 연동 · app-launcher API · 런처의 앱 id · 런처 앱 토큰 | `app-launcher.*` (`LAUNCHER_ENABLED` · 나머지 셋은 app-launcher 가 넘긴다 — 토큰은 앞뒤 세 글자만, 관리자에게만) | 조회 전용 |
 | 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | 조회 전용 |
 
-> **로그 수준**은 `LOGGING_LEVEL` 과 같은 세 로거(앱 패키지 `com.example.ragagent` · `org.springframework.ai.openai` · `reactor.netty.http.client`)에 한꺼번에 걸립니다. [기본값]을 누르면 각 로거가 설정 파일의 값으로 돌아갑니다(앱 INFO · Spring AI WARN · Netty INFO — `LOGGING_LEVEL` 을 줬으면 그 값). 저장한 수준은 재기동 뒤에도 이깁니다. `/actuator/loggers` 로 그 세 로거를 따로 바꿨다면 여기서 저장할 때 덮입니다. `DEBUG`·`TRACE` 는 프롬프트 원문·검색 문서가 로그에 남으니 짧게만 켜십시오. DB 백업의 시각(`DB_BACKUP_CRON`)·폴더(`DB_BACKUP_DIR`)는 스케줄러·경로가 기동 때 굳어 여기에 없습니다(재기동 필요). `/admin` 의 「DB 백업」 카드는 여기서 고친 값을 보여 줍니다.
+> **로그 수준**은 `LOGGING_LEVEL` 과 같은 두 로거(앱 패키지 `com.example.ragagent` · `org.springframework.ai.openai`)에 한꺼번에 걸립니다. [기본값]을 누르면 각 로거가 설정 파일의 값으로 돌아갑니다(앱 INFO · Spring AI WARN — `LOGGING_LEVEL` 을 줬으면 그 값). 저장한 수준은 재기동 뒤에도 이깁니다. `/actuator/loggers` 로 그 두 로거를 따로 바꿨다면 여기서 저장할 때 덮입니다. `DEBUG`·`TRACE` 는 프롬프트 원문·검색 문서가 로그에 남으니 짧게만 켜십시오. DB 백업의 시각(`DB_BACKUP_CRON`)·폴더(`DB_BACKUP_DIR`)는 스케줄러·경로가 기동 때 굳어 여기에 없습니다(재기동 필요). `/admin` 의 「DB 백업」 카드는 여기서 고친 값을 보여 줍니다.
 
 > **프로바이더별로 따로 줄 수 있는 값 3종**(환경변수 없음, `application.properties` 직접 편집, 재기동 필요):
 > `app.llm.providers[N].max-tokens` — 그 프로바이더만의 출력 상한(미설정 시 전역 `app.llm.max-tokens`).

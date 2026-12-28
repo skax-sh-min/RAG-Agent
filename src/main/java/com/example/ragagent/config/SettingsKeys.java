@@ -74,16 +74,16 @@ public final class SettingsKeys {
 
     // ── Operations (apply immediately / on the next scheduled backup) ────────
     /**
-     * 로그 수준 — {@code LOGGING_LEVEL} 이 정하는 세 로거({@link #LOGGED_PACKAGES})에 같은 값을 건다. {@code app.} 아래 값이 아니라
+     * 로그 수준 — {@code LOGGING_LEVEL} 이 정하는 두 로거({@link #LOGGED_PACKAGES})에 같은 값을 건다. {@code app.} 아래 값이 아니라
      * {@code AppProperties} 가 읽지 않고, {@code SettingsService} 가 저장·초기화·기동 때 Spring 의 {@code LoggingSystem} 에 직접 건다.
      */
     public static final String LOGGING_LEVEL                  = "logging.level";
     public static final String BACKUP_ENABLED                 = "backup.enabled";   // DatabaseBackupService — 다음 정기 실행부터
     public static final String BACKUP_KEEP                    = "backup.keep";      // DatabaseBackupService — 다음 백업의 정리부터
 
-    /** {@code application.properties} 에서 {@code ${LOGGING_LEVEL}} 을 받는 로거들 — 화면의 로그 수준이 이 셋에 함께 걸린다. */
+    /** {@code application.properties} 에서 {@code ${LOGGING_LEVEL}} 을 받는 로거들 — 화면의 로그 수준이 이 둘에 함께 걸린다. */
     public static final List<String> LOGGED_PACKAGES = List.of(
-            "com.example.ragagent", "org.springframework.ai.openai", "reactor.netty.http.client");
+            "com.example.ragagent", "org.springframework.ai.openai");
 
     // ── LLM (apply on the next LLM call) ─────────────────────────────────────
     public static final String LLM_TEMPERATURE                = "llm.temperature";
