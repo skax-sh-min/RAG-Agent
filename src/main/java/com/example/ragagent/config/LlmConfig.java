@@ -486,9 +486,12 @@ public class LlmConfig {
             if (livePeers.isEmpty()) {
                 withoutReplica.add(cfg.name());
                 log.warn("""
-                        [LLM STARTUP CHECK] provider=[{}] is unreachable at {}/v1/models — starting anyway with [{}] blocked;                         it is used as soon as the server answers.
-                          -> Is the server (e.g. LM Studio / llama-server) running at that address? If the address/port is wrong, fix {}                         (or the provider in /settings) and restart.
-                          -> Its model name was not verified and is sent as configured ('{}'). If that server reports the model under a                         different id, set {} to the full id.""",
+                        [LLM STARTUP CHECK] provider=[{}] is unreachable at {}/v1/models — starting anyway with [{}] blocked; \
+                        it is used as soon as the server answers.
+                          -> Is the server (e.g. LM Studio / llama-server) running at that address? If the address/port is wrong, \
+                        fix {} (or the provider in /settings) and restart.
+                          -> Its model name was not verified and is sent as configured ('{}'). If that server reports the model \
+                        under a different id, set {} to the full id.""",
                         cfg.name(), cfg.apiBase(), cfg.name(), baseUrlEnvVarHint(cfg.name()), cfg.model(), modelEnvVarHint(cfg.name()));
                 continue;
             }
