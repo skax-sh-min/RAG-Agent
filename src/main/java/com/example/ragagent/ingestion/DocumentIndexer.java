@@ -414,6 +414,7 @@ public class DocumentIndexer {
 
         log.debug("[INDEX] {} 벡터 스토어 저장 중 ({}개 청크)...", req.filename(), enriched.size());
         List<String> docIds = enriched.stream().map(Document::getId).toList();
+        keepHistory(docId, staleDocId);
         try {
             vectorStore.add(DocRegistry.SHARED, req.version(), enriched, (done, total) ->
                     req.onProgress().accept(IndexingProgressEvent.of("storing", done, total,
@@ -431,7 +432,10 @@ public class DocumentIndexer {
                 sha256, req.version(), Instant.now().toString(), tagged.size(), docIds, List.of(),
                 usedOverlap, preservedDisplayName);
         register(docId, entry, effectiveTags);
-        if (!priorDocId.equals(docId)) docRegistry.carryLabels(priorDocId, docId);
+        if (!priorDocId.equals(docId)) {
+            docRegistry.carryLabels(priorDocId, docId);
+            docRegistry.carryHistory(priorDocId, docId);
+        }
 
         existing.ifPresent(row -> deleteChunkGeneration(req.version(), row.springDocIds()));
         if (staleDocId != null) {
@@ -457,6 +461,22 @@ public class DocumentIndexer {
     @org.springframework.beans.factory.annotation.Autowired
     public void setCarryOver(org.springframework.beans.factory.ObjectProvider<CarryOver> carryOver) {
         this.carryOver = carryOver::getIfAvailable;
+    }
+
+    /** 바꾸기 전에 지금 모습을 남기는 자리 — {@link #carryOver} 와 같은 까닭으로 필요할 때 찾는다. 없으면(단위 테스트) 이력 없이 돈다. */
+    private java.util.function.Supplier<DocumentHistory> history = () -> null;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setHistory(org.springframework.beans.factory.ObjectProvider<DocumentHistory> history) {
+        this.history = history::getIfAvailable;
+    }
+
+    /** @param staleDocId 새 문서가 대신할 문서, 없으면 {@code null} */
+    private void keepHistory(String docId, String staleDocId) {
+        DocumentHistory h = history.get();
+        if (h == null) return;
+        if (staleDocId != null) h.beforeChange(staleDocId, DocumentHistory.Reason.REPLACE);
+        h.beforeChange(docId, DocumentHistory.Reason.REINDEX);
     }
 
     /** 이어받을 이전 판이 없거나 이어받을 수 없으면 {@code null} — 그때는 전체를 새로 색인한다. */
@@ -488,6 +508,7 @@ public class DocumentIndexer {
         List<String> gone = new ArrayList<>(existing == null ? List.of() : existing.springDocIds());
         if (stale != null) gone.addAll(stale.springDocIds());
         gone.removeAll(new java.util.HashSet<>(ids));
+        keepHistory(docId, staleDocId);
         if (publication != null) publication.beginCommit();
         Runnable work = () -> {
             Map<String, String> hashes = new HashMap<>();
@@ -778,6 +799,7 @@ public class DocumentIndexer {
 
         log.debug("[REINDEX] 벡터 스토어 저장 중: {}개 청크", enriched.size());
         List<String> springIds = enriched.stream().map(Document::getId).toList();
+        keepHistory(docId, null);
         try {
             vectorStore.add(DocRegistry.SHARED, version, enriched, (done, total) ->
                     onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
@@ -940,6 +962,8 @@ public class DocumentIndexer {
      * Deletes vector chunks, image/MD files, and removes the entry from {@link DocRegistry}.
      */
     public void deleteArtifacts(String userId, String docId, String version) {
+        DocumentHistory h = history.get();
+        if (h != null) h.forget(docId);     // 새 문서가 대신한 것이면 이력은 이미 그 문서로 옮겨 갔다
         deleteExistingVectorsOnly(userId, docId, version);
         deleteDocFiles(userId, docId);
         docRegistry.remove(docId, userId);
@@ -1202,7 +1226,10 @@ public class DocumentIndexer {
     private void deleteDocFiles(String docId, DocRegistry.DocRegistryEntry entry) {
         if (entry != null) {
             String imageId = imageId(entry.sha256());
-            if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
+            DocumentHistory h = history.get();
+            if (h != null && h.keepsImagesOf(entry.sha256())) {
+                log.debug("[DELETE] imageId={} 는 문서 이력이 쓰고 있다 — 이미지 보존", imageId);
+            } else if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
                 imageStorage().deleteDir(imageId);   // 디스크와 DB 둘 다 — 한 문서의 그림이 양쪽에 있을 수 있다
             } else {
                 log.debug("[DELETE] imageId={} 는 다른 문서와 공유 중 — 이미지 보존", imageId);

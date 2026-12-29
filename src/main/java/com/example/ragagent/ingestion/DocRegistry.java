@@ -112,9 +112,14 @@ public class DocRegistry {
 
     /** 새 판으로 바꾼 문서 — 과거 답변의 출처 · 열린 신고 · 수정안이 가리키던 문서 id 를 새 문서로. 청크 id 는 그대로 이어져 있다. */
     public void replaceReferences(String fromDocId, String toDocId) {
-        for (String table : List.of("turn_source_ref", "chunk_report", "change_proposal")) {
+        for (String table : List.of("turn_source_ref", "chunk_report", "change_proposal", "doc_snapshot")) {
             jdbc.update("UPDATE " + table + " SET doc_id = ? WHERE doc_id = ?", toDocId, fromDocId);
         }
+    }
+
+    /** 내용이 바뀌어 새 id 로 색인한 문서 — 이력만 따라간다(청크 id 는 이어지지 않는다). */
+    public void carryHistory(String fromDocId, String toDocId) {
+        jdbc.update("UPDATE doc_snapshot SET doc_id = ? WHERE doc_id = ?", toDocId, fromDocId);
     }
 
     // ── 버전이 다른 같은 문서 (DOCUMENT_VERSION_DESIGN §7.1) ─────────────────────────────────

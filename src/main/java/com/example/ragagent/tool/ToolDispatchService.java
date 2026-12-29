@@ -117,6 +117,12 @@ public class ToolDispatchService {
             if (plan.isExpiredConfirmation()) {
                 return expiredAnswer(state, plan);   // 아무것도 부르지 않는다
             }
+            if (ToolPlan.VERSION_DIFF.equals(plan.toolName())) {
+                List<Document> evidence = versionDiff(state, plan);
+                observe(state, plan, evidence.isEmpty() ? AgentToolCallRepository.EMPTY : AgentToolCallRepository.OK, evidence.size(), startedAt);
+                if (evidence.isEmpty()) return state.toBuilder().toolPlan(null).build();
+                return state.toBuilder().retrievedDocs(evidence).sources(List.of()).build();
+            }
             if (CHANGE_TOOL.equals(plan.toolName())) {
                 AgentState changed = changeRequest(state, plan, caller);
                 observe(state, plan, changed.toolPlan() == null ? AgentToolCallRepository.ERROR : AgentToolCallRepository.OK, null, startedAt);
@@ -146,6 +152,24 @@ public class ToolDispatchService {
             observe(state, plan, AgentToolCallRepository.ERROR, null, startedAt);
             return state.toBuilder().toolPlan(null).build();
         }
+    }
+
+    /** 두 버전을 견준 결과 — 세터 주입(없으면 이 질문도 평소처럼 검색한다). */
+    private VersionDiffEvidence versionDiffs;
+
+    @Autowired(required = false)
+    public void setVersionDiffs(VersionDiffEvidence versionDiffs) {
+        this.versionDiffs = versionDiffs;
+    }
+
+    private List<Document> versionDiff(AgentState state, ToolPlan plan) {
+        if (versionDiffs == null) return List.of();
+        VersionQuestion q = VersionQuestion.of(MAPPER.readTree(plan.argumentsJson()).path("question").asString(""), versions.names());
+        if (q != null) q = q.against(state.version(), versions.names());
+        if (q == null) return List.of();
+        List<Document> evidence = versionDiffs.of(q);
+        log.info("[TOOL] 버전 비교 {} → {} 주제={} 근거={} thread={}", q.left(), q.right(), q.topic(), evidence.size(), state.threadId());
+        return evidence;
     }
 
     /**

@@ -30,6 +30,17 @@ public record ToolPlan(String toolName, String argumentsJson, boolean confirmed)
         return new ToolPlan(EXPIRED_CONFIRMATION, argumentsJson, true);
     }
 
+    /**
+     * 버전의 차이를 묻는 질문의 계획 이름 — 모델이 고른 것이 아니라 {@link VersionQuestion} 이 알아본 것이라 {@code app.agent.enabled} 와 상관없다. 확정
+     * 계획으로 만드는 것은 {@link #expiredConfirmation} 과 같은 까닭이다("9.0 과 10.0 의 차이는?" 이 잡담으로 분류되어도 비교로 간다).
+     */
+    public static final String VERSION_DIFF = "versionDiff";
+
+    /** @param argumentsJson 질문 그대로 — 견줄 버전은 실행할 때 대화의 버전과 함께 정한다 */
+    public static ToolPlan versionDiff(String argumentsJson) {
+        return new ToolPlan(VERSION_DIFF, argumentsJson, true);
+    }
+
     /** 만료 안내 계획인가. */
     public boolean isExpiredConfirmation() {
         return EXPIRED_CONFIRMATION.equals(toolName);

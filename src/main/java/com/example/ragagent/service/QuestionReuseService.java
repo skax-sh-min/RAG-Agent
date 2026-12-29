@@ -186,6 +186,11 @@ public class QuestionReuseService {
         repository.markSourceRefsStaleByChunkIds(List.of(chunkId), SourceRef.STALE_DELETED);
     }
 
+    /** 문서를 되돌려 옛 글이 다시 생긴 청크들 — 그 글로 답한 턴의 출처를 다시 살린다. */
+    public void reviveChunks(List<String> chunkIds) {
+        if (chunkIds != null && !chunkIds.isEmpty()) repository.reviveSourceRefs(chunkIds);
+    }
+
     /**
      * 청크 텍스트만 편집된 경우(재임베딩 없이 {@code AdminService.updateChunk})의 재사용 차단.
      *
