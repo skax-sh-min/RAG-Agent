@@ -83,7 +83,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | 사용자 id (`user_id` 등) | full-auth: `users.id`(UUID) · no-auth 공유 게스트: `00000000-0000-0000-0000-000000000001` · 방문자별 게스트(`guest-identity`=`ip`/`cookie`/`hybrid`): `guest-`로 시작 | 컬럼 기본값 `'anonymous'`는 그 컬럼이 생기기 전 행과, 쓰는 코드가 없는 컬럼에만 남습니다 |
 | 대화 id (`thread_id`) | UUID | `ChatController`가 새 대화에 발급 |
 | 문서 id (`doc_id`) | `{파일명}_{원본 SHA-256 앞 8자}` 또는 `{파일명}_{버전 SHA-256 앞 16자}-{원본 SHA-256 앞 8자}` | `DocumentIndexer`가 만듭니다. 새 `latest` 외 문서는 버전 접두부를 붙입니다(`latest`도 옛 ID와 충돌하면 붙임). 파일명은 여기서 꺼냅니다(`DocRegistry.filenameFromDocId`) — `doc_registry`에 파일명 컬럼은 없습니다. 큐레이션은 `curated:{curated_qa.id}` |
-| 청크 id (`spring_doc_id`, `chunk_id`) | 문서 청크: UUID · 큐레이션: `curated-{id}`, 둘째 청크부터 `curated-{id}-{n}` | 문서 청크 id는 **인덱싱할 때마다 새로 발급**됩니다 — 재인덱싱하면 옛 id를 가리키던 출처는 "삭제됨"이 됩니다 |
+| 청크 id (`spring_doc_id`, `chunk_id`) | 문서 청크: UUID · 큐레이션: `curated-{id}`, 둘째 청크부터 `curated-{id}-{n}` | 문서 청크 id는 처음 인덱싱할 때 발급됩니다. 재인덱싱(↺)과 새 판으로 바꾸기(DOCX·MD)는 글이 이어지는 청크의 id를 유지하고(`ChunkMatch` · `CarryOver`), PPTX·PDF·TXT 를 새 파일로 바꾸거나 Chroma 를 쓰면 새로 발급합니다 — 이어지지 않은 id를 가리키던 출처는 "삭제됨"이 됩니다 |
 | 문서 버전 (`version`) | 기본 `latest` | 예약값 `curated` = 큐레이션 축. 벡터 파티션과 Chroma 컬렉션을 가르는 키입니다 |
 | 이미지 id (`imageId`) | 원본 SHA-256 앞 16자 | 이미지 경로 `images/{imageId}/{파일}` ([IMAGE_PROCESS](IMAGE_PROCESS.md) §3.3) |
 | 문서 소유자 키 | 항상 `shared` (`DocRegistry.SHARED`) | 문서 저장소는 사용자별로 나뉘지 않습니다 |
@@ -475,7 +475,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 
 인덱스: `idx_change_proposal_job(job_id, doc_id)`, `idx_change_proposal_chunk(chunk_id)`
 
-> 문서를 재인덱싱하면 청크 id 가 모두 바뀌어 그때 대기 중이던 수정안은 `stale` 이 됩니다. 적용 직전에는 `DatabaseBackupService` 로 DB 를 백업합니다(`pre-change-<작업번호>`).
+> 문서를 재인덱싱해 글이 바뀌거나 없어진 청크의 대기 중인 수정안은 적용할 때 `stale` 이 됩니다. 적용 직전에는 `DatabaseBackupService` 로 DB 를 백업합니다(`pre-change-<작업번호>`).
 
 ---
 
@@ -768,7 +768,7 @@ ORDER BY knn.distance
 4. **대화를 다시 열 때** — `turn_source_ref` → `chunk_fts_key` → `chunk_fts`(rowid) + `vec_document_chunks`로 지금의 위치·원문을 읽습니다. 청크가 없으면 위치 스냅샷을, 그것도 없으면 `doc_id`의 파일명 부분으로 라벨을 만듭니다.
 5. **청크 편집**(`/admin`) — 변환 MD 와 이어진 청크의 본문은 **문서 편집과 같은 저장**(`DocumentSaveService`)으로 청크·벡터·FTS·레지스트리·변환 MD 를 함께 바꾸고 `document_edit` 에 이력을 남깁니다. MD 가 없거나 이미 어긋난 청크, 요약·키워드만 고친 저장은 청크만 바꿉니다 — 본문과 `excerpt_keywords`·`chunk_context`만 저장본 위에 병합하고(본문이 바뀌면 `image_paths` 도 마커의 변화에 맞춘다) `edited_at`을 찍습니다. 벡터는 그대로이고, 청크 재인덱싱(↺)을 눌러야 **같은 청크 id로** 다시 임베딩되고 FTS도 다시 색인됩니다. 청크를 수정·삭제하는 경로는 모두 `QuestionReuseService`에 알려, 그 청크를 출처로 가진 `turn_source_ref`가 `modified`·`deleted`가 됩니다.
 6. **태그 변경**(`RagService.updateDocumentTags`) — `doc_registry.tags` · 벡터 메타데이터 `tags` · `chunk_fts.doc_tags` 세 곳을 함께 고칩니다(재임베딩 없음).
-7. **문서 재인덱싱·삭제** — `doc_registry.spring_doc_ids`로 옛 벡터·FTS 행을 지웁니다. 재인덱싱은 **새 청크 id**로 다시 만들므로, 옛 청크를 출처로 가진 턴은 `deleted`가 됩니다.
+7. **문서 재인덱싱·삭제** — `doc_registry.spring_doc_ids`로 옛 벡터·FTS 행을 지웁니다. 재인덱싱은 임베딩을 모두 끝낸 뒤 한 트랜잭션으로 벡터·FTS·레지스트리를 바꾸며, 글이 이어지는 청크는 **id를 유지**합니다. 옛 글이 다 남아 있으면 그 청크를 출처로 가진 턴은 그대로고(해시만 옮김), 일부가 바뀌었으면 `modified`, 이어지지 않으면 `deleted`가 됩니다. Chroma 는 새 id로 쓴 뒤 옛 것을 지웁니다.
 
 ---
 
