@@ -299,7 +299,7 @@ public class DocumentSnapshotService implements DocumentHistory {
         Snapshot s = require(id);
         String docId = s.docId();
         String target = s.originId();
-        if (!restoreSupported()) throw new RefusedException(List.of(Why.of("chroma")));
+        if (!restoreSupported()) throw new RefusedException(List.of(Why.of("history-chroma")));
         try (DocumentWriteLocks.Lease folder = locks.tryShare(); DocumentWriteLocks.Lease mine = locks.tryAcquire(docId);
              DocumentWriteLocks.Lease other = target.equals(docId) ? mine : locks.tryAcquire(target)) {
             if (folder == null || mine == null || other == null) throw busy();

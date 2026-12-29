@@ -49,7 +49,8 @@ public class VersionDiffEvidence {
         List<Ranked> chosen = ranked.stream().filter(r -> q.topic().isEmpty() ? !r.section().sourceSame() : r.score() > 0)
                 .sorted(Comparator.comparingInt(Ranked::score).reversed()).limit(MAX_SECTIONS).toList();
         List<Document> out = new ArrayList<>();
-        out.add(document(q, 0, summary(d, q, chosen.isEmpty())));
+        List<String> missing = q.topic().stream().filter(k -> ranked.stream().allMatch(r -> score(r.doc(), r.section(), List.of(k)) == 0)).toList();
+        out.add(document(q, 0, summary(d, missing)));
         int used = 0;
         for (Ranked r : chosen) {
             String text = section(d, r);
@@ -73,7 +74,8 @@ public class VersionDiffEvidence {
         return score == 0 ? 0 : s.sourceSame() ? 1 : score;
     }
 
-    private static String summary(VersionDiff d, VersionQuestion q, boolean nothing) {
+    /** @param missing 질문의 낱말 가운데 바뀐 절 어디에도 없는 것 */
+    private static String summary(VersionDiff d, List<String> missing) {
         StringBuilder sb = new StringBuilder("문서 버전 ").append(d.left()).append(" 과(와) ").append(d.right()).append(" 을(를) 견준 결과다. 두 버전에 모두 있는 문서 ")
                 .append(d.documents().size()).append("개를 절끼리 견주었다.\n");
         List<Diff> changed = d.documents().stream().filter(x -> !x.identical()).toList();
@@ -91,7 +93,7 @@ public class VersionDiffEvidence {
         if (!same.isEmpty()) sb.append("\n\n내용이 같은 문서: ").append(some(same));
         if (!d.onlyLeft().isEmpty()) sb.append("\n\n").append(d.left()).append(" 에만 있는 문서: ").append(some(d.onlyLeft().stream().map(DocumentFamilyService.Doc::name).toList()));
         if (!d.onlyRight().isEmpty()) sb.append("\n\n").append(d.right()).append(" 에만 있는 문서: ").append(some(d.onlyRight().stream().map(DocumentFamilyService.Doc::name).toList()));
-        if (nothing && !q.topic().isEmpty()) sb.append("\n\n질문의 낱말(").append(String.join(", ", q.topic())).append(")이 든 바뀐 절은 찾지 못했다.");
+        if (!missing.isEmpty()) sb.append("\n\n질문의 낱말 가운데 바뀐 절 어디에도 없는 것: ").append(String.join(", ", missing));
         return sb.toString();
     }
 
@@ -115,7 +117,7 @@ public class VersionDiffEvidence {
             case "moved" -> sb.append(" — 글은 같고 자리만 옮겼다.");
             default -> {
                 sb.append(" — 바뀌었다").append(s.sourceSame() ? "(원본 문서는 같고, 앱에서 고쳤거나 교정이 다르다)" : "").append(".\n");
-                ChunkDiff.Result diff = ChunkDiff.compare(s.before(), s.after());
+                ChunkDiff.Result diff = ChunkDiff.compare(withoutHeading(s.before()), withoutHeading(s.after()));
                 if (diff == null || diff.tooLarge()) {
                     sb.append("\n[").append(d.left()).append("]\n").append(cut(s.before())).append("\n\n[").append(d.right()).append("]\n").append(cut(s.after()));
                 } else {
@@ -126,6 +128,11 @@ public class VersionDiffEvidence {
             }
         }
         return sb.toString();
+    }
+
+    /** 제목 줄을 뗀 글 — 앞에 장이 하나 생기기만 해도 제목의 번호가 모두 달라져, 그대로 두면 답변이 번호를 바뀐 내용으로 말한다. 제목은 이미 위에 적었다. */
+    private static String withoutHeading(String text) {
+        return text.startsWith("#") ? text.substring(text.indexOf('\n') < 0 ? text.length() : text.indexOf('\n') + 1) : text;
     }
 
     private static String lines(ChunkDiff.Result diff, boolean added) {

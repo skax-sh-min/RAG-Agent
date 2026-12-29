@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}"
+      th:lang="${#locale.language}">
+<head>
+    <title th:text="#{diff.title}">Compare documents</title>
+</head>
+<body>
+<!--/* 문서의 두 모습을 절로 나란히(DOCUMENT_VERSION_DESIGN §8). 강조는 서버(ReviewDiff)가 계산하고, 본문은 전부 th:text 로만 넣는다. */-->
+<section layout:fragment="content" class="container-fluid py-3" style="max-width: 1500px;">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <h5 class="fw-semibold mb-0"><i class="bi bi-file-diff me-2"></i><span th:text="#{diff.title}">Compare documents</span></h5>
+        <a href="/documents" class="small" th:text="#{diff.back}">Documents</a>
+    </div>
+
+    <form method="get" action="/admin/documents/diff" class="row g-2 align-items-end mb-3">
+        <div class="col-md-5" th:each="side : ${ {'left','right'} }" th:with="picked=${side == 'left'} ? ${left} : ${right}">
+            <label class="form-label small fw-semibold mb-1" th:for="${'diff-' + side}" th:text="#{'diff.' + ${side}}">앞</label>
+            <select class="form-select form-select-sm" th:id="${'diff-' + side}" th:name="${side}" onchange="this.form.submit()">
+                <option th:each="c : ${choices}" th:value="${c.ref()}" th:selected="${c.ref() == picked.ref()}"
+                        th:text="${(multipleVersions ? c.version() + ' · ' : '') + c.name()} + ' — ' + (${c.snapshot() == null} ? #{diff.current} : (${c.snapshot().label() != null} ? ${c.snapshot().label()} : (${c.snapshot().reason() != null} ? #{'history.reason.' + ${c.snapshot().reason()}} : #{history.unnamed})) + ' #' + ${c.snapshot().id()})">문서</option>
+            </select>
+        </div>
+    </form>
+
+    <div class="mb-3">
+        <span class="badge text-bg-secondary me-1" th:text="#{diff.same(${diff.same()})}">그대로</span>
+        <span class="badge text-bg-warning me-1" th:text="#{diff.changed(${diff.count('changed')})}">바뀜</span>
+        <span class="badge text-bg-success me-1" th:text="#{diff.added(${diff.count('added')})}">생김</span>
+        <span class="badge text-bg-danger me-1" th:text="#{diff.removed(${diff.count('removed')})}">없어짐</span>
+        <span th:if="${diff.count('moved') > 0}" class="badge text-bg-info me-1" th:text="#{diff.moved(${diff.count('moved')})}">옮김</span>
+    </div>
+
+    <div th:if="${diff.identical()}" class="alert alert-light border" th:text="#{diff.identical}">같습니다</div>
+    <div th:if="${#lists.size(shown) < #lists.size(diff.sections())}" class="alert alert-light border small py-2" th:text="#{diff.truncated(${#lists.size(shown)}, ${#lists.size(diff.sections())})}">줄였습니다</div>
+
+    <div th:each="x : ${shown}" class="card mb-3" th:with="s=${x.section()}">
+        <div class="card-header py-2">
+            <span class="badge me-1" th:classappend="${s.change() == 'added' ? 'text-bg-success' : s.change() == 'removed' ? 'text-bg-danger' : s.change() == 'moved' ? 'text-bg-info' : 'text-bg-warning'}"
+                  th:text="#{'diff.kind.' + ${s.change()}}">바뀜</span>
+            <span class="fw-semibold text-break" th:text="${#strings.isEmpty(s.heading())} ? #{compare.head} : ${s.heading()}">절</span>
+            <span th:if="${s.count() > 1}" class="text-muted small" th:text="'+' + ${s.count() - 1}">+2</span>
+            <span th:if="${s.sourceSame()}" class="badge text-bg-light border ms-1" th:title="#{diff.source-same.title}" th:text="#{diff.source-same}">원본은 같음</span>
+        </div>
+        <div th:if="${x.panes() != null}" class="card-body p-0 row g-0 diff-panes">
+            <div th:if="${s.change() != 'added'}" th:class="${s.change() == 'removed'} ? 'col-12 p-2' : 'col-md-6 p-2 border-end'">
+                <th:block th:replace="~{document-diff :: pane(${x.panes().before()})}"></th:block>
+            </div>
+            <div th:if="${s.change() != 'removed'}" th:class="${s.change() == 'added'} ? 'col-12 p-2' : 'col-md-6 p-2'">
+                <th:block th:replace="~{document-diff :: pane(${x.panes().after()})}"></th:block>
+            </div>
+        </div>
+    </div>
+</section>
+
+<th:block th:remove="all">
+    <div th:fragment="pane(rows)" class="diff-pane"><div th:each="r : ${rows}" class="rv-l" th:classappend="${r.changed()} ? 'rv-' + ${r.mark()}"><th:block th:each="g : ${r.segs()}"><span th:class="${g.changed()} ? 'rv-ch'" th:text="${g.text()}">글</span></th:block></div></div>
+</th:block>
+</body>
+</html>

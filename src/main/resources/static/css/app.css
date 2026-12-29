@@ -725,6 +725,8 @@
     margin: 0;
     white-space: normal;               /* 줄 사이 공백 텍스트가 줄로 그려지지 않게 — 줄 안은 .rv-l 이 pre-wrap */
 }
+/* 두 모습 비교(document-diff.html) — 줄과 강조는 검토 화면의 것 */
+.diff-pane { font-size: 0.8125rem; line-height: 1.5; --rv-lh: 1.5; font-family: var(--bs-font-monospace); }
 .rv-l { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; min-height: calc(var(--rv-lh) * 1em); }
 .rv-add { background: var(--diff-add-bg); }
 .rv-add .rv-ch { background: var(--diff-add-hl); }

@@ -44,6 +44,8 @@
                                 th:attr="data-left=${versionRows[0].name()},data-right=${v.name()}"
                                 onclick="openLinkDialog(this.dataset.left, this.dataset.right)"><span th:text="#{link.btn.open}">문서 잇기</span>
                             <span class="badge text-bg-warning" th:attr="hx-get=@{/admin/versions/links/count(version=${v.name()})}" hx-trigger="load"></span></button>
+                        <a th:if="${v.documents() > 0}" class="btn btn-sm btn-outline-secondary ms-1" th:href="@{/admin/versions/diff(left=${versionRows[0].name()},right=${v.name()})}"
+                           th:title="#{version.btn.diff.title(${versionRows[0].name()})}" th:text="#{version.btn.diff}">비교</a>
                     </th:block>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported}" th:attr="data-version=${v.name()}"
                             onclick="openVersionDialog('rename', this.dataset.version)" th:text="#{version.btn.rename}">이름 바꾸기</button>

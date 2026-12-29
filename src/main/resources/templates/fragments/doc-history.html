@@ -1,0 +1,57 @@
+<!-- 문서 이력 다이얼로그의 본문(DocumentHistoryController). documents.html 의 #history-modal-body 로 들어간다. 되돌리기는 js/document-history.js. -->
+<div th:fragment="panel" id="history-panel" th:attr="data-doc-id=${doc.docId()}">
+    <div class="mb-3">
+        <span class="fw-semibold text-break" th:text="${doc.name()}">문서</span>
+        <span class="text-muted small ms-1" th:text="${doc.version()}">9.0</span>
+    </div>
+
+    <form class="d-flex flex-wrap gap-2 align-items-center mb-3" th:attr="hx-post=@{/admin/documents/{id}/history(id=${doc.docId()})}" hx-target="#history-modal-body" hx-swap="innerHTML">
+        <input type="text" name="label" class="form-control form-control-sm" style="width: 180px;" maxlength="100" th:placeholder="#{history.label}" th:aria-label="#{history.label}" autocomplete="off"/>
+        <input type="text" name="note" class="form-control form-control-sm flex-grow-1" style="min-width: 180px; width: auto;" maxlength="1000" th:placeholder="#{history.note}" th:aria-label="#{history.note}" autocomplete="off"/>
+        <button type="submit" class="btn btn-sm btn-primary text-nowrap"><i class="bi bi-camera me-1"></i><span th:text="#{history.take}">찍기</span></button>
+        <span class="small text-muted w-100" th:text="#{history.hint}">설명</span>
+    </form>
+
+    <div id="history-task"></div>
+
+    <div th:if="${!#lists.isEmpty(partners)}" class="mb-3 small">
+        <span class="text-muted me-1" th:text="#{history.other-versions}">다른 버전과 비교</span>
+        <a th:each="p : ${partners}" class="btn btn-sm btn-outline-secondary py-0 me-1" th:href="@{/admin/documents/diff(left=${p.ref()},right=${doc.ref()})}" th:text="${p.version()}">10.0</a>
+    </div>
+
+    <div th:if="${#lists.isEmpty(items)}" class="text-muted small" th:text="#{history.empty}">아직 찍은 것이 없습니다</div>
+    <table th:if="${!#lists.isEmpty(items)}" class="table table-sm align-middle mb-0">
+        <tbody>
+        <tr th:each="i : ${items}" th:with="s=${i.snapshot()}">
+            <td>
+                <div>
+                    <span class="fw-semibold text-break" th:text="${s.label() != null} ? ${s.label()} : (${s.reason() != null} ? #{'history.reason.' + ${s.reason()}} : #{history.unnamed})">검수본</span>
+                    <span th:if="${s.edition() != null}" class="badge text-bg-light border ms-1" th:text="${s.edition()}">v1.7</span>
+                    <span th:if="${i.now()}" class="badge text-bg-success ms-1" th:text="#{history.now}">지금과 같음</span>
+                    <span th:unless="${s.manual()}" class="badge text-bg-secondary ms-1" th:text="#{history.auto}">자동</span>
+                </div>
+                <div class="small text-muted">
+                    <time th:replace="~{fragments/time :: utc(${s.createdAt()}, 'minute')}">시각</time> · <span th:text="#{history.chunks(${s.chunks()})}">청크</span>
+                </div>
+                <div th:if="${s.note() != null}" class="small text-break" th:text="${s.note()}">메모</div>
+                <details class="small">
+                    <summary class="text-muted" th:text="#{history.describe}">이름 · 메모</summary>
+                    <form class="d-flex flex-wrap gap-1 mt-1" th:attr="hx-post=@{/admin/document-history/{id}(id=${s.id()})}" hx-target="#history-modal-body" hx-swap="innerHTML">
+                        <input type="text" name="label" class="form-control form-control-sm" style="width: 160px;" maxlength="100" th:value="${s.label()}" th:placeholder="#{history.label}" th:aria-label="#{history.label}"/>
+                        <input type="text" name="note" class="form-control form-control-sm" style="width: 220px;" maxlength="1000" th:value="${s.note()}" th:placeholder="#{history.note}" th:aria-label="#{history.note}"/>
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" th:text="#{doc.name.save}">저장</button>
+                    </form>
+                </details>
+            </td>
+            <td class="text-end text-nowrap">
+                <a class="btn btn-sm btn-outline-primary" th:href="@{/admin/documents/diff(left='snap:' + ${s.id()},right=${doc.ref()})}" th:text="#{history.compare}">지금과 비교</a>
+                <button type="button" class="btn btn-sm btn-outline-warning ms-1" th:disabled="${!restoreSupported or !i.restorable() or i.now()}"
+                        th:title="${!restoreSupported} ? #{version.why.history-chroma} : (${!i.restorable()} ? #{history.no-source} : null)"
+                        th:attr="data-id=${s.id()},data-confirm=#{history.restore.confirm}" onclick="restoreSnapshot(this)" th:text="#{history.restore}">되돌리기</button>
+                <button type="button" class="btn btn-sm btn-outline-danger ms-1" th:attr="hx-delete=@{/admin/document-history/{id}(id=${s.id()})},hx-confirm=#{history.delete.confirm}"
+                        hx-target="#history-modal-body" hx-swap="innerHTML" th:text="#{version.btn.delete}">지우기</button>
+            </td>
+        </tr>
+        </tbody>
+    </table>
+</div>

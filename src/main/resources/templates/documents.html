@@ -261,6 +261,19 @@
   </div>
 </div>
 
+<!-- ── 문서 이력 — 본문은 GET /admin/documents/{id}/history 조각, 동작은 js/document-history.js -->
+<div class="modal fade" id="historyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0"><i class="bi bi-clock-history me-1"></i><span th:text="#{history.title}">History</span></h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{action.close}"></button>
+      </div>
+      <div class="modal-body" id="history-modal-body"></div>
+    </div>
+  </div>
+</div>
+
 <!-- ── 버전 이름 바꾸기 · 문서 옮기기 — 본문은 GET /admin/versions/dialog 조각, 동작은 js/document-versions.js -->
 <div class="modal fade" id="versionModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
   <div class="modal-dialog modal-dialog-centered">
@@ -289,6 +302,10 @@
         lost:      /*[[#{version.lost}]]*/ 'Could not confirm whether it finished.',
         signedOut: /*[[#{version.signed-out}]]*/ 'You are signed out.',
         newName:   /*[[#{version.why.name-empty}]]*/ 'Enter a version name.'
+    };
+    const HISTORY_I18N = {
+        working: /*[[#{history.working}]]*/ 'Restoring...',
+        failed:  /*[[#{history.failed}]]*/ 'Could not restore. Nothing was changed.'
     };
     const CARRY_I18N = {
         comparing: /*[[#{compare.working}]]*/ 'Comparing...',
@@ -1377,6 +1394,7 @@
 <script th:src="@{/js/document-versions.js}"></script>
 <script th:src="@{/js/document-names.js}"></script>
 <script th:src="@{/js/document-carry.js}"></script>
+<script th:src="@{/js/document-history.js}"></script>
 </th:block>
 
 </body>
