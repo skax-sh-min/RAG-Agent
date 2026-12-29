@@ -9,7 +9,7 @@
         <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-carry="replace" th:attr="data-doc-id=${result.replace().docId()}"
                 th:text="#{compare.replace}">새 판으로 바꾸기</button>
     </div>
-    <div th:if="${r == null}" class="text-muted" th:text="${supported != true} ? #{compare.unsupported} : #{compare.none}">이어받을 문서가 없습니다</div>
+    <div th:if="${r == null}" class="text-muted" th:text="${supported == true} ? #{compare.none} : (${replaces != null} ? #{compare.unsupported-replace} : #{compare.unsupported})">이어받을 문서가 없습니다</div>
     <th:block th:if="${r != null}">
         <div>
             <i class="bi bi-link-45deg me-1"></i><strong th:text="#{compare.from(${r.name()}, ${r.version()})}">9.0 에서 이어받습니다</strong>
@@ -34,6 +34,16 @@
             <th:block th:replace="~{:: names(#{compare.removed}, ${r.removedSections()})}"></th:block>
         </details>
     </th:block>
+</div>
+
+<!-- 이름이 비슷한 문서가 있을 때의 물음(EditionName) — 답하지 않으면 따로 올린다. 이름을 붙인 문서는 원본 파일명도 보인다: 파일 이름으로 찾은 것이라 그래야 견줄 수 있다 -->
+<div th:fragment="ask" class="doc-compare doc-ask small">
+    <div><i class="bi bi-question-circle me-1"></i><span th:text="#{compare.ask}">새 판인가요?</span></div>
+    <div th:each="d : ${documents}" class="mt-1">
+        <span class="fw-semibold" th:text="${d.displayLabel()}">문서</span>
+        <span class="text-muted" th:if="${d.displayLabel() != d.filename()}" th:text="${'(' + d.filename() + ')'}">(파일)</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-carry="replace" th:attr="data-doc-id=${d.docId()}" th:text="#{compare.replace}">이 파일로 바꾸기</button>
+    </div>
 </div>
 
 <div th:fragment="keepList(sections)" style="max-height: 180px; overflow-y: auto;">

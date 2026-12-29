@@ -309,7 +309,8 @@
     };
     const CARRY_I18N = {
         comparing: /*[[#{compare.working}]]*/ 'Comparing...',
-        failed:    /*[[#{compare.failed}]]*/ 'Could not compare.'
+        failed:    /*[[#{compare.failed}]]*/ 'Could not compare.',
+        unsupported: /*[[#{compare.unsupported}]]*/ 'The whole file will be indexed.'
     };
     /* Page-level i18n (complements global I18N from base.html) */
     const PAGE_I18N = {
@@ -538,6 +539,7 @@
             <tr class="d-none"><td colspan="4" class="ps-4 bg-body-tertiary"><div id="file-compare-${i}" class="small"></div></td></tr>`;
         }).join('');
         document.getElementById('file-list').classList.remove('d-none');
+        selectedFiles.forEach((f, i) => askEdition(i));     // 새 판인지 묻는다 — js/document-carry.js
     }
 
     function removeFile(i) {
@@ -721,6 +723,7 @@
         let doneCount = 0;
         const total = files.length;
         const skips = uploadSkips = new Set();
+        dropQuestions();
 
         for (let i = 0; i < total; i++) {
             if (!skips.has(i)) try {
