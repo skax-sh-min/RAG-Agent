@@ -11,6 +11,9 @@
 <div layout:fragment="content">
     <div class="container-fluid py-4" style="max-width: 1500px;">
 
+        <!-- ── 버전 카드 — 실제 관리자에게만(isAdmin 은 정식 인증에서 누구에게나 참이라 403 토스트가 뜬다) ── -->
+        <div th:if="${viewerAdmin}" hx-get="/admin/versions" hx-trigger="load, versions-changed from:body" hx-swap="innerHTML"></div>
+
         <!-- ── Upload card ───────────────────────────────────────────── -->
         <!-- CSS-hidden (not th:if) for non-admins: the drop-zone/file-input JS below assumes
              these elements always exist (document.getElementById(...).addEventListener(...) with
@@ -58,15 +61,16 @@
 
                 <!-- Controls -->
                 <div class="d-flex align-items-center gap-2 flex-wrap">
-                    <div class="input-group input-group-sm" style="width: 180px;">
-                        <span class="input-group-text" th:text="#{doc.version.label}">Version</span>
-                        <input id="version-input" name="version" type="text"
-                               class="form-control"
-                               style="min-width: 100px;" th:value="${defaultDocVersion}"
-                               list="version-options"
-                               th:placeholder="#{doc.version.label}"/>
+                    <!-- 목록에서 고른다 — 글자로 치면 오타 하나가 새 버전이 된다. 새 버전은 마지막 항목(값이 빈 것)을 골라 이름을 쓴다 -->
+                    <div class="input-group input-group-sm" style="width: auto;">
+                        <label class="input-group-text" for="version-select" th:text="#{doc.version.label}">Version</label>
+                        <select id="version-select" class="form-select" style="max-width: 200px;">
+                            <option th:each="v : ${docVersions}" th:value="${v}" th:text="${v}" th:selected="${v == defaultDocVersion}"></option>
+                            <option value="" th:text="#{doc.version.new}">New version</option>
+                        </select>
+                        <input id="version-input" type="text" class="form-control d-none" style="width: 140px;" maxlength="50" autocomplete="off"
+                               th:placeholder="#{doc.version.new.name}" th:aria-label="#{doc.version.new.name}"/>
                     </div>
-                    <datalist id="version-options"></datalist>
 
                     <div class="input-group input-group-sm" style="min-width: 200px; max-width: 400px;">
                         <span class="input-group-text"><i class="bi bi-tags"></i></span>
@@ -139,6 +143,10 @@
                     <i class="bi bi-file-earmark-text me-1"></i>
                     <span th:text="#{doc.list.title}">Indexed Documents</span>
                 </span>
+                <!-- 버전이 하나면 숨긴다(renderVersions) -->
+                <select id="version-filter" class="form-select form-select-sm w-auto ms-auto me-2 d-none" th:aria-label="#{doc.version.label}">
+                    <option value="" th:text="#{doc.version.all}">All versions</option>
+                </select>
                 <button class="btn btn-sm btn-outline-secondary"
                         hx-get="/ui/documents/list"
                         hx-target="#doc-table-body"
@@ -242,11 +250,31 @@
     </div>
   </div>
 </div>
+
+<!-- ── 버전 이름 바꾸기 · 문서 옮기기 — 본문은 GET /admin/versions/dialog 조각, 동작은 js/document-versions.js -->
+<div class="modal fade" id="versionModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0"><i class="bi bi-layers me-1"></i><span th:text="#{version.card.title}">Versions</span></h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{action.close}"></button>
+      </div>
+      <div class="modal-body" id="version-modal-body"></div>
+    </div>
+  </div>
+</div>
 </div>
 
 <th:block layout:fragment="scripts">
 <script th:inline="javascript">
-    const DEFAULT_DOC_VERSION = /*[[${defaultDocVersion}]]*/ '';   // 기본 버전의 이름
+    const DOC_VERSIONS = /*[[${docVersions}]]*/ [];   // 기본 버전이 맨 앞
+    const VERSION_I18N = {
+        starting:  /*[[#{version.starting}]]*/ 'Starting',
+        failed:    /*[[#{version.failed.short}]]*/ 'Nothing was changed.',
+        lost:      /*[[#{version.lost}]]*/ 'Could not confirm whether it finished.',
+        signedOut: /*[[#{version.signed-out}]]*/ 'You are signed out.',
+        newName:   /*[[#{version.why.name-empty}]]*/ 'Enter a version name.'
+    };
     /* Page-level i18n (complements global I18N from base.html) */
     const PAGE_I18N = {
         statusDone:   /*[[#{status.done}]]*/ 'Done',
@@ -366,9 +394,9 @@
         }
     }
 
-    /** 비우면 기본 버전이다 — 이름은 서버가 정한다(DocumentVersions, 위의 인라인 스크립트). */
+    /** 고른 버전, 새 버전이면 쓴 이름 — 아직 쓰지 않았으면 빈 문자열이고 올리기가 막는다. */
     function selectedVersion() {
-        return (document.getElementById('version-input').value || '').trim() || DEFAULT_DOC_VERSION;
+        return document.getElementById('version-select').value || document.getElementById('version-input').value.trim();
     }
 
     /** Filenames already indexed <b>in the selected version</b> — scraped from the live doc table, no extra round trip.
@@ -478,6 +506,11 @@
 
     document.getElementById('upload-btn').addEventListener('click', () => {
         const version = selectedVersion();
+        if (!version) {
+            showToast(VERSION_I18N.newName, 'warning');
+            document.getElementById('version-input').focus();
+            return;
+        }
         const tags = (document.getElementById('tags-input').value || '').trim();
         const options = {
             addImageDescriptions: document.getElementById('add-image-desc-checkbox').checked,
@@ -671,6 +704,7 @@
 
         htmx.ajax('GET', '/ui/documents/list', {target: '#doc-table-body', swap: 'outerHTML'});
         loadTagSuggestions();   // 새 태그가 추가됐을 수 있으니 제안 목록 갱신
+        loadVersions();         // 새 버전이 생겼을 수 있다
     }
 
     async function cancelIndexingTask(taskId) {
@@ -1045,6 +1079,7 @@
         const deleteConfirm = I18N.deleteConfirmDoc || 'Delete this document?';
 
         const tr = document.createElement('tr');
+        tr.dataset.version = version;
         tr.innerHTML = `
             <td><i class="bi bi-file-earmark-text me-1 text-secondary"></i><span class="doc-filename" data-version="${escHtml(version)}">${escHtml(filename)}</span></td>
             <td>${escHtml(version)}</td>
@@ -1057,6 +1092,7 @@
                         hx-confirm="${escHtml(deleteConfirm)}">${escHtml(deleteLabel)}</button></td>`;
         tbody.appendChild(tr);
         htmx.process(tr);
+        applyVersionFilter();
     }
 
     function escHtml(s) {
@@ -1163,8 +1199,9 @@
     /* ── 기존 태그 제안 칩 ─────────────────────────────────────────────── */
     const tagsInput = document.getElementById('tags-input');
     const tagSelect = document.getElementById('tag-select');
+    const versionSelect = document.getElementById('version-select');
     const versionInput = document.getElementById('version-input');
-    const versionOptions = document.getElementById('version-options');
+    const versionFilter = document.getElementById('version-filter');
     const tagSelectPlaceholder = (tagSelect?.options?.[0]?.textContent || '태그 선택...').trim();
     let knownTagOptions = [];
 
@@ -1187,24 +1224,46 @@
             el.classList.toggle('btn-outline-secondary', !sel.includes(el.dataset.tag));
         });
     }
-    function loadVersionSuggestions() {
-        const current = selectedVersion();
+    /** 고를 수 있는 버전을 새로 그린다. 방금 만든 새 버전이면 목록의 그 항목을 고른 채로 둔다. */
+    function renderVersions(versions) {
+        const current = selectedVersion(), shown = versionFilter.value;
+        [versionSelect, versionFilter].forEach(select => {
+            Array.from(select.options).filter(o => o.value).forEach(o => o.remove());
+        });
+        const blank = versionSelect.options[0];             // 새 버전 — 맨 뒤에 둔다
+        versions.forEach(v => {
+            versionSelect.add(new Option(v, v, false, v === current), blank);
+            versionFilter.add(new Option(v, v, false, v === shown));
+        });
+        versionFilter.classList.toggle('d-none', versions.length < 2);
+        syncVersionInput();
+        applyVersionFilter();
+    }
+    function syncVersionInput() {
+        const naming = !versionSelect.value;
+        versionInput.classList.toggle('d-none', !naming);
+        if (!naming) versionInput.value = '';
+    }
+    function loadVersions() {
         fetch('/api/v1/versions')
-            .then(r => r.ok ? r.json() : [])
+            .then(r => r.ok ? r.json() : null)
             .then(versions => {
-                const items = Array.isArray(versions) ? versions.filter(Boolean) : [];
-                if (!items.includes(current)) items.push(current);
-                versionOptions.innerHTML = items.map(v => `<option value="${escHtml(v)}"></option>`).join('');
-                versionInput.value = current;
+                if (!Array.isArray(versions) || !versions.length) return;
+                const changed = versions.length !== versionSelect.options.length - 1;
+                renderVersions(versions);
+                if (changed) htmx.trigger(document.body, 'versions-changed');
             })
-            .catch(() => {
-                versionOptions.innerHTML = `<option value="${escHtml(current)}"></option>`;
-                versionInput.value = current;
-            });
+            .catch(() => {});
+    }
+    /** 문서 목록을 고른 버전만 — 새로 고친 목록에도 다시 건다. */
+    function applyVersionFilter() {
+        document.querySelectorAll('#doc-table-body tr[data-version]').forEach(tr => {
+            tr.hidden = !!versionFilter.value && tr.dataset.version !== versionFilter.value;
+        });
     }
 
     function loadTagSuggestions() {
-        const version = (versionInput.value || '').trim();
+        const version = selectedVersion();
         const url = '/api/v1/tags' + (version ? ('?version=' + encodeURIComponent(version)) : '');
         fetch(url)
             .then(r => r.ok ? r.json() : [])
@@ -1248,18 +1307,27 @@
             this.value = '';
         });
     }
-    versionInput.addEventListener('change', function () {
-        this.value = selectedVersion();
+    const versionChosen = () => {
+        syncVersionInput();
         loadTagSuggestions();
         if (selectedFiles.length > 0 && !uploadSkips) renderFileList();   // 같은 이름 경고는 고른 버전의 문서와 견준다
+    };
+    versionSelect.addEventListener('change', () => {
+        versionChosen();
+        if (!versionSelect.value) versionInput.focus();
     });
+    versionInput.addEventListener('change', versionChosen);
+    versionFilter.addEventListener('change', applyVersionFilter);
+    document.body.addEventListener('htmx:afterSettle', applyVersionFilter);
     tagsInput.addEventListener('input', function () {
         syncTagChipStates();
         syncTagSelectOptions();
     });
-    loadVersionSuggestions();
+    renderVersions(DOC_VERSIONS);
     loadTagSuggestions();
 </script>
+<script th:src="@{/js/admin-task.js}"></script>
+<script th:src="@{/js/document-versions.js}"></script>
 </th:block>
 
 </body>

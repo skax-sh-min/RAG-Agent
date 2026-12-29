@@ -70,7 +70,7 @@ public class DocumentVersionService {
     public static final class RefusedException extends RuntimeException {
         private final transient List<Why> reasons;
 
-        RefusedException(List<Why> reasons) {
+        public RefusedException(List<Why> reasons) {
             super(reasons.toString());
             this.reasons = List.copyOf(reasons);
         }

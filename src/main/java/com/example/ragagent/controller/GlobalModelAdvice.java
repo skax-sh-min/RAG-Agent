@@ -55,6 +55,7 @@ public class GlobalModelAdvice {
      * 실제 관리자인가 — {@link #isAdmin()} 은 정식 인증 모드에서 누구에게나 참이라 그 모드에서는 {@code ROLE_ADMIN} 을 따로 본다
      * ({@code SettingsController.viewerIsAdmin} 과 같은 규칙). 로그인 없는 평문 모드는 단일 운영자 전제라 참.
      */
+    @ModelAttribute("viewerAdmin")
     public boolean viewerIsAdmin() {
         if (!isAdmin()) return false;
         if (!authEnabled()) return true;

@@ -3,7 +3,7 @@
         <td colspan="6" class="text-center text-muted py-4"
             th:text="#{doc.list.empty}">No documents indexed.</td>
     </tr>
-    <tr th:each="doc : ${documents}"
+    <tr th:each="doc : ${documents}" th:attr="data-version=${doc.version}"
         th:classappend="${doc.errors != null and !#lists.isEmpty(doc.errors)} ? 'table-warning'">
         <td th:replace="~{::nameView}"></td>
         <td th:text="${doc.version}">버전</td>

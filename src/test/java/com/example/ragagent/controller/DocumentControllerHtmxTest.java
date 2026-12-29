@@ -87,7 +87,8 @@ class DocumentControllerHtmxTest {
         try {
             String html = mvc.perform(get("/documents").with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(
                     new com.example.ragagent.security.AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false)))).andReturn().getResponse().getContentAsString();
-            assertThat(html).containsPattern("id=\"version-input\"[^>]*value=\"9.0\"").contains("DEFAULT_DOC_VERSION = \"9.0\"")
+            assertThat(html).containsPattern("<option value=\"9.0\" selected=\"selected\">9.0</option>").contains("DOC_VERSIONS = [\"9.0\",\"10.0\"]")
+                    .containsPattern("<tr data-version=\"10.0\"").contains("hx-get=\"/admin/versions\"")
                     .containsPattern("class=\"doc-filename\" data-version=\"10.0\"");
 
             mvc.perform(delete("/ui/documents/a.md_1").param("version", "latest").with(csrf()));

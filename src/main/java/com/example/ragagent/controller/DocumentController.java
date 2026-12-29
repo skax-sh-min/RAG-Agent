@@ -105,6 +105,7 @@ public class DocumentController {
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
         model.addAttribute("defaultDocVersion", versions.defaultName());
+        model.addAttribute("docVersions", versions.names());
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
         model.addAttribute("imageDescriptionAvailable", imageDescriptionAvailable);
         return "documents";
