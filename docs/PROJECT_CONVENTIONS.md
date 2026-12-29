@@ -33,7 +33,7 @@
 | 항목 | 기준 | 비고 |
 |---|---|---|
 | 언어/런타임 | **Java 21** (가상 스레드 켬) | 빌드·릴리즈 스크립트가 `mvn -v` 로 Java 메이저 버전을 확인하고 21 미만이면 멈춘다 |
-| 빌드 | **Maven 3.9+**, 저장소에 `mvnw`/`mvnw.cmd` 포함 | 래퍼 버전은 `.mvn/wrapper/maven-wrapper.properties` 에 고정. 스크립트는 `mvn` → 없으면 `./mvnw` 순으로 찾는다 |
+| 빌드 | **Maven 3.9+**, 저장소에 `mvnw`/`mvnw.cmd` 포함 | 래퍼 버전은 `.mvn/wrapper/maven-wrapper.properties` 에 고정. 실행 스크립트는 래퍼만 쓰고(git 이 실행 권한 없이 들고 있어 `sh ./mvnw`), 릴리즈 스크립트는 `./mvnw` → 없으면 `mvn` 순으로 찾는다 |
 | 프레임워크 | Spring Boot (부모 POM) | 버전은 `pom.xml` 한 곳이 진실 — 문서에 버전을 적으면 "정확한 값은 pom" 이라고 덧붙인다 |
 | DB | SQLite (WAL, 커넥션 풀 1) + Flyway | 외부 DB 없이 단일 파일. 풀 1 은 SQLite 쓰기 직렬화 때문 |
 | 개발 OS | Windows 11 + Git for Windows(Git Bash) 가 주, macOS/Linux 지원 | Windows 에서도 `.sh` 를 Git Bash 로 돌릴 수 있어야 한다 |
@@ -186,7 +186,7 @@ data/                    ← 런타임 데이터 (gitignore)
 
 ## 5. 설정 · 환경변수
 
-- **우선순위**: 환경변수/`.env` → `application.properties` 기본값. 기본값은 `application.properties` **한 곳**에만 적고, Compose 의 `environment:` 에 다시 적지 않는다(`env_file` 로 `.env` 를 통째로 넘긴다).
+- **우선순위**: 환경변수/`.env` → 화면에서 넣은 기동 설정(`boot_config`) → `application.properties` 기본값. 핫 설정은 화면에서 저장한 값(`settings_override`)이 이 셋을 모두 이긴다. 기본값은 `application.properties` **한 곳**에만 적고, Compose 의 `environment:` 에 다시 적지 않는다(`env_file` 로 `.env` 를 통째로 넘긴다).
 - 설정 키 이름: 프로퍼티 `app.xxx.yyy` ↔ 환경변수 `XXX_YYY`. `.env.example` 에 전부 문서화한다.
 - 값을 **핫(즉시 반영)** 과 **재기동 필요** 로 나누고, 화면에 "재기동 필요" 배지는 고칠 수 있는데 재기동해야 반영되는 칸에만 단다. 핫 소비자는 매 호출 접근자를 다시 읽는다(필드 캐시 금지).
 - 런타임 오버라이드는 DB 테이블에 저장하고 메모리 캐시로 읽는다(읽기 핫패스에서 DB 를 치지 않는다).
@@ -236,7 +236,7 @@ mvn clean package -Pall-tests     # 오래 걸리는 테스트까지 전부 (릴
 
 | 스크립트 | 하는 일 |
 |---|---|
-| `run_by_mvn.sh` / `.cmd` | `.env` 로드 → `mvn spring-boot:run` (소스 실행) |
+| `run_by_mvn.sh` / `.cmd` | `.env` 로드 → `mvnw spring-boot:run` (소스 실행) |
 | `run_by_jar.sh` / `.cmd` | `.env` 로드 → (옵션) 빌드 → 최신 jar 를 `data/<app>.jar` 로 **복사한 뒤 그것을** 실행 |
 | `run_by_docker.sh` · `run_by_apple_container.sh` (+ `stop_by_…`, `reset_data_by_…`) | 컨테이너 의존 서비스 기동·정지·데이터 초기화 |
 | `release.sh` / `release.cmd` | §10 |
@@ -383,7 +383,7 @@ cd /d "%~dp0.."
 2. **연동 라이브러리를 넣는다** — app-launcher 저장소의 `app-launcher-integration`(jar 하나 — JDK 전용 클라이언트 + Spring Boot 자동 설정, 실행 의존성 없음). 정지 확인·정상 종료
    엔드포인트(`/internal/launcher/stop-check`, `/internal/launcher/shutdown` — 이 PC + 앱 토큰, 토큰이 없으면 404, 전용 보안 체인), 토큰 없는 상태 확인
    (`/internal/launcher/health`), 런처 앱용 API 클라이언트(이 PC·같은 서브넷 IP 만·3초·30초 캐시), `java -jar` 로 직접 띄운 앱의 자동 등록·종료 예고·생존 알림(0.2.0)이 따라온다. **이 규칙들을 앱마다 다시 구현하지 않는다** — 보안 코드는 한 곳에 있어야 한다.
-3. **"지금 멈추면 안 되는 작업" 을 `StopGuard` 빈으로 알린다**(인덱싱·배치 등). 런처는 그동안 기다린다. 상태를 바꾸지 않는 빠른 판정이어야 한다.
+3. **"지금 멈추면 안 되는 작업" 을 `StopGuard` 빈으로 알린다**(사용자에게 답하는 중인 요청·인덱싱·배치 등). 세는 단위는 외부 호출이 아니라 **작업**이다 — 호출만 세면 호출과 호출 사이에 "멈춰도 된다"고 답한다. 시작할 때 적고 `finally` 에서 지운다(지워지지 않은 표시 하나가 재시작을 한도까지 붙잡는다). 런처는 그동안 기다린다 — 업데이트뿐 아니라 0.3.0 부터는 일반 재시작·중지도. 상태를 바꾸지 않는 빠른 판정이어야 한다.
 4. **(선택) 새 버전 카드** — 라이브러리의 `LauncherClient` 를 관리자 전용 엔드포인트에서 부른다. 토큰을 브라우저로 내보내지 않는다, 버전은 화면이 본 값을 그대로(판정은 런처), 적용은 관리자 + CSRF.
 5. **자동 등록의 설정** — 앱 id 를 속성으로 고정했으면 `APP_LAUNCHER_APP_ID` 도 받게 한다(속성이 환경변수를 가린다). `app-launcher.register.env` 에는 다시 띄울 때 필요한 환경변수 **이름**만, 비밀 값의 이름은 넣지 않는다(런처 설정 파일에 평문으로 남는다 — 런처의 `env-file` 로 준다). 컨테이너 이미지는 `APP_LAUNCHER_REGISTER=false`. 자동 등록은 약 15분 뒤 그만두므로 관리자 화면에 [런처 접속] 버튼(`LauncherConnection.connect()`)을 둔다.
 

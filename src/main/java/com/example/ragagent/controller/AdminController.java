@@ -15,6 +15,7 @@ import com.example.ragagent.service.CuratedSubmissionService;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.RagService;
 import com.example.ragagent.service.RetrievalMetricsService;
+import com.example.ragagent.service.RunningWork;
 import com.example.ragagent.service.ThreadAdminService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,6 +65,14 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setKnowledgeEdit(com.example.ragagent.workflow.KnowledgeEditWorkflow knowledgeEdit) {
         this.knowledgeEdit = knowledgeEdit;
+    }
+
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
     }
 
     public AdminController(AdminService adminService, RagService ragService,
@@ -221,10 +230,12 @@ public class AdminController {
         // 이 컨트롤러이므로 어느 쪽에도 새 의존을 만들지 않는다.
         AdminService.ChunkRow row = adminService.getChunk(collection, chunkId);
         if (row == null) return ResponseEntity.notFound().build();
-        boolean ok = row.curatedRowId().isPresent()
-                ? curatedQaService.reembedRow(row.curatedRowId().getAsLong(), "admin-reindex")
-                : adminService.reindexChunk(collection, chunkId, regenerateKeywords);
-        return ok ? ResponseEntity.ok().build() : ResponseEntity.notFound().build();
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.CHUNK_REINDEX)) {
+            boolean ok = row.curatedRowId().isPresent()
+                    ? curatedQaService.reembedRow(row.curatedRowId().getAsLong(), "admin-reindex")
+                    : adminService.reindexChunk(collection, chunkId, regenerateKeywords);
+            return ok ? ResponseEntity.ok().build() : ResponseEntity.notFound().build();
+        }
     }
 
     // ── §10.10 Curated Q&A moderation ───────────────────────────────────────────

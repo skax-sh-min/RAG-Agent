@@ -302,7 +302,11 @@ class SettingsControllerRenderTest {
                     .andReturn().getResponse().getContentAsString();
             assertThat(html).contains("id=\"app-manage-card\"", "id=\"am-check\"", "id=\"am-restart\"",
                     "fetch('/admin/update'", "post('/admin/update/restart')", "post('/admin/update/check')", "/api/v1/health",
-                    "id=\"am-connect\"", "fetch('/admin/update/connection'", "post('/admin/update/connect')");
+                    "id=\"am-connect\"", "fetch('/admin/update/connection'", "post('/admin/update/connect')",
+                    "id=\"am-restart-cancel\"", "fetch('/admin/update?fresh=true'", "post('/admin/update/restart/cancel')");
+            // formatLocalTime 은 이 카드의 스크립트보다 뒤(base.html)에서 정의된다 — 첫 조회를 바로 시작하면 응답이 먼저 와서
+            // 지난 재시작의 시각을 그리다 예외가 나고 카드가 "불러오지 못했습니다" 라 한다(2026-12-29 실측)
+            assertThat(html).contains("document.addEventListener('DOMContentLoaded', refresh);");
             // 메시지 키가 빠지면 Thymeleaf 가 ??키_로케일?? 을 그린다 — 카드와 스크립트의 문구가 전부 풀려야 한다
             assertThat(html).doesNotContain("??settings.app-manage");
         }
@@ -545,26 +549,26 @@ class SettingsControllerRenderTest {
                         new SettingGroup("search_fixed", "settings.group.search_fixed", List.of(ro)))));
         // 그룹 제목 전문으로 본다 — 템플릿 주석에 "인덱싱/청킹" 같은 낱말이 있다
         List<String> adminOnly = List.of("인덱싱/청킹 (다음 인덱싱부터 적용)", "문서 변환 (다음 업로드부터 적용)",
-                "운영 (로그·백업·저장 공간)", "보안·접속 (조회 전용)");
+                "운영 (로그·백업·저장 공간)", "보안·접속 (요청 제한은 다음 요청부터, 나머지는 조회 전용)");
 
         AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
         String forAdmin = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(forAdmin).contains(adminOnly).contains("검색 튜닝", "검색 (조회 전용)");
+        assertThat(forAdmin).contains(adminOnly).contains("검색 튜닝", "검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
         assertThat(forAdmin).as("프로바이더 표의 API 키 칸은 관리자에게 보인다").contains(">API 키<");
 
         // 정식 인증(기본 스텁) 의 일반 사용자 — isAdmin 모델 값은 참이지만 실제 역할이 없다
         AppUserDetails user = new AppUserDetails("id-2", "user@local", "", "User", "USER", true, false);
         String forUser = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(forUser).doesNotContain(adminOnly.toArray(String[]::new)).contains("검색 튜닝", "검색 (조회 전용)");
+        assertThat(forUser).doesNotContain(adminOnly.toArray(String[]::new)).contains("검색 튜닝", "검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
         assertThat(forUser).as("키에 관한 칸은 관리자에게만").doesNotContain(">API 키<");
 
         // 관리 전용 모드의 비관리자
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, true));
         String forGuest = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(forGuest).doesNotContain(adminOnly.toArray(String[]::new)).contains("검색 (조회 전용)");
+        assertThat(forGuest).doesNotContain(adminOnly.toArray(String[]::new)).contains("검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
 
         // 평문 no-auth — 단일 운영자 전제라 다 보인다
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, false));
@@ -896,7 +900,7 @@ class SettingsControllerRenderTest {
         String html = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("검색 (조회 전용)");
+        assertThat(html).contains("검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
         assertThat(html).doesNotContain("재기동 필요");
         assertThat(html).containsPattern("1024</span>\\s*</td>");   // 임베딩 차원 값 바로 뒤에 배지가 없다
     }

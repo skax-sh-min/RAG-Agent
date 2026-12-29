@@ -107,6 +107,19 @@ class AuditLoggerTest {
     }
 
     @Test
+    @DisplayName("감사 로그가 꺼져 있으면 log() 는 남기지 않고 logAlways() 는 남긴다 — 끈 사람이 기록에 있어야 한다")
+    void logAlways_writesEvenWhenDisabled() {
+        AuditLogger off = new AuditLogger(new ObjectMapper(), propsFor(false), currentUser, new ClientIpResolver(false));
+
+        off.log("document.upload", "doc-1");
+        assertThat(listAppender.list).isEmpty();
+
+        off.logAlways("settings.update", "audit.enabled", Map.of("from", "true", "to", "false"));
+        assertThat(listAppender.list).hasSize(1);
+        assertThat(listAppender.list.getFirst().getMessage()).contains("\"user\":\"user-test\"").contains("\"resource\":\"audit.enabled\"");
+    }
+
+    @Test
     @DisplayName("resource=null → JSON에 resource 키 없음")
     void log_nullResource_noResourceKey() {
         logger.log("document.sync", null, Map.of("indexed", 3));

@@ -180,6 +180,14 @@ public class StreamingAgentService {
         this.readiness = readiness;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /** §6.33 3단계 — Tool 선택(블로킹 경로와 같다). null 이면 이 단계 없이 늘 하던 대로다. */
     private ToolPlanService toolPlanService;
 
@@ -204,6 +212,12 @@ public class StreamingAgentService {
      *              언어가 아니라 서버 컴퓨터의 언어가 나온다
      */
     public void run(String userId, boolean admin, Locale locale, ChatForm form, SseEmitter emitter) {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.CHAT)) {
+            runTurn(userId, admin, locale, form, emitter);
+        }
+    }
+
+    private void runTurn(String userId, boolean admin, Locale locale, ChatForm form, SseEmitter emitter) {
         // 공개 채팅 진입점의 첫 호출(AgentService.chat() 과 같은 규칙). 이 경로에만 빠져 있던 동안 화면의 질문은
         // 길이 제한(2,000자) 없이 들어갔다 — 17,500자 질문이 답변·검증 프롬프트를 창에 맞추느라 문서를 덜어냈다.
         try {
@@ -233,7 +247,8 @@ public class StreamingAgentService {
         Thread worker = Thread.currentThread();
         AtomicLong lastActivityNanos = new AtomicLong(nanoTimeSource.getAsLong());
         String traceId = org.slf4j.MDC.get(InFlightBlockingCalls.TRACE_ID_KEY);   // 워치독(스케줄러 스레드)이 이 턴의 블로킹 호출을 묻는 키
-        long idleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(props.sseIdleTimeoutMs());
+        long idleTimeoutMs = props.sseIdleTimeoutMs();   // 핫 설정 — 턴 도중에 바뀌어도 이 턴은 시작할 때의 값으로 끝까지 간다
+        long idleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(idleTimeoutMs);
         String imageSkipToken = java.util.UUID.randomUUID().toString();
         imageSkipRegistry.begin(userId, imageSkipToken);
 
@@ -247,7 +262,7 @@ public class StreamingAgentService {
         // (props.sseTimeoutMs(), see ChatController) stays as a generous absolute backstop.
         // Check interval scales with the configured idle timeout (~6 checks per window) so a
         // shorter-than-default idle timeout is still detected promptly.
-        long checkIntervalMs = Math.max(100, props.sseIdleTimeoutMs() / 6);
+        long checkIntervalMs = Math.max(100, idleTimeoutMs / 6);
         ScheduledFuture<?> idleWatchdog = heartbeatScheduler.scheduleWithFixedDelay(() -> {
             // §6.29 열린 항목 e — 분류·확장·검증은 이벤트 없이 도는 블로킹 호출이다. 응답을 기다리는 중이면 활동으로 본다
             // (진짜 멈춘 호출은 HTTP 읽기 타임아웃이 끊어 호출이 끝나고, 그 순간부터 유휴 시계가 다시 흐른다).
@@ -258,7 +273,7 @@ public class StreamingAgentService {
             long idleNanos = nanoTimeSource.getAsLong() - lastActivityNanos.get();
             if (idleNanos > idleTimeoutNanos) {
                 log.warn("[TIMEOUT:SSE_IDLE] thread={} idleMs={} (app.sse-idle-timeout-seconds={}s)",
-                        form.threadId(), TimeUnit.NANOSECONDS.toMillis(idleNanos), props.sseIdleTimeoutMs() / 1000);
+                        form.threadId(), TimeUnit.NANOSECONDS.toMillis(idleNanos), idleTimeoutMs / 1000);
                 worker.interrupt();
             }
         }, checkIntervalMs, checkIntervalMs, TimeUnit.MILLISECONDS);

@@ -330,4 +330,27 @@ class RagServiceTest {
         assertThat(RagService.isSupportedExtension("manual.exe")).isFalse();
         assertThat(RagService.isSupportedExtension(null)).isFalse();
     }
+
+    @Test
+    @DisplayName("폴더 동기화·REST 업로드는 요청 스레드에서 돌아 진행 화면이 모른다 — 도는 동안 '도는 작업'으로 적히고 실패해도 지워진다")
+    void syncAndUploadAreMarkedAsRunningWork(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
+        AppProperties props = mock(AppProperties.class);
+        when(props.dataDir()).thenReturn(tmp.toString());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        RunningWork work = new RunningWork();
+        svc.setRunningWork(work);
+        List<String> seen = new java.util.ArrayList<>();
+        when(indexer.syncDirectory(anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); return null; })
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); throw new java.io.IOException("disk"); });
+        when(indexer.index(any(), any())).thenAnswer(inv -> { seen.add(work.describe().orElse("-")); return null; });
+
+        svc.syncDirectory("u1", "latest");
+        assertThat(work.describe()).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.syncDirectory("u1", "latest")).hasMessage("disk");
+        assertThat(work.describe()).isEmpty();
+        svc.indexUpload("u1", tmp.resolve("a"), tmp.resolve("a.md"), "latest", List.of(), false, false, false, e -> {}, () -> {});
+        assertThat(work.describe()).isEmpty();
+        assertThat(seen).containsExactly("문서 폴더 동기화 중 (1개)", "문서 폴더 동기화 중 (1개)", "문서 인덱싱 중 (1개)");
+    }
 }

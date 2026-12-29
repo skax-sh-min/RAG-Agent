@@ -37,6 +37,8 @@ import static org.mockito.Mockito.when;
  *  - retry_capped_at_maxRetryCount
  *  - existingQuestionType_skipsClassifier (AgentService 사전 분류 경로)
  */
+// 정적 설정 오버라이드를 읽는 접근자를 쓴다 — 오버라이드를 거는 테스트(SettingsServiceTest 등)와 겹치지 않게
+@org.junit.jupiter.api.parallel.ResourceLock(value = "global-state", mode = org.junit.jupiter.api.parallel.ResourceAccessMode.READ)
 class AgentGraphTest {
 
     private static final int MAX_RETRY = 2;

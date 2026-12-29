@@ -11,6 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * sseIdleTimeoutMs() took over as the primary guard against a stuck SSE stream —
  * see OPERATOR_MANUAL.md "로컬 LLM 응답 타임아웃").
  */
+// 정적 설정 오버라이드를 읽는 접근자를 쓴다 — 오버라이드를 거는 테스트(SettingsServiceTest 등)와 겹치지 않게
+@org.junit.jupiter.api.parallel.ResourceLock(value = "global-state", mode = org.junit.jupiter.api.parallel.ResourceAccessMode.READ)
 class AppPropertiesTest {
 
     private static AppProperties withSseTimeouts(Integer sseTimeoutSeconds, Integer sseIdleTimeoutSeconds) {

@@ -7,6 +7,7 @@ import com.example.ragagent.repository.ChangeJobRepository;
 import com.example.ragagent.repository.ChangeProposalRepository;
 import com.example.ragagent.service.AdminService;
 import com.example.ragagent.service.DatabaseBackupService;
+import com.example.ragagent.service.RunningWork;
 import com.example.ragagent.web.MdcPropagation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,6 +90,14 @@ public class ChangeApplyService {
         this.auditLogger = auditLogger;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public ChangeApplyService(ChangeProposalRepository proposals, ChangeJobRepository jobs, AdminService adminService,
                               DatabaseBackupService backups, AppProperties props, DocumentWriteLocks writeLocks) {
@@ -130,7 +139,8 @@ public class ChangeApplyService {
         boolean leftover = !proposals.listByJobDocStatus(jobId, docId, ChangeProposalRepository.APPROVED).isEmpty();
         if (approved == 0 && !leftover) return 0;
         auditDocument("change.approve", jobId, docId, reviewer, approved);
-        Thread.ofVirtual().name("change-apply-" + jobId).start(MdcPropagation.wrap(() -> applyApproved(jobId, docId, reviewer)));
+        Thread.ofVirtual().name("change-apply-" + jobId).start(MdcPropagation.wrap(
+                runningWork.tracked(RunningWork.Kind.CHANGE_APPLY, () -> applyApproved(jobId, docId, reviewer))));
         return approved;
     }
 
@@ -632,7 +642,8 @@ public class ChangeApplyService {
             drain(jobId);
             return;
         }
-        Thread.ofVirtual().name("change-review-" + jobId).start(MdcPropagation.wrap(() -> drain(jobId)));
+        Thread.ofVirtual().name("change-review-" + jobId).start(MdcPropagation.wrap(
+                runningWork.tracked(RunningWork.Kind.CHANGE_APPLY, () -> drain(jobId))));
     }
 
     /**

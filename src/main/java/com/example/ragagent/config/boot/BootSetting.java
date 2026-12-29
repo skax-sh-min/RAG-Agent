@@ -1,6 +1,9 @@
 package com.example.ragagent.config.boot;
 
+import org.springframework.scheduling.support.CronExpression;
+
 import java.net.URI;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -14,7 +17,10 @@ import java.util.Optional;
  */
 public record BootSetting(String name, Kind kind, String group, List<String> choices, int min, int max, boolean secret) {
 
-    public enum Kind { BOOL, CHOICE, INT, URL_LIST, TEXT, ZONE, SECRET }
+    /** cron 식이 언젠가는 실행되는지만 보는 기준 시각 — 어느 날이어도 답이 같다(2월 30일 같은 식을 거른다). */
+    private static final LocalDateTime ANY_DAY = LocalDateTime.of(2026, 1, 1, 0, 0);
+
+    public enum Kind { BOOL, CHOICE, INT, URL_LIST, TEXT, ZONE, CRON, SECRET }
 
     static BootSetting bool(String name, String group) {
         return new BootSetting(name, Kind.BOOL, group, List.of("true", "false"), 0, 0, false);
@@ -34,6 +40,11 @@ public record BootSetting(String name, Kind kind, String group, List<String> cho
 
     static BootSetting zone(String name, String group) {
         return new BootSetting(name, Kind.ZONE, group, List.of(), 0, 0, false);
+    }
+
+    /** 스프링 cron(초 분 시 일 월 요일) — 틀린 식은 {@code @Scheduled} 가 기동을 멈추므로 저장 전·기동 전에 거른다. */
+    static BootSetting cron(String name, String group) {
+        return new BootSetting(name, Kind.CRON, group, List.of(), 0, 0, false);
     }
 
     static BootSetting text(String name, String group) {
@@ -98,6 +109,16 @@ public record BootSetting(String name, Kind kind, String group, List<String> cho
                 } catch (java.time.DateTimeException e) {
                     throw new IllegalArgumentException(name + ": 시간대 이름이 아닙니다(예: Asia/Seoul)");
                 }
+            }
+            case CRON -> {
+                CronExpression cron;
+                try {
+                    cron = CronExpression.parse(v);
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException(name + ": cron 식이 아닙니다 — 초 분 시 일 월 요일 여섯 칸(예: 0 30 3 * * *)");
+                }
+                if (cron.next(ANY_DAY) == null) throw new IllegalArgumentException(name + ": 한 번도 실행되지 않는 cron 식입니다");
+                yield v;
             }
             case SECRET -> {
                 if (v.length() < min) throw new IllegalArgumentException(name + ": " + min + "자 이상이어야 합니다");

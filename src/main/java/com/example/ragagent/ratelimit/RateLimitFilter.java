@@ -9,7 +9,6 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.ConsumptionProbe;
-import io.github.bucket4j.Refill;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -47,10 +46,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
         String policy = policyFor(req);
         int limit = limitFor(cfg, policy);
-        String key = clientKey(req) + ":" + policy;
+        // 한도도 키의 일부다 — 버킷은 만들 때의 한도를 쥐고 마지막 사용 뒤 1시간을 사는데, 한도는 /settings 에서 바뀐다. 키에 없으면
+        // 계속 요청하는 사용자(= 조이려던 바로 그 사용자)의 버킷만 옛 한도로 남는다. 바뀐 순간 새 버킷이 가득 찬 채 시작하는 것은 재기동과 같다.
+        String key = clientKey(req) + ":" + policy + ":" + limit;
 
         Bucket bucket = buckets.get(key, k -> Bucket.builder()
-                .addLimit(Bandwidth.classic(limit, Refill.greedy(limit, Duration.ofMinutes(1))))
+                .addLimit(Bandwidth.builder().capacity(limit).refillGreedy(limit, Duration.ofMinutes(1)).build())
                 .build());
 
         ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);

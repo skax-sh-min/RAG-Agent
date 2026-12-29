@@ -720,6 +720,13 @@ public record AppProperties(
         return o != null ? o : fallback;
     }
 
+    /** 크기 오버라이드({@code 20GB}) — 없거나 읽을 수 없으면 {@code null}. */
+    private static DataSize overrideSize(String key) {
+        String v = rawOverride(key);
+        if (v == null) return null;
+        try { return DataSize.parse(v); } catch (IllegalArgumentException | ArithmeticException e) { return null; }
+    }
+
     /** @see #hotBool(String, boolean) */
     public static int hotInt(String key, int fallback) {
         Integer o = overrideInt(key);
@@ -954,9 +961,12 @@ public record AppProperties(
      * Absolute hard ceiling for an SSE connection, regardless of activity — a backstop against
      * a pathological case (e.g. a generation that never stops producing tokens). The idle
      * timeout ({@link #sseIdleTimeoutMs()}) is what actually bounds a stuck-but-otherwise-healthy
-     * long response, so this can stay generous.
+     * long response, so this can stay generous. Hot-editable: read when a stream opens, so an
+     * override applies to the next stream.
      */
     public long sseTimeoutMs() {
+        Integer o = overrideInt(SettingsKeys.SSE_TIMEOUT);
+        if (o != null && o > 0) return o * 1000L;
         return (sseTimeoutSeconds != null && sseTimeoutSeconds > 0)
                 ? sseTimeoutSeconds * 1000L : 3_600_000L;
     }
@@ -965,8 +975,11 @@ public record AppProperties(
      * Max time with no forward-progress signal (node transition, token, or sources-ready event)
      * from the agent graph before the SSE stream is considered stuck and aborted. Resets on
      * every signal, so a slow-but-actively-generating local LLM response is never cut off.
+     * Hot-editable: read once per turn, so an override applies to the next question.
      */
     public long sseIdleTimeoutMs() {
+        Integer o = overrideInt(SettingsKeys.SSE_IDLE_TIMEOUT);
+        if (o != null && o > 0) return o * 1000L;
         return (sseIdleTimeoutSeconds != null && sseIdleTimeoutSeconds > 0)
                 ? sseIdleTimeoutSeconds * 1000L : 120_000L;
     }
@@ -1140,17 +1153,26 @@ public record AppProperties(
         return Math.min(rerankCandidates(topK), Math.max(RERANK_MIN_TOP_K, twoThirds));
     }
 
+    /** 요청 제한 — 일곱 값 모두 핫이다. {@code RateLimitFilter} 가 요청마다 부르므로 저장하면 다음 요청부터 적용된다. */
     public RateLimitConfig rateLimitSafe() {
-        if (rateLimit == null) return new RateLimitConfig(false, 60, 10, 2, 300, 120);
-        return rateLimit;
+        RateLimitConfig base = rateLimit != null ? rateLimit : new RateLimitConfig(false, 60, 10, 2, 300, 120);
+        return new RateLimitConfig(
+                hotBool(SettingsKeys.RATE_LIMIT_ENABLED, base.enabled()),
+                hotInt(SettingsKeys.RATE_LIMIT_CHAT, base.chatPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_UPLOAD, base.uploadPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_SYNC, base.syncPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_IMAGE, base.imagePerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_DEFAULT, base.defaultPerMinute()),
+                hotInt(SettingsKeys.RATE_LIMIT_MCP, base.mcpLimit()));
     }
 
+    /** 감사 로그 — {@code enabled} 만 핫이다({@code AuditLogger} 가 기록할 때마다 읽는다). 파일 크기·보관은 Logback 이 기동 때 굳힌다. */
     public AuditConfig auditSafe() {
-        if (audit == null) return new AuditConfig(true, "10MB", 7, "100MB");
+        if (audit == null) return new AuditConfig(hotBool(SettingsKeys.AUDIT_ENABLED, true), "10MB", 7, "100MB");
         String size = (audit.maxFileSize() != null && !audit.maxFileSize().isBlank()) ? audit.maxFileSize() : "10MB";
         int days = audit.maxHistoryDays() > 0 ? audit.maxHistoryDays() : 7;
         String cap = (audit.totalSizeCap() != null && !audit.totalSizeCap().isBlank()) ? audit.totalSizeCap() : "100MB";
-        return new AuditConfig(audit.enabled(), size, days, cap);
+        return new AuditConfig(hotBool(SettingsKeys.AUDIT_ENABLED, audit.enabled()), size, days, cap);
     }
 
     /**
@@ -1162,19 +1184,26 @@ public record AppProperties(
      * <p><b>백업 보존은 반대로</b> 미설정이 <b>기본값</b>(30일 / 2GB)으로 채워진다. 이쪽의 "무제한"은
      * 안전한 기본이 아니라 디스크가 조용히 차는 상태이고, 백업은 사용자가 화면에서 볼 수도 지울 수도
      * 없는 파일이라 아무도 알아차리지 못한다. 명시적으로 {@code 0} 을 적은 운영자만 무제한이 된다.
+     *
+     * <p>셋 다 핫이다 — 쓰는 쪽({@code StorageQuotaService}·{@code DocumentBackupCleaner})이 매번 이 메서드를 다시 부른다.
      */
     public UploadConfig uploadSafe() {
+        Integer retentionOverride = overrideInt(SettingsKeys.BACKUP_RETENTION_DAYS);
+        DataSize totalOverride = overrideSize(SettingsKeys.UPLOAD_MAX_TOTAL_SIZE);
+        DataSize backupOverride = overrideSize(SettingsKeys.BACKUP_MAX_SIZE);
         if (upload == null) {
-            return new UploadConfig(DataSize.ofBytes(0),
-                    UploadConfig.DEFAULT_BACKUP_RETENTION_DAYS,
-                    DataSize.ofBytes(UploadConfig.DEFAULT_BACKUP_MAX_BYTES));
+            return new UploadConfig(totalOverride != null ? totalOverride : DataSize.ofBytes(0),
+                    retentionOverride != null ? Math.max(0, retentionOverride) : UploadConfig.DEFAULT_BACKUP_RETENTION_DAYS,
+                    backupOverride != null ? backupOverride : DataSize.ofBytes(UploadConfig.DEFAULT_BACKUP_MAX_BYTES));
         }
         return new UploadConfig(
-                DataSize.ofBytes(Math.max(0L, upload.maxTotalBytes())),
-                upload.backupRetentionDays() == null
+                totalOverride != null ? totalOverride : DataSize.ofBytes(Math.max(0L, upload.maxTotalBytes())),
+                retentionOverride != null
+                        ? Math.max(0, retentionOverride)
+                        : upload.backupRetentionDays() == null
                         ? UploadConfig.DEFAULT_BACKUP_RETENTION_DAYS
                         : Math.max(0, upload.backupRetentionDays()),
-                DataSize.ofBytes(upload.backupMaxSize() == null
+                backupOverride != null ? backupOverride : DataSize.ofBytes(upload.backupMaxSize() == null
                         ? UploadConfig.DEFAULT_BACKUP_MAX_BYTES
                         : upload.backupMaxBytes()));
     }
@@ -1204,8 +1233,21 @@ public record AppProperties(
         return new VectorStoreConfig(vectorstore.type().trim());
     }
 
-    /** Conversation-history fetch limit (fallback path), defaulting to 10 turns. Clamped to >= 1. */
+    /**
+     * 검증 실패 뒤의 재시도 상한 — 핫. {@code AgentGraph} 와 {@code AnswerService}(PROGRESSIVE 업그레이드 판정)가 <b>판정할 때마다</b>
+     * 읽는다: 둘 중 한쪽만 값을 쥐고 있으면 턴 도중의 변경에서 "소진"의 뜻이 갈려 업그레이드가 빠진다.
+     */
+    public int maxRetryCountSafe() {
+        return Math.max(0, hotInt(SettingsKeys.MAX_RETRY_COUNT, maxRetryCount));
+    }
+
+    /**
+     * Conversation-history fetch limit (fallback path), defaulting to 10 turns. Clamped to >= 1. Hot-editable — both history paths
+     * ({@code SqliteMemoryRepository}, {@code ConversationSummarizerService}) re-read it per call, so they never disagree on the window.
+     */
     public MemoryConfig memorySafe() {
+        Integer o = overrideInt(SettingsKeys.MEMORY_FETCH_LIMIT_TURNS);
+        if (o != null && o > 0) return new MemoryConfig(o);
         int limit = (memory != null && memory.fetchLimitTurns() != null && memory.fetchLimitTurns() > 0)
                 ? memory.fetchLimitTurns() : 10;
         return new MemoryConfig(limit);
@@ -1213,12 +1255,13 @@ public record AppProperties(
 
     /**
      * Summary-cache tuning with the same defaults previously hardcoded in
-     * {@code ConversationSummarizerService} (3 / 2000 / 2 / 15). Each field is clamped to >= 1.
+     * {@code ConversationSummarizerService} (3 / 2000 / 2 / 15). Each field is clamped to >= 1. The first three are
+     * hot-editable (read per summary); the precompute TTL sizes a cache at startup and is not.
      */
     public SummaryConfig summarySafe() {
-        int cached  = pos(summary == null ? null : summary.maxCachedThreads(), 3);
-        int chars   = pos(summary == null ? null : summary.maxSummaryChars(), 2_000);
-        int recent  = pos(summary == null ? null : summary.recentRawTurns(), 2);
+        int cached  = pos(overrideInt(SettingsKeys.SUMMARY_MAX_CACHED_THREADS), pos(summary == null ? null : summary.maxCachedThreads(), 3));
+        int chars   = pos(overrideInt(SettingsKeys.SUMMARY_MAX_SUMMARY_CHARS), pos(summary == null ? null : summary.maxSummaryChars(), 2_000));
+        int recent  = pos(overrideInt(SettingsKeys.SUMMARY_RECENT_RAW_TURNS), pos(summary == null ? null : summary.recentRawTurns(), 2));
         int ttlSecs = pos(summary == null ? null : summary.precomputeTtlSeconds(), 15);
         return new SummaryConfig(cached, chars, recent, ttlSecs);
     }
@@ -1275,7 +1318,8 @@ public record AppProperties(
      * unset/blank) falls back to {@code "java"}.
      */
     public String mdCorrectionDefaultCodeLanguageSafe() {
-        String v = mdCorrectionDefaultCodeLanguage == null ? "" : mdCorrectionDefaultCodeLanguage.strip().toLowerCase(Locale.ROOT);
+        String raw = hotString(SettingsKeys.MD_DEFAULT_CODE_LANGUAGE, mdCorrectionDefaultCodeLanguage);   // 핫 — 교정 호출마다 읽는다
+        String v = raw == null ? "" : raw.strip().toLowerCase(Locale.ROOT);
         return switch (v) {
             case "java", "bash", "sql" -> v;
             default -> "java";
@@ -1325,7 +1369,8 @@ public record AppProperties(
             int ss = clampInt(shrinkStepOverride != null ? shrinkStepOverride : DEFAULT_SHRINK_STEP, 1, 10);
             int mt = clampInt(maxTokensOverride != null ? maxTokensOverride : DEFAULT_MAX_TOKENS,
                     MIN_MAX_TOKENS, MAX_MAX_TOKENS);
-            return new LlmConfig(overlaid(List.of()), 2, 10, 180, "COST_FIRST", 3, 20, t, dt, it, ct, cm,
+            return new LlmConfig(overlaid(List.of()), 2, 10, 180, "COST_FIRST", 3,
+                    pos(overrideInt(SettingsKeys.LLM_PERMIT_WAIT_TIMEOUT), 20), t, dt, it, ct, cm,
                     mt, ss, Map.of());
         }
         List<ProviderConfig> providers = overlaid(llm.providers() != null ? llm.providers() : List.of());
@@ -1334,7 +1379,7 @@ public record AppProperties(
                 int readTimeout = llm.readTimeoutSeconds() > 0 ? llm.readTimeoutSeconds() : 180;
         String mode = llm.defaultRoutingMode() != null ? llm.defaultRoutingMode() : "COST_FIRST";
         int defaultProviderConcurrency = llm.defaultProviderConcurrency() > 0 ? llm.defaultProviderConcurrency() : 3;
-        int permitWaitTimeoutSeconds = llm.permitWaitTimeoutSeconds() > 0 ? llm.permitWaitTimeoutSeconds() : 20;
+        int permitWaitTimeoutSeconds = pos(overrideInt(SettingsKeys.LLM_PERMIT_WAIT_TIMEOUT), pos(llm.permitWaitTimeoutSeconds(), 20));
         double temperatureBase = tempOverride != null ? tempOverride
                 : (llm.temperature() != null ? llm.temperature() : DEFAULT_TEMPERATURE);
         double temperature = clamp(temperatureBase, 0.0, 0.3);

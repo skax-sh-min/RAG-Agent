@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 폴더를 실제로 묶어 주는 것이 여기 말고 없다. 그래서 "지워야 할 것을 지우는가"만큼 "지우면 안 되는
  * 것을 남기는가"(운영자 파일, 각 문서의 최신 1개)도 함께 고정한다.
  */
+// 정적 설정 오버라이드를 읽는 접근자를 쓴다 — 오버라이드를 거는 테스트(SettingsServiceTest 등)와 겹치지 않게
+@org.junit.jupiter.api.parallel.ResourceLock(value = "global-state", mode = org.junit.jupiter.api.parallel.ResourceAccessMode.READ)
 class DocumentBackupCleanerTest {
 
     private static final DateTimeFormatter STAMP =

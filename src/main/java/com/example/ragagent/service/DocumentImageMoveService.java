@@ -85,6 +85,14 @@ public class DocumentImageMoveService {
         this.dataDir = Path.of(props.dataDir());
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /**
      * 다이얼로그가 보여 줄 현재 상태. {@code localFiles}·{@code dbFiles} 는 각 쪽에 실제로 둔 그림 파일 수, {@code localLinks}·
      * {@code dbLinks} 는 이 문서 청크의 링크(본문 마커 + {@code image_paths})가 가리키는 서로 다른 그림 수, {@code sharedWith} 는 같은
@@ -166,7 +174,7 @@ public class DocumentImageMoveService {
         if (!docIds.contains(docId)) docIds.add(docId);
 
         List<DocumentWriteLocks.Lease> leases = new ArrayList<>();
-        try {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.IMAGE_MOVE)) {
             for (String id : docIds) {
                 DocumentWriteLocks.Lease lease = writeLocks.tryAcquire(id);
                 if (lease == null) {

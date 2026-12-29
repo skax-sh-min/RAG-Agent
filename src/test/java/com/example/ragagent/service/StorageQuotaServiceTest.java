@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * artifacts and not just the uploaded originals, and that deleting frees space with no counter
  * involved.
  */
+// 정적 설정 오버라이드를 읽는 접근자를 쓴다 — 오버라이드를 거는 테스트(SettingsServiceTest 등)와 겹치지 않게
+@org.junit.jupiter.api.parallel.ResourceLock(value = "global-state", mode = org.junit.jupiter.api.parallel.ResourceAccessMode.READ)
 class StorageQuotaServiceTest {
 
     private static AppProperties props(Path dataDir, Long limitBytes) {

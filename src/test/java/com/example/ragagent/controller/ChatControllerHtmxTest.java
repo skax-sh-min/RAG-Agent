@@ -787,7 +787,7 @@ class ChatControllerHtmxTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        java.util.regex.Matcher marked = java.util.regex.Pattern.compile("<script[^>]+marked\\.min\\.js").matcher(html);
+        java.util.regex.Matcher marked = java.util.regex.Pattern.compile("<script[^>]+lib/marked\\.umd\\.js").matcher(html);
         java.util.regex.Matcher tex = java.util.regex.Pattern.compile("<script[^>]+markdown-tex-symbols").matcher(html);
         assertThat(marked.find()).as("marked 를 싣는 script 태그").isTrue();
         assertThat(tex.find()).as("LaTeX 기호 확장을 싣는 script 태그").isTrue();

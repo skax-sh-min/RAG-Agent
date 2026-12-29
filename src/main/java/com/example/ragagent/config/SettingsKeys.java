@@ -71,6 +71,7 @@ public final class SettingsKeys {
     public static final String PPTX_IMAGE_MERGE_ANNOTATED     = "pptx-image.merge-annotated-pictures";
     public static final String PPTX_IMAGE_RASTERIZE_SHAPES    = "pptx-image.rasterize-shapes";
     public static final String DOCX_IMAGE_MERGE_ANNOTATED     = "docx-image.merge-annotated-shapes";
+    public static final String MD_DEFAULT_CODE_LANGUAGE       = "md-correction.default-code-language"; // java / bash / sql
 
     // ── Operations (apply immediately / on the next scheduled backup) ────────
     /**
@@ -80,6 +81,23 @@ public final class SettingsKeys {
     public static final String LOGGING_LEVEL                  = "logging.level";
     public static final String BACKUP_ENABLED                 = "backup.enabled";   // DatabaseBackupService — 다음 정기 실행부터
     public static final String BACKUP_KEEP                    = "backup.keep";      // DatabaseBackupService — 다음 백업의 정리부터
+
+    /** 삭제한 문서의 원본({@code documents/backup/})을 남겨 둘 일수 — {@code DocumentBackupCleaner} 가 정리할 때마다 다시 읽는다. */
+    public static final String BACKUP_RETENTION_DAYS          = "upload.backup-retention-days";
+    /** 용량 둘 — 값은 {@code 20GB} 같은 크기 문자열({@code 0} = 무제한). 쓰는 쪽({@code StorageQuotaService}·{@code DocumentBackupCleaner})이 매번 다시 읽는다. */
+    public static final String UPLOAD_MAX_TOTAL_SIZE          = "upload.max-total-size";
+    public static final String BACKUP_MAX_SIZE                = "upload.backup-max-size";
+    /** 감사 로그 — {@code AuditLogger} 가 기록할 때마다 다시 읽는다. 끄는 변경 자체는 끈 뒤에도 남는다({@code AuditLogger.logAlways}). */
+    public static final String AUDIT_ENABLED                  = "audit.enabled";
+
+    // ── Rate limit (apply on the next request — RateLimitFilter 가 요청마다 다시 읽고, 한도가 바뀌면 새 버킷으로 센다) ──
+    public static final String RATE_LIMIT_ENABLED             = "rate-limit.enabled";
+    public static final String RATE_LIMIT_CHAT                = "rate-limit.chat-per-minute";
+    public static final String RATE_LIMIT_UPLOAD              = "rate-limit.upload-per-minute";
+    public static final String RATE_LIMIT_SYNC                = "rate-limit.sync-per-minute";
+    public static final String RATE_LIMIT_IMAGE               = "rate-limit.image-per-minute";
+    public static final String RATE_LIMIT_DEFAULT             = "rate-limit.default-per-minute";
+    public static final String RATE_LIMIT_MCP                 = "rate-limit.mcp-per-minute";
 
     /** {@code application.properties} 에서 {@code ${LOGGING_LEVEL}} 을 받는 로거들 — 화면의 로그 수준이 이 둘에 함께 걸린다. */
     public static final List<String> LOGGED_PACKAGES = List.of(
@@ -96,6 +114,19 @@ public final class SettingsKeys {
     public static final String LLM_CLARIFIED_QUESTION_ENABLED = "llm.clarified-question-enabled"; // 답변 뒤 질문 다듬기(PostAnswerService) on/off
     public static final String LLM_FOLLOW_UP_QUESTIONS_ENABLED = "llm.follow-up-questions-enabled"; // 답변 아래 추가 질문 제안(PostAnswerService) on/off
     public static final String LLM_FOLLOW_UP_QUESTIONS_COUNT  = "llm.follow-up-questions-count"; // 추가 질문 개수(2~5, 기본 3)
+
+    // SSE 타임아웃 — 스트림을 열 때 읽으므로 다음 질문·다음 작업부터(진행 중인 스트림은 시작할 때의 값 그대로)
+    public static final String SSE_IDLE_TIMEOUT               = "sse-idle-timeout-seconds";
+    public static final String SSE_TIMEOUT                    = "sse-timeout-seconds";
+
+    // 대화 — 다음 질문부터. 요약 셋은 다음에 만드는 요약부터(만들어 둔 요약은 그때의 원문 턴 수를 함께 들고 있다).
+    public static final String MAX_RETRY_COUNT                = "max-retry-count";
+    public static final String CHAT_MAX_QUESTION_CHARS        = "chat.max-question-chars";
+    public static final String MEMORY_FETCH_LIMIT_TURNS       = "memory.fetch-limit-turns";
+    public static final String SUMMARY_MAX_CACHED_THREADS     = "summary.max-cached-threads";
+    public static final String SUMMARY_MAX_SUMMARY_CHARS      = "summary.max-summary-chars";
+    public static final String SUMMARY_RECENT_RAW_TURNS       = "summary.recent-raw-turns";
+    public static final String LLM_PERMIT_WAIT_TIMEOUT        = "llm.permit-wait-timeout-seconds"; // LlmRouter — 다음 호출이 자리를 기다릴 때부터
 
     // ── UI (apply on next page render) ───────────────────────────────────────
     public static final String UI_SOURCE_PREVIEW_ENABLED      = "ui.source-preview-enabled";
@@ -123,6 +154,15 @@ public final class SettingsKeys {
             LLM_FOLLOW_UP_QUESTIONS_COUNT,
             LLM_SHRINK_STEP,
             LLM_MAX_TOKENS,
+            SSE_IDLE_TIMEOUT,
+            SSE_TIMEOUT,
+            LLM_PERMIT_WAIT_TIMEOUT,
+            MAX_RETRY_COUNT,
+            CHAT_MAX_QUESTION_CHARS,
+            MEMORY_FETCH_LIMIT_TURNS,
+            SUMMARY_MAX_CACHED_THREADS,
+            SUMMARY_MAX_SUMMARY_CHARS,
+            SUMMARY_RECENT_RAW_TURNS,
             UI_SOURCE_PREVIEW_ENABLED,
             UI_RETRIEVAL_METRICS_ENABLED,
             SEARCH_SIMILARITY_THRESHOLD,
@@ -160,8 +200,20 @@ public final class SettingsKeys {
             PPTX_IMAGE_MERGE_ANNOTATED,
             PPTX_IMAGE_RASTERIZE_SHAPES,
             DOCX_IMAGE_MERGE_ANNOTATED,
+            MD_DEFAULT_CODE_LANGUAGE,
             LOGGING_LEVEL,
             BACKUP_ENABLED,
-            BACKUP_KEEP
+            BACKUP_KEEP,
+            BACKUP_RETENTION_DAYS,
+            BACKUP_MAX_SIZE,
+            UPLOAD_MAX_TOTAL_SIZE,
+            AUDIT_ENABLED,
+            RATE_LIMIT_ENABLED,
+            RATE_LIMIT_CHAT,
+            RATE_LIMIT_UPLOAD,
+            RATE_LIMIT_SYNC,
+            RATE_LIMIT_IMAGE,
+            RATE_LIMIT_DEFAULT,
+            RATE_LIMIT_MCP
     );
 }

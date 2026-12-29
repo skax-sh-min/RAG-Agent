@@ -53,9 +53,14 @@ public class UpdateController {
         return off;
     }
 
+    /**
+     * 런처가 준 상태 그대로 — 재시작·중지의 정지 확인 대기({@code update.lifecycleOperation})와 그 결과({@code lastLifecycleResult})도 여기
+     * 실린다. {@code fresh=true} 는 30초 캐시를 건너뛴다: 재시작을 따라가는 화면이 쓴다(대기는 요청 5초 뒤에 시작하므로 캐시를 읽으면
+     * 대기 사유와 취소 버튼이 30초 늦게 보인다).
+     */
     @GetMapping("/admin/update")
-    public LauncherClient.Status status() {
-        return launcher.status();
+    public LauncherClient.Status status(@RequestParam(value = "fresh", defaultValue = "false") boolean fresh) {
+        return fresh ? launcher.refresh() : launcher.status();
     }
 
     /** 지금 확인 — 런처가 결과를 저장할 때까지 기다린다. 런처 아래가 아니면 409, 런처가 거절하면 그 사유(간격 제한 429 등). */
@@ -112,9 +117,10 @@ public class UpdateController {
 
     /**
      * 이 앱의 재시작 요청 — {@code /settings} 「앱 관리」 카드의 [재시작]. 프로바이더 편집처럼 기동 때만 읽는 설정을 반영할 때 쓴다.
-     * 런처가 202 를 돌려준 뒤 <b>약 5초 뒤</b> 이 앱만 정상 종료({@code shutdown.url})하고 다시 띄운다 — 그래서 이 응답은 곧바로
-     * 나간다. 정지 확인({@code StopGuard})은 묻지 않으므로 인덱싱이 돌고 있으면 끊긴다(화면이 확인 창에서 말한다). 런처 설정
-     * {@code app-api.allow-restart=false} 면 런처가 403(→ 409 + 사유), 30초 안에 다시 누르면 429.
+     * 런처가 202 를 돌려준 뒤 <b>약 5초 뒤</b> 정지 확인({@code StopGuard})을 묻고, 괜찮으면 이 앱만 정상 종료({@code shutdown.url})하고
+     * 다시 띄운다 — 그래서 이 응답은 곧바로 나간다. 인덱싱 등으로 바쁘면 끝날 때까지 기다리고(기본 최대 30분, 사유는
+     * {@code update.lifecycleOperation}) 시간을 넘기거나 {@link #cancelRestart() 취소}하면 앱은 그대로 돈다. 0.3.0 전의 런처는 묻지 않고
+     * 끊는다. 런처 설정 {@code app-api.allow-restart=false} 면 런처가 403(→ 409 + 사유), 30초 안에 다시 누르면 429.
      */
     @PostMapping("/admin/update/restart")
     public Map<String, Object> restart() {
@@ -125,6 +131,25 @@ public class UpdateController {
         }
         auditLogger.log("admin.app.restart", launcher.appId(), Map.of());
         return Map.of("restarting", true, "delaySeconds", 5);
+    }
+
+    /**
+     * 정지 확인을 기다리는 재시작 취소 — 앱은 그대로 돈다. 런처는 <b>이 앱이 요청한 재시작만</b> 앱 토큰으로 취소하게 한다: 런처 관리자가
+     * 요청한 재시작·중지면 403(→ 409), 기다리는 요청이 없으면 409. 누가 요청했는지는 라이브러리의 대기 상태에 없어 런처의 판정에 맡긴다.
+     */
+    @PostMapping("/admin/update/restart/cancel")
+    public LauncherClient.Status cancelRestart() {
+        try {
+            launcher.cancelLifecycle();
+        } catch (LauncherException e) {
+            if (e.status() == 403) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "이 앱이 요청한 재시작만 여기서 취소할 수 있습니다 — "
+                        + "런처 관리자가 요청한 것은 런처에서 취소하세요 (" + e.getMessage() + ")");
+            }
+            throw rejected(e);
+        }
+        auditLogger.log("admin.app.restart.cancel", launcher.appId(), Map.of());
+        return launcher.refresh();
     }
 
     /** 런처 접속 상태 — 런처를 부르지 않고 라이브러리가 들고 있는 자동 등록의 진행·결과만 읽는다. */

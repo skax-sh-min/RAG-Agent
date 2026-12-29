@@ -9,6 +9,7 @@ import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.repository.ChangeJobRepository;
 import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.service.HybridSearchService;
+import com.example.ragagent.service.RunningWork;
 import com.example.ragagent.web.MdcPropagation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,6 +90,14 @@ public class ImpactAnalysisWorkflow {
     private final Duration poll;
     private final Duration maxWait;
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     @Autowired
     public ImpactAnalysisWorkflow(KeywordSearchRepository keywords, HybridSearchService hybrid, LlmRouter llmRouter,
                                   ChangeJobRepository jobs, MessageSource messages, AppProperties props) {
@@ -136,7 +145,8 @@ public class ImpactAnalysisWorkflow {
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 영향도 분석이 있습니다");
         String text = changeNote == null || changeNote.isBlank() ? subject.strip() : subject.strip() + " — " + changeNote.strip();
         long id = jobs.create(ChangeJobRepository.KIND_IMPACT, text, userId);
-        Thread.ofVirtual().name("impact-" + id).start(MdcPropagation.wrap(() -> analyzeAndStore(id, subject, changeNote, locale)));
+        Thread.ofVirtual().name("impact-" + id).start(MdcPropagation.wrap(
+                runningWork.tracked(RunningWork.Kind.IMPACT_ANALYSIS, () -> analyzeAndStore(id, subject, changeNote, locale))));
         return new Started(id, ChangeJobRepository.RUNNING);
     }
 

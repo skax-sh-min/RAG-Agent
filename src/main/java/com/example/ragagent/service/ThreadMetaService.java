@@ -37,6 +37,14 @@ public class ThreadMetaService {
         this.props = props;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /**
      * 출력 예약 — 제목은 {@value #TITLE_MAX_CHARS}자인데 상한을 싣지 않던 동안은 프로바이더에 기동 때 구워진
      * {@code max-tokens}(기본 12,000) 전체가 예약됐다(PLAN §6.29 열린 항목 (d)). 값의 근거는
@@ -127,7 +135,7 @@ public class ThreadMetaService {
      * 그때 조회가 끊기면 제목이 없는 데서 그치지 않고, 이미 저장한 답변 옆에 "[오류로 중단됨]" 턴이 하나 더 저장됐다.
      */
     public void generateTitleAsync(String userId, String threadId, String version, String question) {
-        Thread.ofVirtual().start(MdcPropagation.wrap(() -> {
+        Thread.ofVirtual().start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.AFTER_ANSWER, () -> {
             try {
                 Optional<ThreadMeta> meta = repository.findById(userId, threadId);
                 if (meta.isEmpty() || !"[%s] 새 대화".formatted(version).equals(meta.get().title())) return;
@@ -145,6 +153,6 @@ public class ThreadMetaService {
             } catch (Exception e) {
                 log.warn("Title generation failed for thread {}: {}", threadId, e.getMessage());
             }
-        }));
+        })));
     }
 }

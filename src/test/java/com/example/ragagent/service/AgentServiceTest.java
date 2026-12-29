@@ -317,4 +317,24 @@ class AgentServiceTest {
         assertThat(captor.getValue().callerAdmin()).isFalse();
         assertThat(captor.getValue().toolPlan()).isNull();
     }
+
+    @Test
+    @DisplayName("답변하는 동안만 '도는 작업'으로 적힌다(런처의 정지 확인) — 실패해도 지워진다")
+    void chat_isMarkedAsRunningWorkOnlyWhileAnswering() {
+        RunningWork work = new RunningWork();
+        service.setRunningWork(work);
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        when(memoryService.getHistory(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn("");
+        when(classifierService.classifyOnly(anyString(), any())).thenReturn("manual");
+        when(agentGraph.run(any()))
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); return fullResult(); })
+                .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); throw new IllegalStateException("boom"); });
+        ChatRequest request = new ChatRequest("질문", "v1", "t1", RoutingMode.COST_FIRST);
+
+        service.chat(CTX, request);
+        assertThat(work.describe()).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.chat(CTX, request)).hasMessage("boom");
+        assertThat(work.describe()).isEmpty();
+        assertThat(seen).containsExactly("채팅 답변 생성 중 (1개)", "채팅 답변 생성 중 (1개)");
+    }
 }

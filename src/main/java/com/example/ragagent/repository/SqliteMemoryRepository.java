@@ -51,8 +51,8 @@ public class SqliteMemoryRepository implements MemoryRepository {
     private static final String PROMPT_QUESTION =
             "COALESCE('" + LONG_QUESTION_DIGEST_PREFIX + "' || NULLIF(t.history_question, ''), t.question)";
 
-    // fetch at most this many recent turns before applying char truncation (§6.11: app.memory.*)
-    private final int fetchLimit;
+    // fetchLimit() — fetch at most this many recent turns before applying char truncation (§6.11: app.memory.*). 핫이라 조회마다 읽는다
+    private final AppProperties props;
 
     private static final RowMapper<Turn> TURN_ROW_MAPPER = (rs, n) -> new Turn(
             rs.getLong("id"),
@@ -73,7 +73,11 @@ public class SqliteMemoryRepository implements MemoryRepository {
 
     public SqliteMemoryRepository(JdbcTemplate jdbc, AppProperties props) {
         this.jdbc = jdbc;
-        this.fetchLimit = props.memorySafe().fetchLimitTurns();
+        this.props = props;
+    }
+
+    private int fetchLimit() {
+        return props.memorySafe().fetchLimitTurns();
     }
 
     @Override
@@ -102,7 +106,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
                             // 재사용 턴이면 답변은 원본(src)에서 오지만 모드는 이 턴의 것이다
                             // (response_mode 도 같은 규칙) — 지금 이력에 실리는 것은 이 턴이다.
                             rs.getInt("direct_mode") == 1)),
-                userId, threadId, HistoryPolicy.promptTurnCap(fetchLimit));
+                userId, threadId, HistoryPolicy.promptTurnCap(fetchLimit()));
 
         if (rows.isEmpty()) return "";
 
@@ -259,7 +263,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
             REUSE_SOURCE_JOIN +
             "WHERE t.user_id = ? AND t.thread_id = ? ORDER BY t.id DESC LIMIT ?",
                 TURN_ROW_MAPPER,
-                userId, threadId, fetchLimit);
+                userId, threadId, fetchLimit());
         return rows.reversed();
     }
 

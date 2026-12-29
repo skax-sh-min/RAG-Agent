@@ -192,6 +192,69 @@ class UpdateControllerWebMvcTest {
         verifyNoInteractions(launcher);
     }
 
+    /** 재시작이 작업이 끝나기를 기다리는 중 + 그 전 재시작은 취소됐다. */
+    private static LauncherClient.Status waitingToRestart() {
+        LauncherClient.Update u = new LauncherClient.Update("github", "0.5.6", "0.5.6", false, null, "2026-12-09T00:00:00Z", null,
+                null, null,
+                new LauncherClient.LifecycleOperation("restart", "waiting-stop", "2026-12-09T00:00:00Z", "문서 인덱싱 중 (작업 2개)",
+                        "2026-12-09T00:30:00Z"),
+                Map.of("operation", "restart", "status", "cancelled", "finishedAt", "2026-12-08T00:00:00Z"), true, true, true);
+        return new LauncherClient.Status(Mode.OK, null, "rag-agent", "http://127.0.0.1:7070", Instant.parse("2026-12-09T00:00:01Z"), u);
+    }
+
+    @Test
+    @DisplayName("GET /admin/update — 재시작 대기의 사유·한도와 마지막 결과가 실린다. fresh=true 만 30초 캐시를 건너뛴다")
+    void lifecycleWaitIsInTheStatusAndFreshSkipsTheCache() throws Exception {
+        when(launcher.refresh()).thenReturn(waitingToRestart());
+        mvc.perform(get("/admin/update?fresh=true").with(user(ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.update.lifecycleOperation.operation").value("restart"))
+                .andExpect(jsonPath("$.update.lifecycleOperation.stage").value("waiting-stop"))
+                .andExpect(jsonPath("$.update.lifecycleOperation.waitReason").value("문서 인덱싱 중 (작업 2개)"))
+                .andExpect(jsonPath("$.update.lifecycleOperation.waitDeadline").value("2026-12-09T00:30:00Z"))
+                .andExpect(jsonPath("$.update.lastLifecycleResult.status").value("cancelled"));
+        verify(launcher, never()).status();
+
+        when(launcher.status()).thenReturn(sample(false));
+        mvc.perform(get("/admin/update").with(user(ADMIN))).andExpect(status().isOk());
+        verify(launcher).status();
+        verify(launcher).refresh();   // 위의 한 번뿐
+    }
+
+    @Test
+    @DisplayName("POST /admin/update/restart/cancel — 기다리는 재시작을 취소시키고 감사 로그를 남긴다")
+    void cancelRestartForwardsToTheLauncher() throws Exception {
+        when(launcher.appId()).thenReturn("rag-agent");
+        when(launcher.refresh()).thenReturn(sample(false));
+        mvc.perform(post("/admin/update/restart/cancel").with(user(ADMIN)).with(csrf())).andExpect(status().isOk());
+        verify(launcher).cancelLifecycle();
+        verify(launcher, never()).cancel();       // 업데이트 취소와 다른 요청이다
+        verify(auditLogger).log(eq("admin.app.restart.cancel"), eq("rag-agent"), anyMap());
+    }
+
+    @Test
+    @DisplayName("restart/cancel — 런처 관리자가 요청한 것(403)과 기다리는 요청 없음(409)은 409 + 사유, 감사 로그는 남기지 않는다")
+    void cancelRestartRejections() throws Exception {
+        doThrow(new LauncherException(403, "an app token may only cancel its own restart request")).when(launcher).cancelLifecycle();
+        mvc.perform(post("/admin/update/restart/cancel").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("런처 관리자가 요청한 것은 런처에서")));
+
+        doThrow(new LauncherException(409, "rag-agent has no lifecycle request waiting for stop-check")).when(launcher).cancelLifecycle();
+        mvc.perform(post("/admin/update/restart/cancel").with(user(ADMIN)).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("no lifecycle request")));
+        verify(auditLogger, never()).log(eq("admin.app.restart.cancel"), anyString(), anyMap());
+    }
+
+    @Test
+    @DisplayName("restart/cancel — 관리자가 아니거나 CSRF 토큰이 없으면 거절하고 런처를 부르지 않는다")
+    void cancelRestartIsAdminOnlyWithCsrf() throws Exception {
+        mvc.perform(post("/admin/update/restart/cancel").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/admin/update/restart/cancel").with(user(ADMIN))).andExpect(status().isForbidden());
+        verifyNoInteractions(launcher);
+    }
+
     private static LauncherConnection.Status conn(LauncherConnection.State state, String message, String code) {
         return new LauncherConnection.Status(state, message, code, "http://127.0.0.1:7070", 5, Instant.parse("2026-12-22T00:00:00Z"), null);
     }

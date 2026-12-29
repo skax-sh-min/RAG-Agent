@@ -25,10 +25,11 @@
              값을 고치기 전에, 그리고 입력칸이 없는 게스트에게도 보이게). 줄바꿈은 .setting-desc-tip 의 pre-line 이 살린다. -->
         <span th:if="${item.tooltip != null}" class="setting-label-tip" role="button" tabindex="0"
               data-bs-toggle="tooltip" data-bs-custom-class="tooltip-wide setting-desc-tip" data-bs-placement="top"
-              th:title="${item.editable and item.type == 'number'}
+              th:title="${item.editable and (item.type == 'number' or item.type == 'size')}
                       ? ${#messages.msg(item.tooltip) + #strings.unescapeJava('
 ')
-                          + #messages.msg('settings.range.number', item.minLabel, item.maxLabel, item.stepLabel)}
+                          + (item.type == 'size' ? #messages.msg('settings.range.size')
+                             : #messages.msg('settings.range.number', item.minLabel, item.maxLabel, item.stepLabel))}
                       : ${#messages.msg(item.tooltip)}">
             <span class="fw-semibold" th:text="#{__${item.label}__}">label</span><span
                 class="text-secondary ms-1" aria-hidden="true">&#9432;</span>
@@ -60,6 +61,10 @@
                    th:value="${item.value}" th:min="${item.min}" th:max="${item.max}" th:step="${item.step}"
                    data-bs-toggle="tooltip" data-bs-trigger="hover"
                    th:title="#{settings.range.number(${item.minLabel}, ${item.maxLabel}, ${item.stepLabel})}"/>
+            <!-- 용량 — 20GB 처럼 단위를 붙여 적는다(0 = 무제한). 형식 검사는 서버(SettingsService.canonicalSize) -->
+            <input th:if="${item.type == 'size'}" type="text" name="value" class="form-control setting-value"
+                   th:value="${item.value}" maxlength="10" autocomplete="off"
+                   data-bs-toggle="tooltip" data-bs-trigger="hover" th:title="#{settings.range.size}"/>
             <select th:if="${item.type == 'bool'}" name="value" class="form-select setting-value"
                     data-bs-toggle="tooltip" data-bs-trigger="hover"
                     th:title="#{settings.range.bool}">

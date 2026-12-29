@@ -165,7 +165,6 @@ public class AnswerService {
     private final MessageSource messageSource;
     private final AppProperties props;
     private final ProviderContextWindows contextWindows;
-    private final int maxRetryCount;
     /**
      * {@code "usedDocs": [ … ]} 한 덩어리. 중첩 대괄호를 허용하지 않아 배열 끝에서 반드시 멈춘다 —
      * 값이 정수 목록이라 중첩이 나올 자리가 없고, 그 덕에 뒤따르는 필드를 삼킬 수 없다.
@@ -190,7 +189,6 @@ public class AnswerService {
         this.llmRouter = llmRouter;
         this.messageSource = messageSource;
         this.props = appProperties;
-        this.maxRetryCount = appProperties.maxRetryCount();
         this.contextWindows = contextWindows;
         this.answerStreamer = answerStreamer;
         this.thinkingBudget = thinkingBudget;
@@ -550,7 +548,7 @@ public class AnswerService {
         // 두 번째 조건이 없으면 조기 종료가 PROGRESSIVE 의 업그레이드를 건너뛴다 — 업그레이드는 "소진" 뒤에만 오기 때문이다.
         if (state.routingMode() == RoutingMode.PROGRESSIVE
                 && resultState.needsRetry()
-                && (state.retryCount() >= maxRetryCount
+                && (state.retryCount() >= props.maxRetryCountSafe()
                     || state.repeatsLastRejection(AgentState.RetryGate.INSUFFICIENT))) {
             try {
                 return progressiveUpgrade(state, resultState, listener);

@@ -151,7 +151,7 @@
 | sqlite-vec 확장 로드 실패 | 모든 커넥션의 init SQL 이 실패 → DB 전체 불통 → 기동 실패 | 기동 때 따로 한 번 로드해 보고, 실패하면 **확장 없이** 풀을 만들고 사유를 남긴다. 벡터 기능만 "연결 안 됨: 확장을 올리지 못함" |
 | 관리자 없음 | no-auth 계열만 `/setup` 으로 302 | 새 설치면 모드와 무관하게 게이트(§5.2) |
 
-환경변수로 들어온 값의 실패는 지금 그대로 둔다. 예를 들어 환경변수로 정한 LOCAL 서버가 기동 때 닿지 않으면 G3 가 기동을 멈춘다 — 그 동작에 기대는 운영이 있을 수 있어서다. **화면에서 넣은 값만** 기동을 막지 않는다([PITFALLS](../PITFALLS.md#serviceprovidercatalogjava) 의 원칙). 환경변수 쪽도 막지 않게 할지는 따로 정한다(§10 R4).
+환경변수로 들어온 값의 실패는 지금 그대로 둔다. 예를 들어 환경변수로 정한 LOCAL 서버가 기동 때 닿지 않으면 G3 가 기동을 멈춘다 — 그 동작에 기대는 운영이 있을 수 있어서다. **화면에서 넣은 값만** 기동을 막지 않는다([PITFALLS](../PITFALLS.md#serviceprovidercatalogjava) 의 원칙). 환경변수 쪽도 막지 않게 할지는 따로 정한다(§10 R4). 「구현:」 2026-12-28 에 막지 않는 쪽으로 정했다 — **닿지 않는** LOCAL 서버는 환경변수로 정했어도 차단된 채 등록되고 앱은 뜬다. 서버가 답했는데 모델이 없거나 응답이 모델 목록이 아니면 설정 오류라 여전히 기동을 멈춘다([OPERATOR_MANUAL §5.2](../OPERATOR_MANUAL.md#52-프로바이더-속성)).
 
 ### 5.2 새 설치 게이트
 
@@ -197,7 +197,7 @@ CREATE TABLE boot_config (
 
 | 순서 | 조건 | 방법 |
 |---|---|---|
-| 1 | 런처가 관리하는 앱(`LauncherClient` 가 관리 중이고 `allow-restart`) | `LauncherClient.restart()` — 지금 「앱 관리」 카드의 재시작과 같다 |
+| 1 | 런처가 관리하는 앱(`LauncherClient` 가 관리 중이고 `allow-restart`) | `LauncherClient.restart()` — 지금 「앱 관리」 카드의 재시작과 같다. 런처가 이미 재시작·중지·업데이트를 처리하는 중이라 거절하면 아래로 내려가지 않고 그것을 기다린다 |
 | 2 | 감독되는 실행(`RAG_AGENT_SUPERVISED=1`) | 종료 코드 3으로 끝낸다. 실행 스크립트는 3이면 다시 띄우고(루프를 더한다), Docker 는 `restart: unless-stopped` 가 다시 띄운다 |
 | 3 | 그 밖(IDE · 맨 `java -jar`) | 안내만 한다 — "앱을 다시 시작하세요"와 띄운 방식별 방법. [다시 시작] 버튼 대신 이 안내가 나온다(D3) |
 
@@ -478,7 +478,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | R1 | 런처·감독 없이 띄운 배포는 마법사 뒤에 사람이 다시 시작해야 하고, 그 전까지 저장한 기동 설정이 반영되지 않는다(D3) | 마법사 끝 화면과 알림줄이 "재시작 후 반영"과 방법을 계속 보인다. 실행 스크립트·systemd(`RAG_AGENT_SUPERVISED=1`)로 띄우면 자동이다(§5.4). 로그인은 재시작 전에도 된다 — 쿠키 기본값이 `auto`(D5) |
 | R2 | 화면 값이 생기며 "이 값이 어디서 왔나"가 어려워진다 | 줄마다 출처 표시, `.env` 로 내보내기 |
 | R3 | 임베딩의 `localhost:1234` 대체값에 기대던 배포 | 릴리즈 노트. 기동 때 "임베딩 주소가 없습니다 — 예전에는 localhost:1234 로 시도했습니다" WARN 한 줄(D6) |
-| R4 | 환경변수로 정한 LOCAL 서버는 여전히 기동을 막는다(G3) | 준비 상태 화면이 생긴 뒤에도 기동 실패가 필요한지 따로 정한다 |
+| R4 | ~~환경변수로 정한 LOCAL 서버는 여전히 기동을 막는다(G3)~~ — **해결(2026-12-28)** | 닿지 않는 서버는 차단된 채 등록하고 앱은 뜬다(§5.1 「구현:」) |
 | R5 | sqlite-vec 를 확장 없이 열거나 표 없이 띄울 때 `vec_*` 를 가정하는 코드 | 구현 전에 전수 확인 — `VectorStoreProvider` 밖에서 `vec_*` 를 읽는 곳(`QuestionReuseRepository.findSourcePreviewRows()` 의 교차 조인 등) |
 | R6 | 게이트가 기존 배포를 막는다 | 기준이 "사용자 0명"이라 운영 중인 배포에는 걸리지 않는다 |
 | R7 | `auto`(D5)의 `CookieProcessor` 를 세션 쿠키가 실제로 지나는지 | 구현 첫 단계에서 테스트로 확인한다. 지나지 않으면 마법사가 지금 접속(HTTP/HTTPS)을 보고 `true`·`false` 중 하나를 저장하는 안으로 물러난다 |
@@ -539,7 +539,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | 자리 | 구현 |
 |---|---|
 | 저장 | `V21__boot_config.sql` · `config/boot/BootConfigRepository` |
-| 허용 목록 | `config/boot/BootSettingCatalog`(18개 — 접속·보안 5 · 문서 검색 8 · 운영 5) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
+| 허용 목록 | `config/boot/BootSettingCatalog`(처음 18개 — 접속·보안 5 · 문서 검색 8 · 운영 5. 뒤에 임베딩·Chroma·리랭커 타임아웃 6 · `LLM_CIRCUIT_BREAKER_MINUTES`, 그 뒤 조회 전용이던 13개(LLM 연결·동시성 3 · 리랭크 2 · 질문 임베딩 캐시 3 · 임베딩 사용량 추정 · 이미지 설명 · EMF/WMF · `DB_BACKUP_CRON`)를 더하고 묶음을 답변 LLM·문서 변환으로 나눴다) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
 | 기동 전 읽기 | `BootConfigEnvironmentPostProcessor`(`META-INF/spring.factories`, `ConfigDataEnvironmentPostProcessor.ORDER + 1`) — 읽기 전용 연결, 허용 목록 밖·틀린 값·비밀 값(4단계 전)은 버리고 WARN, `systemEnvironment` 바로 뒤 |
 | 출처·대기 | `BootSettingSources` — 기동 때 값과 출처(ENV/SCREEN/DEFAULT)를 떠 두고 저장값과 비교해 줄마다 재시작 대기·잠김·가려짐 |
 | 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다 |
@@ -569,8 +569,8 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 
 | 자리 | 구현 |
 |---|---|
-| 암복호 | `config/boot/SecretBox` — AES-256-GCM, 키는 **DB 밖**의 `{DATA_DIR}/secret.key`(무작위 32바이트, POSIX 600, 처음 암호화할 때 만든다). 암호문 `v1:<base64(iv | 암호문+태그)>`. 빈은 `SecretBoxConfig` |
-| 목록 | `BootSettingCatalog` 에 「키·비밀 값」 칸 — `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `EMBED_API_KEY` · `RERANK_API_KEY` · `MCP_SERVER_ENABLED`(비밀 아님) · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY`(16자 이상, 둘이 같으면 저장 거절 — MCP 서버가 기동을 멈추므로). `Kind.SECRET` 은 공백 금지·최소 길이 |
+| 암복호 | `config/boot/SecretBox` — AES-256-GCM, 키는 **DB 밖**의 `{DATA_DIR}/secret.key`(무작위 32바이트, POSIX 600, 처음 암호화할 때 만든다). 암호문 `v1:<base64(iv + 암호문 + 태그)>`. 빈은 `SecretBoxConfig` |
+| 목록 | `BootSettingCatalog` 에 「키·비밀 값」 칸 — `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `GEMINI_API_KEY2`(뒤에 더함) · `EMBED_API_KEY` · `RERANK_API_KEY` · `MCP_SERVER_ENABLED`(비밀 아님) · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY`(16자 이상, 둘이 같으면 저장 거절 — MCP 서버가 기동을 멈추므로). `Kind.SECRET` 은 공백 금지·최소 길이 |
 | 기동 전 | `BootConfigEnvironmentPostProcessor.read(db, dataDir)` 가 `secret=1` 행을 풀어 넣는다. 키 파일이 없거나 바뀌었으면 그 값만 버리고 WARN(값은 로그에 싣지 않는다) |
 | 화면 | 「기동 설정」 카드 — 비밀 줄은 비밀번호 칸(새 값을 넣을 때만), 지금 값은 가린 모양(`abc***xyz`), 저장값은 `•••`. 재시작 대기 판정은 저장된 암호문을 풀어 비교(`BootSettingSources`) |
 | 마법사 | ④ 답변 LLM 에 **로컬 서버 / 원격 API** — 원격은 OpenAI·Gemini + 키, [연결 시험]은 그 키로 모델 목록을 받아 본다(401·403 이면 "키가 받아들여지지 않았습니다"). 저장 때 같은 트랜잭션에서 암호화해 비밀 행으로 |
@@ -583,7 +583,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 ### 12.7 남은 일
 
 - 전체 테스트(`./mvnw test`, 2026-12-28 4단계 커밋 뒤 한 번): **3,972개 통과 · 실패 0 · 건너뜀 45**. 릴리즈 빌드의 오래 걸리는 테스트(`-Pall-tests`)는 돌리지 않았다 — 실행 스크립트를 고쳤으므로 릴리즈 스크립트 테스트와는 무관하지만 `run_by_*` 는 테스트가 없어 손으로만 확인했다.
-- 설계와 다르게 한 것: 기동 설정을 기존 카드마다가 아니라 「기동 설정」 카드 하나에서 고친다(§12.4). 화면에서 넣은 LOCAL 이 아닌 환경변수 LOCAL 의 기동 실패(R4)와 "설정을 `.env` 로 내보내기"(R2)는 그대로 미뤘다.
+- 설계와 다르게 한 것: 기동 설정을 기존 카드마다가 아니라 「기동 설정」 카드 하나에서 고친다(§12.4). "설정을 `.env` 로 내보내기"(R2)는 그대로 미뤘다. 환경변수 LOCAL 의 기동 실패(R4)는 이 뒤에 해결했다(§5.1 「구현:」).
 
 ### 12.8 미룬 항목 마무리 (2026-12-28)
 

@@ -229,7 +229,8 @@ public class FeatureReadinessService {
                 .toList();
         if (answering.isEmpty() || !(router.hasEnabledProviderFor(TaskType.TEXT) || router.hasEnabledProviderFor(TaskType.LIGHT_TEXT))) {
             // 화면에서 넣은 원격 키가 재시작을 기다리면 "재시작 후 반영"(D1)
-            boolean pending = pendingValue("OPENAI_API_KEY") || pendingValue("GEMINI_API_KEY1");
+            boolean pending = pendingValue("OPENAI_API_KEY") || pendingValue("GEMINI_API_KEY1")
+                    || pendingValue("GEMINI_API_KEY2");
             return new RequirementState(Requirement.LLM, false, null, pending, "답변을 맡을 LLM 프로바이더가 없다");
         }
         ProviderConnectivity c = connectivity.getIfAvailable();

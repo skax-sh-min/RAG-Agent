@@ -210,6 +210,14 @@ public class PostAnswerService {
         this.settingsService = settingsService;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     /**
      * 턴 저장 직후 {@code TurnPersistence} 가 부른다. 할 일이 있으면 기다림을 먼저 등록하고 가상 스레드에서 한 번
      * 호출한다(클래스 주석의 세 갈래).
@@ -230,7 +238,7 @@ public class PostAnswerService {
 
         CompletableFuture<Extras> done = new CompletableFuture<>();
         pending.put(turnId, new Pending(userId, threadId, done));
-        Thread.ofVirtual().start(MdcPropagation.wrap(() -> {
+        Thread.ofVirtual().start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.AFTER_ANSWER, () -> {
             Extras extras = Extras.NONE;
             try {
                 extras = withFollowUps
@@ -243,7 +251,7 @@ public class PostAnswerService {
                 if (withFollowUps) memoryService.saveFollowUps(userId, threadId, turnId, extras.followUps());
                 done.complete(extras);
             }
-        }));
+        })));
     }
 
     /**

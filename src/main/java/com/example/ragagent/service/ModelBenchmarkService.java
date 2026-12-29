@@ -337,6 +337,14 @@ public class ModelBenchmarkService {
         this.thinkingDialects = thinkingDialects;
     }
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     // ── 대상 ────────────────────────────────────────────────────────────────
 
     /** 측정할 수 있는 대상 전부 — LLM 프로바이더(우선순위 순) → 임베딩 주소 → 리랭커 주소. */
@@ -458,7 +466,8 @@ public class ModelBenchmarkService {
         while (jobs.size() > KEEP_JOBS) jobs.remove(jobs.keySet().iterator().next());
         log.info("[BENCH] 시작 job={} targets={} options={}", job.id(),
                 chosen.stream().map(t -> t.view().id()).toList(), options);
-        Thread.ofVirtual().name("model-bench-" + job.id()).start(MdcPropagation.wrap(() -> run(job, chosen)));
+        Thread.ofVirtual().name("model-bench-" + job.id()).start(MdcPropagation.wrap(
+                runningWork.tracked(RunningWork.Kind.BENCHMARK, () -> run(job, chosen))));
         return job;
     }
 

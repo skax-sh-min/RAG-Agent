@@ -1,6 +1,7 @@
 package com.example.ragagent.restart;
 
 import com.applauncher.client.LauncherClient;
+import com.applauncher.client.LauncherException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -13,7 +14,9 @@ import java.util.function.Supplier;
 /**
  * 앱을 다시 시작한다 — FIRST_RUN_SETUP_DESIGN §5.4. 위에서부터 되는 것을 쓴다:
  * <ol>
- *   <li><b>런처</b>가 관리하는 앱({@link LauncherClient} 가 {@code OK}) — {@code LauncherClient.restart()}. 런처가 거절하면(재시작 미허용) 다음으로</li>
+ *   <li><b>런처</b>가 관리하는 앱({@link LauncherClient} 가 {@code OK}) — {@code LauncherClient.restart()}. 런처는 진행 중인
+ *       작업(채팅 답변·인덱싱 등, {@code LauncherIntegration} 의 정지 확인)이 끝나기를 기다렸다가 다시 띄운다. 런처가 거절하면(재시작 미허용) 다음으로 — 단 이미 재시작·중지·업데이트를
+ *       진행 중이라 거절한 것이면 거기서 멈춘다: 다음 방법(종료 코드 3)은 런처가 기다려 주던 작업을 끊는다</li>
  *   <li><b>감독 실행</b>({@code RAG_AGENT_SUPERVISED=1}) — 종료 코드 {@value #SUPERVISED_EXIT_CODE} 로 끝낸다. 실행 스크립트는 3 이면 다시 띄우고,
  *       Docker 는 {@code restart: unless-stopped} 가 다시 띄운다</li>
  *   <li>그 밖(IDE · 맨 {@code java -jar}) — 안내만(D3). 프로세스 안에서 컨텍스트를 다시 띄우지 않는다</li>
@@ -84,6 +87,10 @@ public class AppRestarter {
                 log.info("[RESTART] 런처에 재시작을 요청했다");
                 return Method.LAUNCHER;
             } catch (RuntimeException e) {
+                if (launcherAlreadyOnIt(e)) {
+                    log.info("[RESTART] 런처가 이미 이 앱의 요청을 처리하고 있다({}) — 그대로 맡긴다", e.getMessage());
+                    return Method.LAUNCHER;
+                }
                 log.warn("[RESTART] 런처가 재시작을 받지 않았다({}) — 다른 방법을 본다", e.getMessage());
                 m = supervised() ? Method.SUPERVISED : Method.MANUAL;
             }
@@ -101,6 +108,18 @@ public class AppRestarter {
             });
         }
         return m;
+    }
+
+    /**
+     * 런처의 거절이 "이미 하고 있다"인가 — 429 는 30초 안에 받은 재시작 요청이 있다는 뜻이고, 409 는 여러 사유가 같은 코드를 쓰므로
+     * (승인 전 · 다른 런처가 관리 등) 진행 중인 작업이 실제로 보일 때만 그렇다고 본다.
+     */
+    private boolean launcherAlreadyOnIt(RuntimeException e) {
+        if (!(e instanceof LauncherException le)) return false;
+        if (le.status() == 429) return true;
+        if (le.status() != 409) return false;
+        LauncherClient.Update u = launcher.getObject().refresh().update();
+        return u != null && (u.lifecycleOperation() != null || u.job() != null);
     }
 
     /**

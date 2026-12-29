@@ -276,4 +276,24 @@ class DocumentImageMoveServiceTest {
 
         assertThat(service.docIdsWithImages(docs)).containsExactlyInAnyOrder(DOC, "db.docx_3");
     }
+
+    @Test
+    @DisplayName("옮기는 동안 '도는 작업'으로 적히고(런처의 정지 확인), 임베딩이 실패해도 지워진다")
+    void moveIsMarkedAsRunningWork() {
+        RunningWork work = new RunningWork();
+        service.setRunningWork(work);
+        List<String> seen = new java.util.ArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            seen.add(work.describe().orElse("-"));
+            throw new IllegalStateException("embedding down");
+        }).when(vectorStore).add(anyString(), anyString(), org.mockito.ArgumentMatchers.anyList());
+
+        try {
+            service.move(DOC, ImageLocation.DB);
+        } catch (RuntimeException ignored) {
+            // 실패를 예외로 알리든 결과로 알리든 상관없다 — 보는 것은 표시가 지워지는가다
+        }
+        assertThat(seen).containsExactly("문서 그림 옮기는 중 (1개)");
+        assertThat(work.describe()).isEmpty();
+    }
 }

@@ -13,6 +13,7 @@ import com.example.ragagent.service.AdminService;
 import com.example.ragagent.service.ChunkDiff;
 import com.example.ragagent.service.ChunkImageEditor;
 import com.example.ragagent.service.MarkdownCorrectionService;
+import com.example.ragagent.service.RunningWork;
 import com.example.ragagent.web.MdcPropagation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -123,6 +124,14 @@ public class MaintenanceWorkflow {
     private final java.time.Duration poll;
     private final java.time.Duration maxWait;
 
+    /** 앱을 멈추기 전에 런처가 묻는 "도는 작업" 장부 — 세터 주입(없으면 자기만의 빈 장부라 아무도 읽지 않는다). */
+    private RunningWork runningWork = new RunningWork();
+
+    @Autowired(required = false)
+    public void setRunningWork(RunningWork runningWork) {
+        this.runningWork = runningWork;
+    }
+
     @Autowired
     public MaintenanceWorkflow(KeywordSearchRepository keywords, AdminService adminService, LlmRouter llmRouter,
                                ChangeJobRepository jobs, ChangeProposalRepository proposals,
@@ -176,8 +185,8 @@ public class MaintenanceWorkflow {
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 작업이 있습니다");
         String text = instruction == null || instruction.isBlank() ? from.strip() + " → " + to.strip() : instruction.strip();
         long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, text, userId);
-        Thread.ofVirtual().name("maintenance-" + id).start(MdcPropagation.wrap(
-                () -> proposeAndStore(id, text, from, to, semantic, caseVariants, locale)));
+        Thread.ofVirtual().name("maintenance-" + id).start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.CHANGE_DRAFT,
+                () -> proposeAndStore(id, text, from, to, semantic, caseVariants, locale))));
         return new Started(id, ChangeJobRepository.RUNNING);
     }
 

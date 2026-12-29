@@ -1,5 +1,7 @@
 package com.example.ragagent.llm;
 
+import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.config.SettingsKeys;
 import com.example.ragagent.exception.LlmBackpressureException;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.exception.LlmNotConfiguredException;
@@ -84,6 +86,7 @@ public class LlmRouter {
      *  in sync with anything at runtime. */
     private final Map<String, Integer> providerCapacity = new ConcurrentHashMap<>();
     private final int defaultProviderConcurrency;
+    /** 기동 때의 자리 대기 상한 — {@code /settings} 에서 고친 값이 있으면 그것이 이긴다({@link #permitWaitSeconds()}). */
     private final int permitWaitTimeoutSeconds;
 
     /**
@@ -192,6 +195,11 @@ public class LlmRouter {
         }
     }
 
+    /** 자리를 기다리는 상한(초) — 핫이라 기다리기 시작할 때마다 다시 읽는다. */
+    private int permitWaitSeconds() {
+        return Math.max(1, AppProperties.hotInt(SettingsKeys.LLM_PERMIT_WAIT_TIMEOUT, permitWaitTimeoutSeconds));
+    }
+
     /**
      * Blocks (up to {@code app.llm.permit-wait-timeout-seconds}) for a concurrency slot on
      * {@code provider}'s per-server gate. Throws {@link LlmBackpressureException} (HTTP 429,
@@ -200,9 +208,10 @@ public class LlmRouter {
     public Permit acquirePermit(LlmProvider provider) {
         Semaphore gate = providerGates.computeIfAbsent(provider.name(),
                 n -> new Semaphore(defaultProviderConcurrency));
+        int waitSeconds = permitWaitSeconds();
         boolean acquired;
         try {
-            acquired = gate.tryAcquire(permitWaitTimeoutSeconds, TimeUnit.SECONDS);
+            acquired = gate.tryAcquire(waitSeconds, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new LlmBackpressureException(
@@ -210,10 +219,10 @@ public class LlmRouter {
         }
         if (!acquired) {
             log.warn("[BACKPRESSURE] provider={} concurrency slot wait exceeded {}s, rejecting with 429",
-                    provider.name(), permitWaitTimeoutSeconds);
+                    provider.name(), waitSeconds);
             throw new LlmBackpressureException(
                     "Provider [" + provider.name() + "] is at capacity. Please retry shortly.",
-                    permitWaitTimeoutSeconds);
+                    waitSeconds);
         }
         return gate::release;
     }

@@ -193,4 +193,22 @@ class ImpactAnalysisWorkflowTest {
         assertThatThrownBy(() -> workflow.start("u2", "  ", null, Locale.KOREAN)).isInstanceOf(IllegalArgumentException.class);
         verify(jobs, never()).create(any(), any(), any());
     }
+
+    @Test
+    @DisplayName("시작한 분석은 LLM 호출 사이에도 '도는 작업'이고, 실패로 끝나도 지워진다(런처의 정지 확인)")
+    void startedAnalysisIsMarkedAsRunningWork() throws Exception {
+        com.example.ragagent.service.RunningWork work = new com.example.ragagent.service.RunningWork();
+        workflow.setRunningWork(work);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        when(keywords.findMentions(anyString(), anyString(), anyInt())).thenAnswer(inv -> {
+            release.await();
+            throw new IllegalStateException("boom");
+        });
+
+        workflow.start("u1", "ABC API", null, Locale.KOREAN);
+        assertThat(work.describe()).contains("영향도 분석 중 (1개)");
+        release.countDown();
+        for (int i = 0; i < 200 && work.describe().isPresent(); i++) Thread.sleep(10);
+        assertThat(work.describe()).isEmpty();
+    }
 }

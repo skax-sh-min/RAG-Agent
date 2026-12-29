@@ -57,7 +57,7 @@ class AnswerServiceShrinkRetryTest {
     /** {@code app.llm.shrink-step} 만 바꿔 끼운 서비스 — 나머지 설정은 동일. */
     private AnswerService serviceWithShrinkStep(int step) {
         AppProperties props = mock(AppProperties.class);
-        when(props.maxRetryCount()).thenReturn(2);
+        when(props.maxRetryCountSafe()).thenReturn(2);
         when(props.llmSafe()).thenReturn(new AppProperties.LlmConfig(
                 List.of(), 2, 10, 180, "COST_FIRST", 3, 20, 0.0, 0.1, 0.0, 0.7, true, 8000, step));
         MessageSource messageSource = mock(MessageSource.class);
