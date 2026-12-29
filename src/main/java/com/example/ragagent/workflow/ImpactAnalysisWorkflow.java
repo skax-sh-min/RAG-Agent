@@ -5,6 +5,7 @@ import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.ThinkingControl;
 import com.example.ragagent.llm.ThinkingSite;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.repository.ChangeJobRepository;
 import com.example.ragagent.security.PromptInjectionGuard;
@@ -186,7 +187,7 @@ public class ImpactAnalysisWorkflow {
                 // 다른 숫자·식별자의 일부로만 나온다(예: 8080 ↔ req-80801234) — 모델에 묻지 않고 영향 없음으로 남긴다. 사유는 리포트에 보인다.
                 Map<String, Object> m = chunk.getMetadata();
                 String docId = String.valueOf(m.getOrDefault(MetaKey.DOC_ID, ""));
-                findings.add(new Finding(docId, String.valueOf(m.getOrDefault(MetaKey.FILENAME, docId)), chunk.getId(),
+                findings.add(new Finding(docId, DocName.of(m, docId), chunk.getId(),
                         String.valueOf(m.getOrDefault(MetaKey.PAGE_OR_SLIDE, "")), VERDICT_NOT_IMPACTED,
                         "다른 식별자·숫자의 일부로만 나온다(단어 경계 밖)", ""));
                 continue;
@@ -197,7 +198,7 @@ public class ImpactAnalysisWorkflow {
         Map<String, Unjudged> rest = new LinkedHashMap<>();
         for (Document d : chunks.subList(toJudge.size(), chunks.size())) {
             String docId = String.valueOf(d.getMetadata().getOrDefault(MetaKey.DOC_ID, ""));
-            String file = String.valueOf(d.getMetadata().getOrDefault(MetaKey.FILENAME, docId));
+            String file = DocName.of(d.getMetadata(), docId);
             rest.merge(docId, new Unjudged(docId, file, 1), (a, b) -> new Unjudged(a.docId(), a.file(), a.chunks() + 1));
         }
         return new Report(term, changeNote, chunks.size(), mentions.truncated(), false,
@@ -207,7 +208,7 @@ public class ImpactAnalysisWorkflow {
     private Finding judge(String subject, String changeNote, Document chunk, Locale locale) {
         Map<String, Object> meta = chunk.getMetadata();
         String docId = String.valueOf(meta.getOrDefault(MetaKey.DOC_ID, ""));
-        String file = String.valueOf(meta.getOrDefault(MetaKey.FILENAME, docId));
+        String file = DocName.of(meta, docId);
         String page = String.valueOf(meta.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""));
         String text = chunk.getText() == null ? "" : chunk.getText();
         String shown = text.length() > MAX_CHUNK_CHARS ? text.substring(0, MAX_CHUNK_CHARS) : text;

@@ -1,6 +1,7 @@
 package com.example.ragagent.tool.knowledge;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.TagUtils;
 import com.example.ragagent.service.CrossEncoderReranker;
@@ -144,7 +145,7 @@ public class KnowledgeSearchTool {
     private static Hit hit(Document d, Double score) {
         Map<String, Object> m = d.getMetadata();
         return new Hit(d.getId(), String.valueOf(m.getOrDefault(MetaKey.DOC_ID, "")),
-                String.valueOf(m.getOrDefault(MetaKey.FILENAME, "")), m.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""),
+                DocName.of(m, ""), m.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""),
                 ToolResultFormatter.snippet(d.getText()), score);
     }
 }

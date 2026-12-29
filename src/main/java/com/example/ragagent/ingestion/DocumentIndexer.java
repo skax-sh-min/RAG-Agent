@@ -373,7 +373,7 @@ public class DocumentIndexer {
         req.onProgress().accept(IndexingProgressEvent.of("chunking", 0, chunks.size(), req.filename(),
                 chunks.size() + "개 청크"));
 
-        List<Document> tagged = tagMetadata(chunks, docId, req.filename(), req.version(), docType, sha256, DocRegistry.SHARED, effectiveTags);
+        List<Document> tagged = tagMetadata(chunks, docId, req.filename(), preservedDisplayName, req.version(), docType, sha256, DocRegistry.SHARED, effectiveTags);
 
         log.debug("[INDEX] {} 키워드 추출 중 ({}개 청크, 병렬)...", req.filename(), tagged.size());
         Semaphore gate = req.parallelGate() != null
@@ -404,6 +404,8 @@ public class DocumentIndexer {
                 sha256, req.version(), Instant.now().toString(), tagged.size(), docIds, List.of(),
                 usedOverlap, preservedDisplayName);
         docRegistry.put(docId, DocRegistry.SHARED, entry);
+        docRegistry.markSearchName(docId, preservedDisplayName);
+        if (!priorDocId.equals(docId)) docRegistry.carryEdition(priorDocId, docId);
         // put() 의 UPSERT 는 tags 를 건드리지 않는다(재인덱싱이 태그를 보존하는 이유). 그래서
         // 이 문서의 태그는 여기서 명시적으로 기록해야 한다 — 빼먹으면 새 문서의 tags 가 NULL 로
         // 남아 DocTagsBackfill 이 "옛 행"으로 오인한다.
@@ -621,7 +623,7 @@ public class DocumentIndexer {
                 chunks.size() + "개 청크로 분할 완료"));
         // Keep tags across re-index (same docId): read from doc_registry.tags (the authoritative source).
         List<String> preservedTags = restoreTags(docId);
-        List<Document> tagged  = tagMetadata(chunks, docId, filename, version, docType, sha256, DocRegistry.SHARED, preservedTags);
+        List<Document> tagged  = tagMetadata(chunks, docId, filename, existing.displayName(), version, docType, sha256, DocRegistry.SHARED, preservedTags);
 
         log.debug("[REINDEX] 키워드 추출 시작: {}개 청크", tagged.size());
         Semaphore gate = new Semaphore(props.indexingSafe().maxConcurrentLlmCalls());
@@ -653,6 +655,7 @@ public class DocumentIndexer {
         docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                 sha256, version, Instant.now().toString(), tagged.size(), springIds, List.of(),
                 usedOverlap, existing.displayName()));
+        docRegistry.markSearchName(docId, existing.displayName());
         docRegistry.updateTags(docId, DocRegistry.SHARED,
                 com.example.ragagent.model.TagUtils.toMetaValue(preservedTags));
         docRegistry.save();
@@ -845,7 +848,7 @@ public class DocumentIndexer {
         return List.of(".pdf", ".pptx", ".docx", ".txt", ".md").stream().anyMatch(lower::endsWith);
     }
 
-    private List<Document> tagMetadata(List<Document> chunks, String docId, String filename,
+    private List<Document> tagMetadata(List<Document> chunks, String docId, String filename, String displayName,
                                         String version, String docType, String sha256, String ownerId,
                                         List<String> tags) {
         // comma-joined storage form (matches the image_paths convention; backend-neutral).
@@ -856,6 +859,7 @@ public class DocumentIndexer {
             Map<String, Object> meta = new HashMap<>(chunk.getMetadata());
             meta.put(MetaKey.DOC_ID,       docId);
             meta.put(MetaKey.FILENAME,     filename);
+            if (displayName != null && !displayName.isBlank()) meta.put(MetaKey.DOC_NAME, displayName);
             meta.put(MetaKey.VERSION,      version);
             meta.put(MetaKey.DOC_TYPE,     docType);
             meta.put(MetaKey.SHA256,       sha256);

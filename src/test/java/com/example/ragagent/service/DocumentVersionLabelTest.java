@@ -92,6 +92,17 @@ class DocumentVersionLabelTest {
     }
 
     @Test
+    @DisplayName("관리자가 정한 이름이 있으면 프롬프트에는 그 이름만 — 원본 파일명은 나오지 않는다")
+    void promptUsesTheDocumentName() {
+        Map<String, Object> meta = new java.util.HashMap<>(GUIDE.getMetadata());
+        meta.put(MetaKey.DOC_NAME, "개발가이드");
+        List<String> prompts = new ArrayList<>();
+        answerService(prompts, versions(true)).execute(ask(List.of(new Document("c1", GUIDE.getText(), meta))));
+        assertThat(prompts).isNotEmpty().allSatisfy(p -> assertThat(p).doesNotContain("guide.md"));
+        assertThat(prompts.getFirst()).contains("[개발가이드 (9.0) | p.1]");
+    }
+
+    @Test
     @DisplayName("검색 0건 — 버전에 문서가 하나도 없으면 그렇게 말한다. 문서가 있거나 버전이 하나면 예전 문구")
     void emptyVersionSaysSo() {
         DocRegistry docs = mock(DocRegistry.class);

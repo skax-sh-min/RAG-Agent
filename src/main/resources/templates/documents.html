@@ -157,6 +157,7 @@
                 </button>
             </div>
             <div class="card-body p-0">
+                <div id="name-task"></div>   <!-- 이름 바꾸기가 검색용 글을 고치는 진행 — js/document-names.js -->
                 <div class="table-responsive">
                     <table class="table table-hover mb-0">
                         <thead class="table-light">
@@ -268,6 +269,11 @@
 <th:block layout:fragment="scripts">
 <script th:inline="javascript">
     const DOC_VERSIONS = /*[[${docVersions}]]*/ [];   // 기본 버전이 맨 앞
+    const NAME_I18N = {
+        working: /*[[#{doc.name.working}]]*/ 'Updating the search text.',
+        lost:    /*[[#{doc.name.lost}]]*/ 'Could not confirm whether it finished.',
+        failed:  /*[[#{doc.name.failed.short}]]*/ 'The search text was not updated.'
+    };
     const VERSION_I18N = {
         starting:  /*[[#{version.starting}]]*/ 'Starting',
         failed:    /*[[#{version.failed.short}]]*/ 'Nothing was changed.',
@@ -1060,8 +1066,7 @@
     function appendDocRow(doc) {
         const tbody = document.getElementById('doc-table-body');
         if (!tbody) return;
-        const emptyRow = tbody.querySelector('td[colspan]')?.closest('tr');
-        if (emptyRow) emptyRow.remove();
+        tbody.querySelector('.doc-empty')?.remove();
 
         // Be tolerant to both snake_case and camelCase JSON keys.
         const filename = doc?.filename ?? '';
@@ -1328,6 +1333,7 @@
 </script>
 <script th:src="@{/js/admin-task.js}"></script>
 <script th:src="@{/js/document-versions.js}"></script>
+<script th:src="@{/js/document-names.js}"></script>
 </th:block>
 
 </body>

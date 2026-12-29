@@ -273,7 +273,7 @@ public class MaintenanceWorkflow {
             String after = rule.apply(before);
             String problem = invariantViolation(before, after);
             if (problem != null) {
-                discarded.add(new Discarded(row.filename(), row.id(), problem));
+                discarded.add(new Discarded(row.docName(), row.id(), problem));
                 continue;
             }
             String finalAfter = after;
@@ -281,9 +281,9 @@ public class MaintenanceWorkflow {
             String rationale = "리터럴 치환: \"" + from + "\" → \"" + to + "\"" + (caseVariants ? " (대소문자 변형 포함)" : "");
             if (semantic) {
                 if (after.length() > MAX_SEMANTIC_CHARS) {
-                    semanticSkipped.add(new Discarded(row.filename(), row.id(), "너무 길어 의미 변경을 건너뜀(" + after.length() + "자)"));
+                    semanticSkipped.add(new Discarded(row.docName(), row.id(), "너무 길어 의미 변경을 건너뜀(" + after.length() + "자)"));
                 } else if (semanticTried >= MAX_SEMANTIC) {
-                    semanticSkipped.add(new Discarded(row.filename(), row.id(), "의미 변경 상한(" + MAX_SEMANTIC + "개)을 넘어 건너뜀"));
+                    semanticSkipped.add(new Discarded(row.docName(), row.id(), "의미 변경 상한(" + MAX_SEMANTIC + "개)을 넘어 건너뜀"));
                 } else {
                     semanticTried++;
                     Rewrite rw = semanticRewrite(after, rule, locale);
@@ -293,13 +293,13 @@ public class MaintenanceWorkflow {
                         rationale = KIND_SEMANTIC_NOTE + (rw.reason().isBlank() ? "" : ": " + rw.reason());
                         semanticProposed++;
                     } else if (rw.skipped() != null) {
-                        semanticSkipped.add(new Discarded(row.filename(), row.id(), rw.skipped()));
+                        semanticSkipped.add(new Discarded(row.docName(), row.id(), rw.skipped()));
                     }
                 }
             }
             String ctx = row.metadata().get(MetaKey.CHUNK_CONTEXT);
             String kw = row.metadata().get(MetaKey.EXCERPT_KEYWORDS);
-            out.add(new ChangeProposalRepository.NewProposal(jobId, row.docId(), row.filename(), row.id(),
+            out.add(new ChangeProposalRepository.NewProposal(jobId, row.docId(), row.docName(), row.id(),
                     kind, before, finalAfter, sha256(before),
                     ctx, ctx == null ? null : rule.apply(ctx), kw, kw == null ? null : rule.apply(kw),
                     rationale));
@@ -350,11 +350,11 @@ public class MaintenanceWorkflow {
             String after = rule.apply(before);
             String problem = invariantViolation(before, after);
             if (problem != null) {
-                discarded.add(new Discarded(row.filename(), row.id(), problem));
+                discarded.add(new Discarded(row.docName(), row.id(), problem));
             } else {
                 String ctx = row.metadata().get(MetaKey.CHUNK_CONTEXT);
                 String kw = row.metadata().get(MetaKey.EXCERPT_KEYWORDS);
-                out.add(new ChangeProposalRepository.NewProposal(jobId, row.docId(), row.filename(), row.id(),
+                out.add(new ChangeProposalRepository.NewProposal(jobId, row.docId(), row.docName(), row.id(),
                         ChangeProposalRepository.KIND_LITERAL, before, after, sha256(before),
                         ctx, ctx == null ? null : rule.apply(ctx), kw, kw == null ? null : rule.apply(kw),
                         "리터럴 치환(신고된 청크): \"" + from + "\" → \"" + to + "\""));

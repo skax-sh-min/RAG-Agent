@@ -155,7 +155,7 @@ public class ChangeProposalService {
             jid = jobs.createDone(ChangeJobRepository.KIND_MAINTENANCE, "MCP: " + firstLine(why), userId,
                     MAPPER.writeValueAsString(Map.of("mode", MODE_EXTERNAL)), callerVersion);
         }
-        proposals.insertAll(List.of(new ChangeProposalRepository.NewProposal(jid, row.docId(), row.filename(), chunkId, kind,
+        proposals.insertAll(List.of(new ChangeProposalRepository.NewProposal(jid, row.docId(), row.docName(), chunkId, kind,
                 before, after, TextHash.sha256(before), null, null, null, null, why, opsJson, null, null, null)));
         long pid = proposals.listByJob(jid).stream().filter(p -> chunkId.equals(p.chunkId()))
                 .mapToLong(ChangeProposalRepository.Proposal::id).max().orElse(0);

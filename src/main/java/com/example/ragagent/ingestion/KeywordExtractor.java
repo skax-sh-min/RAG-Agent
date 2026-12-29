@@ -1,6 +1,7 @@
 package com.example.ragagent.ingestion;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.exception.IndexingCancelledException;
 import com.example.ragagent.llm.BackgroundUsage;
@@ -301,17 +302,47 @@ public class KeywordExtractor {
     }
 
     /**
-     * {@code "{filename} > {heading}"} — deterministic, LLM-free baseline context (§10.1).
+     * {@code "{문서 이름} > {heading}"} — deterministic, LLM-free baseline context (§10.1). The name is
+     * the operator's ({@link DocName}), else the original filename.
      * Public: also reused at query time by {@link com.example.ragagent.service.RerankerService}
      * (§10.7.1). {@link MetaKey#CHUNK_CONTEXT} <em>is</em> persisted, but a search hit does not
      * carry it back on every backend/path, so this structural fallback is what the reranker can
      * always derive from the metadata a hit does have.
      */
     public static String buildStructuralContext(Document chunk) {
-        String filename = str(chunk.getMetadata().get(MetaKey.FILENAME));
-        String heading = str(chunk.getMetadata().get(MetaKey.HEADING));
-        if (filename.isBlank()) return heading;
-        return heading.isBlank() ? filename : filename + " > " + heading;
+        return structuralLine(DocName.of(chunk.getMetadata(), ""), str(chunk.getMetadata().get(MetaKey.HEADING)));
+    }
+
+    private static String structuralLine(String name, String heading) {
+        if (name.isBlank()) return heading;
+        return heading.isBlank() ? name : name + " > " + heading;
+    }
+
+    /**
+     * 맥락의 첫 줄({@code 문서 이름 > 제목})을 지금의 이름과 제목으로 바꾼다. 둘째 줄부터는 모델이 쓴 설명이라 그대로 둔다. 첫 줄이 우리가 적은 모양이
+     * 아니면(손으로 고쳤거나 맥락이 없다) 아무것도 바꾸지 않는다.
+     *
+     * @param was      그 맥락을 만들 때의 메타데이터 — 이름만 먼저 바뀌어 있을 수 있어 원본 파일명으로도 견준다
+     * @param now      지금의 메타데이터
+     * @param oldNames 그 밖에 첫 줄에 적혀 있을 수 있는 이름
+     */
+    public static String withStructuralLine(String context, Map<String, ?> was, Map<String, ?> now, String... oldNames) {
+        if (context == null || context.isBlank()) return context;
+        int nl = context.indexOf('\n');
+        String first = nl < 0 ? context : context.substring(0, nl);
+        String rest = nl < 0 ? "" : context.substring(nl);
+        String name = DocName.of(now, "");
+        String line = structuralLine(name, str(now.get(MetaKey.HEADING)));
+        if (line.isBlank()) return context;
+        String heading = str(was.get(MetaKey.HEADING));
+        List<String> names = new ArrayList<>(List.of(DocName.of(was, ""), str(was.get(MetaKey.FILENAME))));
+        for (String n : oldNames) names.add(str(n));
+        names.removeIf(String::isBlank);
+        for (String n : names) if (first.equals(structuralLine(n, heading))) return line + rest;
+        if (!heading.isBlank() && first.endsWith(" > " + heading)) return line + rest;
+        // 제목이 메타데이터와 다르게 적힌 줄 — 이름만 바꾼다
+        for (String n : names) if (first.equals(n) || first.startsWith(n + " > ")) return name + first.substring(n.length()) + rest;
+        return context;
     }
 
     private static String combineContext(String structural, String llmContext) {

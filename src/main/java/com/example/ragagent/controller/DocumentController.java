@@ -13,12 +13,14 @@ import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
 import com.example.ragagent.service.DocumentImageMoveService;
+import com.example.ragagent.service.DocumentRenameService;
 import com.example.ragagent.service.DocumentVersions;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.RagService;
 import com.example.ragagent.service.StorageQuotaService;
 import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.TaskType;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -104,6 +106,7 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
+        addStaleNames(docs, model);
         model.addAttribute("defaultDocVersion", versions.defaultName());
         model.addAttribute("docVersions", versions.names());
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
@@ -358,21 +361,62 @@ public class DocumentController {
         DocumentInfo doc = ragService.findDocument(ctx.userId(), docId)
                 .orElseThrow(() -> new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId));
         model.addAttribute("doc", doc);
+        model.addAttribute("staleNames", staleNames());
+        return "fragments/doc-table-body :: nameView";
+    }
+
+    private DocumentRenameService renameService;
+
+    /** 이름 바꾸기 — 세터 주입(슬라이스 테스트에는 없다). */
+    @Autowired(required = false)
+    public void setRenameService(DocumentRenameService renameService) {
+        this.renameService = renameService;
+    }
+
+    private DocumentRenameService requireRenamer() {
+        if (renameService == null) throw new IllegalStateException("이름 바꾸기를 쓸 수 없습니다");
+        return renameService;
+    }
+
+    /** 검색용 글이 옛 이름으로 남은 문서 — 조회가 실패하면 표시만 빠진다. */
+    private java.util.Set<String> staleNames() {
+        if (renameService == null) return java.util.Set.of();
+        try {
+            return renameService.outdated();
+        } catch (RuntimeException e) {
+            log.warn("[DOC-NAME] 옛 이름으로 남은 문서를 읽지 못했다: {}", e.getMessage());
+            return java.util.Set.of();
+        }
+    }
+
+    /**
+     * 문서의 이름과 판을 바꾼다(이름을 비우면 원본 파일명). 이름은 곧바로 목록 · 프롬프트 · 출처에 쓰이고, 검색용 글은 뒤에서 다시 임베딩한다 — 그 작업의
+     * 번호를 {@code HX-Trigger} 의 {@code doc-name-task} 로 알린다.
+     */
+    @PatchMapping("/ui/documents/{docId}/display-name")
+    public String updateDisplayNameUi(ThreadContext ctx, @PathVariable String docId, @RequestParam(defaultValue = "") String displayName,
+                                       @RequestParam(required = false) String edition, Locale locale, HttpServletResponse response, Model model) {
+        DocumentInfo doc = requireRenamer().rename(ctx.userId(), docId, displayName, edition);
+        auditLogger.log("document.rename", docId, Map.of("name", doc.displayLabel(), "edition", doc.edition() == null ? "" : doc.edition()));
+        String taskId = renameService.refresh(List.of(docId), locale);
+        if (taskId != null) response.setHeader("HX-Trigger", "{\"doc-name-task\":{\"taskId\":\"" + taskId + "\"}}");
+        model.addAttribute("doc", doc);
+        model.addAttribute("nameApplying", taskId != null);
         return "fragments/doc-table-body :: nameView";
     }
 
     /**
-     * Sets (blank clears) a document's display-name override — cosmetic only, the underlying
-     * docId/vector-store data/files on disk are untouched.
+     * 옛 이름으로 남은 검색용 글을 다시 만든다 — {@code docIds} 가 없으면 전부. 진행은 업로드와 같은 {@code /ui/documents/progress/{taskId}}.
+     * {@code /admin/**} 아래라 관리자 전용이다.
      */
-    @PatchMapping("/ui/documents/{docId}/display-name")
-    public String updateDisplayNameUi(ThreadContext ctx, @PathVariable String docId,
-                                       @RequestParam(defaultValue = "") String displayName, Model model) {
-        DocumentInfo doc = ragService.updateDisplayName(ctx.userId(), docId, displayName);
-        auditLogger.log("document.display_name_update", docId,
-                Map.of("displayName", doc.displayName() == null ? "" : doc.displayName()));
-        model.addAttribute("doc", doc);
-        return "fragments/doc-table-body :: nameView";
+    @PostMapping("/admin/document-names/refresh")
+    @ResponseBody
+    public Map<String, String> refreshNames(@RequestParam(required = false) List<String> docIds, Locale locale) {
+        requireUploadReady();                                    // 임베딩 서버가 설정돼 있어야 한다
+        java.util.Collection<String> ids = docIds == null || docIds.isEmpty() ? requireRenamer().outdated() : docIds;
+        String taskId = requireRenamer().refresh(ids, locale);
+        auditLogger.log("document.name_refresh", null, Map.of("documents", ids.size()));
+        return taskId == null ? Map.of() : Map.of("taskId", taskId);
     }
 
     // ── 그림 위치 (문서 하나의 그림 전부를 디스크↔DB 로) ─────────────────────────────────────────
@@ -454,7 +498,14 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
+        addStaleNames(docs, model);
         return "fragments/doc-table-body :: body";
+    }
+
+    private void addStaleNames(java.util.List<DocumentInfo> docs, Model model) {
+        java.util.Set<String> stale = staleNames();
+        model.addAttribute("staleNames", stale);
+        model.addAttribute("staleNameChunks", docs.stream().filter(d -> stale.contains(d.docId())).mapToInt(DocumentInfo::chunks).sum());
     }
 
     /**

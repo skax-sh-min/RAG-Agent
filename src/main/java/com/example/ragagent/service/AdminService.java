@@ -7,6 +7,7 @@ import com.example.ragagent.ingestion.KeywordExtractor;
 import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.ingestion.SearchTextBuilder;
 import com.example.ragagent.ingestion.VectorStoreFacade;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.VectorStoreAdminView;
 import tools.jackson.core.type.TypeReference;
@@ -109,6 +110,8 @@ public class AdminService {
                            Map<String, String> metadata) {
         public String docId()     { return metadata.getOrDefault(MetaKey.DOC_ID, ""); }
         public String filename()  { return metadata.getOrDefault(MetaKey.FILENAME, ""); }
+        /** 사람과 모델에게 보일 문서 이름 — 관리자가 정한 이름, 없으면 원본 파일명. */
+        public String docName()   { return DocName.of(metadata, ""); }
         public String pageSlide() { return metadata.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""); }
         /** "0" means no real chapter (pre-heading text, PPTX, scanned PDF) — shown blank, mirroring RetrievalService's citation logic. */
         public String chapterNo() {
@@ -809,6 +812,9 @@ public class AdminService {
             if (v == null) meta.remove(k);
             else meta.put(k, v);
         });
+        // 이름이 바뀌기 전에 만든 수정안의 맥락이 옛 이름을 되살리지 않게 — 첫 줄은 언제나 지금 이름으로 쓴다
+        Object context = meta.get(MetaKey.CHUNK_CONTEXT);
+        if (context != null) meta.put(MetaKey.CHUNK_CONTEXT, KeywordExtractor.withStructuralLine(context.toString(), row.metadata(), meta));
         return SearchTextBuilder.precompute(new Document(row.id(), text, meta));
     }
 

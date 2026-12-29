@@ -6,6 +6,7 @@ import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.ThinkingControl;
 import com.example.ragagent.llm.ThinkingSite;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.TextHash;
 import com.example.ragagent.repository.ChangeJobRepository;
@@ -266,7 +267,7 @@ public class KnowledgeEditWorkflow {
         String collection = adminService.collectionFor(versionOf(jobId));
         AdminService.ChunkRow row = adminService.getChunk(collection, chunkId);
         if (row == null || row.isCurated()) throw new IllegalArgumentException("신고된 청크를 읽지 못했습니다: " + chunkId);
-        Built b = build(jobId, instruction, intent, collection, new Judged(chunkId, row.docId(), row.filename(), ROLE_DESCRIBES, "", null), locale);
+        Built b = build(jobId, instruction, intent, collection, new Judged(chunkId, row.docId(), row.docName(), ROLE_DESCRIBES, "", null), locale);
         List<ChangeProposalRepository.NewProposal> out = b.proposal() == null ? List.of() : List.of(b.proposal());
         proposals.insertAll(out);
         return new Report(MODE_NL, instruction, intent.type(), intent.subject(), intent.content(), intent.replacement(),
@@ -424,7 +425,7 @@ public class KnowledgeEditWorkflow {
             if (id == null || already.contains(id)) continue;
             AdminService.ChunkRow row = adminService.getChunk(collection, id);
             if (row == null || row.isCurated()) continue;
-            Judged t = new Judged(id, row.docId(), row.filename(), ROLE_DESCRIBES, "", null);
+            Judged t = new Judged(id, row.docId(), row.docName(), ROLE_DESCRIBES, "", null);
             Built b = build(jobId, job.requestText(), intent, collection, t, locale);
             if (b.proposal() != null) {
                 out.add(b.proposal());
@@ -449,7 +450,7 @@ public class KnowledgeEditWorkflow {
                 case EditIntent.REVISE -> removeOrRevise(before, intent, instruction, false, locale);
                 default -> Edit.skip("지원하지 않는 유형");
             };
-            if (edit.reason() != null) return new Built(null, new Discarded(row.filename(), row.id(), edit.reason()), false);
+            if (edit.reason() != null) return new Built(null, new Discarded(row.docName(), row.id(), edit.reason()), false);
 
             String kind = edit.deleteChunk() ? ChangeProposalRepository.KIND_DELETE_CHUNK : ChangeProposalRepository.KIND_EDIT;
             String after = edit.deleteChunk() ? "" : edit.after();
@@ -462,13 +463,13 @@ public class KnowledgeEditWorkflow {
                 if (regenerated != null) { ctxAfter = regenerated[0]; kwAfter = regenerated[1]; }
             }
             String rationale = rationale(intent, edit);
-            return new Built(new ChangeProposalRepository.NewProposal(jobId, row.docId(), row.filename(), row.id(), kind,
+            return new Built(new ChangeProposalRepository.NewProposal(jobId, row.docId(), row.docName(), row.id(), kind,
                     before, after, TextHash.sha256(before), ctxAfter == null ? null : ctxBefore, ctxAfter,
                     kwAfter == null ? null : kwBefore, kwAfter, rationale, edit.opsJson(), target.role(),
                     target.quote() == null || target.quote().isBlank() ? null : target.quote(), null), null, edit.fallback());
         } catch (Exception e) {
             log.warn("[KNOWLEDGE-EDIT] 편집 실패 chunk={}: {}", row.id(), e.getMessage());
-            return new Built(null, new Discarded(row.filename(), row.id(), "편집 호출 실패"), false);
+            return new Built(null, new Discarded(row.docName(), row.id(), "편집 호출 실패"), false);
         }
     }
 
@@ -869,7 +870,7 @@ public class KnowledgeEditWorkflow {
     private static Judged judgedOf(Document d, String role, String quote, Double score) {
         Map<String, Object> m = d.getMetadata();
         String docId = String.valueOf(m.getOrDefault(MetaKey.DOC_ID, ""));
-        return new Judged(d.getId(), docId, String.valueOf(m.getOrDefault(MetaKey.FILENAME, docId)), role, quote, score);
+        return new Judged(d.getId(), docId, DocName.of(m, docId), role, quote, score);
     }
 
     private static boolean isCurated(Document d) {

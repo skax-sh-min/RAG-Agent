@@ -156,7 +156,7 @@ public class ChunkEditTool {
             if (out.size() >= max) break;
             AdminService.ChunkRow row = adminService.getChunk(collection, id);
             if (row == null || !DocumentLookupTool.readable(row, version)) continue;
-            out.add(new ChunkHit(row.id(), row.docId(), row.filename(), row.metadata().get(MetaKey.HEADING),
+            out.add(new ChunkHit(row.id(), row.docId(), row.docName(), row.metadata().get(MetaKey.HEADING),
                     snippetAround(row.fullText(), subject), DocumentLookupTool.hash(row)));
         }
         return List.copyOf(out);

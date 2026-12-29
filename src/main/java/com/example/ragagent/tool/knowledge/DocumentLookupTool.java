@@ -93,7 +93,7 @@ public class DocumentLookupTool {
                 out.add(new ContextChunk(r.id(), chunkIndex(r), i == pos, r.fullText(), hash(r)));
             }
         }
-        return new ChunkContextOutput(row.docId(), row.filename(), row.metadata().get(MetaKey.HEADING),
+        return new ChunkContextOutput(row.docId(), row.docName(), row.metadata().get(MetaKey.HEADING),
                 row.metadata().get(MetaKey.CHUNK_CONTEXT), List.copyOf(out));
     }
 

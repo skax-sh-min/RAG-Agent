@@ -131,6 +131,7 @@ class ManagementOnlyAuthorizationTest {
     @MockitoBean ChatModel chatModel;
     @MockitoBean ThreadContextResolver threadContextResolver;
     @MockitoBean RagService ragService;
+    @MockitoBean com.example.ragagent.service.DocumentRenameService renameService;
     @MockitoBean com.example.ragagent.repository.CuratedQaRepository curatedQaRepository;
     @MockitoBean IndexingProgressService progressService;
     @MockitoBean AuditLogger auditLogger;
@@ -286,7 +287,7 @@ class ManagementOnlyAuthorizationTest {
     @Test
     @DisplayName("ROLE_ADMIN + CSRF — PATCH /ui/documents/x/display-name → 200 통과")
     void adminRole_updateDisplayName_succeeds() throws Exception {
-        when(ragService.updateDisplayName(any(), any(), any())).thenReturn(
+        when(renameService.rename(any(), any(), any(), any())).thenReturn(
                 new com.example.ragagent.model.DocumentInfo("x", "file.md", "별칭", "latest", 1,
                         "2026-08-12T00:00:00Z", "sha", List.of(), List.of()));
 

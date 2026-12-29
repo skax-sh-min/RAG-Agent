@@ -328,12 +328,13 @@ public class RagService {
         // FTS5 의 UNINDEXED 라 WHERE doc_id IN (...) 이 코퍼스 전체 스캔이었다(본문까지 읽는다).
         // 이 메서드는 문서 목록·관리자 화면·/admin/chunks 페이지 넘김마다 도는 자리다.
         Map<String, List<String>> tagsByDocId = docRegistry.tagsByDocIds(docIds);
+        Map<String, String> editions = docRegistry.editions();
 
         return entries.stream()
                 .map(e -> {
                     DocRegistry.DocRegistryEntry r = e.getValue();
                     String filename = DocRegistry.filenameFromDocId(e.getKey());
-                    return new DocumentInfo(e.getKey(), filename, r.displayName(), r.version(),
+                    return new DocumentInfo(e.getKey(), filename, r.displayName(), editions.get(e.getKey()), r.version(),
                     r.chunks(), r.indexedAt(), r.sha256(),
                     tagsByDocId.getOrDefault(e.getKey(), List.of()),
                     r.errors());
@@ -346,7 +347,7 @@ public class RagService {
     public Optional<DocumentInfo> findDocument(String userId, String docId) {
         return docRegistry.findByDocId(docId, DocRegistry.SHARED).map(r -> {
             List<String> tags = docRegistry.tagsByDocIds(List.of(docId)).getOrDefault(docId, List.of());
-            return new DocumentInfo(docId, DocRegistry.filenameFromDocId(docId), r.displayName(), r.version(),
+            return new DocumentInfo(docId, DocRegistry.filenameFromDocId(docId), r.displayName(), docRegistry.editions().get(docId), r.version(),
                     r.chunks(), r.indexedAt(), r.sha256(), tags, r.errors());
         });
     }
@@ -354,39 +355,6 @@ public class RagService {
     /** Batch display-name lookup for chat citations (§ 표시 이름) — see {@link DocRegistry#findDisplayNames}. */
     public Map<String, String> findDisplayNames(Collection<String> docIds) {
         return docRegistry.findDisplayNames(docIds);
-    }
-
-    private static final int MAX_DISPLAY_NAME_LEN = 200;
-
-    /**
-     * Sets (or clears, when {@code rawDisplayName} is blank) a document's display-name override
-     * — purely cosmetic (see {@link DocRegistry.DocRegistryEntry#displayName}), never touches
-     * docId, vector-store data, or files on disk. Throws {@link IllegalArgumentException} when
-     * the document does not exist or the name exceeds {@link #MAX_DISPLAY_NAME_LEN}.
-     *
-     * <p>Checks the UPDATE's affected-row count rather than assuming success — the pre-fix version
-     * pre-checked existence with a SELECT, then returned the requested name unconditionally without
-     * ever verifying the subsequent UPDATE actually took effect, so a write that silently affected
-     * 0 rows still reported success with the new name, which reverted on the next page load. Mirrors
-     * {@link #updateDocumentTags} verifying its write below.
-     */
-    public DocumentInfo updateDisplayName(String userId, String docId, String rawDisplayName) {
-        String trimmed = rawDisplayName == null ? "" : rawDisplayName.strip();
-        if (trimmed.length() > MAX_DISPLAY_NAME_LEN) {
-            throw new IllegalArgumentException("표시 이름은 " + MAX_DISPLAY_NAME_LEN + "자를 넘을 수 없습니다");
-        }
-        String displayName = trimmed.isEmpty() ? null : trimmed;
-
-        int updated = docRegistry.updateDisplayName(docId, DocRegistry.SHARED, displayName);
-        if (updated == 0) {
-            throw new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId);
-        }
-        DocRegistry.DocRegistryEntry entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
-                .orElseThrow(() -> new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId));
-
-        List<String> tags = docRegistry.tagsByDocIds(List.of(docId)).getOrDefault(docId, List.of());
-        return new DocumentInfo(docId, DocRegistry.filenameFromDocId(docId), entry.displayName(), entry.version(),
-                entry.chunks(), entry.indexedAt(), entry.sha256(), tags, entry.errors());
     }
 
     /**

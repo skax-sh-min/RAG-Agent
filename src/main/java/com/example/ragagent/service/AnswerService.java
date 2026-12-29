@@ -4,6 +4,7 @@ import com.example.ragagent.agent.AgentGraph;
 import com.example.ragagent.agent.AgentState;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.ingestion.MarkdownNoiseNormalizer;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.ResponseMode;
 import com.example.ragagent.model.SentPrompt;
@@ -463,7 +464,7 @@ public class AnswerService {
 
     /** 문서 이름 — 버전이 둘 이상이면 {@code 이름 (9.0)}. 모델이 다른 버전의 문서로 알고 답하지 않게 한다. */
     private String promptName(Document doc, String conversationVersion) {
-        String name = String.valueOf(doc.getMetadata().getOrDefault(MetaKey.FILENAME, "unknown"));
+        String name = DocName.of(doc.getMetadata(), "unknown");
         // Tool 결과처럼 문서가 아닌 것에는 버전이 없다
         String version = doc.getMetadata().get(MetaKey.DOC_ID) == null ? null
                 : versions.labelOf(doc.getMetadata().getOrDefault(MetaKey.VERSION, conversationVersion));

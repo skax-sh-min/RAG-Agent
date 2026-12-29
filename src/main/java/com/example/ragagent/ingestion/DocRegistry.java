@@ -84,6 +84,44 @@ public class DocRegistry {
                 displayName, docId, userId);
     }
 
+    // ── 판과 검색용 글의 이름 (DOCUMENT_VERSION_DESIGN §5) ─ put() 은 둘 다 건드리지 않는다 ─────────
+
+    /** 문서마다의 판({@code v1.7}) — 적은 문서만. */
+    public Map<String, String> editions() {
+        Map<String, String> out = new HashMap<>();
+        jdbc.query("SELECT doc_id, edition FROM doc_registry WHERE edition IS NOT NULL AND edition <> ''",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> out.put(rs.getString(1), rs.getString(2)));
+        return out;
+    }
+
+    /** @param edition {@code null} 이면 지운다 */
+    public int updateEdition(String docId, String edition) {
+        return jdbc.update("UPDATE doc_registry SET edition = ? WHERE doc_id = ?", edition, docId);
+    }
+
+    /** 내용이 바뀌어 새 id 가 된 문서에 앞 문서의 판을 잇는다. */
+    public void carryEdition(String fromDocId, String toDocId) {
+        jdbc.update("UPDATE doc_registry SET edition = (SELECT edition FROM doc_registry WHERE doc_id = ?) WHERE doc_id = ? AND edition IS NULL",
+                fromDocId, toDocId);
+    }
+
+    /** 지금 색인의 검색용 글이 어느 이름으로 만들어졌는가 — {@code null} 이면 원본 파일명. */
+    public String searchName(String docId) {
+        List<String> found = jdbc.queryForList("SELECT search_name FROM doc_registry WHERE doc_id = ?", String.class, docId);
+        return found.isEmpty() ? null : found.getFirst();
+    }
+
+    public void markSearchName(String docId, String displayName) {
+        jdbc.update("UPDATE doc_registry SET search_name = ? WHERE doc_id = ?",
+                displayName == null || displayName.isBlank() ? null : displayName, docId);
+    }
+
+    /** 검색용 글이 지금 이름으로 만들어지지 않은 문서. */
+    public Set<String> docIdsWithOldSearchName() {
+        return new LinkedHashSet<>(jdbc.queryForList("SELECT doc_id FROM doc_registry "
+                + "WHERE chunks > 0 AND COALESCE(display_name, '') <> COALESCE(search_name, '') ORDER BY doc_id", String.class));
+    }
+
     /** Updates only the search-scope tags, leaving every other column untouched (same shape as
      *  {@link #updateDisplayName}). {@code tagsCsv} 는 {@code TagUtils.toMetaValue()} 형식이며
      *  빈 문자열은 "태그 없음"이다(NULL 과 다르다 — 클래스 설명 참조).

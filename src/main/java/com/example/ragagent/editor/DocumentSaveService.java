@@ -543,7 +543,6 @@ public class DocumentSaveService {
 
     private static Map<String, Object> chunkMeta(AdminService.ChunkRow base, AdminService.ChunkRow own, String text, Map<String, Object> section, int index, String time) {
         Map<String, Object> m = new HashMap<>(base.metadata());
-        String breadcrumb = KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)));
         if (own == null) {
             for (String k : List.of(MetaKey.IMAGE_PATHS, MetaKey.EDITED_AT, MetaKey.EXCERPT_KEYWORDS, MetaKey.CHUNK_CONTEXT, "section")) m.remove(k);
         }
@@ -560,10 +559,8 @@ public class DocumentSaveService {
         String images = AdminService.syncImagePaths(own == null ? null : own.metadata().get(MetaKey.IMAGE_PATHS), own == null ? null : own.fullText(), text);
         if (images == null) m.remove(MetaKey.IMAGE_PATHS);
         else m.put(MetaKey.IMAGE_PATHS, images);
-        String now = KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)));
-        String context = own == null ? now : own.metadata().getOrDefault(MetaKey.CHUNK_CONTEXT, "");
-        if (own != null && !breadcrumb.isBlank() && (context.equals(breadcrumb) || context.startsWith(breadcrumb + "\n"))) context = now + context.substring(breadcrumb.length());
-        m.put(MetaKey.CHUNK_CONTEXT, context);
+        m.put(MetaKey.CHUNK_CONTEXT, own == null ? KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)))
+                : KeywordExtractor.withStructuralLine(own.metadata().getOrDefault(MetaKey.CHUNK_CONTEXT, ""), base.metadata(), m));
         return m;
     }
 
