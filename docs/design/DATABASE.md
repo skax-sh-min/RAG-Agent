@@ -201,7 +201,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `answer_share` | REAL | | 응답 참여도 0~1 (`AnswerAttribution`). NULL = 측정 못 함 — 그 경우 재사용 검증은 출처 전체를 봅니다 |
 | `invalidated_at` | TEXT | | `status`가 `active`를 벗어난 시각 |
 | `hidden_at` | TEXT | | 사용자가 "현재 대화에서 이 청크 제거"로 숨긴 시각 — **표시 전용**이라 재사용 검증은 이 값을 보지 않습니다 |
-| `filename`, `page_or_slide`, `chapter_no` | TEXT | | 턴 저장 시점의 위치 스냅샷 — 청크가 사라져 라이브 조인이 비었을 때만 씁니다 |
+| `filename`, `page_or_slide`, `chapter_no` | TEXT | | 턴 저장 시점의 위치 스냅샷 — 청크가 사라져 라이브 조인이 비었을 때 씁니다. `chapter_no` 는 지금 번호와 달라졌을 때 "답변 당시" 번호로도 씁니다 |
 
 인덱스: `idx_turn_source_turn(turn_id)`, `idx_turn_source_chunk(chunk_id)`
 
@@ -743,10 +743,10 @@ ORDER BY knn.distance
 | `sha256` | 문자열 | 원본 파일 SHA-256 | — | |
 | `collected_at` | 문자열 | 인덱싱 시각 (ISO-8601 UTC) — 청크 재인덱싱(↺)도 갱신 | — | `/admin` 청크 목록의 수정일시 = `edited_at` 과 이 값 중 더 최신(`ChunkRow.lastModifiedAt()`) |
 | `chunk_index` | 정수 | 문서 안 순번 (0부터) | 분할 순번 | 페이지와 별개인 안정적 청크 순번 |
-| `page_or_slide` | 정수 | 페이지·슬라이드 번호 (없으면 청크 순번+1) | `1` | 출처 라벨 `p.N` |
+| `page_or_slide` | 정수 | 페이지·슬라이드 번호 — **pptx · pdf 만 뜻이 있다**. docx · md · txt 는 1(없으면 청크 순번+1)이 들어 있고 `SourcePage` 가 숨긴다 | `1` | 출처 라벨 `p.N` |
 | `chapter_no` | 문자열 | `1.5.3` 형식 (H2~H6 기준), 헤딩 이전 구간·PPTX는 `0` | — | 출처 라벨 `ch N` (`0`이면 페이지로 대신) |
 | `heading` | 문자열 | 청크가 속한 섹션 제목 | — | `chunk_context`의 구조적 맥락 재료 |
-| `heading_page` | 정수 | DOCX 헤딩이 시작하는 페이지 | — | |
+| `heading_page` | 정수 | 예전 변환 MD 의 `[헤딩페이지: N]` — 지금은 만들지 않고 보이는 곳도 없다 | — | |
 | `section` | 정수 | 로더가 매긴 섹션 순번 | — | `MetaKey`에 없는 키입니다 — 청크 편집은 저장본 위에 병합하므로 보존됩니다 |
 | `image_paths` | 문자열 (CSV) | 청크 본문에 남은 이미지 마커의 경로 — 관리자가 본문을 고치면 **사라진 마커의 경로만 빼고 새 마커를 더해** 맞춘다(`AdminService.mergeEditableMeta`; 마커 없이 이 값만 가진 스캔 PDF 청크는 그대로) | 본문 이미지 마커의 경로 | 답변 말풍선 썸네일 |
 | `tags` | 문자열 (CSV) | 문서 태그 | 제안 태그 | 태그 필터(`filterByTags`). 태그가 없으면 키 자체가 없습니다 |
