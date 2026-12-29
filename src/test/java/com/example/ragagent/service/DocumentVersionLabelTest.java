@@ -79,12 +79,13 @@ class DocumentVersionLabelTest {
     }
 
     @Test
-    @DisplayName("프롬프트의 문서 이름 — 버전이 여럿이면 (9.0) 이 붙고, 하나면 예전과 같고, 문서가 아닌 것(Tool 결과)에는 붙지 않는다")
+    @DisplayName("프롬프트의 문서 이름 — 버전이 여럿이면 (9.0) 이 붙고, 하나면 이름만이고, 문서가 아닌 것(Tool 결과)에는 붙지 않는다. 쪽은 원본에 쪽이 있는 형식에만")
     void promptLabel() {
         List<String> prompts = new ArrayList<>();
         answerService(prompts, versions(true)).execute(ask(List.of(GUIDE,
+                new Document("c2", "스레드는 50 개입니다.", Map.of(MetaKey.DOC_ID, "slides.pptx_1", MetaKey.FILENAME, "slides.pptx", MetaKey.PAGE_OR_SLIDE, 7, MetaKey.VERSION, "9.0")),
                 new Document("tool-queryCatalog", "[]", Map.of(MetaKey.FILENAME, "Tool: queryCatalog", MetaKey.PAGE_OR_SLIDE, "-")))));
-        assertThat(prompts.getFirst()).contains("[guide.md (9.0) | p.1]").contains("[Tool: queryCatalog | p.-]");
+        assertThat(prompts.getFirst()).contains("[guide.md (9.0)]\n").contains("[slides.pptx (9.0) | p.7]\n").contains("[Tool: queryCatalog]\n");
 
         prompts.clear();
         answerService(prompts, versions(false)).execute(ask(List.of(GUIDE)));
@@ -99,7 +100,7 @@ class DocumentVersionLabelTest {
         List<String> prompts = new ArrayList<>();
         answerService(prompts, versions(true)).execute(ask(List.of(new Document("c1", GUIDE.getText(), meta))));
         assertThat(prompts).isNotEmpty().allSatisfy(p -> assertThat(p).doesNotContain("guide.md"));
-        assertThat(prompts.getFirst()).contains("[개발가이드 (9.0) | p.1]");
+        assertThat(prompts.getFirst()).contains("[개발가이드 (9.0)]\n");
     }
 
     @Test

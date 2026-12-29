@@ -98,12 +98,20 @@ class KnowledgeSearchToolTest {
         assertThat(out.hits()).extracting(KnowledgeSearchTool.Hit::chunkId).containsExactly("c2", "c1");
         assertThat(out.hits().get(0).score()).isEqualTo(-1.5);
         assertThat(out.hits().get(0).file()).isEqualTo("d2.md");
-        assertThat(out.hits().get(0).page()).isEqualTo("3");
+        assertThat(out.hits().get(0).page()).as("md 에는 쪽이 없다").isEqualTo("");
         assertThat(out.lowConfidence()).isTrue();
         assertThat(out.totalHits()).isEqualTo(2);
 
         when(crossEncoder.rerank(anyString(), anyList(), anyInt())).thenReturn(List.of(new Ranked(doc("c1", "d1", "A"), 2.0)));
         assertThat(tool(true).searchKnowledge("질문", null, null, null, caller.toContext()).lowConfidence()).isFalse();
+    }
+
+    @Test
+    @DisplayName("쪽은 원본에 쪽이 있는 형식에만 — pptx 는 슬라이드 번호가 나온다")
+    void pageOnlyForPagedDocuments() {
+        candidates(new Document("c1", "A", Map.of("doc_id", "d1", "filename", "d1.pptx", "page_or_slide", "3")), doc("c2", "d2", "B"));
+        assertThat(tool(false).searchKnowledge("질문", null, null, null, caller.toContext()).hits())
+                .extracting(KnowledgeSearchTool.Hit::page).containsExactly("3", "");
     }
 
     @Test

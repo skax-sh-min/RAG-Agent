@@ -8,6 +8,7 @@ import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.ResponseMode;
 import com.example.ragagent.model.SentPrompt;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.llm.LlmProvider;
@@ -460,6 +461,12 @@ public class AnswerService {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /** 문서 하나의 머리표 — 쪽은 원본에 쪽이 있는 형식(pptx · pdf)에만 붙는다({@link SourcePage}). 없는 쪽을 적으면 모델이 답변에 옮긴다. */
+    private String promptLabel(Document doc, String conversationVersion) {
+        String page = SourcePage.of(doc.getMetadata());
+        return "[" + promptName(doc, conversationVersion) + (page == null ? "" : " | p." + page) + "]";
     }
 
     /** 문서 이름 — 버전이 둘 이상이면 {@code 이름 (9.0)}. 모델이 다른 버전의 문서로 알고 답하지 않게 한다. */
@@ -1447,9 +1454,7 @@ public class AnswerService {
                     // instead of leaking the "curated_qa | p.1" placeholder metadata into the prompt.
                     String label = "curated_qa".equals(doc.getMetadata().get(MetaKey.DOC_TYPE))
                             ? "[큐레이션 Q&A]"
-                            : "[%s | p.%s]".formatted(
-                                    promptName(doc, state.version()),
-                                    String.valueOf(doc.getMetadata().getOrDefault(MetaKey.PAGE_OR_SLIDE, "?")));
+                            : promptLabel(doc, state.version());
                     // Normalized (no context header, §10.1) — decorative markdown is stripped so it
                     // doesn't consume prompt tokens; the stored/displayed text elsewhere stays raw.
                     // 정규화는 fitToBudget() 이 예산을 재면서 이미 해 두었다(SizedDoc).

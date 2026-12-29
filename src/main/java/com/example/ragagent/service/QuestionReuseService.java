@@ -3,6 +3,7 @@ package com.example.ragagent.service;
 import com.example.ragagent.ingestion.CuratedTextUtils;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.model.UtcTime;
 import com.example.ragagent.repository.CuratedQaRepository;
@@ -548,7 +549,7 @@ public class QuestionReuseService {
             // 대신 왜 비었는지를 보여준다.
             preview = DELETED_CHUNK_PREVIEW;
         }
-        return new SourceRef(label, preview, row.chunkId(), row.docId(), page,
+        return new SourceRef(label, preview, row.chunkId(), row.docId(), SourcePage.raw(meta),
                 null, null, null, null, stale, false);
     }
 

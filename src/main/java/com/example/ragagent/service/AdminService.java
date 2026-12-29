@@ -9,6 +9,7 @@ import com.example.ragagent.ingestion.SearchTextBuilder;
 import com.example.ragagent.ingestion.VectorStoreFacade;
 import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.VectorStoreAdminView;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -112,7 +113,8 @@ public class AdminService {
         public String filename()  { return metadata.getOrDefault(MetaKey.FILENAME, ""); }
         /** 사람과 모델에게 보일 문서 이름 — 관리자가 정한 이름, 없으면 원본 파일명. */
         public String docName()   { return DocName.of(metadata, ""); }
-        public String pageSlide() { return metadata.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""); }
+        /** 쪽이 없는 형식(docx · md · txt)은 빈칸. */
+        public String pageSlide() { return Objects.requireNonNullElse(SourcePage.of(metadata), ""); }
         /** "0" means no real chapter (pre-heading text, PPTX, scanned PDF) — shown blank, mirroring RetrievalService's citation logic. */
         public String chapterNo() {
             String v = metadata.getOrDefault(MetaKey.CHAPTER_NO, "");
