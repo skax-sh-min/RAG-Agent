@@ -82,6 +82,12 @@ public class VectorStoreFacade {
         return provider.embed(docs);
     }
 
+    public List<float[]> embed(List<Document> docs, BiConsumer<Integer, Integer> onProgress) {
+        if (docs == null || docs.isEmpty()) return List.of();
+        requireReady();
+        return provider.embed(docs, onProgress);
+    }
+
     public void write(String version, List<Document> docs, List<float[]> embeddings) {
         if (docs == null || docs.isEmpty()) return;
         if (embeddings == null || embeddings.size() != docs.size()) throw new IllegalArgumentException("청크와 임베딩의 수가 다릅니다");

@@ -34,8 +34,8 @@ import java.util.Set;
  * {@code failed}) → ④ 적용된 것이 있을 때만 {@link MarkdownWriteBack}(문서의 어느 청크에도 바꿀 말이 안 남았을 때만). 승인 없이는 어느 단계도 오지
  * 않는다 — {@link #approveAndApply}/{@link #applyApproved} 는 {@code approved} 상태의 수정안만 본다.
  *
- * <p>알려진 한계: 이 서비스의 잠금은 같은 서비스끼리만 겹침을 막는다 — 같은 문서의 {@code ↺ 재인덱싱}과 동시에 돌면 막지 못한다(재인덱싱은 청크 id 를
- * 바꾸므로 대기 중인 수정안은 {@code stale} 이 된다). 원본 파일(DOCX/PDF)은 고치지 않는다 — 다시 올리면 수정은 사라진다.
+ * <p>알려진 한계: 이 서비스의 잠금은 같은 서비스끼리만 겹침을 막는다 — 같은 문서의 {@code ↺ 재인덱싱}과 동시에 돌면 막지 못한다(재인덱싱으로 글이 바뀐
+ * 청크의 대기 중인 수정안은 {@code stale} 이 된다). 원본 파일(DOCX/PDF)은 고치지 않는다 — 다시 올리면 수정은 사라진다.
  */
 @Service
 public class ChangeApplyService {

@@ -113,7 +113,7 @@ class DocumentHistoryTest extends IndexingHarness {
         String id = upload("guide.md", V9, "9.0", null).docId();
         List<String> ids = column("spring_doc_id", id);
         indexer.reindexFromMd(id);
-        assertThat(column("spring_doc_id", id)).doesNotContainAnyElementsOf(ids);
+        assertThat(column("spring_doc_id", id)).as("글이 같은 청크는 id 도 같다").isEqualTo(ids);
         registry.updateDisplayName(id, "shared", "안내서");
         Snapshot s = snapshots.list(id).getFirst().snapshot();
         assertThat(s.reason()).isEqualTo("reindex");

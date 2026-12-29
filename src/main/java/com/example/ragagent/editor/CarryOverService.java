@@ -362,7 +362,7 @@ public class CarryOverService implements CarryOver {
 
         Map<String, Document> stored = x.stored();
         Map<String, Document> byText = new HashMap<>();
-        d.chunks().forEach(c -> byText.putIfAbsent(sameText(c.fullText()), stored.get(c.id())));
+        d.chunks().forEach(c -> byText.putIfAbsent(ChunkMatch.key(c.fullText()), stored.get(c.id())));
 
         boolean keepIds = r.replaces() != null && vectorStore.transactional();
         SectionIndex sections = edits.sections(d, plan.lines());
@@ -372,7 +372,7 @@ public class CarryOverService implements CarryOver {
             if (i.kind() == EditPlanner.Kind.GONE) continue;
             Document own = i.from() < 0 ? null : stored.get(d.chunks().get(i.from()).id());
             boolean same = i.kind() == EditPlanner.Kind.SAME || i.kind() == EditPlanner.Kind.FOLLOW;
-            Document source = same ? own : byText.get(sameText(i.text()));
+            Document source = same ? own : byText.get(ChunkMatch.key(i.text()));
             String id = keepIds && own != null ? own.getId() : UUID.randomUUID().toString();
             if (keepIds && own != null) kept.add(id);
             made.add(new Made(chunk(r, x, i, id, made.size(), own, source, sections, name, tags, searchName), source, source == null, own == null));
@@ -416,19 +416,6 @@ public class CarryOverService implements CarryOver {
         Object keywords = notes == null ? null : notes.getMetadata().get(MetaKey.EXCERPT_KEYWORDS);
         if (keywords != null) m.put(MetaKey.EXCERPT_KEYWORDS, keywords);
         return new Document(id, x.images().toNew(i.text()), m);
-    }
-
-    /** 글이 같은 청크를 찾는 열쇠 — 제목 번호와 공백은 보지 않는다. */
-    private static String sameText(String text) {
-        List<String> lines = MdLines.split(text);
-        int[] fence = MdLines.fenceOpen(lines);
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < lines.size(); i++) {
-            if (MdLines.empty(lines.get(i))) continue;
-            int level = fence[i] < 0 ? MdLines.headingLevel(lines.get(i)) : 0;
-            sb.append(level > 0 ? level + " " + HeadingPaths.normal(lines.get(i).substring(level)) : MdLines.norm(lines.get(i))).append('\n');
-        }
-        return sb.toString();
     }
 
     /** 검색용 글이 그대로인 청크는 벡터를 가져오고, 나머지만 임베딩한다. */
