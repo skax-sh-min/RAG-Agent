@@ -1,13 +1,13 @@
 <!-- 올리기 전에 견준 결과(DOCUMENT_VERSION_DESIGN §7.3) — documents.html 의 파일 행 아래에 놓인다. 입력은 js/document-carry.js 가 올릴 때 함께 보낸다. -->
 <div th:fragment="result" class="doc-compare small" th:attr="data-replaces=${replaces}" th:with="r=${result.report()}">
     <div th:if="${replaces != null}" class="mb-1">
-        <i class="bi bi-arrow-left-right me-1"></i><span th:text="#{compare.replaces(${replacesName})}">새 판으로 바꿉니다</span>
+        <i class="bi bi-arrow-left-right me-1"></i><span th:text="#{compare.replaces(${replacesName})}">이 파일로 교체합니다</span>
         <button type="button" class="btn btn-sm btn-link p-0 ms-1 align-baseline" data-carry="separate" th:text="#{compare.separate}">따로 올리기</button>
     </div>
     <div th:if="${replaces == null and result.replace() != null}" class="mb-1 text-warning-emphasis">
         <i class="bi bi-exclamation-triangle me-1"></i><span th:text="#{compare.same-version(${result.replaceName()}, ${result.replace().percent()})}">같은 버전에 닮은 문서가 있습니다</span>
         <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-carry="replace" th:attr="data-doc-id=${result.replace().docId()}"
-                th:text="#{compare.replace}">새 판으로 바꾸기</button>
+                th:text="#{compare.replace}">이 파일로 교체</button>
     </div>
     <div th:if="${r == null}" class="text-muted" th:text="${supported == true} ? #{compare.none} : (${replaces != null} ? #{compare.unsupported-replace} : #{compare.unsupported})">이어받을 문서가 없습니다</div>
     <th:block th:if="${r != null}">
@@ -38,11 +38,11 @@
 
 <!-- 이름이 비슷한 문서가 있을 때의 물음(EditionName) — 답하지 않으면 따로 올린다. 이름을 붙인 문서는 원본 파일명도 보인다: 파일 이름으로 찾은 것이라 그래야 견줄 수 있다 -->
 <div th:fragment="ask" class="doc-compare doc-ask small">
-    <div><i class="bi bi-question-circle me-1"></i><span th:text="#{compare.ask}">새 판인가요?</span></div>
+    <div><i class="bi bi-question-circle me-1"></i><span th:text="#{compare.ask}">기존 문서를 고친 파일인가요?</span></div>
     <div th:each="d : ${documents}" class="mt-1">
         <span class="fw-semibold" th:text="${d.displayLabel()}">문서</span>
         <span class="text-muted" th:if="${d.displayLabel() != d.filename()}" th:text="${'(' + d.filename() + ')'}">(파일)</span>
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-carry="replace" th:attr="data-doc-id=${d.docId()}" th:text="#{compare.replace}">이 파일로 바꾸기</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-carry="replace" th:attr="data-doc-id=${d.docId()}" th:text="#{compare.replace}">이 파일로 교체</button>
     </div>
 </div>
 

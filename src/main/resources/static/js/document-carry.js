@@ -1,6 +1,6 @@
-/* 이전 판에서 이어받기(DOCUMENT_VERSION_DESIGN §7.3) — 올리기 전에 견준 결과를 파일 행 아래에 보이고, 거기서 고른 것을 올릴 때 함께 보낸다. documents.html 이 쓴다. */
+/* 이전 파일에서 이어받기(DOCUMENT_VERSION_DESIGN §7.3) — 올리기 전에 견준 결과를 파일 행 아래에 보이고, 거기서 고른 것을 올릴 때 함께 보낸다. documents.html 이 쓴다. */
 
-/** 문서 행의 [새 판]으로 고른, 바꿀 문서 — 다음에 고르는 파일 하나에만 쓴다. */
+/** 문서 행의 [파일 교체]으로 고른, 바꿀 문서 — 다음에 고르는 파일 하나에만 쓴다. */
 let replaceTarget = null;
 
 function carryBox(i) {
@@ -27,7 +27,7 @@ function editionHint(i, params) {
 }
 
 /**
- * 이 버전에 이름이 비슷한 문서가 있으면 새 판인지 묻는다 — 파일 이름만 보고, 답하지 않으면 따로 올린다. 묻지 못해도 올리기는 그대로다.
+ * 이 버전에 이름이 비슷한 문서가 있으면 그 문서를 고친 파일인지 묻는다 — 파일 이름만 보고, 답하지 않으면 따로 올린다. 묻지 못해도 올리기는 그대로다.
  * @returns 물었는가
  */
 async function askEdition(i) {
@@ -102,7 +102,7 @@ function showCarried(i, message) {
     box.textContent = message;
 }
 
-/** 문서 행의 [새 판] — 파일을 고르면 그 문서를 바꿀 파일로 놓는다. */
+/** 문서 행의 [파일 교체] — 파일을 고르면 그 문서를 바꿀 파일로 놓는다. */
 function pickNewEdition(btn) {
     if (uploadSkips) {
         showToast(PAGE_I18N.uploadBusy, 'warning');

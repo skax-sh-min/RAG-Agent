@@ -97,7 +97,7 @@ public class DocumentRenameService {
      */
     public DocumentInfo rename(String userId, String docId, String rawName, String rawEdition) {
         String name = clean(rawName, MAX_NAME, "이름은 " + MAX_NAME + "자까지 쓸 수 있습니다.");
-        String edition = clean(rawEdition, MAX_EDITION, "판은 " + MAX_EDITION + "자까지 쓸 수 있습니다.");
+        String edition = clean(rawEdition, MAX_EDITION, "개정 번호는 " + MAX_EDITION + "자까지 쓸 수 있습니다.");
         if (DocRegistry.filenameFromDocId(docId).equals(name)) name = null;
         String newName = name;
         try (DocumentWriteLocks.Lease lease = locks.tryAcquire(docId)) {
