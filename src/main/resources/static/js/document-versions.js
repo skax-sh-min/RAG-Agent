@@ -6,13 +6,11 @@
 let versionTaskRunning = false;
 let versionTaskDone = false;
 
-/** @param action rename | move   @param to 새 이름을 이미 받았으면(첫 버전 나누기) — 미리보기까지 바로 연다 */
+/** @param action rename | move   @param to 새 이름을 이미 받았으면(첫 버전 나누기) — 서버가 미리보기까지 그려 준다 */
 function openVersionDialog(action, from, to) {
     const query = new URLSearchParams({ action, from, to: to || '' });
-    htmx.ajax('GET', '/admin/versions/dialog?' + query, { target: '#version-modal-body', swap: 'innerHTML' }).then(() => {
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('versionModal')).show();
-        if (to) htmx.trigger('#version-form', 'submit');
-    });
+    htmx.ajax('GET', '/admin/versions/dialog?' + query, { target: '#version-modal-body', swap: 'innerHTML' })
+        .then(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('versionModal')).show());
 }
 
 async function startVersionTask(form) {

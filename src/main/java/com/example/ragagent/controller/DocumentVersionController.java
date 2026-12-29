@@ -75,11 +75,12 @@ public class DocumentVersionController {
         return "fragments/doc-versions :: card";
     }
 
-    /** 이름 바꾸기 · 옮기기 다이얼로그의 본문. */
+    /** 이름 바꾸기 · 옮기기 다이얼로그의 본문 — 새 이름을 이미 받았으면(첫 버전 나누기) 미리보기까지. */
     @GetMapping("/admin/versions/dialog")
     public String dialog(ThreadContext ctx, @RequestParam String action, @RequestParam String from,
-                         @RequestParam(defaultValue = "") String to, Model model) {
+                         @RequestParam(defaultValue = "") String to, Locale locale, Model model) {
         boolean rename = isRename(action);
+        if (rename && !to.isBlank()) showPlan(service.planRename(from, to), locale, model);
         model.addAttribute("rename", rename);
         model.addAttribute("from", from);
         model.addAttribute("to", to);
@@ -93,10 +94,13 @@ public class DocumentVersionController {
     @PostMapping("/admin/versions/plan")
     public String plan(@RequestParam String action, @RequestParam String from, @RequestParam(defaultValue = "") String to,
                        @RequestParam(name = "docIds", required = false) List<String> docIds, Locale locale, Model model) {
-        Plan plan = isRename(action) ? service.planRename(from, to) : service.planMove(docIds == null ? List.of() : docIds, to);
+        showPlan(isRename(action) ? service.planRename(from, to) : service.planMove(docIds == null ? List.of() : docIds, to), locale, model);
+        return "fragments/doc-versions :: plan";
+    }
+
+    private void showPlan(Plan plan, Locale locale, Model model) {
         model.addAttribute("plan", plan);
         model.addAttribute("blockers", texts(plan.blockers(), locale));
-        return "fragments/doc-versions :: plan";
     }
 
     @PostMapping("/admin/versions/rename")

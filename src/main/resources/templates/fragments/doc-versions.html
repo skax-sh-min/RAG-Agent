@@ -76,8 +76,9 @@
         <div class="border rounded px-2 py-1 overflow-auto" style="max-height:240px;">
             <div class="form-check" th:each="d, i : ${documents}">
                 <input type="checkbox" class="form-check-input" name="docIds" th:id="'version-doc-' + ${i.index}" th:value="${d.docId()}"/>
-                <label class="form-check-label small text-break" th:for="'version-doc-' + ${i.index}"
-                       th:text="${#strings.isEmpty(d.displayName())} ? ${d.filename()} : ${d.displayName()}" th:title="${d.filename()}">문서</label>
+                <label class="form-check-label small text-break" th:for="'version-doc-' + ${i.index}"><th:block th:text="${#strings.isEmpty(d.displayName())} ? ${d.filename()} : ${d.displayName()}">문서</th:block>
+                    <!-- 막는 까닭은 원본 파일명으로 말하므로 여기에도 적는다 -->
+                    <span th:unless="${#strings.isEmpty(d.displayName())}" class="text-muted" th:text="${d.filename()}">원본 파일명</span></label>
             </div>
         </div>
     </fieldset>
@@ -94,7 +95,7 @@
     </datalist>
     <div class="form-text" th:text="${rename} ? #{version.dialog.rename.hint} : #{version.dialog.move.hint}">설명</div>
 
-    <div id="version-plan" class="mt-3"></div>
+    <div id="version-plan" class="mt-3"><th:block th:if="${plan != null}"><div th:replace="~{fragments/doc-versions :: plan}"></div></th:block></div>
 </form>
 
 <div th:fragment="plan">

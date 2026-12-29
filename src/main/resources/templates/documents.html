@@ -64,7 +64,7 @@
                     <!-- 목록에서 고른다 — 글자로 치면 오타 하나가 새 버전이 된다. 새 버전은 마지막 항목(값이 빈 것)을 골라 이름을 쓴다 -->
                     <div class="input-group input-group-sm" style="width: auto;">
                         <label class="input-group-text" for="version-select" th:text="#{doc.version.label}">Version</label>
-                        <select id="version-select" class="form-select" style="max-width: 200px;">
+                        <select id="version-select" class="form-select" style="flex: 0 1 auto; width: auto; max-width: 200px;">
                             <option th:each="v : ${docVersions}" th:value="${v}" th:text="${v}" th:selected="${v == defaultDocVersion}"></option>
                             <option value="" th:text="#{doc.version.new}">New version</option>
                         </select>

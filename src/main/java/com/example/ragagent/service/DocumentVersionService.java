@@ -49,8 +49,8 @@ public class DocumentVersionService {
     static final Duration ANSWER_WAIT = Duration.ofSeconds(60);
     /** 답변 뒤 정리(제목 · 요약)를 기다리는 시간 — 넘기면 그냥 한다. 놓쳐도 제목 하나가 "새 대화"로 남을 뿐이다. */
     private static final Duration AFTER_ANSWER_WAIT = Duration.ofSeconds(10);
-    /** 청크 하나를 옮기는 시간 — 실측 2,388개 3.3초. */
-    private static final double MILLIS_PER_CHUNK = 1.4;
+    /** 청크 하나를 옮기는 시간 — 실측 2,388개에 1.3초(DB 가 캐시에 있을 때)~6초(앱을 막 띄웠을 때). 긴 쪽으로 말한다. */
+    private static final double MILLIS_PER_CHUNK = 2.5;
     /** 버전을 정해 두고 오래 도는 작업 — 도중에 이름이 바뀌면 그 뒤의 검색이 0건이 된다. */
     private static final List<RunningWork.Kind> BLOCKING = List.of(RunningWork.Kind.IMPACT_ANALYSIS, RunningWork.Kind.CHANGE_DRAFT,
             RunningWork.Kind.CHANGE_APPLY, RunningWork.Kind.CHUNK_REINDEX, RunningWork.Kind.IMAGE_MOVE);

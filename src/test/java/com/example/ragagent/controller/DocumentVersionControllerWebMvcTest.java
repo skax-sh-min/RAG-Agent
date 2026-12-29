@@ -130,9 +130,12 @@ class DocumentVersionControllerWebMvcTest {
                 new DocumentInfo("id-a", "a.md", "설치 안내", "9.0", 1, "t", "s", List.of(), List.of()),
                 new DocumentInfo("id-b", "b.md", null, "10.0 #1", 1, "t", "s", List.of(), List.of())));
         String move = html(get("/admin/versions/dialog").param("action", "move").param("from", "9.0"));
-        assertThat(move).contains("value=\"id-a\"").contains("설치 안내").doesNotContain("id-b").contains("<option value=\"10.0 #1\">");
-        String rename = html(get("/admin/versions/dialog").param("action", "rename").param("from", "latest").param("to", "9.0"));
-        assertThat(rename).contains("“latest” 의 이름 바꾸기").containsPattern("name=\"to\"[^>]*value=\"9.0\"").doesNotContain("docIds");
+        assertThat(move).contains("value=\"id-a\"").contains("설치 안내").contains(">a.md</span>").doesNotContain("id-b").contains("<option value=\"10.0 #1\">");
+        String rename = html(get("/admin/versions/dialog").param("action", "rename").param("from", "latest"));
+        assertThat(rename).contains("“latest” 의 이름 바꾸기").doesNotContain("docIds").doesNotContain("startVersionTask");
+        when(service.planRename("latest", "9.0")).thenReturn(plan(true, List.of()));
+        assertThat(html(get("/admin/versions/dialog").param("action", "rename").param("from", "latest").param("to", "9.0")))
+                .as("이름을 이미 받았으면 미리보기까지").containsPattern("name=\"to\"[^>]*value=\"9.0\"").contains("startVersionTask(this.form)");
         mvc.perform(get("/admin/versions/dialog").param("action", "drop").param("from", "9.0").with(user(ADMIN))).andExpect(status().isBadRequest());
     }
 
@@ -141,7 +144,7 @@ class DocumentVersionControllerWebMvcTest {
     void planFragment() throws Exception {
         when(service.planRename("latest", "9.0")).thenReturn(plan(true, List.of("c.docx")));
         String ok = html(post("/admin/versions/plan").param("action", "rename").param("from", "latest").param("to", "9.0"));
-        assertThat(ok).contains("latest → 9.0").contains("문서 2개, 청크 2,388개").contains("대화 7개").contains("약 4초").contains("c.docx")
+        assertThat(ok).contains("latest → 9.0").contains("문서 2개, 청크 2,388개").contains("대화 7개").contains("4초쯤").contains("c.docx")
                 .contains("startVersionTask(this.form)");
 
         when(service.planMove(List.of("a", "b"), "10.0")).thenReturn(plan(false, List.of(), new Why("file-exists", List.of("a.md", "10.0")), new Why("work-running", List.of())));
