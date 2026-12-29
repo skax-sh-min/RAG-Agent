@@ -197,6 +197,7 @@ Flow:
 | `export/ChunkReassembler.java` | § 문서 내보내기 — `ChunkSplitter` 의 검색용 중복을 역순으로 되돌리는 순수 클래스 [↗](docs/PITFALLS.md#exportchunkreassemblerjava) |
 | `export/ExportPreprocessor.java` | § 문서 내보내기 — 인덱싱 마커를 독자용 마크다운으로 재작성(이미지·페이지·도형 마커) [↗](docs/PITFALLS.md#exportexportpreprocessorjava) |
 | `export/DocxRenderer.java` | § 문서 내보내기 — `ExportPreprocessor` 가 내는 것만 다루는 줄 단위 POI 렌더러. 쪽 번호는 Word 가 정하므로 자동 목차(`TOC`)와 바닥글(`PAGE / NUMPAGES`)을 **필드**로만 넣는다 [↗](docs/PITFALLS.md#exportdocxrendererjava) |
+| `export/ExportStamp.java` | § 문서 내보내기 — 어느 문서의 언제 모습인지 적는 한 줄(`이름 (버전) · 판 · 날짜 내보냄`). DOCX 는 머리글, MD · TXT 는 첫 줄이고, 다시 올리면 `TextFiles.content()` 가 걷는다 [↗](docs/PITFALLS.md#exportdocxrendererjava) |
 | `export/PlainTextRenderer.java` | § 문서 내보내기 — TXT format: strips markdown syntax, keeps code-fence contents. Blockquote markers must strip **before** heading markers — a Vision `[이미지 설명: ...]` can itself contain a markdown heading (`"> ### 옵션 1"`), so heading-first stripping would leave a stranded `###` |
 | `export/ExportFormat.java` | § 문서 내보내기 — `MD`/`TXT`/`DOCX` enum + content types; `parse()` rejects unknown/blank input (400 via `GlobalExceptionHandler`). No `PPTX` — rebuilding slides from reassembled prose needs slide-boundary/layout rules the chunk data doesn't carry |
 | `ingestion/ChunkOverlapBackfill.java` | `ApplicationReadyEvent` — `doc_registry.chunk_overlap` 이 `NULL` 인 기존 문서를 채운다 [↗](docs/PITFALLS.md#ingestionchunkoverlapbackfilljava) |
