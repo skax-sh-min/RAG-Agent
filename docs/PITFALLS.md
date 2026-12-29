@@ -315,7 +315,7 @@ G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면
 
 ### `ingestion/KeywordExtractor.java`
 
-청크당 키워드 **+ 맥락**을 LLM 한 번에(§10.1 Contextual Retrieval — `MetaKey.CHUNK_CONTEXT` = 구조적 `"{filename} > {heading}"` + LLM 1~2문장). 타임아웃/실패 시 키워드는 TF, 맥락은 구조적 값으로 폴백한다.
+청크당 키워드 **+ 맥락**을 LLM 한 번에(§10.1 Contextual Retrieval — `MetaKey.CHUNK_CONTEXT` = 구조적 `"{문서 이름} > {heading}"` + LLM 1~2문장). 타임아웃/실패 시 키워드는 TF, 맥락은 구조적 값으로 폴백한다.
 
 ### `service/MarkdownCorrectionService.java` / `service/TextToMarkdownService.java` (입력 크기)
 
@@ -836,7 +836,7 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 
 ### 큐레이션 청크에는 빵부스러기가 없다 (`/admin` 요약 칸)
 
-문서 청크의 `chunk_context` 는 `{파일명} > {헤딩}` 한 줄 + LLM 문장이고 편집 패널은 **첫 줄을 읽기 전용 위치 표시로** 뗀다(파생 값이라 손으로 고칠 것이 아니다). 큐레이션 청크의 `chunk_context` 는 **작성자가 쓴 요약 그 자체**라 줄바꿈이 없고, 같은 규칙을 적용하면 요약 전체가 breadcrumb(회색 읽기 전용)으로 가고 편집란이 비어 고칠 방법이 없다. 규칙은 서버에 있다 — `/admin/chunks/{id}/detail` 이 `contextBreadcrumb`·`contextSummary`·`enrichmentEditable` 을 갈라 준다(`AdminService.ChunkRow`; `doc_type` 으로 갈리는 규칙의 소비 자리가 둘이라 화면에 두었을 때 한쪽만 고쳐졌고 JS 테스트 하네스도 없다). 화면에는 되붙이는 `joinChunkContext()` 만 남는다.
+문서 청크의 `chunk_context` 는 `{문서 이름} > {헤딩}` 한 줄 + LLM 문장이고 편집 패널은 **첫 줄을 읽기 전용 위치 표시로** 뗀다(파생 값이라 손으로 고칠 것이 아니다). 큐레이션 청크의 `chunk_context` 는 **작성자가 쓴 요약 그 자체**라 줄바꿈이 없고, 같은 규칙을 적용하면 요약 전체가 breadcrumb(회색 읽기 전용)으로 가고 편집란이 비어 고칠 방법이 없다. 규칙은 서버에 있다 — `/admin/chunks/{id}/detail` 이 `contextBreadcrumb`·`contextSummary`·`enrichmentEditable` 을 갈라 준다(`AdminService.ChunkRow`; `doc_type` 으로 갈리는 규칙의 소비 자리가 둘이라 화면에 두었을 때 한쪽만 고쳐졌고 JS 테스트 하네스도 없다). 화면에는 되붙이는 `joinChunkContext()` 만 남는다.
 
 ### 턴 저장은 한 곳이다 (`TurnPersistence`)
 
@@ -1147,6 +1147,17 @@ public class Deep {
 - **큐레이션의 적용 버전은 벡터 메타데이터에 싣지 않는다.** 검색이 `curated_qa.doc_versions` 를 읽어 받은 뒤에 거른다 — 사본을 두면 관리자가 고친 값과 어긋나고, 고칠 때마다 다시 임베딩해야 한다. 받은 뒤에 거르므로 버전이 둘 이상이면 두 배로 받는다(안 그러면 다른 버전의 항목이 자리를 다 차지한다). 저장 모양은 **한 줄에 이름 하나**다: 버전 이름에는 쉼표가 들어갈 수 있다. 같은 이유로 폼 값을 `@RequestParam List<String>` 으로 받지 않는다(값이 하나면 스프링이 쉼표에서 쪼갠다).
 - **승인과 적용은 작업의 버전이 아니라 문서가 지금 있는 버전을 읽는다**(`AdminService.collectionOfDocument`). 작업의 버전(`change_job.doc_version`)은 "어디서 찾았는가"의 기록이고, 수정안을 만든 뒤 문서가 옮겨지거나 기본 버전이 바뀔 수 있다.
 - **버전 표시는 둘 이상일 때만 붙인다**(`DocumentVersions.labelOf` 가 하나면 `null`). `AnswerPromptGoldenTest` 가 하나일 때 프롬프트가 바이트까지 같음을 지킨다. Tool 결과처럼 문서가 아닌 근거(`doc_id` 가 없다)에는 붙이지 않는다.
+
+### 문서 이름은 어디서 읽는가
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §5. `service/DocumentRenameService` · `model/DocName`.
+
+- **사람이나 모델에게 보일 이름은 `DocName.of(메타데이터)` 로 읽는다.** `MetaKey.FILENAME` 을 직접 읽어 보이면 관리자가 정한 이름이 그 자리에만 안 나온다. 반대로 확장자로 형식을 가르는 자리와 디스크의 파일을 찾는 자리는 원본 파일명이어야 한다 — 이름에는 보통 확장자가 없다.
+- **이름은 바로 바뀌고 검색용 글은 나중에 바뀐다.** 그 사이에는 메타데이터의 이름과 `chunk_context` 의 첫 줄이 다르다. 첫 줄을 다시 쓰는 코드는 지금 이름으로만 견주지 말고 `KeywordExtractor.withStructuralLine()` 을 쓸 것 — 원본 파일명으로 적힌 줄과 제목이 같은 줄도 알아본다. 손으로 고친 첫 줄은 건드리지 않는다.
+- **이름을 바꾸기 전에 만든 수정안**에는 옛 이름의 맥락이 들어 있다. `AdminService.rewritten()` 이 쓰기 직전에 첫 줄을 지금 이름으로 맞춘다.
+- **색인하는 동안에는 이름을 바꿀 수 없다**(문서 잠금). 색인은 시작할 때 읽은 이름을 끝에 `put()` 으로 적으므로, 그사이 바꾼 이름이 조용히 되돌아간다.
+- **임베딩은 한 번에 하나씩 보낸다.** 여러 글을 한꺼번에 받으면 다른 벡터를 주는 서버가 있다(설계 부록 A.7). 묶어도 빨라지지 않았다.
+- 청크를 통째로 다시 쓸 때는 `AdminService.ChunkRow` 가 아니라 `findByIds()` 의 `Document` 로 읽을 것 — `ChunkRow` 의 메타데이터는 전부 문자열이라 `chunk_index` 같은 숫자가 문자열로 바뀌어 저장된다.
 
 ### 버전 이름 바꾸기 · 문서 옮기기
 

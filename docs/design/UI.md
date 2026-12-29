@@ -78,6 +78,7 @@ src/main/resources/
         ├── document-editor.js            # 문서 편집 화면
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
         ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
+        ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
 ```
@@ -123,7 +124,8 @@ src/main/resources/
 | DELETE | `/ui/documents/{docId}` | `200` | 문서 삭제 |
 | GET | `/ui/documents/{docId}/export` | 바이너리(MD/TXT/DOCX, MD+이미지는 ZIP) | 현재 색인된 청크로 문서를 재구성해 다운로드(§ 문서 내보내기, [ADMIN_MANUAL.md §3.3](../ADMIN_MANUAL.md#33-문서-내보내기) 참고) — 관리자 전용 |
 | GET / PATCH | `/ui/documents/{docId}/tags/edit`·`/tags/view`·`/tags` | 프래그먼트 | 문서 태그 인라인 편집(편집 폼 / 보기 / 저장 — `doc_registry.tags`·벡터 메타·`chunk_fts.doc_tags` 세 곳을 함께 갱신). 편집·저장은 관리자 게이트, 보기는 게스트 개방 |
-| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 표시 이름(별칭) 인라인 편집 — 파일명은 그대로 두고 화면 라벨만 바꾼다(`DocumentInfo.displayLabel()`) |
+| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 이름과 판 편집(`displayName` · `edition` — `edition` 을 보내지 않으면 그대로). 이름은 바로 바뀌고, 검색용 글을 다시 만드는 작업이 시작되면 `HX-Trigger: {"doc-name-task":{"taskId"}}` 로 알린다(`js/document-names.js` 가 따라간다). 다른 작업이 쥔 문서면 409 `RAG-DOC-002` |
+| POST | `/admin/document-names/refresh` (`docIds` 없으면 전부) | JSON `{"taskId"}` / `{}` | 옛 이름으로 남은 검색용 글 다시 만들기 — 진행은 `/ui/documents/progress/{taskId}`(`stage=renaming`). 이미 돌고 있으면 그 작업에 더하고 같은 번호를 돌려준다 |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
 | GET | `/admin/versions` | `fragments/doc-versions :: card` | 「버전」 카드(`DocumentVersionController`, 관리자 전용) — 화면은 `viewerAdmin` 일 때만 부른다(`isAdmin` 은 정식 인증에서 누구에게나 참) |
 | GET | `/admin/versions/dialog?action=rename\|move&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |

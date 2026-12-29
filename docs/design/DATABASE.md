@@ -34,7 +34,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `change_proposal` | 유지보수 수정안 검토 대기열(§6.33 4b) — 청크별 before/after·해시·맥락/키워드, 상태(`pending`·`approved`·`rejected`·`applied`·`stale`·`failed`). **행을 만드는 것은 코퍼스를 바꾸지 않는다** (묶는 키: 작업(`job_id`)) | 변경 작업 | Flyway V13 / `ChangeProposalRepository` |
 | `agent_tool_call` | 채팅 Tool 선택(계획)·실행의 관측 한 줄(§6.33 5단계) — 분포·성공률·지연만, 질문 본문·인자는 저장하지 않는다 (묶는 키: 없음 — 배포 전체 집계) | 관측 | Flyway V14 / `AgentToolCallRepository` |
 | `change_job` | 영향도 분석 작업(§6.33 4a) — 상태(`running`·`done`·`failed`·`interrupted`)와 리포트 JSON. 코퍼스에는 쓰지 않는다 (묶는 키: 요청자(`requested_by`)) | 변경 작업 | Flyway V12 / `ChangeJobRepository` |
-| `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4·V22 / `DocRegistry` |
+| `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4·V22·V23 / `DocRegistry` |
 | `doc_version` | 문서 버전 하나와 기본 버전 표시 | 문서 | Flyway V22 / `DocVersionRepository` |
 | `document_edit` | 문서 편집 화면의 저장 한 번 — 이전 청크·MD 줄(마지막 저장 취소의 재료)과 진행 상태. 문서마다 최근 10건, 문서를 지우면 함께 지운다 | 문서 | Flyway V20 / `DocumentEditRepository` |
 | `document_image` | DB 에 둔 문서 그림 하나(`app.image-storage=db`) — 키는 디스크 배치와 같은 (`image_dir`, `file_name`) | 문서 | Flyway V19 / `DocumentImageRepository` |
@@ -264,8 +264,9 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `spring_doc_ids` | TEXT | NOT NULL | 이 문서의 청크 id JSON 배열 — 삭제·재인덱싱이 지울 벡터·FTS 행 목록 |
 | `errors` | TEXT | NOT NULL | 인덱싱 경고·오류 JSON 배열 |
 | `chunk_overlap` | INTEGER | | 인덱싱 당시 `app.chunk-overlap` — 문서 내보내기가 청크를 재조립할 때 씁니다. NULL = 컬럼 이전 행 (기동 시 `ChunkOverlapBackfill`이 채움) |
-| `display_name` | TEXT | | 화면용 별칭. NULL = 실제 파일명을 표시 |
-| `edition` | TEXT | | (V22) 문서의 판(`v1.7`) — `version`(9.0)과 다른 값입니다. 목록 표시용이고 아직 쓰는 코드가 없습니다(DOCUMENT_VERSION_DESIGN §5, 1-다) |
+| `display_name` | TEXT | | 관리자가 정한 문서 이름 — **이름의 출처**. NULL = 원본 파일명이 이름. 청크 메타데이터 `doc_name` 이 사본이고, 쓰는 길은 `DocumentRenameService` 와 색인뿐입니다 |
+| `edition` | TEXT | | (V22) 문서의 판(`v1.7`) — `version`(9.0)과 다른 값입니다. 문서 목록에만 보입니다. `put()` 이 건드리지 않고, 내용이 바뀌어 새 id 가 되면 `carryEdition()` 이 잇습니다 |
+| `search_name` | TEXT | | (V23) 지금 색인의 검색용 글(`chunk_context` 의 첫 줄)이 어느 이름으로 만들어졌는가. NULL = 원본 파일명. `display_name` 과 다르면 화면이 "검색용 글이 옛 이름입니다"라고 말합니다 |
 | `tags` | TEXT | | 검색 스코프 태그 CSV — **태그의 권위 있는 출처**(문서 목록·태그 제안 UI가 읽음). NULL = 아직 백필 안 됨, 빈 문자열 = 태그 없음 |
 
 인덱스: PK(`doc_id`, `user_id`), `idx_doc_registry_user_version(user_id, version)`, `idx_doc_registry_sha_version(sha256, version, user_id)`
@@ -715,6 +716,7 @@ ORDER BY knn.distance
 |---|---|---|---|---|
 | `doc_id` | 문자열 | `{파일명}_{sha8}` | `curated:{id}` | 문서 id — 레지스트리·FTS와 연결 |
 | `filename` | 문자열 | 원본 파일명 | `curated_qa` | 출처 라벨 |
+| `doc_name` | 문자열 | 관리자가 정한 이름(`doc_registry.display_name` 의 사본). 이름이 없으면 키도 없습니다 | — | 답변 프롬프트 · 작업 리포트 · MCP 결과 · `chunk_context` 의 첫 줄. 읽기는 `DocName.of()`(없으면 `filename`) |
 | `version` | 문자열 | 문서 버전 | `curated` | |
 | `doc_type` | 문자열 | 파일명으로 추정 — `guide`(이름에 guide) / `education`(edu·lesson) / `manual` | `curated_qa` | **`curated_qa`가 큐레이션 판정 키**입니다 — 출처 라벨("💬 큐레이션 Q&A")과 태그 필터 면제가 이 값을 봅니다 |
 | `source_type` | 문자열 | `file` / `ocr`(스캔 PDF) | `curated_qa` | |
@@ -729,7 +731,7 @@ ORDER BY knn.distance
 | `image_paths` | 문자열 (CSV) | 청크 본문에 남은 이미지 마커의 경로 — 관리자가 본문을 고치면 **사라진 마커의 경로만 빼고 새 마커를 더해** 맞춘다(`AdminService.mergeEditableMeta`; 마커 없이 이 값만 가진 스캔 PDF 청크는 그대로) | 본문 이미지 마커의 경로 | 답변 말풍선 썸네일 |
 | `tags` | 문자열 (CSV) | 문서 태그 | 제안 태그 | 태그 필터(`filterByTags`). 태그가 없으면 키 자체가 없습니다 |
 | `excerpt_keywords` | 문자열 | LLM이 추출한 키워드 | `curated_qa.keywords` | FTS `keywords` 컬럼. `/admin`에서 편집 가능 |
-| `chunk_context` | 문자열 | 맥락 헤더 — `{파일명} > {heading}` + LLM이 쓴 1~2문장 | `curated_qa.summary` | 임베딩·FTS 입력 앞에 붙습니다. **영속 저장**되며 `/admin`에서 편집 가능 |
+| `chunk_context` | 문자열 | 맥락 헤더 — `{문서 이름} > {heading}` + LLM이 쓴 1~2문장 | `curated_qa.summary` | 임베딩·FTS 입력 앞에 붙습니다. **영속 저장**되며 `/admin`에서 편집 가능 |
 | `edited_at` | 문자열 | 관리자가 `/admin`에서 **변환 MD 에 담기지 않는 것**을 손으로 고친 시각 (ISO-8601 UTC) — 요약·키워드, 청크에만 저장한 본문. MD 와 함께 저장한 본문에는 찍지 않는다 | — | 문서를 재인덱싱하면 MD에서 청크를 다시 만들므로 편집과 함께 사라집니다 — 재인덱싱 사전 확인의 "편집된 청크 N개" 경고 근거 |
 | `curated_origin` | 문자열 | — | `like` / `manual` | 감사·통계용 (검색 분기에는 쓰지 않음) |
 | `owner_id` | 문자열 | 인덱싱 요청의 소유자 | — | 미래 확장용 — 읽는 코드 없음 |

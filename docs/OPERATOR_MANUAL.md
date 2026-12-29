@@ -701,7 +701,7 @@ EMBED_MODEL=text-embedding-3-large
 
 | 액션 | 언제 |
 |---|---|
-| `document.upload` / `.delete` / `.sync` / `.export` / `.tags_update` / `.display_name_update` | 문서 관리 |
+| `document.upload` / `.delete` / `.sync` / `.export` / `.tags_update` / `.rename` / `.name_refresh` | 문서 관리 — `.rename` 은 이름과 판, `.name_refresh` 는 검색용 글을 새 이름으로 다시 만들기 |
 | `document.edit` / `document.edit.undo` / `chunk.edit` / `chunk.delete` | 문서 편집 화면과 청크 화면의 저장·저장 취소(고친·새·지운·따라 바뀐 청크 수) · 변환 MD 는 두고 청크만 바꾼 저장(본문인지 요약·키워드인지)과 삭제 |
 | `thread.delete` / `thread.routing-mode` | 사용자가 자기 대화를 삭제·라우팅 모드 변경 (삭제 시 회수된 큐레이션 수 포함) |
 | `turn.delete` / `turn.feedback` / `turn.image.exclude` / `turn.source.exclude` | 턴 단위 조작 |

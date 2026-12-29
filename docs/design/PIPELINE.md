@@ -679,7 +679,7 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
   묶어 배치당 1회 LLM 호출(§10.8.2, enrichKeywordsBatch()); 나머지 1개짜리(마지막 배치 등)는
   기존 단일 청크 경로(enrichKeywords())를 그대로 사용:
   - excerpt_keywords 메타데이터 추가
-  - chunk_context 메타데이터 추가 ("{filename} > {heading}" 구조적 맥락 + LLM 1~2문장 맥락;
+  - chunk_context 메타데이터 추가 ("{문서 이름} > {heading}" 구조적 맥락 — 이름이 없으면 원본 파일명 + LLM 1~2문장 맥락;
     LLM 실패/타임아웃 또는 배치 응답에 결과 마커가 모두 없으면(파싱 실패) 해당 청크(들)만
     구조적 맥락만으로 폴백 — 사용량은 context: 라벨로 기록)
 
