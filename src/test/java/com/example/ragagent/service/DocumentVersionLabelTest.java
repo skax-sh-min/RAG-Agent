@@ -89,7 +89,27 @@ class DocumentVersionLabelTest {
 
         prompts.clear();
         answerService(prompts, versions(false)).execute(ask(List.of(GUIDE)));
-        assertThat(prompts.getFirst()).contains("[guide.md | p.1]");
+        assertThat(prompts.getFirst()).contains("[guide.md]\n");
+    }
+
+    @Test
+    @DisplayName("프롬프트의 소제목에는 번호가 없다 — 답변에 옮겨 적힌 번호는 문서가 고쳐져도 그대로 남는다. 번호로 물은 질문에만 남긴다")
+    void promptHeadingsHaveNoNumbers() {
+        Document d = new Document("c1", "### 2.1 포트 설정\n기본은 8080 입니다.", Map.of(MetaKey.DOC_ID, "guide.md_1", MetaKey.FILENAME, "guide.md",
+                MetaKey.HEADING, "2.1 포트 설정", MetaKey.CHAPTER_NO, "2.1"));
+        List<String> prompts = new ArrayList<>();
+        AnswerService service = answerService(prompts, versions(false));
+
+        service.execute(ask(List.of(d)));
+        assertThat(prompts).as("답변과 검증이 같은 글을 본다").hasSize(2).allSatisfy(p -> assertThat(p).contains("### 포트 설정\n").doesNotContain("2.1"));
+
+        prompts.clear();
+        service.execute(ask(List.of(d)).toBuilder().question("2.1절을 설명해줘").build());
+        assertThat(prompts).hasSize(2).allSatisfy(p -> assertThat(p).contains("### 2.1 포트 설정\n"));
+
+        prompts.clear();
+        service.execute(ask(List.of(d)).toBuilder().question("그 절은?").searchQuestion("2.1절의 포트 설정은?").build());
+        assertThat(prompts.getFirst()).as("후속 질문은 다시 쓴 질문도 본다").contains("### 2.1 포트 설정\n");
     }
 
     @Test
