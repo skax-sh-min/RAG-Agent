@@ -132,6 +132,10 @@ src/main/resources/
 | POST | `/admin/versions/plan` | `fragments/doc-versions :: plan` | 미리보기 — 바뀌는 것 또는 막는 까닭. 아무것도 쓰지 않는다 |
 | POST | `/admin/versions/rename` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
 | POST | `/admin/versions/default` · `/admin/versions/delete` (`name`) | `204` + `HX-Refresh: true` / `409` | 기본 버전 바꾸기 · 빈 버전 지우기 — 버전 이름이 화면 여러 곳에 있어 페이지를 새로 그린다 |
+| GET | `/admin/versions/check?name=` | `fragments/doc-links :: check` | [기본으로]를 누르면 여는 점검 — 바꾸면 기본 검색에서 빠지는 것. 바꾸기는 그 안의 버튼이 `POST /admin/versions/default` 로 한다 |
+| GET / POST | `/admin/versions/links?left=&right=` | `fragments/doc-links :: dialog` | 두 버전의 같은 문서 잇기(`DocumentFamilyController`) — POST 는 `pair`(`왼쪽 id/오른쪽 id`, 여러 개) 또는 `manualLeft`·`manualRight`, `fill`. `HX-Trigger: doc-links-changed` 로 목록과 카드를 새로 읽게 하고, 이름을 채웠으면 `doc-name-task` 도 싣는다 |
+| POST | `/admin/versions/links/remove` (`docId`) | `fragments/doc-links :: dialog` | 끊기 |
+| GET | `/admin/versions/links/count?version=` | 글자(`후보 2` / 빈 글자) | 카드의 배지 — 카드를 그린 뒤에 따로 묻는다 |
 | GET / POST | `/ui/documents/{docId}/images` · `/ui/documents/{docId}/images/move?target=db\|local` | `fragments/doc-images :: panel` | 행의 **그림** 버튼이 여는 「그림 위치」 다이얼로그 — 이 문서 그림의 위치(디스크/DB)와 개수를 보여 주고 전부 옮긴다(동기 실행). 관리자 전용 |
 | GET | `/api/v1/tags` | JSON 배열 | 태그 목록 — `?version`, `?excludeCommon=true`(채팅 칩: 스코프 내 모든 문서에 공통인 태그 제외), `?includeCurated=true`(지식 제안 폼: 큐레이션 태그 합집합) — §4 |
 | GET | `/api/v1/versions` | JSON 배열 | 문서 버전 이름(`doc_version`) — 기본 버전이 맨 앞. 채팅의 버전 셀렉터 · 업로드의 버전 목록(새 버전이 생기면 다시 읽는다) · 「적용 버전」 칸(`js/doc-version-scope.js`)이 채운다 |

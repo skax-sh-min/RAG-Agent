@@ -34,7 +34,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `change_proposal` | 유지보수 수정안 검토 대기열(§6.33 4b) — 청크별 before/after·해시·맥락/키워드, 상태(`pending`·`approved`·`rejected`·`applied`·`stale`·`failed`). **행을 만드는 것은 코퍼스를 바꾸지 않는다** (묶는 키: 작업(`job_id`)) | 변경 작업 | Flyway V13 / `ChangeProposalRepository` |
 | `agent_tool_call` | 채팅 Tool 선택(계획)·실행의 관측 한 줄(§6.33 5단계) — 분포·성공률·지연만, 질문 본문·인자는 저장하지 않는다 (묶는 키: 없음 — 배포 전체 집계) | 관측 | Flyway V14 / `AgentToolCallRepository` |
 | `change_job` | 영향도 분석 작업(§6.33 4a) — 상태(`running`·`done`·`failed`·`interrupted`)와 리포트 JSON. 코퍼스에는 쓰지 않는다 (묶는 키: 요청자(`requested_by`)) | 변경 작업 | Flyway V12 / `ChangeJobRepository` |
-| `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4·V22·V23 / `DocRegistry` |
+| `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4·V22·V23·V24 / `DocRegistry` |
 | `doc_version` | 문서 버전 하나와 기본 버전 표시 | 문서 | Flyway V22 / `DocVersionRepository` |
 | `document_edit` | 문서 편집 화면의 저장 한 번 — 이전 청크·MD 줄(마지막 저장 취소의 재료)과 진행 상태. 문서마다 최근 10건, 문서를 지우면 함께 지운다 | 문서 | Flyway V20 / `DocumentEditRepository` |
 | `document_image` | DB 에 둔 문서 그림 하나(`app.image-storage=db`) — 키는 디스크 배치와 같은 (`image_dir`, `file_name`) | 문서 | Flyway V19 / `DocumentImageRepository` |
@@ -267,6 +267,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `display_name` | TEXT | | 관리자가 정한 문서 이름 — **이름의 출처**. NULL = 원본 파일명이 이름. 청크 메타데이터 `doc_name` 이 사본이고, 쓰는 길은 `DocumentRenameService` 와 색인뿐입니다 |
 | `edition` | TEXT | | (V22) 문서의 판(`v1.7`) — `version`(9.0)과 다른 값입니다. 문서 목록에만 보입니다. `put()` 이 건드리지 않고, 내용이 바뀌어 새 id 가 되면 `carryEdition()` 이 잇습니다 |
 | `search_name` | TEXT | | (V23) 지금 색인의 검색용 글(`chunk_context` 의 첫 줄)이 어느 이름으로 만들어졌는가. NULL = 원본 파일명. `display_name` 과 다르면 화면이 "검색용 글이 옛 이름입니다"라고 말합니다 |
+| `family_id` | TEXT | | (V24) 값이 같은 행이 **버전이 다른 같은 문서**입니다. 뜻이 없는 식별자이고 NULL = 잇지 않음. 관리자가 확정한 것만 적습니다(`DocumentFamilyService`). `idx_doc_registry_family` 가 `(version, family_id)` 를 유일하게 합니다 — 한 버전에 같은 문서는 하나 |
 | `tags` | TEXT | | 검색 스코프 태그 CSV — **태그의 권위 있는 출처**(문서 목록·태그 제안 UI가 읽음). NULL = 아직 백필 안 됨, 빈 문자열 = 태그 없음 |
 
 인덱스: PK(`doc_id`, `user_id`), `idx_doc_registry_user_version(user_id, version)`, `idx_doc_registry_sha_version(sha256, version, user_id)`

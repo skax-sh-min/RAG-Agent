@@ -1148,6 +1148,15 @@ public class Deep {
 - **승인과 적용은 작업의 버전이 아니라 문서가 지금 있는 버전을 읽는다**(`AdminService.collectionOfDocument`). 작업의 버전(`change_job.doc_version`)은 "어디서 찾았는가"의 기록이고, 수정안을 만든 뒤 문서가 옮겨지거나 기본 버전이 바뀔 수 있다.
 - **버전 표시는 둘 이상일 때만 붙인다**(`DocumentVersions.labelOf` 가 하나면 `null`). `AnswerPromptGoldenTest` 가 하나일 때 프롬프트가 바이트까지 같음을 지킨다. Tool 결과처럼 문서가 아닌 근거(`doc_id` 가 없다)에는 붙이지 않는다.
 
+### 버전이 다른 같은 문서 찾기
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §7.1. `service/DocumentFamilyService` · `editor/HeadingPaths`.
+
+- **문서 맨 위 제목은 소제목 경로에서 뺀다.** 로컬 문서 23개가 모두 맨 위 제목을 하나씩 갖는데("NEXCORE 9.0 …"), 넣으면 그 한 줄이 바뀐 것만으로 모든 경로가 달라져 개정판 흉내의 겹침이 0% 가 됐다. 빼면 97% 를 찾고, 서로 다른 문서의 최대 겹침도 5% → 0.7% 로 준다.
+- **이름으로 후보를 내지 말 것** — 서로 다른 문서도 이름이 91% 까지 비슷하다. 원본 파일명이 글자까지 같은 것만 예외로 본다(소제목이 없는 문서).
+- **`(version, family_id)` 는 유일하다.** 내용이 바뀌어 새 id 가 된 문서로 묶음을 옮길 때는 앞 문서에서 먼저 놓고 잡는다(`DocRegistry.carryLabels`) — 둘은 잠깐 같은 버전에 함께 있다. 문서를 버전으로 옮기는 코드는 그 버전에 이은 문서가 있는지 먼저 본다.
+- **폼에서 문서 id 를 `@RequestParam List<String>` 으로 받지 말 것.** 값이 하나면 스프링이 쉼표에서 나눈다. 업로드는 파일명의 쉼표를 `_` 로 바꾸지만 폴더에 직접 넣어 동기화한 파일은 그대로다. `MultiValueMap` 으로 받는다.
+
 ### 문서 이름은 어디서 읽는가
 
 설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §5. `service/DocumentRenameService` · `model/DocName`.

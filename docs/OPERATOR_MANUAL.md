@@ -709,6 +709,7 @@ EMBED_MODEL=text-embedding-3-large
 | `chunk.report` / `chunk.report.resolve` / `chunk.report.reject` | 청크 오류 신고 접수 · 관리자 처리(닫은 건수 포함, 관리자 매뉴얼 §7) |
 | `document.images_move` / `chunk.image_overwrite` | 문서 그림의 저장 위치 옮기기(디스크 ↔ DB) · 청크 편집의 「붙여넣기로 내용 바꾸기」 |
 | `document.version.rename` / `.move` / `.default` / `.delete` | 문서 버전의 이름 바꾸기 · 문서 옮기기(원래 버전, 새 버전, 문서 · 청크 · 파일 수, 백업 이름) · 기본 버전 바꾸기 · 빈 버전 지우기 |
+| `document.link` / `document.unlink` | 버전이 다른 같은 문서 잇기 · 끊기 |
 | `change.propose` / `.edit` / `.withdraw` / `.regenerate-context` / `.approve` / `.reject` / `.apply` | 문서 유지보수 수정안 — 외부 에이전트의 제안 · 고치기 · 빼기 · 맥락·키워드 다시 만들기 · 승인 · 거절 · 청크별 적용 결과(본문은 남기지 않는다, 관리자 매뉴얼 §10) |
 | `tool.call` / `tool.denied` / `mcp.auth.denied` | 채팅·MCP 의 Tool 호출과 권한 거부 · MCP API 키 인증 실패 |
 | `settings.update` / `settings.reset` / `settings.provider.toggle` / `.save` / `.delete` / `.revert` / `settings.context-window.reprobe` | `/settings` 변경 · 프로바이더 켜고 끄기·편집·삭제·되돌리기 · 컨텍스트 창 재탐지(§8) |
