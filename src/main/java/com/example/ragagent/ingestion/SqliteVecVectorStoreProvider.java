@@ -366,6 +366,32 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
         jdbc.batchUpdate("UPDATE vec_document_chunks SET metadata = ? WHERE spring_doc_id = ?", updates);
     }
 
+    /** 한 번에 옮기는 청크 수 — 벡터를 하나씩 지우면 두 배 넘게 느리고(실측 2,388개 7.9초 → 3.3초), 전부 읽어 두면 메모리가 코퍼스만큼 든다. */
+    private static final int MOVE_BATCH = 500;
+
+    /** vec0 의 파티션 키는 UPDATE 할 수 없다 — 벡터를 읽고 지운 뒤 새 파티션에 그대로 다시 넣는다. */
+    @Override
+    public void moveVersion(String to, List<String> springDocIds) {
+        for (int i = 0; i < springDocIds.size(); i += MOVE_BATCH) {
+            List<String> ids = springDocIds.subList(i, Math.min(springDocIds.size(), i + MOVE_BATCH));
+            String in = " WHERE spring_doc_id IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")";
+            Object[] args = ids.toArray();
+            List<Object[]> rows = jdbc.query("SELECT spring_doc_id, embedding FROM vec_embeddings" + in,
+                    (rs, n) -> new Object[] {rs.getString(1), to, rs.getBytes(2)}, args);
+            jdbc.update("DELETE FROM vec_embeddings" + in, args);
+            if (!rows.isEmpty()) jdbc.batchUpdate(INSERT_EMBEDDING, rows);
+            List<Object> relabel = new ArrayList<>(List.of(to, to));
+            relabel.addAll(ids);
+            jdbc.update("UPDATE vec_document_chunks SET version = ?, metadata = json_set(metadata, '$." + MetaKey.VERSION + "', ?)" + in,
+                    relabel.toArray());
+        }
+    }
+
+    @Override
+    public List<String> idsInVersion(String version) {
+        return jdbc.queryForList("SELECT spring_doc_id FROM vec_document_chunks WHERE version = ?", String.class, version);
+    }
+
     @Override
     public boolean transactional() {
         return true;

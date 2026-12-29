@@ -430,6 +430,23 @@ public class KeywordSearchRepository {
         }
     }
 
+    /**
+     * 청크들의 버전만 바꾼다 — 검색 텍스트와 해시는 그대로라 답변 재사용이 "수정됨"으로 보지 않는다. 호출자의 트랜잭션 안에서 부르고, 실패하면
+     * 예외를 그대로 던진다(벡터만 옮겨진 채 남지 않게). FTS5 를 쓸 수 없으면 할 일이 없다.
+     */
+    public void moveVersion(String to, List<String> springDocIds) {
+        if (!isAvailable() || springDocIds == null) return;
+        for (int i = 0; i < springDocIds.size(); i += KEY_BACKFILL_PAGE) {
+            List<String> ids = springDocIds.subList(i, Math.min(springDocIds.size(), i + KEY_BACKFILL_PAGE));
+            String in = " WHERE spring_doc_id IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")";
+            List<Object> args = new ArrayList<>(List.of(to));
+            args.addAll(ids);
+            // chunk_fts 를 spring_doc_id 로 직접 찾으면 코퍼스 전체를 훑는다 — rowid 로 찾는다.
+            jdbc.update("UPDATE chunk_fts SET version = ? WHERE rowid IN (SELECT fts_rowid FROM chunk_fts_key" + in + ")", args.toArray());
+            jdbc.update("UPDATE chunk_fts_key SET version = ?" + in, args.toArray());
+        }
+    }
+
     /** 이 청크가 들어 있는 버전(큐레이션 청크는 {@code curated}) — 색인에 없거나 FTS5 를 쓸 수 없으면 {@code null}. */
     public String versionOf(String springDocId) {
         if (!isAvailable() || springDocId == null) return null;

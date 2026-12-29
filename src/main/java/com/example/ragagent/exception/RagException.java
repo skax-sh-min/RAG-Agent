@@ -4,7 +4,7 @@ public sealed abstract class RagException extends RuntimeException
         permits DocumentIndexingException, VectorStoreException,
                 InvalidQuestionException, UnsupportedFileTypeException,
                 LlmProviderExhaustedException, LlmBackpressureException,
-                StorageQuotaExceededException, FeatureNotConfiguredException {
+                StorageQuotaExceededException, FeatureNotConfiguredException, DocumentsMovingException {
 
     private final String errorCode;
 

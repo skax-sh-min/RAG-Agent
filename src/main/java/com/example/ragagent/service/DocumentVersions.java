@@ -1,5 +1,6 @@
 package com.example.ragagent.service;
 
+import com.example.ragagent.exception.DocumentsMovingException;
 import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.repository.DocVersionRepository;
 import jakarta.annotation.PostConstruct;
@@ -8,9 +9,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 어떤 문서 버전이 있고 무엇이 기본인가 (DOCUMENT_VERSION_DESIGN §4). 버전을 읽는 코드는 모두 이 빈을 지난다.
@@ -105,6 +110,55 @@ public class DocumentVersions {
         if (version == null || !multiple()) return null;
         String v = version.toString().strip();
         return v.isEmpty() ? null : v;
+    }
+
+    // ── 대화 한 턴 동안 이름이 바뀌지 않게 ──────────────────────────────────────
+
+    private static final int ALL_TURNS = 1_000_000;
+    /** 옮기는 중이면 새 질문이 기다리는 시간 — 보통 몇 초면 끝난다. */
+    static final Duration TURN_WAIT = Duration.ofSeconds(30);
+    /** 공정하게 — 옮기기가 기다리기 시작하면 그 뒤에 온 질문은 뒤에 선다. 안 그러면 질문이 이어지는 동안 옮기기가 시작되지 못한다. */
+    private final Semaphore turns = new Semaphore(ALL_TURNS, true);
+
+    /** 두 번 닫아도 한 번만 푼다. */
+    public final class Stay implements AutoCloseable {
+        private final int permits;
+        private final AtomicBoolean open = new AtomicBoolean(true);
+
+        private Stay(int permits) {
+            this.permits = permits;
+        }
+
+        @Override
+        public void close() {
+            if (open.compareAndSet(true, false)) turns.release(permits);
+        }
+    }
+
+    /**
+     * 대화 한 턴의 시작 — <b>버전을 {@link #resolve 풀기 전에}</b> 부르고 턴이 저장된 뒤에 닫는다(다른 스레드에서 닫아도 된다). 턴은 처음에 푼 이름으로
+     * 검색하고 저장하므로, 그사이 이름이 바뀌면 답변은 0건이 되고 저장된 턴은 없는 버전에 남는다.
+     *
+     * @throws DocumentsMovingException 문서를 옮기는 중이고 {@link #TURN_WAIT} 안에 끝나지 않았다
+     */
+    public Stay stay() {
+        Stay s = acquire(1, TURN_WAIT);
+        if (s == null) throw new DocumentsMovingException("문서를 다른 버전으로 옮기는 중입니다. 잠시 뒤 다시 질문하세요.");
+        return s;
+    }
+
+    /** 돌고 있는 턴이 모두 끝나기를 기다리고, 닫을 때까지 새 턴을 세워 둔다. 시간 안에 끝나지 않거나 중단되면 {@code null}. */
+    Stay quiet(Duration wait) {
+        return acquire(ALL_TURNS, wait);
+    }
+
+    private Stay acquire(int permits, Duration wait) {
+        try {
+            return turns.tryAcquire(permits, wait.toMillis(), TimeUnit.MILLISECONDS) ? new Stay(permits) : null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
     }
 
     // ── 큐레이션 Q&A 의 적용 버전 ─────────────────────────────────────────────

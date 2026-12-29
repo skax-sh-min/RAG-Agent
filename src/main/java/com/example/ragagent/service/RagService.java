@@ -1,6 +1,7 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.exception.DocumentsMovingException;
 import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.ingestion.DocumentIndexer;
@@ -76,6 +77,28 @@ public class RagService {
         this.versions = versions;
     }
 
+    /** 옮기는 중인지 보는 잠금 — 세터 주입(없으면 자기만의 잠금이라 아무것도 막지 않는다). */
+    private com.example.ragagent.ingestion.DocumentWriteLocks writeLocks = new com.example.ragagent.ingestion.DocumentWriteLocks();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWriteLocks(com.example.ragagent.ingestion.DocumentWriteLocks writeLocks) {
+        this.writeLocks = writeLocks;
+    }
+
+    /**
+     * 문서 폴더를 쓰는 작업의 시작 — 문서를 다른 버전으로 옮기는 중이면 거절한다. 요청이 들어온 뒤 기본 버전의 이름이 바뀌었으면({@code latest} →
+     * {@code 9.0}) 그것도 거절한다: 그대로 두면 이제 없는 {@code latest} 라는 버전에 문서가 생겨 아무도 닿지 못한다.
+     */
+    private com.example.ragagent.ingestion.DocumentWriteLocks.Lease enterCorpus(String version) {
+        var lease = writeLocks.tryShare();
+        if (lease == null) throw new DocumentsMovingException("문서를 다른 버전으로 옮기는 중입니다. 끝난 뒤 다시 하세요.");
+        if (DocumentVersion.usesRootFolder(version) && !versions.names().contains(version)) {
+            lease.close();
+            throw new DocumentsMovingException("버전의 이름이 방금 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요.");
+        }
+        return lease;
+    }
+
     /** 이 버전에 문서가 실제로 생겼으면 버전 목록에 더한다 — 색인이 실패해 아무것도 남지 않은 이름(오타)은 버전이 되지 않는다. */
     private void registerVersion(String version) {
         if (versions.names().contains(version)) return;
@@ -141,7 +164,7 @@ public class RagService {
                                       boolean addHeadingNumbers,
                                       boolean skipLlmCorrection,
                                       Consumer<IndexingProgressEvent> onProgress) throws IOException {
-        try {
+        try (var lease = enterCorpus(version)) {
             DocumentInfo info = indexer.index(IndexRequest.single(
                     filePath, filename, version, userId, tags,
                     addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress));
@@ -163,7 +186,7 @@ public class RagService {
                                     boolean addHeadingNumbers, boolean skipLlmCorrection,
                                     Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
         // REST 업로드는 요청 스레드에서 돌아 IndexingProgressService 가 모른다
-        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX)) {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX); var lease = enterCorpus(version)) {
             return publishUpload(userId, staged, destination, version, tags, addImageDescriptions, addHeadingNumbers,
                     skipLlmCorrection, onProgress, beginCommit);
         } finally {
@@ -201,8 +224,8 @@ public class RagService {
     public SyncResult syncDirectory(String userId, String version,
                                     Consumer<IndexingProgressEvent> onProgress) throws IOException {
         Path documentsDir = userDocumentsDir(userId, version);
-        Files.createDirectories(documentsDir);
-        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_SYNC)) {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_SYNC); var lease = enterCorpus(version)) {
+            Files.createDirectories(documentsDir);
             return indexer.syncDirectory(userId, version, documentsDir, onProgress);
         } finally {
             registerVersion(version);
@@ -210,6 +233,12 @@ public class RagService {
     }
 
     public void deleteDocument(String userId, String docId, String version) throws IOException {
+        try (var lease = enterCorpus(version)) {
+            deleteNow(userId, docId, version);
+        }
+    }
+
+    private void deleteNow(String userId, String docId, String version) throws IOException {
         var entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
                 .filter(row -> version.equals(row.version()))
                 .orElseThrow(() -> new IllegalArgumentException("문서 또는 버전을 찾을 수 없습니다: " + docId));

@@ -41,6 +41,12 @@ public final class DocumentVersion {
         return scope.isEmpty() || scope.contains(version);
     }
 
+    /** 버전에 붙일 새 이름 — {@link #of} 와 같고, 별명은 대소문자를 어떻게 쳤든 {@code latest} 로 맞춘다({@code Latest} 라는 버전은 풀리지 않는다). */
+    public static String ofNew(String raw) {
+        String v = of(raw);
+        return LATEST.equalsIgnoreCase(v) ? LATEST : v;
+    }
+
     /**
      * @return 앞뒤 공백을 떼고 유니코드 표기를 맞춘 이름(비었으면 {@link #LATEST}) — 같아 보이는 두 이름이 두 버전이 되지 않게
      * @throws IllegalArgumentException 쓸 수 없는 이름

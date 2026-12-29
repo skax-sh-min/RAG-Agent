@@ -2,8 +2,8 @@ package com.example.ragagent.ingestion;
 
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 문서 하나의 <b>청크를 쓰는 작업끼리의 상호 배제</b>(§6.33 4b) — 같은 문서의 {@code ↺ 재인덱싱}({@link DocumentIndexer#reindexFromMd})과 유지보수 수정안
@@ -19,32 +19,61 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class DocumentWriteLocks {
 
-    private final Set<String> held = ConcurrentHashMap.newKeySet();
+    private final Set<String> held = new HashSet<>();
+    /** 문서 하나로 말할 수 없는 작업의 수 — 올리는 중인 새 문서(id 가 아직 없다)·폴더 동기화·문서 삭제. */
+    private int shared;
+    /** 문서를 다른 버전으로 옮기는 중 — 그동안 어떤 문서도 쓰지 않는다. */
+    private boolean all;
 
     /** 잠금을 잡았다는 증표 — {@code try-with-resources} 로 푼다. 두 번 닫아도 한 번만 푼다(다른 작업의 잠금을 풀지 않게). */
     public final class Lease implements AutoCloseable {
-        private final String docId;
-        private final java.util.concurrent.atomic.AtomicBoolean open = new java.util.concurrent.atomic.AtomicBoolean(true);
+        private Runnable release;
 
-        private Lease(String docId) {
-            this.docId = docId;
+        private Lease(Runnable release) {
+            this.release = release;
         }
 
         @Override
         public void close() {
-            if (open.compareAndSet(true, false)) held.remove(docId);
+            synchronized (DocumentWriteLocks.this) {
+                if (release != null) release.run();
+                release = null;
+            }
         }
     }
 
     /**
-     * @return 잠금을 잡았으면 {@link Lease}, 이 문서에 다른 쓰기 작업이 진행 중이면 {@code null}
+     * @return 잠금을 잡았으면 {@link Lease}, 이 문서에 다른 쓰기 작업이 진행 중이거나 문서를 옮기는 중이면 {@code null}
      */
-    public Lease tryAcquire(String docId) {
-        return held.add(docId) ? new Lease(docId) : null;
+    public synchronized Lease tryAcquire(String docId) {
+        return !all && held.add(docId) ? new Lease(() -> held.remove(docId)) : null;
+    }
+
+    /**
+     * 문서 폴더를 읽고 쓰는 동안(업로드·동기화·삭제) 옮기기가 시작되지 못하게 한다. 이 작업들끼리는 막지 않는다.
+     *
+     * @return 문서를 옮기는 중이면 {@code null}
+     */
+    public synchronized Lease tryShare() {
+        if (all) return null;
+        shared++;
+        return new Lease(() -> shared--);
+    }
+
+    /**
+     * 모든 문서를 한꺼번에 — 버전 이름 바꾸기와 문서 옮기기(DOCUMENT_VERSION_DESIGN §4.3)는 원본 파일과 DB 를 함께 바꾸므로, 그 사이에 동기화가 돌면
+     * "파일이 없어진 문서"로 알고 색인을 지운다.
+     *
+     * @return 문서를 쓰는 작업이 하나라도 있으면 {@code null}
+     */
+    public synchronized Lease tryAcquireAll() {
+        if (all || shared > 0 || !held.isEmpty()) return null;
+        all = true;
+        return new Lease(() -> all = false);
     }
 
     /** 지금 이 문서에 쓰기 작업이 진행 중인가 — 화면 안내·테스트용. 잠그지 않는다. */
-    public boolean isLocked(String docId) {
-        return held.contains(docId);
+    public synchronized boolean isLocked(String docId) {
+        return all || held.contains(docId);
     }
 }

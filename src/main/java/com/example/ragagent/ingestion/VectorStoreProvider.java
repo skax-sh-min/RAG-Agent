@@ -74,6 +74,21 @@ public interface VectorStoreProvider {
      */
     void updateMetadata(String version, Map<String, Map<String, Object>> changes);
 
+    /**
+     * 청크를 다른 버전의 자리로 옮긴다 — 본문·id·임베딩은 그대로이고 임베딩 서버를 부르지 않는다. 저장된 것이 없는 id 는 건너뛴다.
+     * 호출자의 트랜잭션 안에서 부른다.
+     *
+     * @throws UnsupportedOperationException 이 백엔드에서는 옮길 수 없다({@link #transactional} 이 거짓 — 도중에 멈추면 두 버전에 나뉜다)
+     */
+    default void moveVersion(String to, List<String> springDocIds) {
+        throw new UnsupportedOperationException("이 벡터 저장소에서는 문서를 다른 버전으로 옮길 수 없습니다");
+    }
+
+    /** 이 버전의 자리에 있는 청크 id 전부 — 레지스트리가 모르는 것까지. {@link #moveVersion} 과 짝이다. */
+    default List<String> idsInVersion(String version) {
+        return List.of();
+    }
+
     /** 쓰기가 앱의 SQLite 트랜잭션에 들어가는가 — 거짓이면 도중에 실패했을 때 스스로 되돌아가지 않는다. */
     boolean transactional();
 

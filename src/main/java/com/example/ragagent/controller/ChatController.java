@@ -5,6 +5,7 @@ import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.service.LlmOutageMessages;
+import com.example.ragagent.exception.DocumentsMovingException;
 import com.example.ragagent.exception.LlmBackpressureException;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.exception.LlmProviderExhaustedException;
@@ -198,9 +199,37 @@ public class ChatController {
     public SseEmitter streamChat(ThreadContext ctx,
                                  @ModelAttribute ChatForm form,
                                  @RequestParam(name = "response-mode-radio", required = false) String responseModeRadio) {
-        final ChatForm normalizedForm = normalize(ctx.userId(), form, responseModeRadio);
         final long sseTimeoutMs = props.sseTimeoutMs();   // 핫 설정 — 이 스트림에 실제로 건 값을 아래 로그도 말한다
         SseEmitter emitter = new SseEmitter(sseTimeoutMs);
+        final DocumentVersions.Stay stay;
+        try {
+            stay = versions.stay();
+        } catch (DocumentsMovingException e) {
+            refuse(emitter, e.getMessage());
+            return emitter;
+        }
+        boolean handedOver = false;                       // 워커를 띄웠으면 워커가 닫는다
+        try {
+            handedOver = startStream(ctx, normalize(ctx.userId(), form, responseModeRadio), sseTimeoutMs, emitter, stay);
+            return emitter;
+        } finally {
+            if (!handedOver) stay.close();
+        }
+    }
+
+    /** 화면이 이미 그리는 SSE error 이벤트로 거절한다. */
+    private static void refuse(SseEmitter emitter, String message) {
+        try {
+            emitter.send(SseEmitter.event().name("error").data(Map.of("message", message), MediaType.APPLICATION_JSON));
+            emitter.complete();
+        } catch (java.io.IOException io) {
+            emitter.completeWithError(io);
+        }
+    }
+
+    /** @return 워커를 띄웠는가 — 아니면 거절을 이미 보냈다 */
+    private boolean startStream(ThreadContext ctx, ChatForm normalizedForm, long sseTimeoutMs, SseEmitter emitter,
+                                DocumentVersions.Stay stay) {
         // 스레드 행을 만들기 전에 거른다 — 거절된 질문이 사이드바에 빈 대화를 남기지 않게. 거절은 화면이 이미 그리는
         // SSE error 이벤트로 보낸다(completeWithError 는 비동기 재디스패치에서 ProblemDetail 을 text/event-stream 으로
         // 쓰려다 실패할 뿐 화면에 아무 말도 하지 않는다). StreamingAgentService.run() 도 같은 검사를 첫 줄에 둔다.
@@ -208,14 +237,8 @@ public class ChatController {
             if (questionLimit != null) questionLimit.validate(normalizedForm, true);
             else PromptInjectionGuard.validateChat(normalizedForm.question());
         } catch (IllegalArgumentException e) {
-            try {
-                emitter.send(SseEmitter.event().name("error")
-                        .data(Map.of("message", e.getMessage()), MediaType.APPLICATION_JSON));
-                emitter.complete();
-            } catch (java.io.IOException io) {
-                emitter.completeWithError(io);
-            }
-            return emitter;
+            refuse(emitter, e.getMessage());
+            return false;
         }
         String userId = ctx.userId();
         final boolean admin = ctx.admin();   // 요청 스레드에서 구한 값 — 아래 워커에는 SecurityContext 도 언어도 없다
@@ -223,7 +246,11 @@ public class ChatController {
         rememberThread(userId, normalizedForm);
         // MdcPropagation — 워커(와 그 안의 future·검색·Vision)가 이 요청의 traceId 로 로그를 남긴다.
         Thread worker = Thread.ofVirtual().start(
-                MdcPropagation.wrap(() -> streamingAgentService.run(userId, admin, locale, normalizedForm, emitter)));
+                MdcPropagation.wrap(() -> {
+                    try (stay) {
+                        streamingAgentService.run(userId, admin, locale, normalizedForm, emitter);
+                    }
+                }));
         emitter.onTimeout(() -> {
             log.warn("[TIMEOUT:SSE] thread={} timeoutMs={} (app.sse-timeout-seconds={}s)",
                     normalizedForm.threadId(), sseTimeoutMs, sseTimeoutMs / 1000);
@@ -239,7 +266,7 @@ public class ChatController {
             log.debug("[SSE] completed thread={}", normalizedForm.threadId());
             worker.interrupt();
         });
-        return emitter;
+        return true;
     }
 
     /**
@@ -261,8 +288,13 @@ public class ChatController {
                            @ModelAttribute ChatForm form,
                            @RequestParam(name = "response-mode-radio", required = false) String responseModeRadio,
                            Model model, HttpServletResponse response) {
+        try (var stay = versions.stay()) {
+            return answer(ctx, normalize(ctx.userId(), form, responseModeRadio), model, response);
+        }
+    }
+
+    private String answer(ThreadContext ctx, ChatForm form, Model model, HttpServletResponse response) {
         String userId = ctx.userId();
-        form = normalize(userId, form, responseModeRadio);
         if (form.question() == null || form.question().isBlank()) {
             return "fragments/message-error :: message";
         }
@@ -348,8 +380,9 @@ public class ChatController {
         if (request.question() == null || request.question().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
-        ChatResponse response = agentService.chat(ctx, normalize(request));
-        return ResponseEntity.ok(response);
+        try (var stay = versions.stay()) {
+            return ResponseEntity.ok(agentService.chat(ctx, normalize(request)));
+        }
     }
 
     /**
@@ -480,7 +513,12 @@ public class ChatController {
                 "message", "질문 재사용 기능을 사용할 수 없습니다."));
         }
 
-        String version = reuseVersion(ctx.userId(), threadId, requestedVersion);
+        try (var stay = versions.stay()) {
+            return reuse(ctx, turnId, threadId, reuseVersion(ctx.userId(), threadId, requestedVersion));
+        }
+    }
+
+    private ResponseEntity<Map<String, Object>> reuse(ThreadContext ctx, long turnId, String threadId, String version) {
         QuestionReuseService.ReuseLookup lookup =
             questionReuseService.reuseLookup(turnId, version);
         if (!lookup.reusable()) {
