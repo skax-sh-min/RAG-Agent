@@ -36,6 +36,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `change_job` | 영향도 분석 작업(§6.33 4a) — 상태(`running`·`done`·`failed`·`interrupted`)와 리포트 JSON. 코퍼스에는 쓰지 않는다 (묶는 키: 요청자(`requested_by`)) | 변경 작업 | Flyway V12 / `ChangeJobRepository` |
 | `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4·V22·V23·V24 / `DocRegistry` |
 | `doc_version` | 문서 버전 하나와 기본 버전 표시 | 문서 | Flyway V22 / `DocVersionRepository` |
+| `doc_snapshot` · `doc_snapshot_chunk` · `doc_snapshot_body` · `doc_snapshot_text` | 문서 이력 — 찍은 모습 하나 · 그 청크들 · 청크의 글과 벡터(내용마다 한 벌) · 변환 MD(gzip, 내용마다 한 벌) | 문서 | Flyway V25 / `DocumentSnapshotRepository` |
 | `document_edit` | 문서 편집 화면의 저장 한 번 — 이전 청크·MD 줄(마지막 저장 취소의 재료)과 진행 상태. 문서마다 최근 10건, 문서를 지우면 함께 지운다 | 문서 | Flyway V20 / `DocumentEditRepository` |
 | `document_image` | DB 에 둔 문서 그림 하나(`app.image-storage=db`) — 키는 디스크 배치와 같은 (`image_dir`, `file_name`) | 문서 | Flyway V19 / `DocumentImageRepository` |
 | `curated_qa` | 큐레이션 Q&A 한 건 (벡터는 N개) | 큐레이션 | Flyway V4 / `CuratedQaRepository` |
@@ -275,6 +276,24 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 > **파일명 컬럼은 없습니다** — `doc_id`의 앞부분이 파일명입니다(`DocRegistry.filenameFromDocId`). 이를 모르고 `filename`을 조회한 코드가 대화 열기를 500으로 만든 적이 있습니다(2026-09-28).
 >
 > **`put()`의 UPSERT는 `tags`를 건드리지 않습니다** — 재인덱싱이 태그를 보존하는 근거이고, 그래서 인덱싱 경로가 `updateTags()`를 따로 부릅니다. 태그를 쓰는 경로는 세 곳(`doc_registry.tags` · 벡터 메타데이터 `tags` · `chunk_fts.doc_tags`)을 함께 고쳐야 합니다.
+
+### 5.1b `doc_snapshot*` — 문서 이력 (V25)
+
+**검색은 이 표들을 읽지 않습니다.** 벡터도 `vec_embeddings` 가 아니라 보통 BLOB 칸에 둡니다.
+
+| 표 | 칸 | 의미 |
+|---|---|---|
+| `doc_snapshot` | `doc_id` · `origin_id` | 지금 이 이력을 가진 문서(새 판으로 바뀌면 새 id 로 따라간다) · 찍을 때의 문서 id(되돌리면 이 id 로 돌아간다) |
+| | `kind` · `reason` | `manual`(지울 때까지) / `auto`(문서마다 최근 10개) · `replace` · `reindex` · `restore` |
+| | `label` · `note` · `created_by` · `created_at` | 이름 · 메모 · 찍은 사람 · 시각(UTC) |
+| | `sha256` · `edition` · `chunk_overlap` · `search_name` | 그때의 원본 · 판 · 겹침 크기 · 검색용 글을 만든 이름 |
+| | `state` | 원본 · 변환 MD · 청크를 합친 지문. 같으면 같은 모습이라 자동으로는 다시 찍지 않는다 |
+| | `md_raw` · `md_current` · `md_imported` | 변환 MD 셋 — `doc_snapshot_text.hash` |
+| `doc_snapshot_chunk` | `snapshot_id` · `seq` · `chunk_id` · `body` · `metadata` | 청크 하나. `body` 는 `doc_snapshot_body.hash`, `metadata` 는 맥락과 키워드를 뺀 JSON |
+| `doc_snapshot_body` | `hash` · `content` · `context` · `keywords` · `model` · `vector` | 글과 벡터. `model` 은 임베딩 모델과 차원 — 지금과 다르면 되돌릴 때 다시 임베딩한다 |
+| `doc_snapshot_text` | `hash` · `gz` | 변환 MD |
+
+이력을 지우면 아무 이력도 쓰지 않게 된 글과 MD 를 함께 지웁니다. 문서를 지우면 이력도 지워집니다.
 
 ### 5.1a `doc_version` — 문서 버전 하나 (V22)
 

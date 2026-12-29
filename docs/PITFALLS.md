@@ -1173,6 +1173,18 @@ public class Deep {
 - **번호나 그림 경로만 바뀐 청크는 "수정됨"이 아니다.** `QuestionReuseService.carryChunkHash` 로 해시를 옮기고, 내용이 바뀐 것만 `invalidateChunkIfHashChanged` 로 알린다.
 - `CarryOverService` 는 색인 쪽 빈들을 물고 있어 `DocumentIndexer` 는 `ObjectProvider` 로 늦게 찾는다.
 
+### 문서 이력 — 찍기 · 되돌리기 · 비교
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §8. `service/DocumentSnapshotService` · `editor/DocumentDiffService` · `tool/VersionDiffEvidence`.
+
+- **문서를 통째로 바꾸는 경로를 새로 만들면 바꾸기 직전에 `DocumentHistory.beforeChange()` 를 부를 것.** 지금은 색인(바꾸기 · 다시 올리기 · 동기화)과 `reindexFromMd` 가 부른다. 청크를 읽지 못하는 문서는 찍지 않고 지나간다 — 재인덱싱이 바로 그것을 고치는 길이라 막으면 고칠 수 없다. 저장에 실패하면 막는다.
+- **그림은 복사하지 않는다.** 그 원본의 그림 폴더를 이력이 있는 동안 지우지 않는 것이 전부다(`keepsImagesOf`). 그림을 지우는 코드를 새로 만들면 이것을 먼저 물을 것. 찍은 뒤에 디스크와 DB 사이를 옮긴 그림은 되돌릴 때 지금 자리로 링크를 고친다.
+- **원본 파일은 바꾸기 전에 떠 두어야 한다.** 동기화는 파일이 이미 바뀐 뒤에 도므로 옛 원본이 없다. 그런 이력은 되돌리지 않는다 — 원본과 글이 어긋난 문서가 되면, 다음 판을 이어받을 때 새 원본에서 바뀐 내용이 조용히 빠진다.
+- **되돌리면 문서 id 가 바뀔 수 있다.** id 에 파일 이름이 들어 있다. 문서를 가리키는 표를 새로 만들면 `DocRegistry.replaceReferences()` 에 더할 것.
+- 되돌린 청크의 과거 출처는 **답변이 읽은 글과 지금 글의 해시가 같은 것만** 되살린다(`reviveSourceRefs`).
+- 비교는 두 글(변환 MD)을 견준다. 원본이 같은 절인지는 원본 변환끼리 따로 견줘 표시한다 — 처음부터 색인한 두 버전은 교정이 달라 원본이 같은 절도 다르게 보인다(절의 10%).
+- **버전의 차이를 묻는 질문은 모델이 아니라 `VersionQuestion` 이 알아본다.** `app.agent.enabled` 와 상관없고, 계획은 확정 계획(`confirmed`)이라 잡담 분류보다 앞선다. "변경" 하나로는 고르지 않는다("10.0 에서 포트를 변경하는 방법"). 근거에서 제목 줄은 뺀다 — 앞에 장이 하나 생기면 번호가 모두 밀려, 답변이 번호를 바뀐 내용으로 말했다.
+
 ### 임베딩 서버가 묶음에 다른 벡터를 줄 때
 
 `llm/SteadyEmbeddingModel`(서버 주소마다 하나, 설계 부록 A.7 · D6). llama.cpp 를 슬롯 여러 개로 띄우면 여러 글을 함께 처리할 때 홀로 보낸 것과 다른 벡터가 온다(유사도 평균 0.93). **오류가 아니라서** 색인과 검색이 조용히 나빠진다. 글 넷 이상을 묶어 보내기 전에 같은 글을 묶어서, 그리고 하나씩 보내 견주고(10분마다 한 번), 다르면 WARN 을 남기고 그 서버에는 한 번에 하나씩 보낸다. 걸리는 시간은 같다. 근본 해결은 서버를 `--parallel 1` 로 띄우는 것이다. 새 임베딩 호출 경로를 `EmbeddingBeanConfig` 의 체인 밖에 만들면 이 보호를 받지 못한다.

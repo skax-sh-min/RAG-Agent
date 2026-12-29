@@ -79,6 +79,7 @@ src/main/resources/
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
         ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
         ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
+        ├── document-history.js           # 문서 이력 다이얼로그 · 되돌리기의 진행
         ├── document-carry.js             # 올리기 전에 이전 판과 견주기 · 새 판으로 바꾸기
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
@@ -136,6 +137,10 @@ src/main/resources/
 | POST | `/admin/versions/default` · `/admin/versions/delete` (`name`) | `204` + `HX-Refresh: true` / `409` | 기본 버전 바꾸기 · 빈 버전 지우기 — 버전 이름이 화면 여러 곳에 있어 페이지를 새로 그린다 |
 | GET | `/admin/versions/check?name=` | `fragments/doc-links :: check` | [기본으로]를 누르면 여는 점검 — 바꾸면 기본 검색에서 빠지는 것. 바꾸기는 그 안의 버튼이 `POST /admin/versions/default` 로 한다 |
 | GET / POST | `/admin/versions/links?left=&right=` | `fragments/doc-links :: dialog` | 두 버전의 같은 문서 잇기(`DocumentFamilyController`) — POST 는 `pair`(`왼쪽 id/오른쪽 id`, 여러 개) 또는 `manualLeft`·`manualRight`, `fill`. `HX-Trigger: doc-links-changed` 로 목록과 카드를 새로 읽게 하고, 이름을 채웠으면 `doc-name-task` 도 싣는다 |
+| GET / POST | `/admin/documents/{docId}/history` | `fragments/doc-history :: panel` | 문서 이력(`DocumentHistoryController`) — 목록 · 찍기(`label` · `note`). 문서 행의 [이력]이 다이얼로그로 연다. 이름을 고치거나(`POST /admin/document-history/{id}`) 지워도(`DELETE`) 같은 조각을 돌려준다 |
+| POST | `/admin/document-history/{id}/restore` | `202 {taskId}` | 되돌리기 — 진행은 `/ui/documents/progress/{taskId}`(`js/document-history.js`). 할 수 없는 까닭은 오류 이벤트의 문장으로 온다 |
+| GET | `/admin/documents/diff?left=&right=` | `document-diff.html` | 두 모습을 절로 나란히 — 값은 `doc:<문서 ID>`(지금) 또는 `snap:<번호>`(찍은 것) |
+| GET | `/admin/versions/diff?left=&right=` | `version-diff.html` | 두 버전에 이어 둔 문서마다의 수와, 한쪽에만 있는 문서 |
 | POST | `/admin/versions/links/remove` (`docId`) | `fragments/doc-links :: dialog` | 끊기 |
 | GET | `/admin/versions/links/count?version=` | 글자(`후보 2` / 빈 글자) | 카드의 배지 — 카드를 그린 뒤에 따로 묻는다 |
 | GET / POST | `/ui/documents/{docId}/images` · `/ui/documents/{docId}/images/move?target=db\|local` | `fragments/doc-images :: panel` | 행의 **그림** 버튼이 여는 「그림 위치」 다이얼로그 — 이 문서 그림의 위치(디스크/DB)와 개수를 보여 주고 전부 옮긴다(동기 실행). 관리자 전용 |
