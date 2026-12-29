@@ -702,7 +702,7 @@ EMBED_MODEL=text-embedding-3-large
 
 | 액션 | 언제 |
 |---|---|
-| `document.upload` / `.delete` / `.sync` / `.export` / `.tags_update` / `.rename` / `.name_refresh` | 문서 관리 — `.upload` 의 `replaces` 는 새 판으로 바뀌어 없어진 문서, `.rename` 은 이름과 판, `.name_refresh` 는 검색용 글을 새 이름으로 다시 만들기 |
+| `document.upload` / `.delete` / `.sync` / `.export` / `.tags_update` / `.rename` / `.name_refresh` | 문서 관리 — `.upload` 의 `replaces` 는 파일을 교체해 없어진 문서, `.rename` 은 이름과 개정 번호, `.name_refresh` 는 검색용 글을 새 이름으로 다시 만들기 |
 | `document.edit` / `document.edit.undo` / `chunk.edit` / `chunk.delete` | 문서 편집 화면과 청크 화면의 저장·저장 취소(고친·새·지운·따라 바뀐 청크 수) · 변환 MD 는 두고 청크만 바꾼 저장(본문인지 요약·키워드인지)과 삭제 |
 | `thread.delete` / `thread.routing-mode` | 사용자가 자기 대화를 삭제·라우팅 모드 변경 (삭제 시 회수된 큐레이션 수 포함) |
 | `turn.delete` / `turn.feedback` / `turn.image.exclude` / `turn.source.exclude` | 턴 단위 조작 |
@@ -2029,7 +2029,7 @@ app.llm.providers[3].concurrency=4
 | 지식 제안 본문 이미지 | `DATA_DIR/images/submissions/` | 사용자가 업로드한 제안 본문 이미지(관리자 매뉴얼 §6.1). 파일명은 내용 SHA-256 앞 16자 + 확장자라 같은 그림은 한 벌만 저장되고 **여러 제안이 공유**할 수 있습니다 — 그래서 삭제는 참조 세기 방식입니다(반려·철회 시 + 기동 시 24시간 지난 미참조 파일 스윕). 디렉터리 이름이 문자열 `submissions`이므로 16자리 hex인 `{imageId}`와 절대 충돌하지 않습니다 |
 | 변환 MD (원본) | `DATA_DIR/converted/{docId}.md` | DOCX·TXT·PPTX·PDF(비스캔)·MD 인덱싱 시 자동 생성(MD는 업로드한 파일 그대로, 스캔 PDF는 없음); 문서 삭제 시 함께 삭제 |
 | 변환 MD (교정본) | `DATA_DIR/converted/{docId}_corrected.md` | LLM 포맷 교정 후 저장("LLM 교정 건너뛰기"로 올린 MD도 결정적 정리 결과가 여기 저장됨); 실제 인덱싱 소스; 수동 편집 후 벡터 스토어 관리 페이지에서 ↺ 재인덱싱 가능 |
-| 변환 MD (가져온 때) | `DATA_DIR/converted/{docId}_imported.md` | 색인할 때의 교정본을 그대로 둔 사본 — 새 판을 이어받을 때 앱에서 고친 절을 가려낸다. 고치지 말 것. 없으면(이 기능 전의 문서) 이어받기가 "확인이 필요합니다"로 알린다; 문서 삭제 시 함께 삭제 |
+| 변환 MD (가져온 때) | `DATA_DIR/converted/{docId}_imported.md` | 색인할 때의 교정본을 그대로 둔 사본 — 고친 새 파일이 이어받을 때 앱에서 고친 절을 가려낸다. 고치지 말 것. 없으면(이 기능 전의 문서) 이어받기가 "확인이 필요합니다"로 알린다; 문서 삭제 시 함께 삭제 |
 | 문서 이력 | `doc_snapshot*` 테이블(`memory.db`) + `DATA_DIR/history/{sha256}` | 변환 MD · 청크 · 벡터는 DB 에, 원본 파일은 폴더에. 문서마다 처음 찍을 때 청크당 약 5KB, 그 뒤로는 바뀐 청크만큼 는다. **DB 백업에는 `history/` 가 들어 있지 않으므로** 함께 백업할 것. 저장 상한에는 세지 않는다. 이력이 있는 동안에는 문서를 바꿔도 그 원본의 그림(`images/{imageId}/`)을 지우지 않는다 |
 | 인덱스 레지스트리 | `doc_registry` 테이블 — 앱의 유일한 SQLite 파일 `DATA_DIR/memory.db`([§6.2.1](#621-sqlite-파일별-테이블-구성)) | SHA-256 기반 변경 감지. 문서 저장소는 사용자별 격리 없이 공유됨(`DocRegistry.SHARED`) — `userId` 파라미터는 API 시그니처상 존재하나 실제로는 무시됨 |
 | 벡터 임베딩 | chroma: Chroma 서버(로컬 `data/chroma/`, Docker Compose `chroma_data` 볼륨) / sqlite-vec: 같은 SQLite 파일 `DATA_DIR/memory.db` | 백엔드 전환 시 벡터 공유 안 됨(§3.1) |

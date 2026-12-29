@@ -80,7 +80,7 @@ src/main/resources/
         ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
         ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
         ├── document-history.js           # 문서 이력 다이얼로그 · 되돌리기의 진행
-        ├── document-carry.js             # 올리기 전에 이전 판과 견주기 · 새 판으로 바꾸기
+        ├── document-carry.js             # 올리기 전에 이전 파일과 견주기 · 파일 교체
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
 ```
@@ -120,15 +120,15 @@ src/main/resources/
 |--------|------|------|------|
 | GET | `/documents` | `documents.html` | 문서 관리 페이지 |
 | POST | `/ui/documents/upload` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","filename","problems":[…]}` | 파일 업로드 수신 → 비동기 인덱싱 시작. 폼 필드 `version`·`tags`·`addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`·`previous`(`auto`·`none`·문서 ID)·`keep`(앱에서 고친 글을 남길 절, 여러 번)·`replaces`(바꿀 같은 버전의 문서). `.md` + `skipLlmCorrection=true` + `force` 없음이면 코드 펜스 사전 점검에 걸릴 때 **아무것도 저장하지 않고** 409(아래 "LLM 교정 건너뛰기" 참고) |
-| POST | `/admin/documents/compare` | `fragments/doc-compare :: result` | 올리기 전에 이전 판과 견주기(관리자) — 파일·`version`·`addHeadingNumbers`·`replaces` 를 받아 이어받을 문서, 바뀌는 절, 고를 수 있는 절을 그린다. 아무것도 저장하지 않는다. 파일 행 아래에 놓이고 `js/document-carry.js` 가 고른 값을 업로드에 싣는다 |
-| GET | `/admin/documents/edition-hint` | `fragments/doc-compare :: ask` / `:: result` / 204 | 고른 파일이 이 버전에 있는 문서의 새 판인지 묻기(관리자) — `name`·`version` 만 받고 파일은 받지 않는다(`EditionName`). 이름이 비슷한 문서가 1~3개면 [이 파일로 바꾸기]와 함께 묻고, 없거나 더 많으면 204. `replaces` 를 주면 그 문서를 바꾼다는 안내를 그린다 — 절을 견주지 못하는 PPTX · PDF · TXT 는 `compare` 대신 이것을 부른다 |
+| POST | `/admin/documents/compare` | `fragments/doc-compare :: result` | 올리기 전에 이전 파일과 견주기(관리자) — 파일·`version`·`addHeadingNumbers`·`replaces` 를 받아 이어받을 문서, 바뀌는 절, 고를 수 있는 절을 그린다. 아무것도 저장하지 않는다. 파일 행 아래에 놓이고 `js/document-carry.js` 가 고른 값을 업로드에 싣는다 |
+| GET | `/admin/documents/edition-hint` | `fragments/doc-compare :: ask` / `:: result` / 204 | 고른 파일이 이 버전에 있는 문서를 고친 파일인지 묻기(관리자) — `name`·`version` 만 받고 파일은 받지 않는다(`EditionName`). 이름이 비슷한 문서가 1~3개면 [이 파일로 교체]와 함께 묻고, 없거나 더 많으면 204. `replaces` 를 주면 그 문서를 바꾼다는 안내를 그린다 — 절을 견주지 못하는 PPTX · PDF · TXT 는 `compare` 대신 이것을 부른다 |
 | GET | `/ui/documents/progress/{taskId}` | `text/event-stream` (SSE) | 인덱싱 진행 이벤트 (`stage`, `done`, `error`) |
 | GET | `/ui/documents/progress/{taskId}/status` | JSON (`IndexingProgressEvent`) | 1회성 상태 조회 — SSE를 새로 열지 않고도 마지막 상태(`buffers`에 있으면 그 이벤트, 워커만 등록돼 있으면 `running`, 둘 다 없으면 `unknown`)를 즉시 확인 |
 | POST | `/ui/documents/progress/{taskId}/cancel` | `204` | 진행 중인 업로드/인덱싱 취소(워커 `interrupt()`, §6.16.1) — 관리자 게이트 |
 | DELETE | `/ui/documents/{docId}` | `200` | 문서 삭제 |
 | GET | `/ui/documents/{docId}/export` | 바이너리(MD/TXT/DOCX, MD+이미지는 ZIP) | 현재 색인된 청크로 문서를 재구성해 다운로드(§ 문서 내보내기, [ADMIN_MANUAL.md §3.3](../ADMIN_MANUAL.md#33-문서-내보내기) 참고) — 관리자 전용 |
 | GET / PATCH | `/ui/documents/{docId}/tags/edit`·`/tags/view`·`/tags` | 프래그먼트 | 문서 태그 인라인 편집(편집 폼 / 보기 / 저장 — `doc_registry.tags`·벡터 메타·`chunk_fts.doc_tags` 세 곳을 함께 갱신). 편집·저장은 관리자 게이트, 보기는 게스트 개방 |
-| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 이름과 판 편집(`displayName` · `edition` — `edition` 을 보내지 않으면 그대로). 이름은 바로 바뀌고, 검색용 글을 다시 만드는 작업이 시작되면 `HX-Trigger: {"doc-name-task":{"taskId"}}` 로 알린다(`js/document-names.js` 가 따라간다). 다른 작업이 쥔 문서면 409 `RAG-DOC-002` |
+| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 이름과 개정 번호 편집(`displayName` · `edition` — `edition` 을 보내지 않으면 그대로). 이름은 바로 바뀌고, 검색용 글을 다시 만드는 작업이 시작되면 `HX-Trigger: {"doc-name-task":{"taskId"}}` 로 알린다(`js/document-names.js` 가 따라간다). 다른 작업이 쥔 문서면 409 `RAG-DOC-002` |
 | POST | `/admin/document-names/refresh` (`docIds` 없으면 전부) | JSON `{"taskId"}` / `{}` | 옛 이름으로 남은 검색용 글 다시 만들기 — 진행은 `/ui/documents/progress/{taskId}`(`stage=renaming`). 이미 돌고 있으면 그 작업에 더하고 같은 번호를 돌려준다 |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
 | GET | `/admin/versions` | `fragments/doc-versions :: card` | 「버전」 카드(`DocumentVersionController`, 관리자 전용) — 화면은 `viewerAdmin` 일 때만 부른다(`isAdmin` 은 정식 인증에서 누구에게나 참) |
