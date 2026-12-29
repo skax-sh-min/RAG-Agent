@@ -59,6 +59,8 @@
                     <span th:if="${c.embedStatus() == 'failed'}" class="badge bg-warning text-dark me-1"
                           th:title="#{curated.embed.failed.hint}">⚠</span>
                     <span th:text="${c.question()}"></span>
+                    <span th:if="${multipleDocVersions}" th:each="v : ${c.docVersionList()}"
+                          class="badge bg-light text-dark border ms-1" title="이 버전으로 묻는 검색에만 쓰입니다" th:text="${v}"></span>
                 </td>
                 <td>
                     <div class="text-truncate" style="max-width:420px;"

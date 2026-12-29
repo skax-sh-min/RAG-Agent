@@ -79,7 +79,7 @@ class CuratedQaServiceTest {
      * 행이다. 각 테스트가 검증하려는 본문은 그쪽에 둔다.
      */
     private void approve() {
-        service.createFromLikedTurn(SUBMISSION_ID, TURN_ID, UID, TID, "질문", "본문", null, null, null);
+        service.createFromLikedTurn(SUBMISSION_ID, TURN_ID, UID, TID, "질문", "본문", null, null, null, null);
     }
 
     private static CuratedQaRepository.CuratedQa curatedQa(long id, String status, String question, String answer) {

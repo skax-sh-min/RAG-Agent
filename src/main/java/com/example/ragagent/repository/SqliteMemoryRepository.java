@@ -399,6 +399,11 @@ public class SqliteMemoryRepository implements MemoryRepository {
     }
 
     @Override
+    public Optional<String> findDocVersion(long turnId) {
+        return jdbc.queryForList("SELECT doc_version FROM conversation_turns WHERE id = ?", String.class, turnId).stream().findFirst();
+    }
+
+    @Override
     public void saveDocVersion(long turnId, String version) {
         if (version == null || version.isBlank()) return;
         jdbc.update("UPDATE conversation_turns SET doc_version = ? WHERE id = ?", version, turnId);

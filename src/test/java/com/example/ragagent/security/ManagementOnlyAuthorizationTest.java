@@ -444,7 +444,7 @@ class ManagementOnlyAuthorizationTest {
     @Test
     @DisplayName("ROLE_ADMIN POST /admin/submissions/{id}/approve — CSRF 포함 시 통과")
     void adminApproveSubmission_succeeds() throws Exception {
-        when(submissionService.approve(anyLong(), anyString(), any(), any(), any()))
+        when(submissionService.approve(anyLong(), anyString(), any(), any(), any(), any()))
                 .thenReturn(Optional.of(55L));
 
         mvc.perform(post("/admin/submissions/1/approve").with(csrf())

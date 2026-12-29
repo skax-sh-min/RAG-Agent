@@ -469,7 +469,7 @@ public class QuestionReuseService {
         }
         if (curatedRows.isEmpty() || curatedRepository == null) return false;
         return curatedRepository.scopesOf(curatedRows).values().stream()
-                .anyMatch(stored -> !DocumentVersions.scopeCovers(stored, version));
+                .anyMatch(stored -> !com.example.ragagent.model.DocumentVersion.scopeCovers(stored, version));
     }
 
     static boolean isDirectiveOnlyQuestion(String q) {

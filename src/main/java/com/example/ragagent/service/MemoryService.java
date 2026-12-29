@@ -281,6 +281,11 @@ public class MemoryService {
         }
     }
 
+    /** 이 턴의 답변을 만든 문서 버전 — 없는 턴이면 {@code null}. */
+    public String docVersionOf(long turnId) {
+        return repository.findDocVersion(turnId).orElse(null);
+    }
+
     /** 이 턴의 답변을 만든 문서 버전을 적는다. 실패해도 삼킨다 — 그 턴이 이후 이력·재사용에서 빠질 수 있을 뿐이다. */
     public void saveDocVersion(long turnId, String version) {
         try {

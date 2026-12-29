@@ -225,6 +225,9 @@ public interface MemoryRepository {
     /** 이 턴의 답변을 만든 문서 버전을 적는다(V22 {@code doc_version}) — 이력·요약·답변 재사용이 이 값으로 턴을 고른다. */
     void saveDocVersion(long turnId, String version);
 
+    /** 이 턴의 답변을 만든 문서 버전 — 없는 턴이면 비어 있다. */
+    Optional<String> findDocVersion(long turnId);
+
     /**
      * 답변 아래 추가 질문을 저장한다(V8 {@code thread_follow_up}) — 대화마다 <b>마지막 답변의 것 한 벌</b>만 둔다.
      * 새 턴이 덮어쓰고, 빈 목록이면 그 대화의 행을 지운다(제안이 없는 답변 뒤에 지난 제안이 남지 않게).

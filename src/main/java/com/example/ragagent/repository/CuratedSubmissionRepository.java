@@ -51,7 +51,7 @@ public class CuratedSubmissionRepository {
             SELECT s.id, s.author_user_id, s.title, s.body, s.status, s.reviewer_user_id,
                    s.review_note, s.curated_qa_id, s.created_at, s.updated_at, s.reviewed_at,
                    s.author_read_at, s.tags, s.source_turn_id, s.source_thread_id,
-                   s.summary, s.keywords,
+                   s.summary, s.keywords, s.doc_versions,
                    (SELECT COUNT(*) FROM curated_qa c
                      WHERE c.source_submission_id = s.id) AS curated_total,
                    (SELECT COALESCE(SUM(c.chunk_count), 0) FROM curated_qa c
@@ -92,7 +92,8 @@ public class CuratedSubmissionRepository {
                 rs.getInt("curated_total"),
                 rs.getInt("curated_chunks"),
                 rs.getInt("curated_active"),
-                rs.getInt("curated_failed"));
+                rs.getInt("curated_failed"),
+                rs.getString("doc_versions"));
     };
 
     public CuratedSubmissionRepository(JdbcTemplate jdbc) {
@@ -246,6 +247,11 @@ public class CuratedSubmissionRepository {
                 id, STATUS_PENDING) > 0;
     }
 
+    /** 이 제안을 쓰는 문서 버전({@code null} = 모든 버전) — 승인할 때 큐레이션 항목으로 옮겨 적는다. */
+    public void updateScope(long id, String docVersions) {
+        jdbc.update("UPDATE curated_submission SET doc_versions = ? WHERE id = ?", docVersions, id);
+    }
+
     /** pending → rejected. Same compare-and-set guard as {@link #markApproved}. */
     public boolean markRejected(long id, String reviewerUserId, String reviewNote) {
         String now = now();
@@ -344,7 +350,26 @@ public class CuratedSubmissionRepository {
                              Long sourceTurnId, String sourceThreadId,
                              String summary, String keywords,
                              int curatedTotal, int curatedChunks,
-                             int curatedActive, int curatedFailed) {
+                             int curatedActive, int curatedFailed, String docVersions) {
+
+        /** 적용 버전(V22) 이전의 모양 — 모든 버전에 쓰는 제안. 테스트 편의용. */
+        public Submission(long id, String authorUserId, String title, String body,
+                          String status, String reviewerUserId, String reviewNote,
+                          Long curatedQaId, String createdAt, String updatedAt,
+                          String reviewedAt, String authorReadAt, String tags,
+                          Long sourceTurnId, String sourceThreadId,
+                          String summary, String keywords,
+                          int curatedTotal, int curatedChunks,
+                          int curatedActive, int curatedFailed) {
+            this(id, authorUserId, title, body, status, reviewerUserId, reviewNote, curatedQaId, createdAt, updatedAt,
+                    reviewedAt, authorReadAt, tags, sourceTurnId, sourceThreadId, summary, keywords,
+                    curatedTotal, curatedChunks, curatedActive, curatedFailed, null);
+        }
+
+        /** 이 제안을 쓰는 문서 버전 — 비었으면 모든 버전. */
+        public java.util.List<String> docVersionList() {
+            return com.example.ragagent.model.DocumentVersion.parseScope(docVersions);
+        }
 
         /**
          * The status to show. Everything is the stored value except an approved submission whose

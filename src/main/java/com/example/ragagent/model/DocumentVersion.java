@@ -1,6 +1,7 @@
 package com.example.ragagent.model;
 
 import java.text.Normalizer;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -14,6 +15,8 @@ public final class DocumentVersion {
     /** 큐레이션 Q&A 의 자리({@code CuratedQaService.CURATED_VERSION}) — 문서가 이 이름을 쓰면 그 축에 섞이고 기동 청소가 색인을 지운다. */
     static final String RESERVED = "curated";
     static final int MAX_LENGTH = 50;
+    /** 저장된 적용 버전 목록의 구분자 — 이름에는 쉼표가 들어갈 수 있고 줄바꿈은 들어갈 수 없다. */
+    public static final String SCOPE_SEPARATOR = "\n";
     private static final Pattern ALLOWED = Pattern.compile("[\\p{L}\\p{M}\\p{N} ._\\-()+,#@:]+");
 
     private DocumentVersion() {}
@@ -24,6 +27,18 @@ public final class DocumentVersion {
      */
     public static boolean usesRootFolder(String version) {
         return LATEST.equals(version);
+    }
+
+    /** 저장된 적용 버전(큐레이션 항목 · 제안) — 빈 목록이면 모든 버전. */
+    public static List<String> parseScope(String stored) {
+        if (stored == null || stored.isBlank()) return List.of();
+        return stored.lines().map(String::strip).filter(v -> !v.isEmpty()).toList();
+    }
+
+    /** 이 적용 버전의 항목을 {@code version} 의 검색에 쓰는가. */
+    public static boolean scopeCovers(String stored, String version) {
+        List<String> scope = parseScope(stored);
+        return scope.isEmpty() || scope.contains(version);
     }
 
     /**

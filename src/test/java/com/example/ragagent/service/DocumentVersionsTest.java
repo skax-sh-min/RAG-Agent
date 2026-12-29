@@ -1,6 +1,7 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.SqliteTestDatabase;
+import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.repository.DocVersionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -109,12 +110,15 @@ class DocumentVersionsTest {
     @DisplayName("적용 버전 — 비면 모든 버전, 쉼표가 든 이름도 둘로 갈라지지 않는다")
     void scope() {
         DocumentVersions v = load(jdbc());
+        v.register("9.0, 패치");
         assertThat(v.toScope(null)).isNull();
         assertThat(v.toScope(List.of("", " "))).isNull();
         String stored = v.toScope(List.of("latest", "9.0, 패치", "latest"));
-        assertThat(DocumentVersions.parseScope(stored)).containsExactly("latest", "9.0, 패치");
-        assertThat(DocumentVersions.scopeCovers(stored, "9.0, 패치")).isTrue();
-        assertThat(DocumentVersions.scopeCovers(stored, "9.0")).isFalse();
-        assertThat(DocumentVersions.scopeCovers(null, "아무거나")).isTrue();
+        assertThat(DocumentVersion.parseScope(stored)).containsExactly("latest", "9.0, 패치");
+        assertThat(DocumentVersion.scopeCovers(stored, "9.0, 패치")).isTrue();
+        assertThat(DocumentVersion.scopeCovers(stored, "9.0")).isFalse();
+        assertThat(DocumentVersion.scopeCovers(null, "아무거나")).isTrue();
+        // 없는 버전은 받지 않는다 — 어느 검색에도 나오지 않는 항목이 된다
+        assertThatThrownBy(() -> v.toScope(List.of("7.0"))).isInstanceOf(IllegalArgumentException.class);
     }
 }

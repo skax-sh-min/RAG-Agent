@@ -62,9 +62,27 @@ class CuratedSubmissionFromTurnTest {
         when(memoryService.getTurn(AUTHOR, THREAD, TURN))
                 .thenReturn(Optional.of(turn("질문", "답변", false)));
 
-        service.submit(AUTHOR, "제목", "본문", List.of("인프라"), THREAD, TURN, null, null);
+        service.submit(AUTHOR, "제목", "본문", List.of("인프라"), THREAD, TURN, null, null, null);
 
         verify(repository).insert(AUTHOR, "제목", "본문", "인프라", TURN, THREAD, null, null);
+    }
+
+    @Test
+    @DisplayName("적용 버전의 처음 값 — 좋아요 출신은 그 답변의 버전, 직접 쓴 것은 모든 버전, 고른 값이 있으면 그것")
+    void submit_scopeDefaultsByOrigin() {
+        when(memoryService.getTurn(AUTHOR, THREAD, TURN)).thenReturn(Optional.of(turn("질문", "답변", false)));
+        when(memoryService.docVersionOf(TURN)).thenReturn("9.0");
+        when(repository.insert(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1L, 2L, 3L, 4L);
+
+        service.submit(AUTHOR, "제목", "본문", List.of(), THREAD, TURN, null, null, null);
+        service.submit(AUTHOR, "제목", "본문", List.of(), null, null, null, null, null);
+        service.submit(AUTHOR, "제목", "본문", List.of(), THREAD, TURN, null, null, List.of());          // 모두 해제 = 모든 버전
+        service.submit(AUTHOR, "제목", "본문", List.of(), null, null, null, null, List.of("latest"));
+
+        verify(repository).updateScope(1L, "9.0");
+        verify(repository, never()).updateScope(eq(2L), any());
+        verify(repository, never()).updateScope(eq(3L), any());
+        verify(repository).updateScope(4L, "latest");
     }
 
     @Test
@@ -72,7 +90,7 @@ class CuratedSubmissionFromTurnTest {
     void submit_withForeignTurn_storesAsHandWritten() {
         when(memoryService.getTurn(AUTHOR, THREAD, TURN)).thenReturn(Optional.empty());
 
-        service.submit(AUTHOR, "제목", "본문", List.of(), THREAD, TURN, null, null);
+        service.submit(AUTHOR, "제목", "본문", List.of(), THREAD, TURN, null, null, null);
 
         verify(repository).insert(eq(AUTHOR), eq("제목"), eq("본문"), any(), isNull(), isNull(), any(), any());
     }
@@ -85,7 +103,7 @@ class CuratedSubmissionFromTurnTest {
         when(repository.countPendingByAuthor(AUTHOR))
                 .thenReturn(CuratedSubmissionService.MAX_PENDING_PER_USER + 5);
 
-        service.submit(AUTHOR, "제목", "본문", List.of(), THREAD, TURN, null, null);
+        service.submit(AUTHOR, "제목", "본문", List.of(), THREAD, TURN, null, null, null);
 
         verify(repository).insert(AUTHOR, "제목", "본문", "", TURN, THREAD, null, null);
         verify(repository, never()).countPendingByAuthor(anyString());
@@ -154,16 +172,16 @@ class CuratedSubmissionFromTurnTest {
         service = serviceWith(curatedQa);
         when(repository.findById(7L)).thenReturn(Optional.of(submission(TURN, THREAD)));
         when(curatedQa.createFromLikedTurn(anyLong(), anyLong(), anyString(), anyString(),
-                anyString(), anyString(), any(), any(), any())).thenReturn(99L);
+                anyString(), anyString(), any(), any(), any(), any())).thenReturn(99L);
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        assertThat(service.approve(7L, "admin", "검토된 제목", "검토된 본문", null)).contains(99L);
+        assertThat(service.approve(7L, "admin", "검토된 제목", "검토된 본문", null, null)).contains(99L);
 
         // 관리자가 승인한 텍스트가 들어가고, 출처 turn/thread 가 그대로 실린다 — 이 키가 없으면
         // 대화·턴 삭제 회수와 재승인이 함께 죽는다.
-        verify(curatedQa).createFromLikedTurn(7L, TURN, AUTHOR, THREAD, "검토된 제목", "검토된 본문", "인프라", null, null);
-        verify(curatedQa, never()).createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any());
+        verify(curatedQa).createFromLikedTurn(7L, TURN, AUTHOR, THREAD, "검토된 제목", "검토된 본문", "인프라", null, null, null);
+        verify(curatedQa, never()).createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -173,16 +191,16 @@ class CuratedSubmissionFromTurnTest {
         service = serviceWith(curatedQa);
         when(repository.findById(7L)).thenReturn(Optional.of(submission(null, null)));
         when(curatedQa.splitForEmbedding(anyString())).thenReturn(List.of("조각1", "조각2"));
-        when(curatedQa.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any()))
+        when(curatedQa.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(10L, 11L));
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        assertThat(service.approve(7L, "admin", null, null, null)).contains(10L);
+        assertThat(service.approve(7L, "admin", null, null, null, null)).contains(10L);
 
-        verify(curatedQa).createFromSubmission(7L, AUTHOR, "제안 제목", List.of("조각1", "조각2"), "인프라", null, null);
+        verify(curatedQa).createFromSubmission(7L, AUTHOR, "제안 제목", List.of("조각1", "조각2"), "인프라", null, null, null);
         verify(curatedQa, never()).createFromLikedTurn(anyLong(), anyLong(), anyString(), anyString(),
-                anyString(), anyString(), any(), any(), any());
+                anyString(), anyString(), any(), any(), any(), any());
     }
 
     /** 승인 경로용 조립 — Vision 이 없는 배포에서 describeImages() 가 본문을 그대로 돌려주는 모양. */

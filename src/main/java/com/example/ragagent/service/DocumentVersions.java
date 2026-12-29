@@ -8,7 +8,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,9 +26,6 @@ import java.util.Set;
 public class DocumentVersions {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentVersions.class);
-
-    /** 저장된 적용 버전 목록의 구분자 — 버전 이름에는 쉼표가 들어갈 수 있고 줄바꿈은 들어갈 수 없다({@link DocumentVersion}). */
-    private static final String SCOPE_SEPARATOR = "\n";
 
     private record Snapshot(String defaultName, List<String> names) {}
 
@@ -116,25 +112,18 @@ public class DocumentVersions {
     /**
      * 화면·요청에서 온 적용 버전을 저장 모양으로 — 없으면 {@code null}(모든 버전). 이름은 {@link #resolve} 를 지나므로 {@code latest} 는 그 순간의
      * 기본 버전 이름으로 굳는다(나중에 기본 버전이 바뀌어도 그 항목의 버전은 그대로다).
+     *
+     * @throws IllegalArgumentException 목록에 없는 버전 — 받아 두면 그 항목은 어느 검색에도 나오지 않는다
      */
     public String toScope(List<String> raw) {
         if (raw == null) return null;
         Set<String> out = new LinkedHashSet<>();
-        for (String v : raw) if (v != null && !v.isBlank()) out.add(resolve(v));
-        return out.isEmpty() ? null : String.join(SCOPE_SEPARATOR, out);
-    }
-
-    /** 저장된 적용 버전 — 빈 목록이면 모든 버전. */
-    public static List<String> parseScope(String stored) {
-        if (stored == null || stored.isBlank()) return List.of();
-        List<String> out = new ArrayList<>();
-        for (String v : stored.split(SCOPE_SEPARATOR)) if (!v.isBlank()) out.add(v.strip());
-        return List.copyOf(out);
-    }
-
-    /** 이 적용 버전의 항목을 {@code version} 의 검색에 쓰는가. */
-    public static boolean scopeCovers(String stored, String version) {
-        List<String> scope = parseScope(stored);
-        return scope.isEmpty() || scope.contains(version);
+        for (String v : raw) {
+            if (v == null || v.isBlank()) continue;
+            String name = resolve(v);
+            if (!names().contains(name)) throw new IllegalArgumentException("없는 문서 버전입니다: " + name);
+            out.add(name);
+        }
+        return out.isEmpty() ? null : String.join(DocumentVersion.SCOPE_SEPARATOR, out);
     }
 }
