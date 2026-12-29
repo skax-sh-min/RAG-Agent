@@ -549,8 +549,10 @@ public class QuestionReuseService {
             // 대신 왜 비었는지를 보여준다.
             preview = DELETED_CHUNK_PREVIEW;
         }
+        // 청크가 지워졌으면 두 값이 같은 스냅샷이라 표시할 것이 없다
+        String then = isBlank(row.chapterThen()) || row.chapterThen().equals(chapter) ? null : row.chapterThen();
         return new SourceRef(label, preview, row.chunkId(), row.docId(), SourcePage.raw(meta),
-                null, null, null, null, stale, false);
+                null, null, null, null, stale, false, then);
     }
 
     private static boolean isBlank(String s) {
