@@ -617,7 +617,8 @@ class DocumentControllerHtmxTest {
         when(renameService.outdated()).thenReturn(java.util.Set.of("guide.md_1"));
         when(renameService.refresh(eq(java.util.Set.of("guide.md_1")), any())).thenReturn("task-9");
         mvc.perform(post("/admin/document-names/refresh").with(csrf())).andExpect(jsonPath("$.taskId").value("task-9"));
-        mvc.perform(post("/admin/document-names/refresh").param("docIds", "b.md_2").with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.taskId").doesNotExist());
+        mvc.perform(post("/admin/document-names/refresh").param("docIds", "b, c.md_2").with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.taskId").doesNotExist());
+        verify(renameService).refresh(eq(List.of("b, c.md_2")), any());
         mvc.perform(post("/admin/document-names/refresh").with(csrf()).with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
                 .user("someone").roles("USER"))).andExpect(status().isForbidden());
     }

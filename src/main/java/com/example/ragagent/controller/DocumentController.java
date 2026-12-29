@@ -411,9 +411,10 @@ public class DocumentController {
      */
     @PostMapping("/admin/document-names/refresh")
     @ResponseBody
-    public Map<String, String> refreshNames(@RequestParam(required = false) List<String> docIds, Locale locale) {
+    public Map<String, String> refreshNames(@RequestParam org.springframework.util.MultiValueMap<String, String> form, Locale locale) {
         requireUploadReady();                                    // 임베딩 서버가 설정돼 있어야 한다
-        java.util.Collection<String> ids = docIds == null || docIds.isEmpty() ? requireRenamer().outdated() : docIds;
+        List<String> docIds = DocumentVersionController.docIds(form);
+        java.util.Collection<String> ids = docIds.isEmpty() ? requireRenamer().outdated() : docIds;
         String taskId = requireRenamer().refresh(ids, locale);
         auditLogger.log("document.name_refresh", null, Map.of("documents", ids.size()));
         return taskId == null ? Map.of() : Map.of("taskId", taskId);

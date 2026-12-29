@@ -153,6 +153,16 @@ class DocumentVersionControllerWebMvcTest {
     }
 
     @Test
+    @DisplayName("파일명에 쉼표가 든 문서 하나만 골라도 그 문서 하나다 — 스프링은 값이 하나면 쉼표에서 나눈다")
+    void commaInADocumentId() throws Exception {
+        when(service.planMove(any(), any())).thenReturn(plan(false, List.of()));
+        html(post("/admin/versions/plan").param("action", "move").param("from", "latest").param("to", "10.0").param("docIds", "a, b.md_1"));
+        verify(service).planMove(List.of("a, b.md_1"), "10.0");
+        mvc.perform(post("/admin/versions/move").param("docIds", "c,d.md_2").param("to", "10.0").with(user(ADMIN)).with(csrf())).andExpect(status().isAccepted());
+        verify(service).planMove(List.of("c,d.md_2"), "10.0");
+    }
+
+    @Test
     @DisplayName("시작 — 할 수 없으면 409 와 까닭, 할 수 있으면 작업 번호. 끝나면 결과를 알리고 감사 기록을 남긴다")
     void start() throws Exception {
         when(service.planRename("latest", "10.0")).thenReturn(plan(true, List.of(), new Why("name-taken", List.of("10.0"))));

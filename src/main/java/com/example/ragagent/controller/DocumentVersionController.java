@@ -24,6 +24,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -93,9 +94,17 @@ public class DocumentVersionController {
     /** 무엇이 바뀌는지 — 아무것도 쓰지 않는다. */
     @PostMapping("/admin/versions/plan")
     public String plan(@RequestParam String action, @RequestParam String from, @RequestParam(defaultValue = "") String to,
-                       @RequestParam(name = "docIds", required = false) List<String> docIds, Locale locale, Model model) {
-        showPlan(isRename(action) ? service.planRename(from, to) : service.planMove(docIds == null ? List.of() : docIds, to), locale, model);
+                       @RequestParam MultiValueMap<String, String> form, Locale locale, Model model) {
+        showPlan(isRename(action) ? service.planRename(from, to) : service.planMove(docIds(form), to), locale, model);
         return "fragments/doc-versions :: plan";
+    }
+
+    /**
+     * 고른 문서들 — {@code @RequestParam List<String>} 으로 받지 않는다. 값이 하나면 스프링이 쉼표에서 나누는데, 폴더에 직접 넣어 동기화한 문서의 id 에는
+     * 쉼표가 들어 있을 수 있다.
+     */
+    static List<String> docIds(MultiValueMap<String, String> form) {
+        return form.getOrDefault("docIds", List.of());
     }
 
     private void showPlan(Plan plan, Locale locale, Model model) {
@@ -109,8 +118,8 @@ public class DocumentVersionController {
     }
 
     @PostMapping("/admin/versions/move")
-    public ResponseEntity<Map<String, Object>> move(ThreadContext ctx, @RequestParam List<String> docIds, @RequestParam String to, Locale locale) {
-        return start(ctx, service.planMove(docIds, to), locale);
+    public ResponseEntity<Map<String, Object>> move(ThreadContext ctx, @RequestParam MultiValueMap<String, String> form, @RequestParam String to, Locale locale) {
+        return start(ctx, service.planMove(docIds(form), to), locale);
     }
 
     private ResponseEntity<Map<String, Object>> start(ThreadContext ctx, Plan plan, Locale locale) {
