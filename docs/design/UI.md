@@ -79,6 +79,7 @@ src/main/resources/
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
         ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
         ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
+        ├── document-carry.js             # 올리기 전에 이전 판과 견주기 · 새 판으로 바꾸기
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
 ```
@@ -117,7 +118,8 @@ src/main/resources/
 | Method | Path | 반환 | 설명 |
 |--------|------|------|------|
 | GET | `/documents` | `documents.html` | 문서 관리 페이지 |
-| POST | `/ui/documents/upload` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","filename","problems":[…]}` | 파일 업로드 수신 → 비동기 인덱싱 시작. 폼 필드 `version`·`tags`·`addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`. `.md` + `skipLlmCorrection=true` + `force` 없음이면 코드 펜스 사전 점검에 걸릴 때 **아무것도 저장하지 않고** 409(아래 "LLM 교정 건너뛰기" 참고) |
+| POST | `/ui/documents/upload` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","filename","problems":[…]}` | 파일 업로드 수신 → 비동기 인덱싱 시작. 폼 필드 `version`·`tags`·`addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`·`previous`(`auto`·`none`·문서 ID)·`keep`(앱에서 고친 글을 남길 절, 여러 번)·`replaces`(바꿀 같은 버전의 문서). `.md` + `skipLlmCorrection=true` + `force` 없음이면 코드 펜스 사전 점검에 걸릴 때 **아무것도 저장하지 않고** 409(아래 "LLM 교정 건너뛰기" 참고) |
+| POST | `/admin/documents/compare` | `fragments/doc-compare :: result` | 올리기 전에 이전 판과 견주기(관리자) — 파일·`version`·`addHeadingNumbers`·`replaces` 를 받아 이어받을 문서, 바뀌는 절, 고를 수 있는 절을 그린다. 아무것도 저장하지 않는다. 파일 행 아래에 놓이고 `js/document-carry.js` 가 고른 값을 업로드에 싣는다 |
 | GET | `/ui/documents/progress/{taskId}` | `text/event-stream` (SSE) | 인덱싱 진행 이벤트 (`stage`, `done`, `error`) |
 | GET | `/ui/documents/progress/{taskId}/status` | JSON (`IndexingProgressEvent`) | 1회성 상태 조회 — SSE를 새로 열지 않고도 마지막 상태(`buffers`에 있으면 그 이벤트, 워커만 등록돼 있으면 `running`, 둘 다 없으면 `unknown`)를 즉시 확인 |
 | POST | `/ui/documents/progress/{taskId}/cancel` | `204` | 진행 중인 업로드/인덱싱 취소(워커 `interrupt()`, §6.16.1) — 관리자 게이트 |
