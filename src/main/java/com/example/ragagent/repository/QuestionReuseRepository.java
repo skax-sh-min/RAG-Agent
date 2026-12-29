@@ -362,8 +362,9 @@ public class QuestionReuseRepository {
                           NULLIF(NULLIF(NULLIF(TRIM(k.chapter), ''), '0'), '0.0'),
                           NULLIF(NULLIF(NULLIF(TRIM(r.chapter_no), ''), '0'), '0.0')
                       ) AS chapter,
-                  -- 답변 당시의 장 번호 — 청크가 살아 있어 위의 chapter 가 지금 번호일 때 둘을 견준다.
+                  -- 답변 당시의 장 번호와 쪽 — 청크가 살아 있어 위의 chapter·page 가 지금 것일 때 둘을 견준다.
                   NULLIF(NULLIF(NULLIF(TRIM(r.chapter_no), ''), '0'), '0.0') AS chapter_then,
+                  NULLIF(TRIM(r.page_or_slide), '') AS page_then,
                   -- c.content (vec_document_chunks, sqlite-vec only) is the untouched stored chunk
                   -- text — the same thing the live/in-session preview shows via Document.getText().
                   -- f.content (chunk_fts) is the derived embedding/FTS search text (§10.1 Contextual
@@ -402,7 +403,8 @@ public class QuestionReuseRepository {
                         rs.getString("content"),
                         rs.getString("status"),
                         rs.getString("doc_version"),
-                        rs.getString("chapter_then")),
+                        rs.getString("chapter_then"),
+                        rs.getString("page_then")),
                 turnId);
     }
 
@@ -635,12 +637,12 @@ public class QuestionReuseRepository {
 
     public record SourcePreviewRow(String chunkId, String docId, String filename,
                                    String pageOrSlide, String chapterNo, String content,
-                                   String status, String docVersion, String chapterThen) {
+                                   String status, String docVersion, String chapterThen, String pageThen) {
 
-        /** 답변 당시의 장 번호를 모르는 행 — 테스트 편의용. */
+        /** 답변 당시의 자리를 모르는 행 — 테스트 편의용. */
         public SourcePreviewRow(String chunkId, String docId, String filename, String pageOrSlide, String chapterNo, String content,
                                 String status, String docVersion) {
-            this(chunkId, docId, filename, pageOrSlide, chapterNo, content, status, docVersion, null);
+            this(chunkId, docId, filename, pageOrSlide, chapterNo, content, status, docVersion, null, null);
         }
 
         public SourcePreviewRow(String chunkId, String docId, String filename,

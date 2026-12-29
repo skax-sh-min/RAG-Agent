@@ -69,11 +69,11 @@ public record SourceRef(
          */
         @JsonProperty("prompt_excluded") boolean promptExcluded,
         /**
-         * 답변 당시의 장 번호 — <b>지금 번호와 다를 때만</b> 채운다({@link #label} 에는 지금 번호가 있다). 문서가 고쳐져 2.1.3 이 2.1.4 가 되면 과거
+         * 답변 당시의 자리({@code 2.1.3}, 슬라이드 · 쪽은 {@code p.7}) — <b>지금과 다를 때만</b> 채운다({@link #label} 에는 지금 자리가 있다). 문서가 고쳐져 2.1.3 이 2.1.4 가 되면 과거
          * 답변의 본문이나 그때 받아 둔 문서에는 옛 번호가 남아 있어, 같은 절이라는 것을 알려 준다. {@link #staleStatus} 처럼 대화 기록을 다시 열 때만
          * 계산하고 저장하지 않는다.
          */
-        @JsonProperty("chapter_then") @JsonInclude(JsonInclude.Include.NON_NULL) String chapterThen
+        @JsonProperty("position_then") @JsonInclude(JsonInclude.Include.NON_NULL) String positionThen
 ) {
     public static final String STALE_DELETED = "deleted";
     public static final String STALE_MODIFIED = "modified";
@@ -107,12 +107,12 @@ public record SourceRef(
     public SourceRef withPromptExcluded(boolean excluded) {
         if (excluded == promptExcluded) return this;
         return new SourceRef(label, preview, chunkId, docId, pageOrSlide,
-                similarity, retrievalShare, axisRanks, answerShare, staleStatus, excluded, chapterThen);
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, excluded, positionThen);
     }
 
-    public SourceRef withChapterThen(String chapter) {
+    public SourceRef withPositionThen(String position) {
         return new SourceRef(label, preview, chunkId, docId, pageOrSlide,
-                similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, chapter);
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, position);
     }
 
     /**

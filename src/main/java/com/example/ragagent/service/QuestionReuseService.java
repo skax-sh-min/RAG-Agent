@@ -549,8 +549,13 @@ public class QuestionReuseService {
             // 대신 왜 비었는지를 보여준다.
             preview = DELETED_CHUNK_PREVIEW;
         }
-        // 청크가 지워졌으면 두 값이 같은 스냅샷이라 표시할 것이 없다
-        String then = isBlank(row.chapterThen()) || row.chapterThen().equals(chapter) ? null : row.chapterThen();
+        // 이름에 적은 자리(장 번호, 없으면 쪽)가 답변 당시와 다른가. 청크가 지워졌으면 두 값이 같은 스냅샷이라 말할 것이 없다
+        String then = null;
+        if (!isBlank(chapter)) {
+            if (!isBlank(row.chapterThen()) && !row.chapterThen().equals(chapter)) then = row.chapterThen();
+        } else if (SourcePage.of(meta) != null && !isBlank(row.pageThen()) && !row.pageThen().equals(SourcePage.of(meta))) {
+            then = "p." + row.pageThen();
+        }
         return new SourceRef(label, preview, row.chunkId(), row.docId(), SourcePage.raw(meta),
                 null, null, null, null, stale, false, then);
     }

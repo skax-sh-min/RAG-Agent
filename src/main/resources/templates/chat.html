@@ -249,7 +249,7 @@
                                                 th:attr="data-turn-id=${turn.id},data-share=${src.answerShare}">
                                           <a href="#"
                                               class="source-ref badge bg-secondary text-decoration-none"
-                                              th:text="${src.chapterThen == null} ? ${src.label} : ${src.label} + ' ' + #{sources.chapter-then(${src.chapterThen})}"
+                                              th:text="${src.positionThen == null} ? ${src.label} : ${src.label} + ' ' + #{sources.position-then(${src.positionThen})}"
                                               th:attr="data-bs-toggle='popover',
                                                           data-bs-trigger='hover focus',
                                                           data-bs-placement='top',
@@ -1205,7 +1205,7 @@
     }
 
     /* 문서가 고쳐져 장 번호가 바뀐 출처 — 이름 옆의 번호는 지금 것이고, 답변 당시의 번호를 뒤에 덧붙인다. */
-    const SOURCE_CHAPTER_THEN = /*[[#{sources.chapter-then('{0}')}]]*/ '(답변 당시 {0})';
+    const SOURCE_POSITION_THEN = /*[[#{sources.position-then('{0}')}]]*/ '(답변 당시 {0})';
 
     function renderSourceBadges(sources) {
         if (!Array.isArray(sources) || sources.length === 0) return '';
@@ -1213,7 +1213,7 @@
             ? window.isSourcePreviewEnabled()
             : true;
         const refs = sources.map(s => {
-            const then = (s && s.chapter_then) ? ' ' + SOURCE_CHAPTER_THEN.replace('{0}', s.chapter_then) : '';
+            const then = (s && s.position_then) ? ' ' + SOURCE_POSITION_THEN.replace('{0}', s.position_then) : '';
             const label = escHtml(((s && s.label) ? s.label : '출처') + then);
             const previewMd = escHtml((s && s.preview) ? s.preview : '');
             const chunkId = escHtml((s && s.chunk_id) ? s.chunk_id : '');

@@ -537,7 +537,7 @@ class ChatControllerHtmxTest {
                 new ThreadMeta("thread-01", "user", "제목", "latest", "now", "now", "COST_FIRST", "")));
         when(memoryService.getTurns(any(), eq("thread-01"))).thenReturn(List.of(
                 new MemoryRepository.Turn(1L, "질문", "## 요약\n답변", null, null, 0, 0, 0, "local", 1, null, "N", null, false)));
-        SourceRef moved = new SourceRef("가이드.docx | ch 2.1.4", "본문", "c1", "d1", null).withChapterThen("2.1.3");
+        SourceRef moved = new SourceRef("가이드.docx | ch 2.1.4", "본문", "c1", "d1", null).withPositionThen("2.1.3");
         SourceRef same = new SourceRef("가이드.docx | ch 3.1", "본문", "c2", "d1", null);
         when(retrievalMetricsService.enrich(any())).thenReturn(java.util.Map.of(1L, List.of(moved, same)));
         AppUserDetails principal = new AppUserDetails("id-1", "user@local", "", "User", "USER", true, false);
@@ -546,7 +546,7 @@ class ChatControllerHtmxTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
         assertThat(ko).contains(">가이드.docx | ch 2.1.4 (답변 당시 2.1.3)</a>").contains(">가이드.docx | ch 3.1</a>");
-        assertThat(ko).as("화면 스크립트가 쓰는 문구 — 자리표시자가 그대로 나간다").containsPattern("SOURCE_CHAPTER_THEN = \"\\([^\"]* \\{0}\\)\";");
+        assertThat(ko).as("화면 스크립트가 쓰는 문구 — 자리표시자가 그대로 나간다").containsPattern("SOURCE_POSITION_THEN = \"\\([^\"]* \\{0}\\)\";");
     }
 
     /** C(응용) 턴 — 검증 통과(생성) + 발명된 이름 하나. */

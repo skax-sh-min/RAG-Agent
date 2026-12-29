@@ -117,7 +117,7 @@ public class DocRegistry {
         }
     }
 
-    /** 내용이 바뀌어 새 id 로 색인한 문서 — 이력만 따라간다(청크 id 는 이어지지 않는다). */
+    /** 내용이 바뀌어 새 id 로 색인한 문서 — 청크 id 가 이어지지 않는 저장소(Chroma)에서는 이력만 따라간다. */
     public void carryHistory(String fromDocId, String toDocId) {
         jdbc.update("UPDATE doc_snapshot SET doc_id = ? WHERE doc_id = ?", toDocId, fromDocId);
     }

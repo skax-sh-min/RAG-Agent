@@ -143,7 +143,8 @@ abstract class IndexingHarness {
         AdminService admin = new AdminService(Optional.empty(), jdbc, props, json, store, fts, keywords);
         DocumentEditService edits = new DocumentEditService(admin, registry, props, loader, splitter);
         carry = new CarryOverService(edits, registry, store, keywords, correction, loader, props);
-        indexer = new DocumentIndexer(loader, correction, null, null, null, null, store, registry, fts, splitter, keywords, props, reuse);
+        when(props.pptxImageSafe()).thenReturn(new AppProperties.PptxShapeExtractionConfig(30.0, 15.0, false, false));
+        indexer = new DocumentIndexer(loader, correction, null, new com.example.ragagent.service.PptxToMarkdownConverter(new com.example.ragagent.service.PptxImageExtractor(props), props), null, null, store, registry, fts, splitter, keywords, props, reuse);
         ReflectionTestUtils.invokeMethod(indexer, "init");
         indexer.setVectorJdbc(jdbc);
         indexer.setWriteLocks(locks);
@@ -165,6 +166,10 @@ abstract class IndexingHarness {
     IndexRequest request(String filename, String md, String version, List<String> tags) throws Exception {
         Path file = Files.createTempFile(data, "up", ".md");
         Files.writeString(file, md);
+        return request(file, filename, version, tags);
+    }
+
+    IndexRequest request(Path file, String filename, String version, List<String> tags) {
         return IndexRequest.single(file, filename, version, "shared", tags, false, true, true, (IndexingProgressEvent e) -> {
             if (DocumentIndexer.CARRIED_STAGE.equals(e.stage())) messages.add(e.message());
         });

@@ -105,7 +105,7 @@
                 <span class="source-item" th:each="src : ${sources}"
                       th:attr="data-turn-id=${turnId},data-share=${src.answerShare}">
                     <a href="#" class="source-ref badge bg-secondary text-decoration-none"
-                       th:text="${src.chapterThen == null} ? ${src.label} : ${src.label} + ' ' + #{sources.chapter-then(${src.chapterThen})}"
+                       th:text="${src.positionThen == null} ? ${src.label} : ${src.label} + ' ' + #{sources.position-then(${src.positionThen})}"
                        th:attr="data-bs-toggle='popover',
                                 data-bs-trigger='hover focus',
                                 data-bs-placement='top',

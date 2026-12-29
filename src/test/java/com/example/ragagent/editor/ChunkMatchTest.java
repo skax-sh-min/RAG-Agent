@@ -63,10 +63,41 @@ class ChunkMatchTest {
     }
 
     @Test
+    @DisplayName("한 문장을 고쳐 쓴 청크 — 같은 줄이 없어도 제목이 같고 낱말이 절반 이상 남았으면 잇되, 내용은 바뀐 것이다")
+    void rewrittenSentence() {
+        String was = "## 메뉴\n왼쪽에서 업무를 고른다. 자주 쓰는 메뉴는 별표로 모아 둔다.";
+        ChunkMatch.Result r = ChunkMatch.pair(List.of(was), List.of("## 메뉴\n왼쪽에서 업무를 고른다. 자주 쓰는 메뉴는 별표로 모은다. 검색으로도 찾는다."));
+        assertThat(r.from()).containsExactly(0);
+        assertThat(r.whole()).containsExactly(false);
+
+        assertThat(ChunkMatch.pair(List.of(was), List.of("## 화면\n왼쪽에서 업무를 고른다. 자주 쓰는 메뉴는 별표로 모은다.")).from()).as("제목이 다르다").containsExactly(-1);
+        assertThat(ChunkMatch.pair(List.of(was), List.of("## 메뉴\n위쪽 막대에 모두 모여 있다.")).from()).as("남은 낱말이 적다").containsExactly(-1);
+        assertThat(ChunkMatch.pair(List.of("왼쪽에서 업무를 고른다. 끝."), List.of("왼쪽에서 업무를 고른다. 시작.")).from()).as("제목이 없으면 낱말만으로 잇지 않는다").containsExactly(-1);
+    }
+
+    @Test
     @DisplayName("제목뿐인 청크는 제목으로 견주고, 코드 블록 안의 # 은 본문이다")
     void headingOnlyAndCode() {
         assertThat(ChunkMatch.pair(List.of("## 1. 부록"), List.of("## 4. 부록\n### 4.1 표")).from()).containsExactly(0);
         assertThat(ChunkMatch.key("```sh\n# 1. 주석\n```")).isNotEqualTo(ChunkMatch.key("```sh\n# 2. 주석\n```"));
+    }
+
+    @Test
+    @DisplayName("새 파일로 바꾼 문서의 그림 — 경로가 달라도 내용이 같으면 같은 글이고, 새로 쓴 설명은 보지 않는다. 그림이 바뀌었으면 내용이 바뀐 것이다")
+    void imagesAreComparedByContent() {
+        String was = "## 화면\n로그인 화면이다. 아이디를 넣는다.\n[이미지: images/aaaa/s1_img1.png]\n[이미지 설명: 로그인 창]\n| 단추 | [이미지: images/aaaa/s1_img2.png]<br>[이미지 설명: 확인] |";
+        String now = "## 화면\n로그인 화면이다. 아이디를 넣는다.\n[이미지: images/bbbb/s2_img1.png]\n[이미지 설명: 아이디 입력란이 있는 화면]\n| 단추 | [이미지: images/bbbb/s2_img2.png] |";
+        java.util.Map<String, String> same = java.util.Map.of("images/aaaa/s1_img1.png", "로그인", "images/bbbb/s2_img1.png", "로그인", "images/aaaa/s1_img2.png", "확인", "images/bbbb/s2_img2.png", "확인");
+        java.util.Map<String, String> other = new java.util.HashMap<>(same);
+        other.put("images/bbbb/s2_img1.png", "다른 화면");
+
+        ChunkMatch.Result r = ChunkMatch.pair(List.of(was), List.of(now), same::get);
+        assertThat(r.from()).containsExactly(0);
+        assertThat(r.whole()).containsExactly(true);
+
+        r = ChunkMatch.pair(List.of(was), List.of(now), other::get);
+        assertThat(r.from()).containsExactly(0);
+        assertThat(r.whole()).as("그림이 달라졌다").containsExactly(false);
     }
 
     @Test
