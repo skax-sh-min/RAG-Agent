@@ -7,7 +7,7 @@ import java.util.Set;
 
 /**
  * 문서 하나의 <b>청크를 쓰는 작업끼리의 상호 배제</b>(§6.33 4b) — 같은 문서의 {@code ↺ 재인덱싱}({@link DocumentIndexer#reindexFromMd})과 유지보수 수정안
- * 적용({@code ChangeApplyService})이 겹치지 않게 한다. 겹치면 재인덱싱이 청크 id 를 모두 새로 만드는 동안 적용이 옛 id 를 고쳐 쓰거나(그 수정은 사라지고
+ * 적용({@code ChangeApplyService})이 겹치지 않게 한다. 겹치면 재인덱싱이 청크를 다시 만드는 동안 적용이 옛 청크를 고쳐 쓰거나(그 수정은 사라지고
  * 일부는 {@code stale}), 적용이 청크를 바꾸는 사이에 재인덱싱이 변환 MD 를 읽어 반쯤 바뀐 문서가 된다.
  *
  * <p><b>기다리지 않고 거절한다</b>({@link #tryAcquire}) — 둘 다 오래 걸리는 작업이라 기다리게 하면 요청 스레드·워커가 쌓이고, 사용자는 어느 쪽이 진행 중인지

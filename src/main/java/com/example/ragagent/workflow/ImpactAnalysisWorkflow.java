@@ -7,6 +7,7 @@ import com.example.ragagent.llm.ThinkingControl;
 import com.example.ragagent.llm.ThinkingSite;
 import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.repository.ChangeJobRepository;
 import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.service.HybridSearchService;
@@ -31,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 영향도 분석 워크플로(§6.33 4a, AGENT_MCP_DESIGN §5.4) — "이것을 바꾸거나 지우면 어떤 문서가 영향을 받는가".
@@ -188,7 +190,7 @@ public class ImpactAnalysisWorkflow {
                 Map<String, Object> m = chunk.getMetadata();
                 String docId = String.valueOf(m.getOrDefault(MetaKey.DOC_ID, ""));
                 findings.add(new Finding(docId, DocName.of(m, docId), chunk.getId(),
-                        String.valueOf(m.getOrDefault(MetaKey.PAGE_OR_SLIDE, "")), VERDICT_NOT_IMPACTED,
+                        Objects.requireNonNullElse(SourcePage.of(m), ""), VERDICT_NOT_IMPACTED,
                         "다른 식별자·숫자의 일부로만 나온다(단어 경계 밖)", ""));
                 continue;
             }
@@ -209,7 +211,7 @@ public class ImpactAnalysisWorkflow {
         Map<String, Object> meta = chunk.getMetadata();
         String docId = String.valueOf(meta.getOrDefault(MetaKey.DOC_ID, ""));
         String file = DocName.of(meta, docId);
-        String page = String.valueOf(meta.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""));
+        String page = Objects.requireNonNullElse(SourcePage.of(meta), "");
         String text = chunk.getText() == null ? "" : chunk.getText();
         String shown = text.length() > MAX_CHUNK_CHARS ? text.substring(0, MAX_CHUNK_CHARS) : text;
         try {

@@ -335,11 +335,24 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
 
     @Override
     public List<float[]> embed(List<Document> docs) {
+        return embed(docs, (done, total) -> { });
+    }
+
+    @Override
+    public List<float[]> embed(List<Document> docs, BiConsumer<Integer, Integer> onProgress) {
         Map<String, float[]> byId = new HashMap<>();
         List<Document> inputs = docs.stream().map(d -> new Document(d.getId(), SearchTextBuilder.build(d), Map.of())).toList();
-        for (List<Document> batch : VectorStoreProvider.batches(batchingStrategy, inputs)) {
-            List<float[]> v = embedBatchWithFallback(indexingEmbeddingModel, batch.stream().map(Document::getText).toList());
-            for (int i = 0; i < batch.size(); i++) byId.put(batch.get(i).getId(), v.get(i));
+        List<List<Document>> batches = VectorStoreProvider.batches(batchingStrategy, inputs);
+        onProgress.accept(0, docs.size());
+        if (embeddingMaxConcurrentBatches() > 1 && batches.size() > 1) {        // add() 와 같은 설정
+            byId.putAll(concurrentEmbed(batches, embeddingMaxConcurrentBatches()));
+            onProgress.accept(docs.size(), docs.size());
+        } else {
+            for (List<Document> batch : batches) {
+                List<float[]> v = embedBatchWithFallback(indexingEmbeddingModel, batch.stream().map(Document::getText).toList());
+                for (int i = 0; i < batch.size(); i++) byId.put(batch.get(i).getId(), v.get(i));
+                onProgress.accept(byId.size(), docs.size());
+            }
         }
         return docs.stream().map(d -> byId.get(d.getId())).toList();
     }

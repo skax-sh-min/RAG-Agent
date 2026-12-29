@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}"
+      th:lang="${#locale.language}">
+<head>
+    <title th:text="#{vdiff.title}">Compare versions</title>
+</head>
+<body>
+<section layout:fragment="content" class="container py-3" th:with="d=${versionDiff}">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+        <h5 class="fw-semibold mb-0"><i class="bi bi-file-diff me-2"></i><span th:text="${d.left()} + ' → ' + ${d.right()}">9.0 → 10.0</span></h5>
+        <a href="/documents" class="small" th:text="#{diff.back}">Documents</a>
+    </div>
+    <p class="small text-muted" th:text="#{vdiff.hint}">이은 문서끼리 견줍니다</p>
+
+    <div th:if="${#lists.isEmpty(d.documents())}" class="alert alert-light border" th:text="#{vdiff.empty}">이은 문서가 없습니다</div>
+    <div th:if="${!#lists.isEmpty(d.documents())}" class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead class="table-light"><tr>
+                <th th:text="#{doc.col.name}">문서</th>
+                <th class="text-end" th:text="#{diff.kind.same}">그대로</th>
+                <th class="text-end" th:text="#{diff.kind.changed}">바뀜</th>
+                <th class="text-end" th:text="#{diff.kind.added}">생김</th>
+                <th class="text-end" th:text="#{diff.kind.removed}">없어짐</th>
+                <th></th>
+            </tr></thead>
+            <tbody>
+            <tr th:each="x : ${d.documents()}">
+                <td class="text-break" th:text="${x.right().name()}">문서</td>
+                <td class="text-end" th:text="${x.same()}">0</td>
+                <td class="text-end" th:text="${x.count('changed')}">0</td>
+                <td class="text-end" th:text="${x.count('added')}">0</td>
+                <td class="text-end" th:text="${x.count('removed')}">0</td>
+                <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-primary" th:href="@{/admin/documents/diff(left=${x.left().ref()},right=${x.right().ref()})}" th:text="#{vdiff.open}">보기</a></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div th:if="${!#lists.isEmpty(d.onlyLeft())}" class="mt-3">
+        <h6 th:text="#{vdiff.only(${d.left()}, ${#lists.size(d.onlyLeft())})}">9.0 에만</h6>
+        <ul class="small"><li th:each="x : ${d.onlyLeft()}" class="text-break" th:text="${x.name()}">문서</li></ul>
+    </div>
+    <div th:if="${!#lists.isEmpty(d.onlyRight())}" class="mt-3">
+        <h6 th:text="#{vdiff.only(${d.right()}, ${#lists.size(d.onlyRight())})}">10.0 에만</h6>
+        <ul class="small"><li th:each="x : ${d.onlyRight()}" class="text-break" th:text="${x.name()}">문서</li></ul>
+    </div>
+</section>
+</body>
+</html>

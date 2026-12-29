@@ -8,6 +8,7 @@ import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.ResponseMode;
 import com.example.ragagent.model.SentPrompt;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.llm.LlmProvider;
@@ -460,6 +461,12 @@ public class AnswerService {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /** 문서 하나의 머리표 — 쪽은 원본에 쪽이 있는 형식(pptx · pdf)에만 붙는다({@link SourcePage}). 없는 쪽을 적으면 모델이 답변에 옮긴다. */
+    private String promptLabel(Document doc, String conversationVersion) {
+        String page = SourcePage.of(doc.getMetadata());
+        return "[" + promptName(doc, conversationVersion) + (page == null ? "" : " | p." + page) + "]";
     }
 
     /** 문서 이름 — 버전이 둘 이상이면 {@code 이름 (9.0)}. 모델이 다른 버전의 문서로 알고 답하지 않게 한다. */
@@ -1218,7 +1225,12 @@ public class AnswerService {
                                          String schema, int shrinkLevel) {
         return buildEvalExcerpts(dropTail(state.retrievedDocs(), shrinkLevel, props.llmSafe().shrinkStep()),
                 evalExcerptTokenBudget(state, systemPrompt, answer, schema),
-                state.retrievedDocs().size());
+                state.retrievedDocs().size(), keepsHeadingNumbers(state));
+    }
+
+    /** 번호로 물은 턴인가 — 그때만 답변과 검증이 제목의 번호를 본다({@link PromptDocText}). 후속 질문은 다시 쓴 질문도 본다. */
+    private static boolean keepsHeadingNumbers(AgentState state) {
+        return PromptDocText.asksByNumber(state.question()) || PromptDocText.asksByNumber(state.effectiveSearchQuestion());
     }
 
     /** 두 검증 경로가 공유하는 사용자 메시지 — 차이는 시스템 프롬프트와 {@code format}(응답 스키마)뿐이다. */
@@ -1294,27 +1306,22 @@ public class AnswerService {
      *                    {@link #MAX_EVAL_EXCERPT_CHARS} 글자 상한은 <b>그와 무관하게 늘 걸린다</b> —
      *                    그쪽은 과대 설정을 막는 절대 안전판이고, 이쪽은 이 프로바이더에 실제로 들어가는
      *                    양이라 성격이 다르다. 둘 중 먼저 걸리는 쪽에서 멈춘다.
-     */
-    private static EvalExcerpts buildEvalExcerpts(List<Document> docs, long tokenBudget) {
-        return buildEvalExcerpts(docs, tokenBudget, docs.size());
-    }
-
-    /**
      * @param totalAvailable 답변이 봤던 <b>원본</b> 문서 수. 축소 재시도(§6.26-9)가 {@code docs} 를
      *                       미리 줄여 놓았다면 {@code docs.size()} 로는 그 사실이 보이지 않는다 —
      *                       {@link EvalExcerpts#trimmed()} 가 {@code false} 가 되어
      *                       {@link #unreliableNegative} 가 <b>줄어든 근거로 내려진 부정 판정을 그대로
      *                       믿게 된다</b>. 이 앱이 계속 되풀이해 온 실수({@code .limit(5)})의 정확한
      *                       모양이라 재시도가 그것을 되살리게 둘 수 없다.
+     * @param keepNumbers    제목의 번호를 떼지 않는다 — 답변이 본 글과 같아야 한다({@link #keepsHeadingNumbers})
      */
     private static EvalExcerpts buildEvalExcerpts(List<Document> docs, long tokenBudget,
-                                                  int totalAvailable) {
+                                                  int totalAvailable, boolean keepNumbers) {
         StringBuilder sb = new StringBuilder();
         int used = 0;
         long usedTokens = 0;
         int included = 0;
         for (Document d : docs) {
-            String text = MarkdownNoiseNormalizer.normalizeForPrompt(d.getText());
+            String text = PromptDocText.of(d, keepNumbers);
             long tokens = TokenEstimator.estimate(text);
             if (!excerptFits(included, used, text.length(), usedTokens, tokens, tokenBudget)) break;
             if (included > 0) sb.append("\n---\n");
@@ -1447,9 +1454,7 @@ public class AnswerService {
                     // instead of leaking the "curated_qa | p.1" placeholder metadata into the prompt.
                     String label = "curated_qa".equals(doc.getMetadata().get(MetaKey.DOC_TYPE))
                             ? "[큐레이션 Q&A]"
-                            : "[%s | p.%s]".formatted(
-                                    promptName(doc, state.version()),
-                                    String.valueOf(doc.getMetadata().getOrDefault(MetaKey.PAGE_OR_SLIDE, "?")));
+                            : promptLabel(doc, state.version());
                     // Normalized (no context header, §10.1) — decorative markdown is stripped so it
                     // doesn't consume prompt tokens; the stored/displayed text elsewhere stays raw.
                     // 정규화는 fitToBudget() 이 예산을 재면서 이미 해 두었다(SizedDoc).
@@ -1633,22 +1638,22 @@ public class AnswerService {
      * 계산({@code answerShrinkLevels()})까지 문서 전량을 정규화하게 되어 없애려던 낭비가 그 경로에서
      * 되살아난다. 그래서 그 경로는 {@link #unmeasured} 로 남기고 정규화는 조립 시점으로 미룬다.
      */
-    private record SizedDoc(Document doc, String normalized, long tokens) {
+    private record SizedDoc(Document doc, String normalized, long tokens, boolean keepNumbers) {
 
         /** 예산을 재면서 정규화까지 마친 청크. */
-        static SizedDoc measured(Document d) {
-            String normalized = MarkdownNoiseNormalizer.normalizeForPrompt(d.getText());
-            return new SizedDoc(d, normalized, TokenEstimator.estimate(normalized));
+        static SizedDoc measured(Document d, boolean keepNumbers) {
+            String normalized = PromptDocText.of(d, keepNumbers);
+            return new SizedDoc(d, normalized, TokenEstimator.estimate(normalized), keepNumbers);
         }
 
         /** 창을 몰라 예산 계산을 건너뛴 경로 — 정규화는 프롬프트를 조립할 때 처음 일어난다. */
-        static SizedDoc unmeasured(Document d) {
-            return new SizedDoc(d, null, 0);
+        static SizedDoc unmeasured(Document d, boolean keepNumbers) {
+            return new SizedDoc(d, null, 0, keepNumbers);
         }
 
         /** 프롬프트에 실을 텍스트. {@link #unmeasured} 였다면 여기서 한 번 정규화한다. */
         String promptText() {
-            return normalized != null ? normalized : MarkdownNoiseNormalizer.normalizeForPrompt(doc.getText());
+            return normalized != null ? normalized : PromptDocText.of(doc, keepNumbers);
         }
     }
 
@@ -1714,7 +1719,8 @@ public class AnswerService {
         PromptBudget budget = budgetFor(state, providerName, streaming);
         // 창을 모르면 정규화하지 않는다 — 잴 것이 없고, 정규화는 조립 시점으로 미룬다(SizedDoc 참고).
         // 창을 알면 문서당 정확히 한 번만 정규화·추정하고 조립까지 그 값을 쓴다.
-        List<SizedDoc> sized = docs.stream().map(budget == null ? SizedDoc::unmeasured : SizedDoc::measured).toList();
+        boolean numbers = keepsHeadingNumbers(state);
+        List<SizedDoc> sized = docs.stream().map(d -> budget == null ? SizedDoc.unmeasured(d, numbers) : SizedDoc.measured(d, numbers)).toList();
         // 시스템 프롬프트는 실제로 센다 — 모드·로케일마다 길이가 다르고(S 는 N 보다 훨씬 짧다),
         // 넉넉히 잡은 상수로 대신하면 좁은 창에서 그 차이만큼 불필요하게 문서를 버린다.
         // §6.31 이력 제외 — "사다리를 칸 5 에서 시작"과 같다: 사다리에는 빈 이력을 넘기고(되돌려 채우기가 이력을 다시 싣지

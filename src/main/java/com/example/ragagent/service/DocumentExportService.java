@@ -168,7 +168,7 @@ public class DocumentExportService {
 
     private Result renderDocx(String rebuilt, Options options, boolean numbering,
                               String baseName, String docId, ImageStorage.Materializer images) {
-        String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering,
+        String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering, false,
                 (path, spot) -> {
                     Path resolved = images.resolve(path);
                     if (resolved == null) {
@@ -184,7 +184,7 @@ public class DocumentExportService {
                             : ExportPreprocessor.ImageReplacement.ownLine(token);
                 });
         try {
-            byte[] bytes = DocxRenderer.render(md, baseName);
+            byte[] bytes = DocxRenderer.render(md, baseName, numbering);
             return new Result(bytes, baseName + ".docx", ExportFormat.DOCX.contentType());
         } catch (Exception e) {
             log.error("[EXPORT] DOCX 생성 실패 docId={}: {}", docId, e.getMessage());

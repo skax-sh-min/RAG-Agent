@@ -14,6 +14,7 @@ import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.SyncResult;
+import com.example.ragagent.editor.ChunkMatch;
 import com.example.ragagent.service.DocumentLoaderService;
 import com.example.ragagent.service.ImageExtractorService;
 import com.example.ragagent.service.MarkdownCorrectionService;
@@ -377,7 +378,8 @@ public class DocumentIndexer {
 
         if (carried != null) {
             CarryOver.Carried c = carried;
-            DocRegistry.DocRegistryEntry entry = store(req, docId, sha256, staleDocId, existing.orElse(null), c, publication,
+            DocRegistry.DocRegistryEntry entry = store(req, docId, sha256, staleDocId, existing.orElse(null),
+                    new Generation(c.chunks(), c.vectors(), c.kept(), c.changed(), c.name(), c.tags(), c.overlap(), c.from()), publication,
                     () -> publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath, importedMdPath));
             imageStorage().saveOriginals(imageId, c.originals());
             log.info("[INDEX] 완료(이어받음): {} → {}개 청크, {}ms", req.filename(), entry.chunks(), System.currentTimeMillis() - t0);
@@ -413,7 +415,24 @@ public class DocumentIndexer {
         enriched = enriched.stream().map(SearchTextBuilder::precompute).toList();
 
         log.debug("[INDEX] {} 벡터 스토어 저장 중 ({}개 청크)...", req.filename(), enriched.size());
+        List<String> before = new ArrayList<>(existing.map(DocRegistry.DocRegistryEntry::springDocIds).orElse(List.of()));
+        if (staleDocId != null) docRegistry.findByDocId(staleDocId, DocRegistry.SHARED).ifPresent(e -> before.addAll(e.springDocIds()));
+        if (!before.isEmpty() && transactions != null && vectorStore.transactional()) {
+            // 있던 문서를 바꾸는 색인 — 글이 이어지는 청크는 옛 id 로 덮는다. 그래서 임베딩을 전부 끝낸 뒤 한 트랜잭션으로 바꾼다
+            Continued c = continued(req.version(), before, enriched, imageKey(imageId, imagesDir));
+            List<float[]> vectors = vectorStore.embed(c.chunks(), (done, total) -> req.onProgress().accept(
+                    IndexingProgressEvent.of("storing", done, total, req.filename(), "벡터 DB 저장 중...")));
+            DocRegistry.DocRegistryEntry entry = store(req, docId, sha256, staleDocId, existing.orElse(null),
+                    new Generation(c.chunks(), vectors, c.kept(), c.changed(), preservedDisplayName, effectiveTags, usedOverlap, null), publication,
+                    () -> publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath, importedMdPath));
+            log.info("[INDEX] 완료: {} → {}개 청크(이전 {}개 가운데 이어짐 {} · 그중 내용이 바뀜 {}), {}ms", req.filename(), entry.chunks(), before.size(), c.kept().size(),
+                    c.changed().size(), System.currentTimeMillis() - t0);
+            return new DocumentInfo(docId, req.filename(), preservedDisplayName, req.version(), entry.chunks(), entry.indexedAt(), sha256,
+                    List.copyOf(new LinkedHashSet<>(effectiveTags)), List.of());
+        }
+
         List<String> docIds = enriched.stream().map(Document::getId).toList();
+        keepHistory(docId, staleDocId);
         try {
             vectorStore.add(DocRegistry.SHARED, req.version(), enriched, (done, total) ->
                     req.onProgress().accept(IndexingProgressEvent.of("storing", done, total,
@@ -431,7 +450,10 @@ public class DocumentIndexer {
                 sha256, req.version(), Instant.now().toString(), tagged.size(), docIds, List.of(),
                 usedOverlap, preservedDisplayName);
         register(docId, entry, effectiveTags);
-        if (!priorDocId.equals(docId)) docRegistry.carryLabels(priorDocId, docId);
+        if (!priorDocId.equals(docId)) {
+            docRegistry.carryLabels(priorDocId, docId);
+            docRegistry.carryHistory(priorDocId, docId);
+        }
 
         existing.ifPresent(row -> deleteChunkGeneration(req.version(), row.springDocIds()));
         if (staleDocId != null) {
@@ -459,6 +481,22 @@ public class DocumentIndexer {
         this.carryOver = carryOver::getIfAvailable;
     }
 
+    /** 바꾸기 전에 지금 모습을 남기는 자리 — {@link #carryOver} 와 같은 까닭으로 필요할 때 찾는다. 없으면(단위 테스트) 이력 없이 돈다. */
+    private java.util.function.Supplier<DocumentHistory> history = () -> null;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setHistory(org.springframework.beans.factory.ObjectProvider<DocumentHistory> history) {
+        this.history = history::getIfAvailable;
+    }
+
+    /** @param staleDocId 새 문서가 대신할 문서, 없으면 {@code null} */
+    private void keepHistory(String docId, String staleDocId) {
+        DocumentHistory h = history.get();
+        if (h == null) return;
+        if (staleDocId != null) h.beforeChange(staleDocId, DocumentHistory.Reason.REPLACE);
+        h.beforeChange(docId, DocumentHistory.Reason.REINDEX);
+    }
+
     /** 이어받을 이전 판이 없거나 이어받을 수 없으면 {@code null} — 그때는 전체를 새로 색인한다. */
     private CarryOver.Carried carry(IndexRequest req, String docId, String sha256, String docType, String staleDocId, String name, List<String> tags, Path stage,
                                     String imageId, ImageLocation images, String rawMd) {
@@ -476,11 +514,21 @@ public class DocumentIndexer {
     }
 
     /**
-     * 이어받은 청크를 저장한다. 같은 버전의 문서를 바꾸는 저장은 같은 id 의 청크를 덮으므로, 벡터 · FTS · 레지스트리를 한 트랜잭션으로 바꾸거나 하나도 바꾸지
+     * 문서를 통째로 바꿀 청크들.
+     *
+     * @param kept    옛 청크의 id 를 그대로 쓰는 청크
+     * @param changed 그 가운데 내용이 바뀐 것
+     * @param from    다른 버전의 이 문서에서 이어받았으면 그 문서 — 둘을 같은 문서로 잇는다. 아니면 {@code null}
+     */
+    private record Generation(List<Document> chunks, List<float[]> vectors, Set<String> kept, Set<String> changed, String name, List<String> tags, Integer overlap,
+                              String from) {}
+
+    /**
+     * 만들어 둔 청크로 문서를 바꾼다. 같은 버전의 문서를 바꾸는 저장은 같은 id 의 청크를 덮으므로, 벡터 · FTS · 레지스트리를 한 트랜잭션으로 바꾸거나 하나도 바꾸지
      * 않는다. 벡터가 그 트랜잭션에 들지 않는 저장소(Chroma)에서는 새 id 로만 쓰므로 실패하면 새 청크만 걷는다.
      */
     private DocRegistry.DocRegistryEntry store(IndexRequest req, String docId, String sha256, String staleDocId, DocRegistry.DocRegistryEntry existing,
-                                               CarryOver.Carried c, UploadPublication publication, Publish publish) throws IOException {
+                                               Generation c, UploadPublication publication, Publish publish) throws IOException {
         List<String> ids = c.chunks().stream().map(Document::getId).toList();
         DocRegistry.DocRegistryEntry stale = staleDocId == null ? null : docRegistry.findByDocId(staleDocId, DocRegistry.SHARED).orElse(null);
         DocRegistry.DocRegistryEntry entry = new DocRegistry.DocRegistryEntry(sha256, req.version(), Instant.now().toString(), ids.size(), ids, List.of(),
@@ -488,23 +536,12 @@ public class DocumentIndexer {
         List<String> gone = new ArrayList<>(existing == null ? List.of() : existing.springDocIds());
         if (stale != null) gone.addAll(stale.springDocIds());
         gone.removeAll(new java.util.HashSet<>(ids));
+        keepHistory(docId, staleDocId);
         if (publication != null) publication.beginCommit();
         Runnable work = () -> {
-            Map<String, String> hashes = new HashMap<>();
-            if (questionReuseService != null) c.kept().forEach(id -> hashes.put(id, questionReuseService.currentChunkHash(id)));
-            vectorStore.write(req.version(), c.chunks(), c.vectors());
-            keywordRepo.deleteBySpringDocIds(List.copyOf(c.kept()));
-            keywordRepo.indexChunks(c.chunks());
-            register(docId, entry, c.tags());
+            write(req.version(), docId, entry, c.tags(), c.chunks(), c.vectors(), c.kept(), c.changed());
             if (staleDocId != null) docRegistry.carryLabels(staleDocId, docId);
-            else linkTo(c.from(), docId, req.version());
-            if (questionReuseService != null) {
-                // 내용이 바뀐 청크만 "수정됨"이다 — 번호 · 그림 경로만 바뀐 것은 옛 답변의 근거로 그대로 유효하다
-                hashes.forEach((id, was) -> {
-                    if (c.changed().contains(id)) questionReuseService.invalidateChunkIfHashChanged(id, was);
-                    else questionReuseService.carryChunkHash(id, was, questionReuseService.currentChunkHash(id));
-                });
-            }
+            else if (c.from() != null) linkTo(c.from(), docId, req.version());
             if (stale != null) {
                 docRegistry.replaceReferences(staleDocId, docId);
                 docRegistry.remove(staleDocId, DocRegistry.SHARED);
@@ -527,6 +564,74 @@ public class DocumentIndexer {
         }
         if (stale != null) deleteDocFiles(staleDocId, stale);
         return entry;
+    }
+
+    /**
+     * 만들어 둔 벡터로 문서의 청크를 쓴다 — 벡터 · FTS · 레지스트리와, 그 청크를 출처로 가진 과거 답변의 상태까지. 없어진 청크는 부르는 쪽이 맨 뒤에 지운다.
+     *
+     * @param kept    옛 청크의 id 를 그대로 쓰는 청크 — 옛 것을 덮는다
+     * @param changed 그 가운데 내용이 바뀐 것. 이것만 "수정됨"이고, 번호 · 그림 경로 · 청크의 경계만 바뀐 것은 옛 답변의 근거로 그대로 유효하다
+     */
+    private void write(String version, String docId, DocRegistry.DocRegistryEntry entry, List<String> tags, List<Document> chunks, List<float[]> vectors,
+                       Set<String> kept, Set<String> changed) {
+        Map<String, String> hashes = new HashMap<>();
+        if (questionReuseService != null) kept.forEach(id -> hashes.put(id, questionReuseService.currentChunkHash(id)));
+        vectorStore.write(version, chunks, vectors);
+        keywordRepo.deleteBySpringDocIds(List.copyOf(kept));
+        keywordRepo.indexChunks(chunks);
+        register(docId, entry, tags);
+        hashes.forEach((id, was) -> {
+            if (changed.contains(id)) questionReuseService.invalidateChunkIfHashChanged(id, was);
+            else questionReuseService.carryChunkHash(id, was, questionReuseService.currentChunkHash(id));
+        });
+    }
+
+    /** @param changed 이어받은 id 가운데 옛 글이 다 남아 있지는 않은 것 */
+    private record Continued(List<Document> chunks, Set<String> kept, Set<String> changed) {}
+
+    /**
+     * 다시 나눈 청크에 옛 청크의 id 를 잇는다({@link ChunkMatch}) — 과거 답변의 출처 · 신고 · 수정안이 id 로 청크를 가리킨다.
+     *
+     * @param imageKey 새 파일로 바꾸는 것이면 그림의 내용을 나타내는 값, 같은 변환 MD 에서 다시 만드는 것이면 {@code null}(그림의 경로가 그대로다)
+     */
+    private Continued continued(String version, List<String> oldIds, List<Document> chunks, java.util.function.UnaryOperator<String> imageKey) {
+        Map<String, String> texts = new HashMap<>();
+        vectorStore.findByIds(DocRegistry.SHARED, version, oldIds).forEach(d -> texts.put(d.getId(), d.getText()));
+        List<String> ids = oldIds.stream().filter(texts::containsKey).toList();
+        List<String> was = ids.stream().map(texts::get).toList(), now = chunks.stream().map(Document::getText).toList();
+        ChunkMatch.Result match = imageKey == null ? ChunkMatch.pair(was, now) : ChunkMatch.pair(was, now, imageKey);
+        List<Document> out = new ArrayList<>(chunks.size());
+        Set<String> kept = new LinkedHashSet<>();
+        Set<String> changed = new LinkedHashSet<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            Document d = chunks.get(i);
+            if (match.from()[i] < 0) {
+                out.add(d);
+                continue;
+            }
+            String id = ids.get(match.from()[i]);
+            out.add(new Document(id, d.getText(), d.getMetadata()));
+            kept.add(id);
+            if (!match.whole()[i]) changed.add(id);
+        }
+        return new Continued(List.copyOf(out), kept, changed);
+    }
+
+    /** 그림 경로 → 내용을 나타내는 값. 새 문서의 그림은 아직 작업 폴더에 있다. 읽지 못하면 파일 이름으로 견준다. */
+    private java.util.function.UnaryOperator<String> imageKey(String imageId, Path staged) {
+        Map<String, String> known = new HashMap<>();
+        return path -> known.computeIfAbsent(path, p -> {
+            ImageRef ref = ImageRef.parse(p).orElse(null);
+            if (ref == null) return p;
+            try {
+                Path file = staged.resolve(ref.file());
+                byte[] bytes = ref.dir().equals(imageId) && Files.isRegularFile(file) ? Files.readAllBytes(file) : imageStorage().read(ref).orElse(null);
+                if (bytes != null) return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).substring(0, 16);
+            } catch (IOException | NoSuchAlgorithmException e) {
+                log.debug("[INDEX] 그림을 읽지 못해 이름으로 견줍니다: {} — {}", p, e.toString());
+            }
+            return ref.file();
+        });
     }
 
     /** 앱의 SQLite 트랜잭션 — 세터 주입(없으면, 단위 테스트, 트랜잭션 없이 쓴다). */
@@ -705,7 +810,7 @@ public class DocumentIndexer {
 
     /** Same as {@link #reindexFromMd(String)}, reporting per-stage progress via {@code onProgress}. */
     public void reindexFromMd(String docId, Consumer<IndexingProgressEvent> onProgress) throws IOException {
-        // 같은 문서의 유지보수 수정안 적용과 겹치지 않는다 — 재인덱싱은 청크 id 를 모두 새로 만들고 변환 MD 를 읽는다. 기다리지 않고 거절한다.
+        // 같은 문서의 유지보수 수정안 적용과 겹치지 않는다 — 재인덱싱은 변환 MD 를 읽어 청크를 모두 다시 쓴다. 기다리지 않고 거절한다.
         try (DocumentWriteLocks.Lease lease = writeLocks.tryAcquire(docId)) {
             if (lease == null) {
                 throw new IllegalStateException("이 문서에 수정안 적용 같은 다른 쓰기 작업이 진행 중이라 지금은 재인덱싱할 수 없습니다. 끝난 뒤 다시 시도해 주세요: " + docId);
@@ -732,10 +837,8 @@ public class DocumentIndexer {
         log.info("[REINDEX] 시작: docId={}, src={}", docId, mdPath.getFileName());
         long t0 = System.currentTimeMillis();
 
-        // Old chunks are captured but NOT deleted yet — write-then-delete (not delete-then-write)
-        // so a failure below (embedding/LLM call) leaves the existing document intact instead of
-        // wiping it. New chunk ids are always freshly generated, so old and new rows can briefly
-        // coexist under the same doc_id without colliding.
+        // Old chunks are captured but NOT touched yet, so a failure below (embedding/LLM call) leaves the
+        // existing document intact instead of wiping it.
         List<String> oldSpringDocIds = existing.springDocIds();
 
         onProgress.accept(IndexingProgressEvent.of("loading", 0, 0, filename, "MD 파일 로드 중..."));
@@ -777,11 +880,29 @@ public class DocumentIndexer {
         enriched = enriched.stream().map(SearchTextBuilder::precompute).toList(); // §10.8.5
 
         log.debug("[REINDEX] 벡터 스토어 저장 중: {}개 청크", enriched.size());
+        keepHistory(docId, null);
+        BiConsumer<Integer, Integer> storing = (done, total) -> onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
+                done + "/" + total + " 벡터 저장 완료"));
+        if (transactions != null && vectorStore.transactional()) {
+            // 옛 청크를 같은 id 로 덮으므로 임베딩을 전부 끝낸 뒤 한 트랜잭션으로 바꾼다 — 전부 바뀌거나 하나도 바뀌지 않는다
+            Continued c = continued(version, oldSpringDocIds, enriched, null);
+            List<float[]> vectors = vectorStore.embed(c.chunks(), storing);
+            List<String> ids = c.chunks().stream().map(Document::getId).toList();
+            List<String> gone = oldSpringDocIds.stream().filter(id -> !c.kept().contains(id)).toList();
+            transactions.executeWithoutResult(s -> {
+                write(version, docId, new DocRegistry.DocRegistryEntry(sha256, version, Instant.now().toString(), ids.size(), ids, List.of(), usedOverlap,
+                        existing.displayName()), preservedTags, c.chunks(), vectors, c.kept(), c.changed());
+                deleteChunkGeneration(version, gone);
+            });
+            log.info("[REINDEX] 완료: {} → {}개 청크(이어짐 {} · 그중 내용이 바뀜 {} · 없어짐 {}), {}ms", filename, ids.size(), c.kept().size(), c.changed().size(),
+                    gone.size(), System.currentTimeMillis() - t0);
+            return;
+        }
+
+        // 벡터가 앱의 트랜잭션에 들지 않는 저장소(Chroma) — 새 id 로 다 쓴 뒤에 옛 것을 지운다. 같은 id 로 덮으면 도중에 실패했을 때 되돌릴 수 없다.
         List<String> springIds = enriched.stream().map(Document::getId).toList();
         try {
-            vectorStore.add(DocRegistry.SHARED, version, enriched, (done, total) ->
-                    onProgress.accept(IndexingProgressEvent.of("storing", done, total, filename,
-                            done + "/" + total + " 벡터 저장 완료")));
+            vectorStore.add(DocRegistry.SHARED, version, enriched, storing);
             keywordRepo.indexChunks(enriched);   // populate FTS keyword index
         } catch (RuntimeException e) {
             // 묶음으로 저장하므로 앞 묶음은 이미 들어가 있다. 레지스트리가 모르는 청크라 여기서 지우지 않으면 다음 재인덱싱도 지우지 못한다.
@@ -792,19 +913,11 @@ public class DocumentIndexer {
         // Only now remove the old chunks — by their captured spring_doc_ids, not by doc_id (both
         // old and new rows share the same doc_id string; a doc_id-based delete would also wipe
         // the rows just inserted above).
-        if (!oldSpringDocIds.isEmpty()) {
-            vectorStore.deleteByDocIds(DocRegistry.SHARED, version, oldSpringDocIds);
-            keywordRepo.deleteBySpringDocIds(oldSpringDocIds);
-            if (questionReuseService != null) questionReuseService.markChunksDeleted(oldSpringDocIds);
-        }
+        deleteChunkGeneration(version, oldSpringDocIds);
 
-        docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
+        register(docId, new DocRegistry.DocRegistryEntry(
                 sha256, version, Instant.now().toString(), tagged.size(), springIds, List.of(),
-                usedOverlap, existing.displayName()));
-        docRegistry.markSearchName(docId, existing.displayName());
-        docRegistry.updateTags(docId, DocRegistry.SHARED,
-                com.example.ragagent.model.TagUtils.toMetaValue(preservedTags));
-        docRegistry.save();
+                usedOverlap, existing.displayName()), preservedTags);
 
         log.info("[REINDEX] 완료: {} → {}개 청크, {}ms", filename, tagged.size(), System.currentTimeMillis() - t0);
     }
@@ -940,6 +1053,8 @@ public class DocumentIndexer {
      * Deletes vector chunks, image/MD files, and removes the entry from {@link DocRegistry}.
      */
     public void deleteArtifacts(String userId, String docId, String version) {
+        DocumentHistory h = history.get();
+        if (h != null) h.forget(docId);     // 새 문서가 대신한 것이면 이력은 이미 그 문서로 옮겨 갔다
         deleteExistingVectorsOnly(userId, docId, version);
         deleteDocFiles(userId, docId);
         docRegistry.remove(docId, userId);
@@ -1202,7 +1317,10 @@ public class DocumentIndexer {
     private void deleteDocFiles(String docId, DocRegistry.DocRegistryEntry entry) {
         if (entry != null) {
             String imageId = imageId(entry.sha256());
-            if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
+            DocumentHistory h = history.get();
+            if (h != null && h.keepsImagesOf(entry.sha256())) {
+                log.debug("[DELETE] imageId={} 는 문서 이력이 쓰고 있다 — 이미지 보존", imageId);
+            } else if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
                 imageStorage().deleteDir(imageId);   // 디스크와 DB 둘 다 — 한 문서의 그림이 양쪽에 있을 수 있다
             } else {
                 log.debug("[DELETE] imageId={} 는 다른 문서와 공유 중 — 이미지 보존", imageId);

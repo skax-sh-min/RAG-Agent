@@ -55,6 +55,14 @@ public interface VectorStoreProvider {
      */
     List<float[]> embed(List<Document> docs);
 
+    /** {@link #embed(List)} 와 같되 묶음이 끝날 때마다 {@code onProgress.accept(done, total)} 을 부른다. */
+    default List<float[]> embed(List<Document> docs, BiConsumer<Integer, Integer> onProgress) {
+        onProgress.accept(0, docs.size());
+        List<float[]> out = embed(docs);
+        onProgress.accept(docs.size(), docs.size());
+        return out;
+    }
+
     /** 묶음으로 나눈다. 너무 긴 글은 서버를 부르기도 전에 여기서 막히는데, 그대로 던지면 서버에 닿지 못한 것과 구별되지 않는다. */
     static List<List<Document>> batches(BatchingStrategy strategy, List<Document> docs) {
         try {

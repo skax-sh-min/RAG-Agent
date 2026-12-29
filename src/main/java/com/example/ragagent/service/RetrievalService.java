@@ -10,6 +10,7 @@ import com.example.ragagent.llm.ThinkingBudget;
 import com.example.ragagent.llm.ThinkingSite;
 import com.example.ragagent.ingestion.CuratedTextUtils;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.repository.CuratedQaRepository;
 import com.example.ragagent.security.PromptInjectionGuard;
@@ -332,7 +333,7 @@ public class RetrievalService {
                             truncate(previewSource(d), 700),   // UI 출처 hover 미리보기 길이
                             d.getId(),
                             String.valueOf(d.getMetadata().getOrDefault(MetaKey.DOC_ID, "")),
-                            d.getMetadata().getOrDefault(MetaKey.PAGE_OR_SLIDE, "?"),
+                            SourcePage.raw(d.getMetadata()),
                             similarity,
                             share,
                             m != null ? m.axisRanks() : null);
@@ -696,7 +697,7 @@ public class RetrievalService {
      *
      * @param displayNames docId → display-name override (§ 표시 이름), from {@link RagService#findDisplayNames};
      *                     the label shows the override when present, but the <b>real</b> filename still
-     *                     drives {@link #isChapterStructuredFilename} — a display name is cosmetic and
+     *                     drives {@link SourcePage} — a display name is cosmetic and
      *                     typically has no extension, so it must never decide the citation format.
      */
     static String formatSource(Document doc, Map<String, String> displayNames) {
@@ -721,22 +722,11 @@ public class RetrievalService {
         if (chapter != null) {
             return "%s | ch %s".formatted(filename, chapter);
         }
-        if (isChapterStructuredFilename(realFilename)) {
-            return filename;
-        }
-        String page = normalizePage(meta.get(MetaKey.PAGE_OR_SLIDE));
+        String page = SourcePage.of(meta);
         if (page == null) {
             return filename;
         }
         return "%s | p.%s".formatted(filename, page);
-    }
-
-    /** 표시할 만한 페이지 값이면 그 문자열, 아니면 {@code null}(비었거나 {@code "?"} 자리표시자). */
-    private static String normalizePage(Object pageOrSlide) {
-        if (pageOrSlide == null) return null;
-        String raw = pageOrSlide.toString().trim();
-        if (raw.isEmpty() || "?".equals(raw) || "null".equalsIgnoreCase(raw)) return null;
-        return raw;
     }
 
     private static String normalizeChapterNo(Object chapterNo) {
@@ -749,11 +739,6 @@ public class RetrievalService {
         if (raw.isEmpty()) return null;
         if ("0".equals(raw) || "0.0".equals(raw)) return null;
         return raw;
-    }
-
-    private static boolean isChapterStructuredFilename(String filename) {
-        String lower = filename.toLowerCase(Locale.ROOT);
-        return lower.endsWith(".docx") || lower.endsWith(".md") || lower.endsWith(".txt");
     }
 
     /**

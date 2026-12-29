@@ -1,5 +1,6 @@
 package com.example.ragagent.model;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.ArrayList;
@@ -18,7 +19,7 @@ import java.util.List;
  * {@code RetrievalService} skips RRF entirely.
  *
  * <p>The 5-arg constructor exists for exactly those metric-less paths, and the 8-arg one for
- * retrieval time (the answer share is attached later). Jackson always uses the canonical (11-arg)
+ * retrieval time (the answer share is attached later). Jackson always uses the canonical (12-arg)
  * one, so a record persisted before these fields existed deserializes with nulls/false.
  */
 public record SourceRef(
@@ -66,10 +67,21 @@ public record SourceRef(
          *
          * <p>{@code boolean} 이라 이 필드가 없던 시절의 blob 은 자연히 {@code false} 로 읽힌다.
          */
-        @JsonProperty("prompt_excluded") boolean promptExcluded
+        @JsonProperty("prompt_excluded") boolean promptExcluded,
+        /**
+         * 답변 당시의 자리({@code 2.1.3}, 슬라이드 · 쪽은 {@code p.7}) — <b>지금과 다를 때만</b> 채운다({@link #label} 에는 지금 자리가 있다). 문서가 고쳐져 2.1.3 이 2.1.4 가 되면 과거
+         * 답변의 본문이나 그때 받아 둔 문서에는 옛 번호가 남아 있어, 같은 절이라는 것을 알려 준다. {@link #staleStatus} 처럼 대화 기록을 다시 열 때만
+         * 계산하고 저장하지 않는다.
+         */
+        @JsonProperty("position_then") @JsonInclude(JsonInclude.Include.NON_NULL) String positionThen
 ) {
     public static final String STALE_DELETED = "deleted";
     public static final String STALE_MODIFIED = "modified";
+
+    public SourceRef(String label, String preview, String chunkId, String docId, Object pageOrSlide, Double similarity, Double retrievalShare,
+                     String axisRanks, Double answerShare, String staleStatus, boolean promptExcluded) {
+        this(label, preview, chunkId, docId, pageOrSlide, similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, null);
+    }
 
     /** Metric-less sources (DB-reuse, restored history, fallback path). */
     public SourceRef(String label, String preview, String chunkId, String docId, Object pageOrSlide) {
@@ -95,7 +107,12 @@ public record SourceRef(
     public SourceRef withPromptExcluded(boolean excluded) {
         if (excluded == promptExcluded) return this;
         return new SourceRef(label, preview, chunkId, docId, pageOrSlide,
-                similarity, retrievalShare, axisRanks, answerShare, staleStatus, excluded);
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, excluded, positionThen);
+    }
+
+    public SourceRef withPositionThen(String position) {
+        return new SourceRef(label, preview, chunkId, docId, pageOrSlide,
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, position);
     }
 
     /**

@@ -3,6 +3,7 @@ package com.example.ragagent.service;
 import com.example.ragagent.ingestion.CuratedTextUtils;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.MetaKey;
+import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.model.UtcTime;
 import com.example.ragagent.repository.CuratedQaRepository;
@@ -184,6 +185,11 @@ public class QuestionReuseService {
     public void markChunkDeleted(String chunkId) {
         if (chunkId == null || chunkId.isBlank()) return;
         repository.markSourceRefsStaleByChunkIds(List.of(chunkId), SourceRef.STALE_DELETED);
+    }
+
+    /** 문서를 되돌려 옛 글이 다시 생긴 청크들 — 그 글로 답한 턴의 출처를 다시 살린다. */
+    public void reviveChunks(List<String> chunkIds) {
+        if (chunkIds != null && !chunkIds.isEmpty()) repository.reviveSourceRefs(chunkIds);
     }
 
     /**
@@ -543,8 +549,15 @@ public class QuestionReuseService {
             // 대신 왜 비었는지를 보여준다.
             preview = DELETED_CHUNK_PREVIEW;
         }
-        return new SourceRef(label, preview, row.chunkId(), row.docId(), page,
-                null, null, null, null, stale, false);
+        // 이름에 적은 자리(장 번호, 없으면 쪽)가 답변 당시와 다른가. 청크가 지워졌으면 두 값이 같은 스냅샷이라 말할 것이 없다
+        String then = null;
+        if (!isBlank(chapter)) {
+            if (!isBlank(row.chapterThen()) && !row.chapterThen().equals(chapter)) then = row.chapterThen();
+        } else if (SourcePage.of(meta) != null && !isBlank(row.pageThen()) && !row.pageThen().equals(SourcePage.of(meta))) {
+            then = "p." + row.pageThen();
+        }
+        return new SourceRef(label, preview, row.chunkId(), row.docId(), SourcePage.raw(meta),
+                null, null, null, null, stale, false, then);
     }
 
     private static boolean isBlank(String s) {

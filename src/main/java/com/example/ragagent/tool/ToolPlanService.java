@@ -103,6 +103,14 @@ public class ToolPlanService {
         this.observations = observations;
     }
 
+    /** 버전 이름 — 세터 주입(없으면 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     /** {@code app.agent.enabled}(기본 꺼짐) — 꺼져 있으면 이 단계는 LLM 을 부르지 않고 그래프도 새 경로를 타지 않는다. */
     public boolean enabled() {
         return enabled;
@@ -130,6 +138,12 @@ public class ToolPlanService {
      */
     public Planned planFor(boolean directMode, ResponseMode mode, String question, String userId, boolean admin,
                            String threadId, Locale locale) {
+        if (!directMode && VersionQuestion.of(question, versions.names()) != null) {
+            // 버전의 차이는 검색으로 답할 수 없다 — 모델을 부르지 않고 비교 결과로 답한다. 되묻기의 대기는 다른 말과 같이 끝난다.
+            if (admin && pending != null) pending.resolveReply(userId, threadId, question);
+            log.info("[TOOL-PLAN] 버전 비교 질문 thread={}", threadId);
+            return new Planned(ToolPlan.versionDiff(MAPPER.createObjectNode().put("question", question).toString()), 0, 0, false);
+        }
         if (!appliesTo(directMode, mode)) {
             // Direct·S·C 로 다른 말을 했어도 되묻기의 대기는 끝난다 — 남겨 두면 그 뒤의 "네" 가 이미 지나간 물음에 대한 확정이 된다.
             // 이 모드들에서 한 "네" 는 확정이 아닐 뿐 다른 말도 아니라 그대로 둔다(모드를 되돌려 다시 답할 수 있다).

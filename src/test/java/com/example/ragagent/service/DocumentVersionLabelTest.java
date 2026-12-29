@@ -79,16 +79,37 @@ class DocumentVersionLabelTest {
     }
 
     @Test
-    @DisplayName("프롬프트의 문서 이름 — 버전이 여럿이면 (9.0) 이 붙고, 하나면 예전과 같고, 문서가 아닌 것(Tool 결과)에는 붙지 않는다")
+    @DisplayName("프롬프트의 문서 이름 — 버전이 여럿이면 (9.0) 이 붙고, 하나면 이름만이고, 문서가 아닌 것(Tool 결과)에는 붙지 않는다. 쪽은 원본에 쪽이 있는 형식에만")
     void promptLabel() {
         List<String> prompts = new ArrayList<>();
         answerService(prompts, versions(true)).execute(ask(List.of(GUIDE,
+                new Document("c2", "스레드는 50 개입니다.", Map.of(MetaKey.DOC_ID, "slides.pptx_1", MetaKey.FILENAME, "slides.pptx", MetaKey.PAGE_OR_SLIDE, 7, MetaKey.VERSION, "9.0")),
                 new Document("tool-queryCatalog", "[]", Map.of(MetaKey.FILENAME, "Tool: queryCatalog", MetaKey.PAGE_OR_SLIDE, "-")))));
-        assertThat(prompts.getFirst()).contains("[guide.md (9.0) | p.1]").contains("[Tool: queryCatalog | p.-]");
+        assertThat(prompts.getFirst()).contains("[guide.md (9.0)]\n").contains("[slides.pptx (9.0) | p.7]\n").contains("[Tool: queryCatalog]\n");
 
         prompts.clear();
         answerService(prompts, versions(false)).execute(ask(List.of(GUIDE)));
-        assertThat(prompts.getFirst()).contains("[guide.md | p.1]");
+        assertThat(prompts.getFirst()).contains("[guide.md]\n");
+    }
+
+    @Test
+    @DisplayName("프롬프트의 소제목에는 번호가 없다 — 답변에 옮겨 적힌 번호는 문서가 고쳐져도 그대로 남는다. 번호로 물은 질문에만 남긴다")
+    void promptHeadingsHaveNoNumbers() {
+        Document d = new Document("c1", "### 2.1 포트 설정\n기본은 8080 입니다.", Map.of(MetaKey.DOC_ID, "guide.md_1", MetaKey.FILENAME, "guide.md",
+                MetaKey.HEADING, "2.1 포트 설정", MetaKey.CHAPTER_NO, "2.1"));
+        List<String> prompts = new ArrayList<>();
+        AnswerService service = answerService(prompts, versions(false));
+
+        service.execute(ask(List.of(d)));
+        assertThat(prompts).as("답변과 검증이 같은 글을 본다").hasSize(2).allSatisfy(p -> assertThat(p).contains("### 포트 설정\n").doesNotContain("2.1"));
+
+        prompts.clear();
+        service.execute(ask(List.of(d)).toBuilder().question("2.1절을 설명해줘").build());
+        assertThat(prompts).hasSize(2).allSatisfy(p -> assertThat(p).contains("### 2.1 포트 설정\n"));
+
+        prompts.clear();
+        service.execute(ask(List.of(d)).toBuilder().question("그 절은?").searchQuestion("2.1절의 포트 설정은?").build());
+        assertThat(prompts.getFirst()).as("후속 질문은 다시 쓴 질문도 본다").contains("### 2.1 포트 설정\n");
     }
 
     @Test
@@ -99,7 +120,7 @@ class DocumentVersionLabelTest {
         List<String> prompts = new ArrayList<>();
         answerService(prompts, versions(true)).execute(ask(List.of(new Document("c1", GUIDE.getText(), meta))));
         assertThat(prompts).isNotEmpty().allSatisfy(p -> assertThat(p).doesNotContain("guide.md"));
-        assertThat(prompts.getFirst()).contains("[개발가이드 (9.0) | p.1]");
+        assertThat(prompts.getFirst()).contains("[개발가이드 (9.0)]\n");
     }
 
     @Test

@@ -261,6 +261,19 @@
   </div>
 </div>
 
+<!-- ── 문서 이력 — 본문은 GET /admin/documents/{id}/history 조각, 동작은 js/document-history.js -->
+<div class="modal fade" id="historyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0"><i class="bi bi-clock-history me-1"></i><span th:text="#{history.title}">History</span></h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{action.close}"></button>
+      </div>
+      <div class="modal-body" id="history-modal-body"></div>
+    </div>
+  </div>
+</div>
+
 <!-- ── 버전 이름 바꾸기 · 문서 옮기기 — 본문은 GET /admin/versions/dialog 조각, 동작은 js/document-versions.js -->
 <div class="modal fade" id="versionModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
   <div class="modal-dialog modal-dialog-centered">
@@ -290,9 +303,14 @@
         signedOut: /*[[#{version.signed-out}]]*/ 'You are signed out.',
         newName:   /*[[#{version.why.name-empty}]]*/ 'Enter a version name.'
     };
+    const HISTORY_I18N = {
+        working: /*[[#{history.working}]]*/ 'Restoring...',
+        failed:  /*[[#{history.failed}]]*/ 'Could not restore. Nothing was changed.'
+    };
     const CARRY_I18N = {
         comparing: /*[[#{compare.working}]]*/ 'Comparing...',
-        failed:    /*[[#{compare.failed}]]*/ 'Could not compare.'
+        failed:    /*[[#{compare.failed}]]*/ 'Could not compare.',
+        unsupported: /*[[#{compare.unsupported}]]*/ 'The whole file will be indexed.'
     };
     /* Page-level i18n (complements global I18N from base.html) */
     const PAGE_I18N = {
@@ -521,6 +539,7 @@
             <tr class="d-none"><td colspan="4" class="ps-4 bg-body-tertiary"><div id="file-compare-${i}" class="small"></div></td></tr>`;
         }).join('');
         document.getElementById('file-list').classList.remove('d-none');
+        selectedFiles.forEach((f, i) => askEdition(i));     // 새 판인지 묻는다 — js/document-carry.js
     }
 
     function removeFile(i) {
@@ -704,6 +723,7 @@
         let doneCount = 0;
         const total = files.length;
         const skips = uploadSkips = new Set();
+        dropQuestions();
 
         for (let i = 0; i < total; i++) {
             if (!skips.has(i)) try {
@@ -1377,6 +1397,7 @@
 <script th:src="@{/js/document-versions.js}"></script>
 <script th:src="@{/js/document-names.js}"></script>
 <script th:src="@{/js/document-carry.js}"></script>
+<script th:src="@{/js/document-history.js}"></script>
 </th:block>
 
 </body>

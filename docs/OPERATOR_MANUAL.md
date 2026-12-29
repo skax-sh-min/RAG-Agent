@@ -109,6 +109,7 @@ rag_java/
 │   ├── documents/              # 업로드된 문서 원본 (Sync 대상, 공유). versions/ = latest 가 아닌 버전(폴더 이름 = 버전 이름의 SHA-256), 그 안의 .moving/ = 옮기는 중인 사본(손으로 지우지 말 것), backup/ = 지운 원본의 보관
 │   ├── images/                 # 추출된 이미지 ({imageId}/ 하위 — 문서 SHA-256 기반 해시 키, docId와 별개, 공유)
 │   ├── image-originals/        # 「붙여넣기로 내용 바꾸기」 전의 원본 그림
+│   ├── history/                # 문서 이력이 쓰는 원본 파일(이름 = 내용의 SHA-256, 같은 내용은 하나). 손으로 지우면 되돌리기가 막힌다
 │   ├── converted/              # 문서 → Markdown 변환 결과 ({docId}.md 원본, {docId}_corrected.md 교정본, {docId}_imported.md 가져온 때의 교정본, 공유)
 │   ├── chroma/                 # ChromaDB 벡터 데이터 (로컬 실행 시)
 │   ├── native/                 # jar 에서 꺼낸 sqlite-vec 확장 (sqlite-vec 백엔드)
@@ -710,6 +711,7 @@ EMBED_MODEL=text-embedding-3-large
 | `document.images_move` / `chunk.image_overwrite` | 문서 그림의 저장 위치 옮기기(디스크 ↔ DB) · 청크 편집의 「붙여넣기로 내용 바꾸기」 |
 | `document.version.rename` / `.move` / `.default` / `.delete` | 문서 버전의 이름 바꾸기 · 문서 옮기기(원래 버전, 새 버전, 문서 · 청크 · 파일 수, 백업 이름) · 기본 버전 바꾸기 · 빈 버전 지우기 |
 | `document.link` / `document.unlink` | 버전이 다른 같은 문서 잇기 · 끊기 |
+| `document.snapshot` / `document.snapshot.delete` / `document.restore` | 문서 이력 — 직접 찍기 · 지우기 · 되돌리기(이력 번호, 되돌리기 전 문서, 청크 수, 다시 임베딩한 수). 자동으로 찍은 것은 남기지 않는다 |
 | `change.propose` / `.edit` / `.withdraw` / `.regenerate-context` / `.approve` / `.reject` / `.apply` | 문서 유지보수 수정안 — 외부 에이전트의 제안 · 고치기 · 빼기 · 맥락·키워드 다시 만들기 · 승인 · 거절 · 청크별 적용 결과(본문은 남기지 않는다, 관리자 매뉴얼 §10) |
 | `tool.call` / `tool.denied` / `mcp.auth.denied` | 채팅·MCP 의 Tool 호출과 권한 거부 · MCP API 키 인증 실패 |
 | `settings.update` / `settings.reset` / `settings.provider.toggle` / `.save` / `.delete` / `.revert` / `settings.context-window.reprobe` | `/settings` 변경 · 프로바이더 켜고 끄기·편집·삭제·되돌리기 · 컨텍스트 창 재탐지(§8) |
@@ -2028,6 +2030,7 @@ app.llm.providers[3].concurrency=4
 | 변환 MD (원본) | `DATA_DIR/converted/{docId}.md` | DOCX·TXT·PPTX·PDF(비스캔)·MD 인덱싱 시 자동 생성(MD는 업로드한 파일 그대로, 스캔 PDF는 없음); 문서 삭제 시 함께 삭제 |
 | 변환 MD (교정본) | `DATA_DIR/converted/{docId}_corrected.md` | LLM 포맷 교정 후 저장("LLM 교정 건너뛰기"로 올린 MD도 결정적 정리 결과가 여기 저장됨); 실제 인덱싱 소스; 수동 편집 후 벡터 스토어 관리 페이지에서 ↺ 재인덱싱 가능 |
 | 변환 MD (가져온 때) | `DATA_DIR/converted/{docId}_imported.md` | 색인할 때의 교정본을 그대로 둔 사본 — 새 판을 이어받을 때 앱에서 고친 절을 가려낸다. 고치지 말 것. 없으면(이 기능 전의 문서) 이어받기가 "확인이 필요합니다"로 알린다; 문서 삭제 시 함께 삭제 |
+| 문서 이력 | `doc_snapshot*` 테이블(`memory.db`) + `DATA_DIR/history/{sha256}` | 변환 MD · 청크 · 벡터는 DB 에, 원본 파일은 폴더에. 문서마다 처음 찍을 때 청크당 약 5KB, 그 뒤로는 바뀐 청크만큼 는다. **DB 백업에는 `history/` 가 들어 있지 않으므로** 함께 백업할 것. 저장 상한에는 세지 않는다. 이력이 있는 동안에는 문서를 바꿔도 그 원본의 그림(`images/{imageId}/`)을 지우지 않는다 |
 | 인덱스 레지스트리 | `doc_registry` 테이블 — 앱의 유일한 SQLite 파일 `DATA_DIR/memory.db`([§6.2.1](#621-sqlite-파일별-테이블-구성)) | SHA-256 기반 변경 감지. 문서 저장소는 사용자별 격리 없이 공유됨(`DocRegistry.SHARED`) — `userId` 파라미터는 API 시그니처상 존재하나 실제로는 무시됨 |
 | 벡터 임베딩 | chroma: Chroma 서버(로컬 `data/chroma/`, Docker Compose `chroma_data` 볼륨) / sqlite-vec: 같은 SQLite 파일 `DATA_DIR/memory.db` | 백엔드 전환 시 벡터 공유 안 됨(§3.1) |
 | 대화 이력 + LLM 사용량 | 같은 SQLite 파일 `DATA_DIR/memory.db` | WAL 모드; 메시지 메타데이터(토큰·시간·프로바이더) 포함. 파일별 테이블 구성은 아래 [§6.2.1](#621-sqlite-파일별-테이블-구성) |
@@ -2077,7 +2080,7 @@ Rename-Item data/vector.db memory.db
 |---|---|---|
 | `conversation_turns` | 대화 턴(질문·답변·토큰·프로바이더·피드백·응답모드·검색 스코프 태그·**검색 진단 수치**) | Flyway V1·V4 |
 | `turn_image_ref` | 턴별 답변 썸네일 이미지 참조(개별 제외는 `status`) | Flyway V4 |
-| `turn_source_ref` | 턴별 출처 청크 스냅샷 — 재사용 검증용 `chunk_hash` + 표시용 위치(`filename`/`page_or_slide`/`chapter_no`). 위치는 청크가 지워져 라이브 조인이 비었을 때만 쓰인다 | Flyway V4 |
+| `turn_source_ref` | 턴별 출처 청크 스냅샷 — 재사용 검증용 `chunk_hash` + 표시용 위치(`filename`/`page_or_slide`/`chapter_no`). 위치는 청크가 지워져 라이브 조인이 비었을 때 쓰이고, `chapter_no`·`page_or_slide` 는 자리가 바뀐 출처의 "답변 당시" 자리로도 쓰인다 | Flyway V4 |
 | `thread_meta` | 대화 제목·버전·라우팅 모드·태그 | Flyway V1·V3 |
 | `image_descriptions` | Vision 이미지 설명 캐시 | Flyway V1 |
 | `doc_registry` | 인덱싱된 문서 레지스트리(SHA-256 변경 감지, `chunk_overlap`) | Flyway V4 |

@@ -339,7 +339,7 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
 
 `sufficient`/`grounded`/`reason`/`envNote`는 **한 번의 LLM 호출**(⑤)로 함께 나오고, CRITIC 노드는 그 `grounded`를 읽어 재시도 여부만 결정합니다(별도 LLM 왕복 없음). 단 `responseMode=S`에서는 CRITIC이 실행되지 않아 `grounded`가 재시도 게이트로 사용되지 않습니다.
 
-**증거 창은 답변 창과 같습니다.** 평가 프롬프트의 `[문서 발췌]`는 `retrievedDocs` **전부**(= 위 `effectiveTopK`)를 싣습니다. 예전에는 앞 5개만 실었는데, 답변 프롬프트는 `topK`(기본 10) 전체를 쓰므로 **6번째 이후 문서에만 있는 값을 정확히 인용한 답변이 근거 없음으로 판정**됐습니다. 경로·포트·상수처럼 한 청크에만 등장하는 단발성 사실이 이 불일치의 최대 피해자입니다(산문 주장은 여러 청크에 반복돼 앞 5개 안에서도 확인됨). 발췌 텍스트는 답변 프롬프트와 동일하게 `MarkdownNoiseNormalizer`를 거치므로 두 호출이 같은 **형태**의 값을 봅니다 — 평가만 원문 `**8080**`을 보고 답변은 정규화된 `8080`을 보던 불일치도 함께 제거됩니다.
+**증거 창은 답변 창과 같습니다.** 평가 프롬프트의 `[문서 발췌]`는 `retrievedDocs` **전부**(= 위 `effectiveTopK`)를 싣습니다. 예전에는 앞 5개만 실었는데, 답변 프롬프트는 `topK`(기본 10) 전체를 쓰므로 **6번째 이후 문서에만 있는 값을 정확히 인용한 답변이 근거 없음으로 판정**됐습니다. 경로·포트·상수처럼 한 청크에만 등장하는 단발성 사실이 이 불일치의 최대 피해자입니다(산문 주장은 여러 청크에 반복돼 앞 5개 안에서도 확인됨). 발췌 텍스트는 답변 프롬프트와 동일하게 `PromptDocText`(`MarkdownNoiseNormalizer` + 제목 번호 떼기)를 거치므로 두 호출이 같은 **형태**의 값을 봅니다 — 평가만 원문 `**8080**`을 보고 답변은 정규화된 `8080`을 보던 불일치도 함께 제거됩니다.
 
 발췌 총량 상한은 **32,000자**이며, 초과 시 문서를 **통째로** 하위 순위부터 제외합니다 — 중간을 자르면 검증 대상인 바로 그 값이 사라지기 때문입니다. 기본 설정(10 × 1500 = 15,000자)은 여유롭게 통과하므로 실제로는 과대 설정용 안전판이고, **32,000자에 실제로 닿으려면 64k급 컨텍스트가 필요**합니다(검증 호출은 여기에 답변 전문과 스키마까지 함께 싣습니다). 32k 이하 배포에서는 이 상수보다 `SEARCH_TOP_K × CHUNK_SIZE`가 먼저 한계를 정하므로, 조절 대상은 언제나 그쪽입니다 — OPERATOR_MANUAL §8의 산정표 참고. 제외가 발생하면 `[EVAL] 발췌 한도(글자 … / 토큰 …)로 N개 중 M개만 검증에 사용 — 하위 순위 문서 제외` 경고가 남습니다(§4.0 의 창 기반 토큰 예산도 같은 자리에서 같은 방식으로 걸립니다).
 
@@ -488,9 +488,7 @@ DOCX · MD 이고 같은 문서의 이전 판이 있으면 아래 6.2 의 **변�
   DocumentLoaderService.convertDocxToMd()
     └─ DocxToMarkdownConverter.convert()
       - Heading 스타일 → Markdown heading(#/##/###)
-      - 명시적 page break(w:br type=page) 추적
-      - 각 헤딩 앞에 [헤딩페이지: N] 마커 삽입 (헤딩 시작 위치 보존)
-      - 페이지 전환 시 [페이지: N] 앵커 마커 삽입 (비헤딩 구간 근사 페이지 보강)
+      - 쪽은 남기지 않는다 (Word 가 정하는 값이고 문서가 고쳐지면 바뀐다)
       - 표 → pipe table
       - run 단위 bold/italic 반영
       - 내장 이미지 추출: data/images/{imageId}/d{para}_img{n}.{ext}  (imageId = SHA-256 앞 16자)
@@ -658,7 +656,7 @@ DOCX · MD 이고 같은 문서의 이전 판이 있으면 아래 6.2 의 **변�
 7) MD 섹션 로드
   DocumentLoaderService.loadFromMarkdown(sourceMd, skipChapterNumbers)
   - 섹션별 Document 생성
-  - [헤딩페이지: N] 마커 파싱 후 섹션 메타데이터 heading_page/page_or_slide 로 저장
+  - [헤딩페이지: N] 마커가 있으면 섹션 메타데이터 heading_page/page_or_slide 로 저장 (예전 변환 MD 용 — 지금 변환기는 넣지 않는다)
   - [페이지: N] 마커는 그 자체가 섹션 경계 — 만나면 현재 섹션을 flush하고 새 섹션을 시작하며,
     그 페이지 번호를 새 섹션의 page_or_slide 로 지정(PPTX 제목 슬라이드는 바로 뒤 ## 헤딩이
     이어지지만 마커가 이미 flush했으므로 빈 섹션이 생기지 않는다; 제목 없는 PPTX 슬라이드·비스캔
@@ -737,8 +735,8 @@ DOCX · MD 이고 같은 문서의 이전 판이 있으면 아래 6.2 의 **변�
 - DOCX 이미지 파일은 별도 디렉터리에 저장되고, 청크 본문에는 마커로 남는다.
 - 마커 경로는 `loadFromMarkdown()`에서 `image_paths` 메타데이터로 승격되어 임베딩 DB metadata(JSON/Map)에 함께 저장된다.
 - 따라서 검색 결과 청크가 이미지 경로 컨텍스트를 유지한 채 반환된다.
-- DOCX는 물리 페이지 전체 보전 대신, 헤딩 단위 페이지 위치를 보전한다.
-- `page_or_slide`는 DOCX에서 헤딩 시작 페이지(명시적 page break 기준)를 우선 사용하고, 없으면 기존 청크 순번 fallback을 사용한다.
+- DOCX·MD·TXT 에는 쪽이 없다. `page_or_slide` 에 값(1 또는 청크 순번)이 들어 있어도 뜻이 없고, 보이는 자리는 모두 `SourcePage` 를 거쳐 이를 숨긴다. 자리는 소제목(`chapter_no` · `heading`)으로 말한다.
+- 답변·검증 프롬프트의 소제목에는 앱이 매긴 번호를 싣지 않는다(`PromptDocText` — 번호로 물은 질문은 예외).
 - **저장·표시 텍스트(원문) ≠ 임베딩·FTS·답변 프롬프트 입력(맥락+정규화)** — 3계층 분리가 §10.1/10.1-보완의 핵심 원칙이며, `AnswerService.buildAnswerPrompt()`도 정규화된(맥락 헤더 없는) 텍스트를 사용한다.
 
 ### 6.3-bis. PPTX/PDF(비스캔) → MD 변환 — DOCX와의 차이점
@@ -782,7 +780,7 @@ DOCX · MD 이고 같은 문서의 이전 판이 있으면 아래 6.2 의 **변�
 | **PDF(스캔)** | `PagePdfDocumentReader` 페이지 단위. 50% 초과 페이지가 50자 미만이면 스캔 판정 → Tesseract(kor+eng) OCR (`source_type=ocr`). **MD 변환 없음** | 없음 | 없음 | 슬라이딩 윈도우(섹션 병합 없음) | `ImageExtractorService`가 내장 이미지 추출 → `data/images/{imageId}/` | 미지원 |
 | **PDF(비스캔)** | `PdfToMarkdownConverter` 로 MD 변환 (페이지별 `[페이지: N]` 마커만 — 합성 헤딩 없음, `[이미지: ...]` 인라인, 텍스트·이미지 모두 없는 페이지는 건너뜀) | `MarkdownCorrectionService.correct()` — 섹션 병렬 **포맷 교정** (DOCX·TXT 와 동일 파이프라인, `splitBySections()`가 `[페이지: N]`도 경계로 사용, 페이지/이미지 마커 보존) | `{docId}.md`(원본) + `{docId}_corrected.md`(교정) | **`[페이지: N]`(페이지) 섹션 우선 유지**, 초과 시 섹션 내부 슬라이딩 윈도우 — 단, 서로 다른 페이지끼리는 병합되지 않음(§6.3-bis) | `PdfImageExtractor`를 변환기가 직접 호출해 추출 + 본문에 `[이미지: ...]` 인라인(DOCX와 동일) | **지원** |
 | **PPTX** | `PptxToMarkdownConverter` 로 MD 변환 (슬라이드별 `[페이지: N]` + 제목 있으면 제목 헤딩 `##`(제목 없으면 마커만) + `[이미지: ...]` 인라인, 본문 불릿은 중첩 목록만) | `MarkdownCorrectionService.correct()` — 섹션 병렬 **포맷 교정** (DOCX·TXT 와 동일 파이프라인이되, 섹션 분할만 `splitByPages()`로 `[페이지: N]` 단위 + 연속 슬라이드 최대 4장 묶음, 초대형 슬라이드는 `[도형 그룹]` 등 블록 경계로 분할 — §6.3-bis 2번) | `{docId}.md`(원본) + `{docId}_corrected.md`(교정) | **`[페이지: N]`(슬라이드) 섹션 우선 유지**, 초과 시 섹션 내부 슬라이딩 윈도우 — 단, 서로 다른 슬라이드끼리는 병합되지 않음(§6.3-bis) | `PptxImageExtractor`를 변환기가 직접 호출해 추출 + 본문에 `[이미지: ...]` 인라인(DOCX와 동일) | **지원** |
-| **DOCX** | `DocxToMarkdownConverter` 로 MD 변환 (제목 스타일 → `##/###`, `[헤딩페이지: N]`/`[페이지: N]` + 이미지 `[이미지: ...]` 인라인) | `MarkdownCorrectionService.correct()` — 섹션 병렬 **포맷 교정**(끊긴 문장 연결·오타·헤딩 정규화, 내용 불변, 페이지/이미지 마커 보존) | `{docId}.md`(원본) + `{docId}_corrected.md`(교정) | **챕터(헤딩) 섹션 병합**(minChunkSize 기반 + 부모 브레드크럼, 표 아래 주석), 초과 시 섹션 내부 슬라이딩 윈도우 | 변환 단계에서 인라인 처리 | **지원** |
+| **DOCX** | `DocxToMarkdownConverter` 로 MD 변환 (제목 스타일 → `##/###`, 쪽 표지 없음, 이미지 `[이미지: ...]` 인라인) | `MarkdownCorrectionService.correct()` — 섹션 병렬 **포맷 교정**(끊긴 문장 연결·오타·헤딩 정규화, 내용 불변, 페이지/이미지 마커 보존) | `{docId}.md`(원본) + `{docId}_corrected.md`(교정) | **챕터(헤딩) 섹션 병합**(minChunkSize 기반 + 부모 브레드크럼, 표 아래 주석), 초과 시 섹션 내부 슬라이딩 윈도우 | 변환 단계에서 인라인 처리 | **지원** |
 | **TXT** | 평문 → `TextToMarkdownService.convert()` — 로컬 LLM 이 **구조화**(제목/목록/표 부여) + **문법 교정**(맞춤법·띄어쓰기·끊긴 문장), 내용 불변 → MD | 위 구조화에 이어 `MarkdownCorrectionService.correct()` **포맷 교정** 한 번 더 (DOCX 와 동일 파이프라인) | `{docId}.md`(구조화) + `{docId}_corrected.md`(교정) | 챕터(헤딩) 섹션 병합(표 아래 주석), 초과 시 슬라이딩 윈도우 | 없음 | **지원** |
 | **MD** | 파일 내용을 그대로 원본 MD로 저장 | `MarkdownCorrectionService.correct()` **포맷 교정** (DOCX 와 동일 파이프라인). 업로드 화면 "LLM 교정 건너뛰기" 체크 시 LLM 재작성만 빠지고 결정적 정리는 유지 — 그 경우 코드 펜스 문제는 업로드 전에 409 사전 점검으로 알림(§6.3 6번) | `{docId}.md`(원본) + `{docId}_corrected.md`(교정) | 챕터(헤딩) 섹션 병합(표 아래 주석), 초과 시 슬라이딩 윈도우 | `[이미지: ...]` 마커 → image_paths (파일 자체는 추출하지 않음) | **지원** |
 
@@ -793,7 +791,7 @@ DOCX · MD 이고 같은 문서의 이전 판이 있으면 아래 6.2 의 **변�
 > **DOCX·TXT·PPTX·PDF(비스캔)·MD의 LLM 전처리는 graceful**: LLM 사용 불가 시 원본(변환 전) 텍스트를 그대로 사용해 인덱싱은 계속된다.  
 > **TXT 구조화 LLM 호출**: `TaskType.LIGHT_TEXT` · `RoutingMode.COST_FIRST`(로컬 프로바이더 우선). 큰 파일은 6,000자 블록으로 나눠 병렬 처리하며, 병렬도는 다른 인덱싱 LLM 호출과 동일하게 `app.indexing.max-concurrent-llm-calls`(`INDEXING_MAX_LLM`)를 `convert()`마다 다시 읽어 적용한다.  
 > **PPTX/PDF(비스캔)도 이제 이미지를 `[이미지: ...]` 인라인 마커로 넣으므로**(DOCX와 동일 방식), 업로드 화면의 "이미지 설명 추가"(`addImageDescriptions`) 체크박스가 이 두 포맷에도 정상 적용된다 — [IMAGE_PROCESS.md §5](IMAGE_PROCESS.md#5-vision-설명-생성-l2) 참고.  
-> **MD 재인덱싱(↺)**: `data/converted/{docId}[_corrected].md` 가 존재하는 DOCX·TXT·PPTX·PDF(비스캔)·MD 만 지원(`AdminController` `/admin/documents/{docId}/reindex`). 재변환/재교정 없이 저장된 MD 를 다시 청킹·임베딩한다. 태그는 `doc_registry.tags` 에서 복원. 스캔 PDF는 MD 파일 자체가 없어 미지원. `force=false`(기본)면 시작 전에 읽기 전용 사전 점검 두 가지(코드 펜스 결함 · `/admin` 에서 손으로 편집한 청크 수)를 하고, 하나라도 걸리면 아무 작업도 시작하지 않고 `409 preflight_warnings` 로 되돌린다 — 운영자가 무시하고 진행하면 `force=true` 로 재요청(ADMIN_MANUAL §4.4).  
+> **MD 재인덱싱(↺)**: `data/converted/{docId}[_corrected].md` 가 존재하는 DOCX·TXT·PPTX·PDF(비스캔)·MD 만 지원(`AdminController` `/admin/documents/{docId}/reindex`). 재변환/재교정 없이 저장된 MD 를 다시 청킹·임베딩한다. 글이 이어지는 청크는 id 를 유지한다(`ChunkMatch`, sqlite-vec 만). 태그는 `doc_registry.tags` 에서 복원. 스캔 PDF는 MD 파일 자체가 없어 미지원. `force=false`(기본)면 시작 전에 읽기 전용 사전 점검 두 가지(코드 펜스 결함 · `/admin` 에서 손으로 편집한 청크 수)를 하고, 하나라도 걸리면 아무 작업도 시작하지 않고 `409 preflight_warnings` 로 되돌린다 — 운영자가 무시하고 진행하면 `force=true` 로 재요청(ADMIN_MANUAL §4.4).  
 > **청킹/임베딩 단계 실패 시 재시도**: MD 변환+교정(4~6, 이미지 분석 포함)이 끝난 시점에 `doc_registry`에 `chunks=0`짜리 partial row가 먼저 저장된다(§6.3 6-bis). 이후 청킹·키워드추출·임베딩 저장(7~12) 중 어디서 실패해도 이 docId가 레지스트리·`/admin` 문서 목록에 남아 있어, 위 "MD 재인덱싱(↺)"으로 이미지 분석/MD 교정을 다시 거치지 않고 재시도할 수 있다 — 이 체크포인트가 없던 예전에는 실패 시 레지스트리에 아무것도 남지 않아 재업로드로 처음부터 다시 거쳐야 했다. `DocRegistry.existsBySha256AndVersion()`이 `chunks > 0`인 row만 "색인 완료"로 인정하므로, 이 partial row 때문에 `syncDirectory()`가 미완료 문서를 다음 동기화에서 영구히 건너뛰지는 않는다.  
 > **존재하지 않는 이미지 마커 정리**: MD 로드 직후, `[이미지: path]`/`[이미지(변환불가): path]` 마커가 가리키는 파일을 `data/images/`에서 실제로 찾아본다 — 수동 정리·이동 등으로 파일이 사라졌다면(`DocumentIndexer.removeMissingImageMarkers()`) 해당 마커만 제거하고 그 결과를 `mdPath`(사용 중인 `[_corrected].md`)에 다시 저장한 뒤 청킹을 진행한다. 존재하는 마커는 그대로 유지되며, 모든 마커가 유효하면 파일을 다시 쓰지 않는다. 인라인 마커(문장 중간의 DOCX 이미지)와 단독 줄 마커(PPTX/PDF) 모두 마커 부분만 제거되고 주변 텍스트는 보존된다.  
 > **소제목 번호 재검증**: 이미지 마커 정리 다음 단계로, 로드한 MD에 이미 번호 매겨진 헤딩(`## 1. 제목`처럼 숫자 프리픽스가 붙은 H2~H6)이 하나라도 있으면 현재 헤딩 구조를 기준으로 전체 번호를 다시 계산해 `mdPath`에 반영한다(`DocumentIndexer.reapplyHeadingNumbersIfNeeded()` → `MarkdownCorrectionService.reapplyHeadingNumbers()`, LLM 호출 없이 순수 텍스트 재계산만 수행) — 청크 편집으로 코드 블록이 분리/병합되는 등 헤딩이 추가·삭제·이동해 번호가 어긋난 경우를 바로잡는다. 번호 매겨진 헤딩이 하나도 없는 문서(체크박스를 끄고 업로드했거나, 위에서 언급한 대로 항상 번호가 붙지 않는 PPTX)는 손대지 않는다 — PPTX는 파일명 확장자로 먼저 걸러 이 단계 자체를 건너뛴다. 재계산 결과가 기존 내용과 같으면(즉 번호가 이미 최신 상태면) 파일을 다시 쓰지 않는다.  

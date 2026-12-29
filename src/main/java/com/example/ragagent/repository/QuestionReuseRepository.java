@@ -362,6 +362,9 @@ public class QuestionReuseRepository {
                           NULLIF(NULLIF(NULLIF(TRIM(k.chapter), ''), '0'), '0.0'),
                           NULLIF(NULLIF(NULLIF(TRIM(r.chapter_no), ''), '0'), '0.0')
                       ) AS chapter,
+                  -- 답변 당시의 장 번호와 쪽 — 청크가 살아 있어 위의 chapter·page 가 지금 것일 때 둘을 견준다.
+                  NULLIF(NULLIF(NULLIF(TRIM(r.chapter_no), ''), '0'), '0.0') AS chapter_then,
+                  NULLIF(TRIM(r.page_or_slide), '') AS page_then,
                   -- c.content (vec_document_chunks, sqlite-vec only) is the untouched stored chunk
                   -- text — the same thing the live/in-session preview shows via Document.getText().
                   -- f.content (chunk_fts) is the derived embedding/FTS search text (§10.1 Contextual
@@ -399,7 +402,9 @@ public class QuestionReuseRepository {
                         rs.getString("chapter"),
                         rs.getString("content"),
                         rs.getString("status"),
-                        rs.getString("doc_version")),
+                        rs.getString("doc_version"),
+                        rs.getString("chapter_then"),
+                        rs.getString("page_then")),
                 turnId);
     }
 
@@ -580,6 +585,14 @@ public class QuestionReuseRepository {
 
 
     /**
+     * 되돌린 문서의 청크 — 그때의 글이 다시 있으면 그 글을 근거로 한 답변도 다시 유효하다. 답변이 읽은 글(해시)과 지금 글이 같은 행만 살린다.
+     */
+    public void reviveSourceRefs(List<String> chunkIds) {
+        jdbc.batchUpdate("UPDATE turn_source_ref SET status = 'active', invalidated_at = NULL WHERE chunk_id = ? AND status <> 'active' "
+                + "AND chunk_hash = (SELECT content_hash FROM chunk_fts_key WHERE spring_doc_id = ?)", chunkIds.stream().map(id -> new Object[] {id, id}).toList());
+    }
+
+    /**
      * @param answerShare 이 청크가 답변에서 차지한 글자수 비율(§2단계 응답 참여도). {@code null}은
      *        "측정 안 됨"이지 0이 아니다 — 컬럼 추가 이전에 기록된 행, 그리고 귀속 계산이
      *        {@code Method.NONE}으로 끝난 턴이 여기에 해당한다.
@@ -624,7 +637,13 @@ public class QuestionReuseRepository {
 
     public record SourcePreviewRow(String chunkId, String docId, String filename,
                                    String pageOrSlide, String chapterNo, String content,
-                                   String status, String docVersion) {
+                                   String status, String docVersion, String chapterThen, String pageThen) {
+
+        /** 답변 당시의 자리를 모르는 행 — 테스트 편의용. */
+        public SourcePreviewRow(String chunkId, String docId, String filename, String pageOrSlide, String chapterNo, String content,
+                                String status, String docVersion) {
+            this(chunkId, docId, filename, pageOrSlide, chapterNo, content, status, docVersion, null, null);
+        }
 
         public SourcePreviewRow(String chunkId, String docId, String filename,
                                 String pageOrSlide, String chapterNo, String content) {

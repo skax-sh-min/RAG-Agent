@@ -73,6 +73,12 @@ public final class ExportPreprocessor {
     public static String preprocess(String markdown, boolean includeImageDescriptions,
                                     boolean addHeadingNumbersAndToc,
                                     BiFunction<String, ImageSpot, ImageReplacement> imageRewriter) {
+        return preprocess(markdown, includeImageDescriptions, addHeadingNumbersAndToc, addHeadingNumbersAndToc, imageRewriter);
+    }
+
+    /** @param toc 목차를 글로 넣는다 — Word 는 스스로 만드는 목차를 쓰므로 끈다({@link DocxRenderer}) */
+    public static String preprocess(String markdown, boolean includeImageDescriptions, boolean headingNumbers, boolean toc,
+                                    BiFunction<String, ImageSpot, ImageReplacement> imageRewriter) {
         if (markdown == null || markdown.isBlank()) return "";
 
         // Image + description markers first, document-wide: both occur inline as well as on their
@@ -80,10 +86,8 @@ public final class ExportPreprocessor {
         // embedded in a table cell).
         String body = rewriteImageMarkers(markdown, includeImageDescriptions, imageRewriter);
         body = rewriteLineMarkers(body, includeImageDescriptions);
-        if (addHeadingNumbersAndToc) {
-            body = applyHeadingNumbers(body);
-            body = buildToc(body) + body;
-        }
+        if (headingNumbers) body = applyHeadingNumbers(body);
+        if (toc) body = buildToc(body) + body;
         return collapseBlankRuns(body);
     }
 

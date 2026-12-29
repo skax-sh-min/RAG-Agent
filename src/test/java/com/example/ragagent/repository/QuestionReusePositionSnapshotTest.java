@@ -93,6 +93,56 @@ class QuestionReusePositionSnapshotTest {
         assertThat(row.pageOrSlide()).isEqualTo("34");
     }
 
+    private SourceRef refOf(String then, String now) {
+        repo.saveTurnSourceRefs(7L, "u1", "t1", List.of(
+                new QuestionReuseRepository.SourceSnapshot("c1", "가이드.docx_ab12cd34", "h1", 0.5, "active", "가이드.docx", "1", then)));
+        if (now != null) {
+            jdbc.update("INSERT INTO chunk_fts_key (spring_doc_id, fts_rowid, doc_id, version, filename, page, chapter, content_hash) "
+                    + "VALUES ('c1', 1, '가이드.docx_ab12cd34', 'latest', '가이드.docx', '1', ?, 'h1')", now);
+        }
+        return new QuestionReuseService(repo, new DocRegistry(jdbc)).sourceRefsForTurn(7L).getFirst();
+    }
+
+    @Test
+    @DisplayName("문서가 고쳐져 2.1.3 이 2.1.4 가 되면 — 이름에는 지금 번호, 답변 당시의 번호는 따로")
+    void movedSection_carriesBothNumbers() {
+        SourceRef ref = refOf("2.1.3", "2.1.4");
+
+        assertThat(ref.label()).isEqualTo("가이드.docx | ch 2.1.4");
+        assertThat(ref.positionThen()).isEqualTo("2.1.3");
+        assertThat(ref.pageOrSlide()).as("docx 에는 쪽이 없다").isNull();
+    }
+
+    @Test
+    @DisplayName("앞에 슬라이드가 생겨 7쪽이 8쪽이 되면 — 이름에는 지금 쪽, 답변 당시의 쪽은 따로")
+    void movedSlide_carriesBothPages() {
+        repo.saveTurnSourceRefs(7L, "u1", "t1", List.of(
+                new QuestionReuseRepository.SourceSnapshot("c1", "d1", "h1", 0.5, "active", "교육자료.pptx", "7", "0")));
+        chunkIsAlive("c1", "교육자료.pptx", "8");
+
+        SourceRef ref = new QuestionReuseService(repo, new DocRegistry(jdbc)).sourceRefsForTurn(7L).getFirst();
+
+        assertThat(ref.label()).isEqualTo("교육자료.pptx | p.8");
+        assertThat(ref.positionThen()).isEqualTo("p.7");
+
+        jdbc.update("UPDATE chunk_fts_key SET page = '7'");
+        assertThat(new QuestionReuseService(repo, new DocRegistry(jdbc)).sourceRefsForTurn(7L).getFirst().positionThen()).isNull();
+    }
+
+    @Test
+    @DisplayName("번호가 그대로거나, 그때 번호를 모르거나, 청크가 지워졌으면 답변 당시의 번호를 따로 말하지 않는다")
+    void sameUnknownOrDeleted_saysNothing() {
+        assertThat(refOf("2.1.3", "2.1.3").positionThen()).isNull();
+        jdbc.update("DELETE FROM turn_source_ref");
+        jdbc.update("DELETE FROM chunk_fts_key");
+        assertThat(refOf("0", "2.1.4").positionThen()).isNull();
+        jdbc.update("DELETE FROM turn_source_ref");
+        jdbc.update("DELETE FROM chunk_fts_key");
+        SourceRef deleted = refOf("2.1.3", null);
+        assertThat(deleted.label()).isEqualTo("가이드.docx | ch 2.1.3");
+        assertThat(deleted.positionThen()).isNull();
+    }
+
     @Test
     @DisplayName("스냅샷 이전에 저장된 구 행은 예전 그대로 — 위치 없이 온다(backfill 불가)")
     void legacyRowWithoutSnapshot_behavesAsBefore() {

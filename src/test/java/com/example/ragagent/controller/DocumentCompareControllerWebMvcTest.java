@@ -6,6 +6,7 @@ import com.example.ragagent.context.ThreadContextResolver;
 import com.example.ragagent.editor.CarryOverService;
 import com.example.ragagent.ingestion.CarryOver.Report;
 import com.example.ragagent.ingestion.CarryOver.Section;
+import com.example.ragagent.model.DocumentInfo;
 import com.example.ragagent.security.AppUserDetails;
 import com.example.ragagent.service.DocumentVersions;
 import com.example.ragagent.service.RagService;
@@ -38,6 +39,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -109,10 +111,55 @@ class DocumentCompareControllerWebMvcTest {
         assertThat(html("guide v1.7.docx_ab12cd34")).contains("\"guide v1.7.docx\" 을(를) 이 파일로 바꿉니다", "data-carry=\"separate\"", "data-replaces=\"guide v1.7.docx_ab12cd34\"");
     }
 
+    private static DocumentInfo doc(String filename, String displayName, String version) {
+        return new DocumentInfo(filename + "_id", filename, displayName, null, version, 3, "2026-12-29T00:00:00Z", "sha", List.of(), List.of());
+    }
+
+    private org.springframework.mock.web.MockHttpServletResponse hint(String name, String... params) throws Exception {
+        var request = get("/admin/documents/edition-hint").param("name", name).param("version", "10.0").with(user(ADMIN)).locale(Locale.KOREAN);
+        for (int i = 0; i < params.length; i += 2) request.param(params[i], params[i + 1]);
+        return mvc.perform(request).andReturn().getResponse();
+    }
+
+    @Test
+    @DisplayName("고른 파일과 이름이 비슷한 문서가 이 버전에 있으면 새 판인지 묻는다 — 형식을 가리지 않고, 파일은 받지 않는다")
+    void asksWhetherItIsANewEdition() throws Exception {
+        when(rag.listDocuments("u1")).thenReturn(List.of(doc("교육자료_v1.pptx", "신입 <교육>", "10.0"), doc("교육자료_v1.pptx", null, "9.0"), doc("운영.pptx", null, "10.0")));
+
+        String html = hint("교육자료_v2.pptx").getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(html).contains("새 판인가요?", "바꾸지 않으면 따로 올립니다", "신입 &lt;교육&gt;", "(교육자료_v1.pptx)", "data-carry=\"replace\"", "data-doc-id=\"교육자료_v1.pptx_id\"");
+        assertThat(html.split("data-carry", -1)).as("다른 버전의 문서와 이름이 다른 문서는 묻지 않는다").hasSize(2);
+        verifyNoInteractions(carryOver, quota);
+    }
+
+    @Test
+    @DisplayName("이름이 글자까지 같은 문서가 있으면 그것만 묻는다. 비슷한 이름이 없거나 너무 많으면 묻지 않는다")
+    void closestNameOnly() throws Exception {
+        when(rag.listDocuments("u1")).thenReturn(List.of(doc("교육_v1.pdf", null, "10.0"), doc("교육_v2.pdf", null, "10.0")));
+        assertThat(hint("교육_v2.pdf").getContentAsString(StandardCharsets.UTF_8)).contains("교육_v2.pdf_id").doesNotContain("교육_v1.pdf_id");
+        assertThat(hint("교육_v3.pdf").getContentAsString(StandardCharsets.UTF_8)).contains("교육_v1.pdf_id", "교육_v2.pdf_id");
+
+        var none = hint("전혀 다른 이름.pdf");
+        assertThat(none.getStatus()).isEqualTo(204);
+        assertThat(none.getContentAsString()).isEmpty();
+
+        when(rag.listDocuments("u1")).thenReturn(java.util.stream.IntStream.range(1, 6).mapToObj(i -> doc("회의록_2026120" + i + ".txt", null, "10.0")).toList());
+        assertThat(hint("회의록_20261229.txt").getStatus()).isEqualTo(204);
+    }
+
+    @Test
+    @DisplayName("견주지 못하는 형식을 바꾸기로 하면 무엇을 바꾸는지와, 전체를 새로 색인한다는 것을 알린다")
+    void replacingAFileThatCannotBeCompared() throws Exception {
+        String html = hint("교육_v2.pptx", "replaces", "교육_v1.pptx_ab12cd34").getContentAsString(StandardCharsets.UTF_8).replace("&quot;", "\"");
+        assertThat(html).contains("\"교육_v1.pptx\" 을(를) 이 파일로 바꿉니다", "data-carry=\"separate\"", "글이 이어지는 청크는 과거 답변의 출처로 남습니다").doesNotContain("새 판인가요");
+    }
+
     @Test
     @DisplayName("관리자가 아니면 견줄 수 없다")
     void adminsOnly() throws Exception {
         mvc.perform(multipart("/admin/documents/compare").file(FILE).with(user(USER)).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(get("/admin/documents/edition-hint").param("name", "a.pdf").with(user(USER))).andExpect(status().isForbidden());
         verifyNoInteractions(carryOver);
     }
 }

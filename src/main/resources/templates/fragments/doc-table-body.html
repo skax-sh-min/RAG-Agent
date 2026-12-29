@@ -30,6 +30,8 @@
             <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
                     th:attr="data-doc-id=${doc.docId},data-version=${doc.version}" onclick="pickNewEdition(this)"
                     th:text="#{doc.btn.new-edition}" th:title="#{doc.btn.new-edition.title}">New edition</button>
+            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1" th:attr="data-doc-id=${doc.docId}" onclick="openHistoryDialog(this)"
+                    th:text="#{doc.btn.history}" th:title="#{doc.btn.history.title}">History</button>
             <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
                     th:attr="data-doc-id=${doc.docId},data-version=${doc.version},data-filename=${doc.filename}"
                     onclick="openExportDialog(this)"

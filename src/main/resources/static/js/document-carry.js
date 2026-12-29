@@ -17,6 +17,44 @@ function carryFields(i) {
     return fields;
 }
 
+/** 절을 견줘 이어받을 수 있는 형식인가 — 나머지는 전체를 색인하므로 견주려고 파일을 보내지 않는다(서버의 CarryOverService.supports 와 같다). */
+function canCompare(i) {
+    return ['docx', 'md'].includes(extOf(selectedFiles[i].name));
+}
+
+function editionHint(i, params) {
+    return fetch('/admin/documents/edition-hint?' + new URLSearchParams({ name: selectedFiles[i].name, version: selectedVersion(), ...params }));
+}
+
+/**
+ * 이 버전에 이름이 비슷한 문서가 있으면 새 판인지 묻는다 — 파일 이름만 보고, 답하지 않으면 따로 올린다. 묻지 못해도 올리기는 그대로다.
+ * @returns 물었는가
+ */
+async function askEdition(i) {
+    const box = carryBox(i);
+    if (!box || !selectedVersion()) return false;
+    try {
+        const res = await editionHint(i, {});
+        if (!res.ok || res.redirected || res.status === 204) return false;
+        const html = await res.text();
+        // 기다리는 사이 목록을 다시 그렸거나, 견주기를 눌렀거나, 올리기 시작했으면 버린다
+        if (carryBox(i) !== box || box.textContent || box.dataset.replaces || uploadSkips) return false;
+        box.innerHTML = html;
+        box.closest('tr').classList.remove('d-none');
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** 답하지 않은 물음을 치운다 — 올리기 시작하면 따로 올리는 것으로 정해진다. */
+function dropQuestions() {
+    document.querySelectorAll('#file-list-body .doc-ask').forEach(el => {
+        el.closest('tr').classList.add('d-none');
+        el.remove();
+    });
+}
+
 /** 견준 결과를 그린다. 견주지 못해도 올리기는 막지 않는다. */
 async function compareFile(i, replaces) {
     const box = carryBox(i);
@@ -24,6 +62,11 @@ async function compareFile(i, replaces) {
     box.dataset.replaces = replaces || '';
     document.getElementById(`file-status-${i}`).innerHTML = waitingStatus(replaces ? null : checkDuplicate(selectedFiles[i].name, existingFilenames()));
     box.closest('tr').classList.remove('d-none');
+    if (!canCompare(i) && !replaces) {
+        box.textContent = '';
+        if (!await askEdition(i) && carryBox(i) === box && !box.textContent) box.textContent = CARRY_I18N.unsupported;
+        return;
+    }
     box.textContent = CARRY_I18N.comparing;
     const form = new FormData();
     form.append('file', selectedFiles[i]);
@@ -31,7 +74,7 @@ async function compareFile(i, replaces) {
     form.append('addHeadingNumbers', document.getElementById('add-heading-numbers-checkbox').checked);
     if (replaces) form.append('replaces', replaces);
     try {
-        const res = await fetch('/admin/documents/compare', { method: 'POST', headers: getCsrfHeaders(), body: form });
+        const res = canCompare(i) ? await fetch('/admin/documents/compare', { method: 'POST', headers: getCsrfHeaders(), body: form }) : await editionHint(i, { replaces });
         if (res.redirected || res.status === 403) throw new Error(VERSION_I18N.signedOut);
         if (!res.ok) throw new Error(await extractError(res));
         box.innerHTML = await res.text();

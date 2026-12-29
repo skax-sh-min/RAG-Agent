@@ -208,7 +208,8 @@ public class RetrievalMetricsService {
                                 live.staleStatus(),
                                 // 반대로 이건 그 턴의 사실이라 blob 쪽이 정답이다 — 지금 다시
                                 // 계산할 수 없고(그때의 창·예산을 모른다) 계산해서도 안 된다.
-                                m.promptExcluded());
+                                m.promptExcluded(),
+                                live.positionThen());
                     })
                     .toList()));
         }
