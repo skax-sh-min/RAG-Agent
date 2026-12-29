@@ -281,7 +281,7 @@ public class DocumentImageMoveService {
     /** 변환 MD 둘({@code {docId}.md}, {@code {docId}_corrected.md})의 마커를 바꾼다 — 재인덱싱이 이 파일에서 청크를 다시 만든다. */
     private int relocateMarkdown(String docId, String imageId, ImageLocation target) throws IOException {
         int n = 0;
-        for (String suffix : List.of(".md", "_corrected.md")) {
+        for (String suffix : List.of(".md", "_corrected.md", "_imported.md")) {
             Path md = dataDir.resolve("converted").resolve(docId + suffix);
             if (!Files.isRegularFile(md)) continue;
             String text = Files.readString(md, StandardCharsets.UTF_8);

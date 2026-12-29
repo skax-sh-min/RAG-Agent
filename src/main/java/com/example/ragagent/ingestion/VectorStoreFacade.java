@@ -105,6 +105,12 @@ public class VectorStoreFacade {
         return provider.idsInVersion(version);
     }
 
+    /** {@link VectorStoreProvider#vectors} */
+    public Map<String, float[]> vectors(String version, List<String> springDocIds) {
+        if (springDocIds == null || springDocIds.isEmpty()) return Map.of();
+        return provider.vectors(orLatest(version), springDocIds);
+    }
+
     public boolean transactional() {
         return provider.transactional();
     }

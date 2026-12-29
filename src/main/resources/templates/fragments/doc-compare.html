@@ -1,0 +1,51 @@
+<!-- 올리기 전에 견준 결과(DOCUMENT_VERSION_DESIGN §7.3) — documents.html 의 파일 행 아래에 놓인다. 입력은 js/document-carry.js 가 올릴 때 함께 보낸다. -->
+<div th:fragment="result" class="doc-compare small" th:attr="data-replaces=${replaces}" th:with="r=${result.report()}">
+    <div th:if="${replaces != null}" class="mb-1">
+        <i class="bi bi-arrow-left-right me-1"></i><span th:text="#{compare.replaces(${replacesName})}">새 판으로 바꿉니다</span>
+        <button type="button" class="btn btn-sm btn-link p-0 ms-1 align-baseline" data-carry="separate" th:text="#{compare.separate}">따로 올리기</button>
+    </div>
+    <div th:if="${replaces == null and result.replace() != null}" class="mb-1 text-warning-emphasis">
+        <i class="bi bi-exclamation-triangle me-1"></i><span th:text="#{compare.same-version(${result.replaceName()}, ${result.replace().percent()})}">같은 버전에 닮은 문서가 있습니다</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-1" data-carry="replace" th:attr="data-doc-id=${result.replace().docId()}"
+                th:text="#{compare.replace}">새 판으로 바꾸기</button>
+    </div>
+    <div th:if="${r == null}" class="text-muted" th:text="${supported != true} ? #{compare.unsupported} : #{compare.none}">이어받을 문서가 없습니다</div>
+    <th:block th:if="${r != null}">
+        <div>
+            <i class="bi bi-link-45deg me-1"></i><strong th:text="#{compare.from(${r.name()}, ${r.version()})}">9.0 에서 이어받습니다</strong>
+            <span class="text-muted" th:text="#{compare.percent(${r.percent()})}">소제목 97% 같음</span>
+        </div>
+        <div th:text="#{compare.sections(${r.sameSections()}, ${#lists.size(r.changed())}, ${#lists.size(r.added())}, ${#lists.size(r.removedSections())})}">절</div>
+        <div class="text-muted" th:text="#{compare.chunks(${r.same() + r.numbered()}, ${r.remade()}, ${r.removed()})}">청크</div>
+        <div th:if="${!#lists.isEmpty(r.edited())}" class="mt-1">
+            <span class="text-warning-emphasis" th:text="#{compare.edited}">앱에서 고친 절인데 원본도 바뀌었습니다</span>
+            <th:block th:replace="~{:: keepList(${r.edited()})}"></th:block>
+        </div>
+        <div th:if="${!#lists.isEmpty(r.unsure())}" class="mt-1">
+            <span class="text-warning-emphasis" th:text="#{compare.unsure}">앱에서 고쳤는지 알 수 없습니다</span>
+            <th:block th:replace="~{:: keepList(${r.unsure()})}"></th:block>
+        </div>
+        <div th:if="${!#lists.isEmpty(r.dropped())}" class="mt-1 text-warning-emphasis" th:text="#{compare.dropped}">앱에서 고쳤던 절이 새 원본에 없습니다</div>
+        <ul th:if="${!#lists.isEmpty(r.dropped())}" class="mb-0"><li th:each="s : ${r.dropped()}" th:text="${s.heading()}">절</li></ul>
+        <details th:if="${!#lists.isEmpty(r.changed()) or !#lists.isEmpty(r.added()) or !#lists.isEmpty(r.removedSections())}" class="mt-1">
+            <summary th:text="#{compare.list}">바뀌는 절</summary>
+            <th:block th:replace="~{:: names(#{compare.changed}, ${r.changed()})}"></th:block>
+            <th:block th:replace="~{:: names(#{compare.added}, ${r.added()})}"></th:block>
+            <th:block th:replace="~{:: names(#{compare.removed}, ${r.removedSections()})}"></th:block>
+        </details>
+    </th:block>
+</div>
+
+<div th:fragment="keepList(sections)" style="max-height: 180px; overflow-y: auto;">
+    <label th:each="s : ${sections}" class="form-check mb-0">
+        <input type="checkbox" class="form-check-input" name="keep" th:value="${s.key()}">
+        <span class="form-check-label" th:text="${#strings.isEmpty(s.heading())} ? #{compare.head} : ${s.heading()}">절</span>
+    </label>
+</div>
+
+<div th:fragment="names(title, sections)" th:if="${!#lists.isEmpty(sections)}" class="mt-1">
+    <span class="fw-semibold" th:text="${title}">바뀜</span>
+    <ul class="mb-0" style="max-height: 180px; overflow-y: auto;">
+        <li th:each="s : ${sections}" th:text="${#strings.isEmpty(s.heading())} ? #{compare.head} : ${s.heading()}">절</li>
+    </ul>
+</div>

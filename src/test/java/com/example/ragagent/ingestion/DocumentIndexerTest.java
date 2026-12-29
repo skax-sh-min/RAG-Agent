@@ -645,7 +645,7 @@ class DocumentIndexerTest {
 
         for (var entry : java.util.Map.of(newUpload, docs.resolve("new.txt"), replacement, current).entrySet()) {
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                    rag.indexUpload("u", entry.getKey(), entry.getValue(), "latest", List.of(), false, false, false,
+                    rag.indexUpload("u", entry.getKey(), entry.getValue(), "latest", List.of(), false, false, false, CarryOver.Previous.AUTO, null,
                             e -> {}, () -> { throw new com.example.ragagent.exception.IndexingCancelledException("cancelled"); }))
                     .isInstanceOf(com.example.ragagent.exception.IndexingCancelledException.class);
         }

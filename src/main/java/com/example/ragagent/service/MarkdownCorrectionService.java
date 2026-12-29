@@ -525,6 +525,11 @@ public class MarkdownCorrectionService {
         return postProcessMarkdown(md, isPptx);
     }
 
+    /** 번호가 없던 문서에도 제목 번호를 매긴다 — 올릴 때의 "소제목 숫자 생성"과 같은 규칙. */
+    public String numberHeadings(String md) {
+        return md == null || md.isBlank() ? md : addHierarchicalHeadingNumbers(md);
+    }
+
     /** True if any H2-H6 heading (outside a fenced code block) already starts with a numeric prefix. */
     private boolean hasNumberedHeading(String md) {
         boolean inFence = false;

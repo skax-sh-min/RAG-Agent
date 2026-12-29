@@ -3,6 +3,7 @@ package com.example.ragagent.service;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.exception.DocumentsMovingException;
 import com.example.ragagent.exception.DocumentIndexingException;
+import com.example.ragagent.ingestion.CarryOver;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.ingestion.DocumentIndexer;
 import com.example.ragagent.ingestion.KeywordSearchRepository;
@@ -181,25 +182,45 @@ public class RagService {
         return indexer.checkFenceHealth(mdFile);
     }
 
+    /**
+     * @param previous 이전 판에서 이어받기(DOCUMENT_VERSION_DESIGN §7.3)
+     * @param replaces 이 파일이 새 판이라 대신할 같은 버전의 문서, 새 문서면 {@code null}
+     */
     public DocumentInfo indexUpload(String userId, Path staged, Path destination,
                                     String version, List<String> tags, boolean addImageDescriptions,
-                                    boolean addHeadingNumbers, boolean skipLlmCorrection,
+                                    boolean addHeadingNumbers, boolean skipLlmCorrection, CarryOver.Previous previous, String replaces,
                                     Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
         // REST 업로드는 요청 스레드에서 돌아 IndexingProgressService 가 모른다
         try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX); var lease = enterCorpus(version)) {
-            return publishUpload(userId, staged, destination, version, tags, addImageDescriptions, addHeadingNumbers,
-                    skipLlmCorrection, onProgress, beginCommit);
+            IndexRequest request = IndexRequest.single(staged, destination.getFileName().toString(), version, userId, tags, addImageDescriptions,
+                    addHeadingNumbers, skipLlmCorrection, onProgress).from(previous, replaces);
+            if (replaces == null) return publishUpload(request, staged, destination, null, beginCommit);
+            DocRegistry.DocRegistryEntry old = docRegistry.findByDocId(replaces, DocRegistry.SHARED).filter(e -> version.equals(e.version()))
+                    .orElseThrow(() -> new IllegalArgumentException("바꿀 문서가 이 버전에 없습니다: " + replaces));
+            Path directory = userDocumentsDir(userId, version).toAbsolutePath().normalize();
+            Path source = directory.resolve(DocRegistry.filenameFromDocId(replaces)).normalize();
+            Runnable archive = () -> {
+                if (!isMatchingSource(source, directory, old.sha256())) return;
+                Path root = userDocumentsDir(userId).toAbsolutePath().normalize();
+                try {
+                    if (!sharedInRoot(userId, replaces, old.sha256(), source, root)) archiveSourceFile(source, replaces, root, version);
+                } catch (IOException e) {
+                    log.warn("[UPLOAD] 이전 판의 원본을 옮기지 못했다: {} — {}", source, e.getMessage());
+                }
+            };
+            boolean sameName = source.equals(destination.toAbsolutePath().normalize());
+            DocumentInfo info = publishUpload(request, staged, destination, sameName ? archive : null, beginCommit);
+            // 이름이 다른 이전 판의 원본도 치운다 — 남겨 두면 다음 폴더 동기화가 옛 판을 새 문서로 되살린다
+            if (!sameName && !info.docId().equals(replaces)) archive.run();
+            return info;
         } finally {
             registerVersion(version);
         }
     }
 
-    private DocumentInfo publishUpload(String userId, Path staged, Path destination,
-                                       String version, List<String> tags, boolean addImageDescriptions,
-                                       boolean addHeadingNumbers, boolean skipLlmCorrection,
-                                       Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
-        return indexer.index(IndexRequest.single(staged, destination.getFileName().toString(),
-                version, userId, tags, addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress),
+    /** @param makeRoom 같은 이름의 이전 원본을 치우는 일, 없으면 {@code null} */
+    private DocumentInfo publishUpload(IndexRequest request, Path staged, Path destination, Runnable makeRoom, Runnable beginCommit) throws IOException {
+        return indexer.index(request,
                 new DocumentIndexer.UploadPublication() {
                     @Override
                     public void beginCommit() {
@@ -208,6 +229,8 @@ public class RagService {
 
                     @Override
                     public void publishSource() throws IOException {
+                        if (makeRoom != null && Files.exists(destination)
+                                && !DocumentIndexer.computeSha256(staged).equals(DocumentIndexer.computeSha256(destination))) makeRoom.run();
                         if (!Files.exists(destination)) {
                             Files.move(staged, destination);
                         } else if (!DocumentIndexer.computeSha256(staged).equals(DocumentIndexer.computeSha256(destination))) {
@@ -255,27 +278,33 @@ public class RagService {
             }
             source = legacySource;
         }
-        boolean keepRootSource = false;
-        if (source.getParent().equals(root)) {
-            for (var other : docRegistry.entries(DocRegistry.SHARED)) {
-                if (other.getKey().equals(docId) || !DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
-                        || !entry.sha256().equals(other.getValue().sha256())) continue;
-                String otherVersion = other.getValue().version();
-                if (DocumentVersion.usesRootFolder(otherVersion)) {
-                    keepRootSource = true;
-                } else if (DocumentIndexer.isLegacyDocumentId(other.getKey(), entry.sha256())) {
-                    // Copy the legacy original out of latest's scan before archiving latest's file.
-                    Path ownSource = userDocumentsDir(userId, otherVersion).resolve(filename);
-                    if (Files.notExists(ownSource)) {
-                        Files.createDirectories(ownSource.getParent());
-                        Files.copy(source, ownSource);
-                    }
-                }
-            }
-        }
+        boolean keepRootSource = sharedInRoot(userId, docId, entry.sha256(), source, root);
         indexer.deleteArtifacts(DocRegistry.SHARED, docId, version);
         docRegistry.save();
         if (!keepRootSource) archiveSourceFile(source, docId, root, version);
+    }
+
+    /** 문서 폴더 맨 위의 이 원본을 다른 문서도 쓰는가 — 옛 방식으로 색인된 다른 버전의 문서에는 사본을 먼저 만들어 준다. */
+    private boolean sharedInRoot(String userId, String docId, String sha256, Path source, Path root) throws IOException {
+        if (!source.getParent().equals(root)) return false;
+        boolean shared = false;
+        String filename = source.getFileName().toString();
+        for (var other : docRegistry.entries(DocRegistry.SHARED)) {
+            if (other.getKey().equals(docId) || !DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
+                    || !sha256.equals(other.getValue().sha256())) continue;
+            String otherVersion = other.getValue().version();
+            if (DocumentVersion.usesRootFolder(otherVersion)) {
+                shared = true;
+            } else if (DocumentIndexer.isLegacyDocumentId(other.getKey(), sha256)) {
+                // Copy the legacy original out of latest's scan before archiving latest's file.
+                Path ownSource = userDocumentsDir(userId, otherVersion).resolve(filename);
+                if (Files.notExists(ownSource)) {
+                    Files.createDirectories(ownSource.getParent());
+                    Files.copy(source, ownSource);
+                }
+            }
+        }
+        return shared;
     }
 
     private static boolean isMatchingSource(Path source, Path directory, String sha256) {
@@ -451,8 +480,7 @@ public class RagService {
     }
 
     public Path userDocumentsDir(String userId, String version) {
-        Path root = userDocumentsDir(userId);
-        return DocumentVersion.usesRootFolder(version) ? root : root.resolve("versions").resolve(DocumentIndexer.versionKey(version));
+        return DocumentIndexer.sourceFolder(userDocumentsDir(userId), version);
     }
 
     // ── Static utilities (kept here for backward compatibility) ────────────

@@ -310,8 +310,45 @@ class RagServiceTest {
         assertThat(work.describe()).isEmpty();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.syncDirectory("u1", "latest")).hasMessage("disk");
         assertThat(work.describe()).isEmpty();
-        svc.indexUpload("u1", tmp.resolve("a"), tmp.resolve("a.md"), "latest", List.of(), false, false, false, e -> {}, () -> {});
+        svc.indexUpload("u1", tmp.resolve("a"), tmp.resolve("a.md"), "latest", List.of(), false, false, false, com.example.ragagent.ingestion.CarryOver.Previous.AUTO, null, e -> {}, () -> {});
         assertThat(work.describe()).isEmpty();
         assertThat(seen).containsExactly("문서 폴더 동기화 중 (1개)", "문서 폴더 동기화 중 (1개)", "문서 인덱싱 중 (1개)");
+    }
+
+    @Test
+    @DisplayName("새 판으로 바꾸기 — 옛 원본은 backup/ 으로 가고 새 파일만 남는다(이름이 같아도, 달라도). 이 버전에 없는 문서는 바꿀 수 없다")
+    void replacingADocument_archivesTheOldSource(@TempDir Path tmp) throws Exception {
+        AppProperties props = mock(AppProperties.class);
+        when(props.dataDir()).thenReturn(tmp.toString());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        Path docs = Files.createDirectories(tmp.resolve("documents"));
+        when(indexer.index(any(), any())).thenAnswer(i -> {
+            ((DocumentIndexer.UploadPublication) i.getArgument(1)).publishSource();
+            return new com.example.ragagent.model.DocumentInfo("new.md_1", "new.md", null, "latest", 1, "", "", List.of(), List.of());
+        });
+        for (String next : List.of("guide.md", "guide v2.md")) {
+            Path old = Files.writeString(docs.resolve("guide.md"), "옛 " + next);
+            when(docRegistry.findByDocId("guide.md_a1b2c3d4", DocRegistry.SHARED)).thenReturn(Optional.of(new DocRegistry.DocRegistryEntry(
+                    DocumentIndexer.computeSha256(old), "latest", "", 1, List.of("c"), List.of())));
+            Path staged = Files.writeString(tmp.resolve("staged"), "새 " + next);
+
+            svc.indexUpload("u1", staged, docs.resolve(next), "latest", List.of(), false, false, false, com.example.ragagent.ingestion.CarryOver.Previous.AUTO,
+                    "guide.md_a1b2c3d4", e -> {}, () -> {});
+
+            assertThat(docs.resolve(next)).hasContent("새 " + next);
+            try (var files = Files.list(docs)) {
+                assertThat(files.filter(Files::isRegularFile)).containsExactly(docs.resolve(next));
+            }
+            Files.delete(docs.resolve(next));
+            try (var files = Files.list(docs.resolve("backup"))) {
+                for (Path f : files.toList()) {
+                    assertThat(f).hasContent("옛 " + next);
+                    Files.delete(f);
+                }
+            }
+        }
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.indexUpload("u1", tmp.resolve("x"), docs.resolve("x.md"), "10.0", List.of(), false, false, false,
+                com.example.ragagent.ingestion.CarryOver.Previous.AUTO, "guide.md_a1b2c3d4", e -> {}, () -> {})).hasMessageContaining("이 버전에 없습니다");
     }
 }

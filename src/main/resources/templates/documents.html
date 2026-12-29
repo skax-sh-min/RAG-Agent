@@ -99,6 +99,15 @@
                                th:text="#{doc.upload.skip_llm.option}"
                                th:title="#{doc.upload.skip_llm.tooltip}">LLM 교정 건너뛰기</label>
                     </div>
+                    <!-- DOCX · MD 만 — 다른 형식은 서버가 무시하고 전체를 색인한다 -->
+                    <div class="form-check form-check-inline mb-0">
+                        <input class="form-check-input" type="checkbox" id="carry-over-checkbox" checked/>
+                        <label class="form-check-label small" for="carry-over-checkbox"
+                               th:text="#{doc.upload.carry.option}"
+                               th:title="#{doc.upload.carry.tooltip}">이전 판에서 이어받기</label>
+                    </div>
+                    <button id="compare-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled onclick="compareFiles()"
+                            th:text="#{doc.upload.compare}" th:title="#{doc.upload.compare.tooltip}">먼저 견주기</button>
                     <button id="upload-btn" class="btn btn-sm btn-primary" disabled
                             th:data-blocked="${readinessBanner != null and readinessBanner.uploadBlocked()}">
                         <i class="bi bi-upload me-1"></i>
@@ -281,6 +290,10 @@
         signedOut: /*[[#{version.signed-out}]]*/ 'You are signed out.',
         newName:   /*[[#{version.why.name-empty}]]*/ 'Enter a version name.'
     };
+    const CARRY_I18N = {
+        comparing: /*[[#{compare.working}]]*/ 'Comparing...',
+        failed:    /*[[#{compare.failed}]]*/ 'Could not compare.'
+    };
     /* Page-level i18n (complements global I18N from base.html) */
     const PAGE_I18N = {
         statusDone:   /*[[#{status.done}]]*/ 'Done',
@@ -306,12 +319,16 @@
     /* 올리는 중이면 그사이 ✕ 로 뺀 행 번호들, 아니면 null. 올리는 동안에는 목록을 다시 그리지 않는다 — 행 번호가 진행 표시의 주소다. */
     let uploadSkips = null;
 
-    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('click', () => {
+        replaceTarget = null;
+        fileInput.click();
+    });
     dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
     dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
     dropZone.addEventListener('drop', e => {
         e.preventDefault();
         dropZone.classList.remove('dragover');
+        replaceTarget = null;
         handleFiles(Array.from(e.dataTransfer.files));
     });
     fileInput.addEventListener('change', () => handleFiles(Array.from(fileInput.files)));
@@ -326,9 +343,16 @@
             showToast(`${f.name}: ${I18N.fileTooBig}`, 'warning'));
         selectedFiles = files.filter(f => f.size <= limit);
         if (selectedFiles.length === 0) return;
+        const target = replaceTarget;       // 문서 행의 [새 판] — 이 선택에만 쓴다
+        replaceTarget = null;
+        if (target) {
+            selectedFiles = selectedFiles.slice(0, 1);
+            versionSelect.value = target.version;
+            versionSelect.dispatchEvent(new Event('change'));
+        }
 
         const existing = existingFilenames();
-        selectedFiles.forEach(f => {
+        if (!target) selectedFiles.forEach(f => {
             const dup = checkDuplicate(f.name, existing);
             if (dup) showToast(dup.message, 'warning');
         });
@@ -340,6 +364,11 @@
         /* 준비 상태 — 임베딩·벡터 저장소가 설정 필요면 켜지 않는다(FIRST_RUN_SETUP_DESIGN §6.5 ③, 서버도 거절한다) */
         const uploadBtn = document.getElementById('upload-btn');
         uploadBtn.disabled = uploadBtn.dataset.blocked === 'true';
+        document.getElementById('compare-btn').disabled = false;
+        if (target) {
+            document.getElementById('file-list').scrollIntoView({ block: 'center' });
+            compareFile(0, target.docId);
+        }
     }
 
     function extOf(filename) {
@@ -469,14 +498,18 @@
         return I18N.similarFileName.replace('{name}', existingName);
     }
 
+    /** 올리기 전의 상태 칸 — @param dup 같은 이름의 문서가 있다는 경고, 없거나 그 문서를 바꾸기로 했으면 null */
+    function waitingStatus(dup) {
+        return dup
+            ? `<span class="text-warning"><i class="bi bi-exclamation-triangle-fill"></i> ${escHtml(dup.message)}</span>`
+            : `<span class="text-muted">⏳ ${I18N.statusWaiting}</span>`;
+    }
+
     function renderFileList() {
         const existing = existingFilenames();
         const tbody = document.getElementById('file-list-body');
         tbody.innerHTML = selectedFiles.map((f, i) => {
-            const dup = checkDuplicate(f.name, existing);
-            const status = dup
-                ? `<span class="text-warning"><i class="bi bi-exclamation-triangle-fill"></i> ${escHtml(dup.message)}</span>`
-                : `<span class="text-muted">⏳ ${I18N.statusWaiting}</span>`;
+            const status = waitingStatus(checkDuplicate(f.name, existing));
             return `
             <tr id="file-row-${i}">
                 <td class="text-truncate" style="max-width:260px;">${escHtml(f.name)}</td>
@@ -484,7 +517,8 @@
                 <td id="file-status-${i}" style="min-width:260px;">${status}</td>
                 <td><button class="btn btn-sm btn-link text-danger p-0"
                             onclick="removeFile(${i})">✕</button></td>
-            </tr>`;
+            </tr>
+            <tr class="d-none"><td colspan="4" class="ps-4 bg-body-tertiary"><div id="file-compare-${i}" class="small"></div></td></tr>`;
         }).join('');
         document.getElementById('file-list').classList.remove('d-none');
     }
@@ -500,6 +534,7 @@
         if (selectedFiles.length === 0) {
             document.getElementById('file-list').classList.add('d-none');
             document.getElementById('upload-btn').disabled = true;
+            document.getElementById('compare-btn').disabled = true;
         } else {
             renderFileList();
         }
@@ -674,7 +709,7 @@
             if (!skips.has(i)) try {
                 setFileActionButton(i, null);       // 이 행의 ✕ 는 이제 '빼기'가 아니라 '취소'다 — 아래 콜백이 채운다
                 setFileStatus(i, 'uploading');
-                const result = await uploadWithProgress(files[i], version, tags, options,
+                const result = await uploadWithProgress(files[i], version, tags, {...options, carry: carryFields(i)},
                     pct => {                                    // XHR upload progress
                         setUploadBar(i, pct);
                         if (pct === 100) setFileStatus(i, 'queued');
@@ -767,6 +802,7 @@
             form.append('addHeadingNumbers', options.addHeadingNumbers ? 'true' : 'false');
             form.append('skipLlmCorrection', options.skipLlmCorrection ? 'true' : 'false');
             if (options.force) form.append('force', 'true');
+            (options.carry || []).forEach(([name, value]) => form.append(name, value));   // 이전 판에서 이어받기 — js/document-carry.js
 
             let currentTaskId = null;
 
@@ -803,6 +839,12 @@
                         err.cancelled = true;
                         reject(err);
                     }
+                } else if (xhr.status === 429 && (options.waits || 0) < 5) {
+                    // 이어받은 문서는 몇 초면 끝나 여러 파일을 올리면 요청 제한에 닿는다 — 서버가 말한 만큼 기다렸다 다시 보낸다
+                    const seconds = Math.min(60, Number(xhr.getResponseHeader('Retry-After')) || 10);
+                    onUploadPct(100);
+                    setTimeout(() => uploadWithProgress(file, version, tags, {...options, waits: (options.waits || 0) + 1},
+                        onUploadPct, onStage, onCancelReady).then(resolve, reject), seconds * 1000);
                 } else if (xhr.status === 503) {
                     reject(new Error(I18N.chromaUnavailable));
                 } else {
@@ -944,7 +986,7 @@
      * navigation. Lets a failed upload show which stage broke, not just the final message. ── */
     const STAGE_LABELS = {
         loading: '문서 로드', structuring: 'Markdown 구조화', describing_images: '이미지 분석',
-        correcting: 'Markdown 교정', chunking: '청크 분할', enriching: '키워드 추출', storing: '벡터 DB 저장'
+        correcting: 'Markdown 교정', chunking: '청크 분할', enriching: '키워드 추출', storing: '벡터 DB 저장', carried: '이어받음'
     };
     const fileEventLogs = {};   // i -> [{stage, message, done, total, time}]
 
@@ -953,7 +995,8 @@
             stage: evt.stage, message: evt.message, done: evt.done, total: evt.total,
             time: nowHms()
         });
-        setIndexingStageById(`file-status-${i}`, evt);
+        if (evt.stage === 'carried') showCarried(i, evt.message);
+        else setIndexingStageById(`file-status-${i}`, evt);
     }
 
     function nowHms() {
@@ -1333,6 +1376,7 @@
 <script th:src="@{/js/admin-task.js}"></script>
 <script th:src="@{/js/document-versions.js}"></script>
 <script th:src="@{/js/document-names.js}"></script>
+<script th:src="@{/js/document-carry.js}"></script>
 </th:block>
 
 </body>

@@ -2,6 +2,7 @@ package com.example.ragagent.ingestion;
 
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.web.MdcPropagation;
+import com.example.ragagent.exception.DocumentBusyException;
 import com.example.ragagent.exception.DocumentIndexingException;
 import com.example.ragagent.exception.IndexingCancelledException;
 import com.example.ragagent.exception.UnsupportedFileTypeException;
@@ -25,7 +26,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -144,8 +148,10 @@ public class DocumentIndexer {
         // of re-reading the whole file. Interactive single-upload requests still compute fresh.
         String sha256 = req.precomputedSha256() != null ? req.precomputedSha256() : computeSha256(req.path());
         String docId = documentId(req.filename(), sha256, req.version());
-        try (DocumentWriteLocks.Lease lease = writeLocks.tryAcquire(docId)) {
+        String replaces = req.staleDocId() == null || req.staleDocId().equals(docId) ? null : req.staleDocId();
+        try (DocumentWriteLocks.Lease lease = writeLocks.tryAcquire(docId); DocumentWriteLocks.Lease old = replaces == null ? null : writeLocks.tryAcquire(replaces)) {
             if (lease == null) throw new IllegalStateException("문서 색인 작업이 이미 진행 중입니다: " + req.filename());
+            if (replaces != null && old == null) throw new DocumentBusyException("바꿀 문서에 다른 작업이 진행 중입니다. 끝난 뒤 다시 하세요.");
             Files.createDirectories(dataDir);
             Path stage = Files.createTempDirectory(dataDir, ".indexing-");
             try {
@@ -187,7 +193,7 @@ public class DocumentIndexer {
         // we do not auto-restore.
         String priorDocId = staleDocId != null ? staleDocId : docId;
         List<String> effectiveTags = req.tags();
-        if (effectiveTags.isEmpty() && req.parallelGate() != null) {
+        if (effectiveTags.isEmpty() && (req.parallelGate() != null || req.staleDocId() != null)) {
             effectiveTags = restoreTags(priorDocId);
             if (!effectiveTags.isEmpty()) {
                 log.debug("[INDEX] {} 태그 복원: {} (prior={})", req.filename(), effectiveTags, priorDocId);
@@ -206,19 +212,23 @@ public class DocumentIndexer {
         String lower = req.filename().toLowerCase();
         log.debug("[INDEX] {} 문서 로드 중...", req.filename());
         req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "문서 로드 중..."));
+        // 그림을 둘 곳(관리자 설정 image-storage — 핫이라 한 번만 읽어 이 인덱싱 전체에 쓴다)
+        ImageLocation imageTarget = imageStorage().defaultLocation();
+        Path importedMdPath = stage.resolve("converted").resolve(docId + "_imported.md");
+        CarryOver.Carried carried = null;
         List<Document> rawDocs;
         if (lower.endsWith(".docx")) {
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "DOCX → Markdown 변환 중..."));
             String rawMd = loaderService.convertDocxToMd(req.path(), imageId, imagesDir);
             Files.createDirectories(rawMdPath.getParent());
             Files.writeString(rawMdPath, rawMd);
-            String sourceMd = correctionService.correct(rawMd, docId, correctedMdPath,
+            carried = carry(req, docId, sha256, docType, staleDocId, preservedDisplayName, effectiveTags, stage, imageId, imageTarget, rawMd);
+            rawDocs = carried != null ? List.of() : loaderService.loadFromMarkdown(correctionService.correct(rawMd, docId, correctedMdPath,
                     req.addImageDescriptions(), req.addHeadingNumbers(), false,
                     (done, total) -> req.onProgress().accept(
                             IndexingProgressEvent.of("correcting", done, total, req.filename(),
                                     done + "/" + total + " 섹션 교정 중")),
-                    imageDescribeProgress(req));
-            rawDocs = loaderService.loadFromMarkdown(sourceMd);
+                    imageDescribeProgress(req)));
         } else if (lower.endsWith(".txt")) {
             // Plain text has no inherent structure → let the LLM impose headings/lists + fix grammar,
             // then run it through the same MD pipeline DOCX uses (format correction → section split).
@@ -252,13 +262,13 @@ public class DocumentIndexer {
                 req.onProgress().accept(IndexingProgressEvent.of("correcting", 0, 0, req.filename(),
                         "LLM 교정 건너뜀 — 서식 정리만 적용"));
             }
-            String sourceMd = correctionService.correct(rawMd, docId, correctedMdPath,
+            carried = carry(req, docId, sha256, docType, staleDocId, preservedDisplayName, effectiveTags, stage, imageId, imageTarget, rawMd);
+            rawDocs = carried != null ? List.of() : loaderService.loadFromMarkdown(correctionService.correct(rawMd, docId, correctedMdPath,
                     req.addImageDescriptions(), req.addHeadingNumbers(), false, req.skipLlmCorrection(),
                     (done, total) -> req.onProgress().accept(
                             IndexingProgressEvent.of("correcting", done, total, req.filename(),
                                     done + "/" + total + " 섹션 교정 중")),
-                    imageDescribeProgress(req));
-            rawDocs = loaderService.loadFromMarkdown(sourceMd);
+                    imageDescribeProgress(req)));
         } else if (lower.endsWith(".pptx")) {
             // PPTX has unambiguous slide numbers → convert to MD (title-only heading per slide,
             // [페이지: N] marker, inline [이미지: ...] markers like DOCX) and run it through the
@@ -330,15 +340,22 @@ public class DocumentIndexer {
         }
         log.debug("[INDEX] {} 로드 완료 → 원본 섹션 {}개", req.filename(), rawDocs.size());
 
-        // 그림을 둘 곳(관리자 설정 image-storage — 핫이라 한 번만 읽어 이 인덱싱 전체에 쓴다). 추출·교정(그림 설명)은 늘 임시
-        // 폴더의 디스크 링크(images/{imageId}/…)로 돌고, DB 에 둘 때는 여기서 — 청크로 나뉘기 전에 — 이 문서 그림의 링크만
-        // images/db/{imageId}/… 로 바꾼다(본문 마커·image_paths·저장할 변환 MD 둘). 바이트는 아래 publishConverted 가 옮긴다.
-        ImageLocation imageTarget = imageStorage().defaultLocation();
+        // 추출·교정(그림 설명)은 늘 임시 폴더의 디스크 링크(images/{imageId}/…)로 돌고, DB 에 둘 때는 여기서 — 청크로 나뉘기 전에 —
+        // 이 문서 그림의 링크만 images/db/{imageId}/… 로 바꾼다(본문 마커·image_paths·저장할 변환 MD 둘). 바이트는 아래
+        // publishConverted 가 옮긴다. 이어받은 청크는 처음부터 그 링크로 만들어져 있다.
         if (imageTarget == ImageLocation.DB && hasStagedImages(imagesDir)) {
             rawDocs = relocateImageRefs(rawDocs, imageId, imageTarget);
             relocateImageRefsInFile(rawMdPath, imageId, imageTarget);
             relocateImageRefsInFile(correctedMdPath, imageId, imageTarget);
             log.debug("[INDEX] {} 그림 링크를 DB 쪽으로 (imageId={})", req.filename(), imageId);
+        }
+
+        if (carried != null) {
+            Files.writeString(correctedMdPath, carried.markdown());
+            Files.writeString(importedMdPath, carried.imported());
+        } else if (Files.exists(correctedMdPath)) {
+            // 가져온 그대로의 MD — 앱에서 고친 절을 다음 판에서 가린다(DOCUMENT_VERSION_DESIGN §7.3)
+            Files.copy(correctedMdPath, importedMdPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
 
         // 이미지 분석 + MD 교정까지 끝난 시점에 최소한의 registry row를 먼저 남겨 둔다. 이후
@@ -352,10 +369,20 @@ public class DocumentIndexer {
                 || staleDocId != null;
         if (publication == null && !hasSuccessfulIndex
                 && (Files.exists(rawMdPath) || Files.exists(correctedMdPath))) {
-            publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath);
+            publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath, importedMdPath);
             docRegistry.put(docId, DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(
                     sha256, req.version(), Instant.now().toString(), 0, List.of(), List.of(),
                     null, preservedDisplayName));
+        }
+
+        if (carried != null) {
+            CarryOver.Carried c = carried;
+            DocRegistry.DocRegistryEntry entry = store(req, docId, sha256, staleDocId, existing.orElse(null), c, publication,
+                    () -> publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath, importedMdPath));
+            imageStorage().saveOriginals(imageId, c.originals());
+            log.info("[INDEX] 완료(이어받음): {} → {}개 청크, {}ms", req.filename(), entry.chunks(), System.currentTimeMillis() - t0);
+            req.onProgress().accept(IndexingProgressEvent.of(CARRIED_STAGE, entry.chunks(), entry.chunks(), req.filename(), carriedMessage(c.report())));
+            return new DocumentInfo(docId, req.filename(), c.name(), req.version(), entry.chunks(), entry.indexedAt(), sha256, List.copyOf(new LinkedHashSet<>(c.tags())), List.of());
         }
 
         req.onProgress().accept(IndexingProgressEvent.of("chunking", 0, 0, req.filename(), "청크 분할 중..."));
@@ -393,7 +420,7 @@ public class DocumentIndexer {
                             req.filename(), "벡터 DB 저장 중...")));
             if (publication != null) publication.beginCommit();
             keywordRepo.indexChunks(enriched);
-            publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath);
+            publishConverted(imagesDir, imageTarget, rawMdPath, correctedMdPath, importedMdPath);
             if (publication != null) publication.publishSource();
         } catch (IOException | RuntimeException e) {
             cleanupFailedGeneration(req.version(), docIds, e);
@@ -403,14 +430,8 @@ public class DocumentIndexer {
         DocRegistry.DocRegistryEntry entry = new DocRegistry.DocRegistryEntry(
                 sha256, req.version(), Instant.now().toString(), tagged.size(), docIds, List.of(),
                 usedOverlap, preservedDisplayName);
-        docRegistry.put(docId, DocRegistry.SHARED, entry);
-        docRegistry.markSearchName(docId, preservedDisplayName);
+        register(docId, entry, effectiveTags);
         if (!priorDocId.equals(docId)) docRegistry.carryLabels(priorDocId, docId);
-        // put() 의 UPSERT 는 tags 를 건드리지 않는다(재인덱싱이 태그를 보존하는 이유). 그래서
-        // 이 문서의 태그는 여기서 명시적으로 기록해야 한다 — 빼먹으면 새 문서의 tags 가 NULL 로
-        // 남아 DocTagsBackfill 이 "옛 행"으로 오인한다.
-        docRegistry.updateTags(docId, DocRegistry.SHARED,
-                com.example.ragagent.model.TagUtils.toMetaValue(effectiveTags));
 
         existing.ifPresent(row -> deleteChunkGeneration(req.version(), row.springDocIds()));
         if (staleDocId != null) {
@@ -423,6 +444,131 @@ public class DocumentIndexer {
             entry.indexedAt(), sha256,
             List.copyOf(new LinkedHashSet<>(effectiveTags)),
             List.of());
+    }
+
+    // ── 이전 판에서 이어받기 (DOCUMENT_VERSION_DESIGN §7.3) ─────────────────────────────────
+
+    /** 이어받은 결과를 알리는 진행 단계 — 끝({@code done}) 바로 앞에 한 번 온다. */
+    public static final String CARRIED_STAGE = "carried";
+
+    /** 필요할 때 찾는다 — 구현({@code CarryOverService})이 색인 쪽 빈들을 다시 물고 있다. 없으면(단위 테스트) 늘 전체를 색인한다. */
+    private java.util.function.Supplier<CarryOver> carryOver = () -> null;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setCarryOver(org.springframework.beans.factory.ObjectProvider<CarryOver> carryOver) {
+        this.carryOver = carryOver::getIfAvailable;
+    }
+
+    /** 이어받을 이전 판이 없거나 이어받을 수 없으면 {@code null} — 그때는 전체를 새로 색인한다. */
+    private CarryOver.Carried carry(IndexRequest req, String docId, String sha256, String docType, String staleDocId, String name, List<String> tags, Path stage,
+                                    String imageId, ImageLocation images, String rawMd) {
+        CarryOver service = carryOver.get();
+        if (service == null || req.previous().off()) return null;
+        Map<String, Object> meta = new HashMap<>(Map.of(MetaKey.DOC_ID, docId, MetaKey.FILENAME, req.filename(), MetaKey.VERSION, req.version(), MetaKey.DOC_TYPE, docType,
+                MetaKey.SHA256, sha256, MetaKey.COLLECTED_AT, Instant.now().toString(), MetaKey.OWNER_ID, DocRegistry.SHARED));
+        Semaphore gate = req.parallelGate() != null ? req.parallelGate() : new Semaphore(props.indexingSafe().maxConcurrentLlmCalls());
+        return service.carry(new CarryOver.Request(docId, req.filename(), req.version(), name, tags, meta, stage, imageId, images, rawMd, req.addImageDescriptions(),
+                req.addHeadingNumbers(), req.skipLlmCorrection(), staleDocId, req.previous(), gate, req.onProgress())).orElse(null);
+    }
+
+    private interface Publish {
+        void run() throws IOException;
+    }
+
+    /**
+     * 이어받은 청크를 저장한다. 같은 버전의 문서를 바꾸는 저장은 같은 id 의 청크를 덮으므로, 벡터 · FTS · 레지스트리를 한 트랜잭션으로 바꾸거나 하나도 바꾸지
+     * 않는다. 벡터가 그 트랜잭션에 들지 않는 저장소(Chroma)에서는 새 id 로만 쓰므로 실패하면 새 청크만 걷는다.
+     */
+    private DocRegistry.DocRegistryEntry store(IndexRequest req, String docId, String sha256, String staleDocId, DocRegistry.DocRegistryEntry existing,
+                                               CarryOver.Carried c, UploadPublication publication, Publish publish) throws IOException {
+        List<String> ids = c.chunks().stream().map(Document::getId).toList();
+        DocRegistry.DocRegistryEntry stale = staleDocId == null ? null : docRegistry.findByDocId(staleDocId, DocRegistry.SHARED).orElse(null);
+        DocRegistry.DocRegistryEntry entry = new DocRegistry.DocRegistryEntry(sha256, req.version(), Instant.now().toString(), ids.size(), ids, List.of(),
+                c.overlap(), c.name());
+        List<String> gone = new ArrayList<>(existing == null ? List.of() : existing.springDocIds());
+        if (stale != null) gone.addAll(stale.springDocIds());
+        gone.removeAll(new java.util.HashSet<>(ids));
+        if (publication != null) publication.beginCommit();
+        Runnable work = () -> {
+            Map<String, String> hashes = new HashMap<>();
+            if (questionReuseService != null) c.kept().forEach(id -> hashes.put(id, questionReuseService.currentChunkHash(id)));
+            vectorStore.write(req.version(), c.chunks(), c.vectors());
+            keywordRepo.deleteBySpringDocIds(List.copyOf(c.kept()));
+            keywordRepo.indexChunks(c.chunks());
+            register(docId, entry, c.tags());
+            if (staleDocId != null) docRegistry.carryLabels(staleDocId, docId);
+            else linkTo(c.from(), docId, req.version());
+            if (questionReuseService != null) {
+                // 내용이 바뀐 청크만 "수정됨"이다 — 번호 · 그림 경로만 바뀐 것은 옛 답변의 근거로 그대로 유효하다
+                hashes.forEach((id, was) -> {
+                    if (c.changed().contains(id)) questionReuseService.invalidateChunkIfHashChanged(id, was);
+                    else questionReuseService.carryChunkHash(id, was, questionReuseService.currentChunkHash(id));
+                });
+            }
+            if (stale != null) {
+                docRegistry.replaceReferences(staleDocId, docId);
+                docRegistry.remove(staleDocId, DocRegistry.SHARED);
+            }
+            try {
+                publish.run();
+                if (publication != null) publication.publishSource();
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            // 옛 청크는 맨 뒤에 지운다 — 되돌아가지 않는 저장소에서 앞 단계가 실패해도 옛 문서가 남아 있게
+            if (!gone.isEmpty()) deleteChunkGeneration(req.version(), gone);
+        };
+        try {
+            if (transactions == null) work.run();
+            else transactions.executeWithoutResult(s -> work.run());
+        } catch (RuntimeException e) {
+            if (!vectorStore.transactional()) cleanupFailedGeneration(req.version(), ids, e);
+            throw e;
+        }
+        if (stale != null) deleteDocFiles(staleDocId, stale);
+        return entry;
+    }
+
+    /** 앱의 SQLite 트랜잭션 — 세터 주입(없으면, 단위 테스트, 트랜잭션 없이 쓴다). */
+    private TransactionTemplate transactions;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setVectorJdbc(@org.springframework.beans.factory.annotation.Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc) {
+        if (jdbc.getDataSource() == null) return;
+        transactions = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+    }
+
+    private void register(String docId, DocRegistry.DocRegistryEntry entry, List<String> tags) {
+        docRegistry.put(docId, DocRegistry.SHARED, entry);
+        docRegistry.markSearchName(docId, entry.displayName());
+        // put() 의 UPSERT 는 tags 를 건드리지 않는다(재인덱싱이 태그를 보존하는 이유). 그래서 이 문서의 태그는 여기서 명시적으로 기록해야 한다 —
+        // 빼먹으면 새 문서의 tags 가 NULL 로 남아 DocTagsBackfill 이 "옛 행"으로 오인한다.
+        docRegistry.updateTags(docId, DocRegistry.SHARED, com.example.ragagent.model.TagUtils.toMetaValue(tags));
+    }
+
+    /** 이어받은 문서와 같은 문서의 다른 버전으로 잇는다 — 이 버전에 이미 이어진 문서가 있으면 그대로 둔다. */
+    private void linkTo(String from, String docId, String version) {
+        if (docRegistry.findByDocId(from, DocRegistry.SHARED).filter(e -> !version.equals(e.version())).isEmpty()) return;
+        Map<String, String> families = docRegistry.families();
+        String family = families.get(from);
+        boolean taken = families.containsKey(docId) || family != null && docRegistry.entries(DocRegistry.SHARED).stream()
+                .anyMatch(e -> version.equals(e.getValue().version()) && family.equals(families.get(e.getKey())));
+        if (!taken) docRegistry.link(family != null ? family : java.util.UUID.randomUUID().toString(), from, docId, null);
+    }
+
+    private static String carriedMessage(CarryOver.Report r) {
+        StringBuilder sb = new StringBuilder(r.name()).append(" (").append(r.version()).append(") 에서 이어받음 · 청크 ")
+                .append(r.same() + r.numbered()).append("개 그대로 · ").append(r.remade()).append("개 새로 만듦");
+        if (r.removed() > 0) sb.append(" · ").append(r.removed()).append("개 없어짐");
+        List<CarryOver.Section> lost = new ArrayList<>(r.edited());
+        lost.addAll(r.dropped());
+        if (!lost.isEmpty()) sb.append(" · 앱에서 고쳤던 절 ").append(lost.size()).append("개는 새 원본을 따랐습니다: ").append(names(lost));
+        if (!r.unsure().isEmpty()) sb.append(" · 원본이 바뀐 절 가운데 ").append(r.unsure().size()).append("개는 앱에서 고쳤는지 알 수 없어 확인이 필요합니다: ").append(names(r.unsure()));
+        return sb.toString();
+    }
+
+    private static String names(List<CarryOver.Section> sections) {
+        return sections.stream().limit(5).map(CarryOver.Section::heading).collect(java.util.stream.Collectors.joining(", ")) + (sections.size() > 5 ? " …" : "");
     }
 
     /**
@@ -810,6 +956,11 @@ public class DocumentIndexer {
         return sha256.length() >= 8 && docId.equals(DocRegistry.filenameFromDocId(docId) + "_" + sha256.substring(0, 8));
     }
 
+    /** 이 버전의 원본이 놓이는 폴더 — 기본 버전은 {@code documents} 바로 아래다. */
+    public static Path sourceFolder(Path documents, String version) {
+        return DocumentVersion.usesRootFolder(version) ? documents : documents.resolve("versions").resolve(versionKey(version));
+    }
+
     public static String versionKey(String version) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -1045,16 +1196,20 @@ public class DocumentIndexer {
      * design, so deleting one must not orphan the other's image links.
      */
     private void deleteDocFiles(String userId, String docId) {
-        docRegistry.findByDocId(docId, userId).ifPresent(entry -> {
+        deleteDocFiles(docId, docRegistry.findByDocId(docId, userId).orElse(null));
+    }
+
+    private void deleteDocFiles(String docId, DocRegistry.DocRegistryEntry entry) {
+        if (entry != null) {
             String imageId = imageId(entry.sha256());
             if (!docRegistry.existsOtherBySha256(entry.sha256(), docId)) {
                 imageStorage().deleteDir(imageId);   // 디스크와 DB 둘 다 — 한 문서의 그림이 양쪽에 있을 수 있다
             } else {
                 log.debug("[DELETE] imageId={} 는 다른 문서와 공유 중 — 이미지 보존", imageId);
             }
-        });
+        }
         deleteImagesQuietly(dataDir.resolve("images").resolve(docId)); // legacy pre-imageId layout
-        for (String suffix : List.of(".md", "_corrected.md")) {
+        for (String suffix : List.of(".md", "_corrected.md", "_imported.md")) {
             Path p = dataDir.resolve("converted").resolve(docId + suffix);
             try {
                 Files.deleteIfExists(p);
@@ -1124,7 +1279,7 @@ public class DocumentIndexer {
      */
     private static final int IMAGE_ID_LENGTH = 16;
 
-    private String imageId(String sha256) {
+    public static String imageId(String sha256) {
         return imageIdOf(sha256);
     }
 

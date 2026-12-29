@@ -108,6 +108,8 @@ public final class EditPlanner {
     /** 어긋난 구간을 MD 내용으로(청크를 다시 만든다) · 청크 내용으로(MD 를 고친다) 맞춘다 — 이름은 {@link #regionKey}. */
     public static final String TO_MD = "md";
     public static final String TO_CHUNKS = "chunks";
+    /** {@link #TO_MD} 와 같되 그 구간 안을 고치는 수정도 받는다 — 새 판 이어받기만 쓴다(화면에서는 어긋난 구간을 맞춘 뒤에야 고칠 수 있다). */
+    static final String REMAKE = "remake";
 
     /**
      * 청크 하나만 다루는 계획(청크 화면의 저장·삭제) — 수정은 모두 이 청크의 것이고, 나누거나 이웃과 합치지 않는다(임베딩 길이 상한을 넘을 때만 나눈다).
@@ -294,15 +296,14 @@ public final class EditPlanner {
                 continue;
             }
             for (Region r : map.regions()) {
-                boolean hit = h.end() > h.start() ? h.start() < r.end() && r.start() < h.end() : h.start() > r.start() && h.start() < r.end();
-                if (hit) return refused(Why.of("locked"));
+                if (touches(h, r) && !REMAKE.equals(how(r))) return refused(Why.of("locked"));
             }
             small.addAll(refine(h));
         }
         List<Unit> units = assign(small, freshHeadings(hunks), ofRegion);
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
-            if (!u.locked() || u.region.chunkCount() > 0 || !TO_MD.equals(how(u.region))) continue;
+            if (!u.locked() || u.region.chunkCount() > 0 || !byMd(u.region)) continue;
             Unit found = new Unit(-1, null);        // MD 에만 있던 글 — 새로 넣은 글처럼 청크로 만든다
             found.lines.addAll(u.lines);
             found.touched = true;
@@ -326,7 +327,7 @@ public final class EditPlanner {
         for (int i = 0; i < units.size(); i++) {
             Unit u = units.get(i);
             if (u.locked()) {
-                if (TO_MD.equals(how(u.region))) {
+                if (byMd(u.region)) {
                     items.addAll(remake(u, ctx));
                     continue;
                 }
@@ -370,6 +371,15 @@ public final class EditPlanner {
         }
         Why failed = ofRegion.isEmpty() ? null : place(items, now);
         return new Plan(now, List.copyOf(items), failed, List.copyOf(edits));
+    }
+
+    private boolean byMd(Region r) {
+        return TO_MD.equals(how(r)) || REMAKE.equals(how(r));
+    }
+
+    /** 이 수정이 어긋난 구간의 줄에 닿는가. */
+    static boolean touches(Hunk h, Region r) {
+        return h.end() > h.start() ? h.start() < r.end() && r.start() < h.end() : h.start() > r.start() && h.start() < r.end();
     }
 
     private Plan refused(Why why) {

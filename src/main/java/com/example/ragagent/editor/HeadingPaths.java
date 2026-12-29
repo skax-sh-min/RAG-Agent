@@ -52,7 +52,8 @@ public final class HeadingPaths {
         return out;
     }
 
-    private static String normal(String heading) {
+    /** 비교용 제목 — 번호와 꾸밈 글자를 뺀다. */
+    static String normal(String heading) {
         String t = Normalizer.normalize(heading, Normalizer.Form.NFC).replaceAll("[*`\\\\]", "").strip();
         return MdLines.norm(MarkdownCorrectionService.withoutHeadingNumber(t)).toLowerCase(Locale.ROOT);
     }

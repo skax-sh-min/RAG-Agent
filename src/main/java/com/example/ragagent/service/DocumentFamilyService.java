@@ -1,7 +1,7 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.config.AppProperties;
-import com.example.ragagent.editor.HeadingPaths;
+import com.example.ragagent.editor.DocumentHeadings;
 import com.example.ragagent.exception.RagException;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.DocumentInfo;
@@ -11,8 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,12 +23,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 버전이 다른 같은 문서 잇기 (DOCUMENT_VERSION_DESIGN §7.1). 앱은 후보를 보이고 사람이 확정한다 — 확정한 것만 {@code doc_registry.family_id} 에 적는다.
  *
- * <p>후보는 <b>소제목 경로가 겹치는 정도</b>로 찾는다({@link HeadingPaths}). 이름으로는 가릴 수 없다 — 서로 다른 문서도 이름이 91% 까지 비슷하다. 소제목이
+ * <p>후보는 <b>소제목 경로가 겹치는 정도</b>로 찾는다({@link DocumentHeadings}). 이름으로는 가릴 수 없다 — 서로 다른 문서도 이름이 91% 까지 비슷하다. 소제목이
  * 없거나 많이 바뀐 문서를 위해 원본 파일명이 글자까지 같은 것도 후보로 본다. 한 문서는 한 후보에만 나온다(많이 겹치는 짝부터).
  */
 @Service
@@ -88,18 +85,13 @@ public class DocumentFamilyService {
     private final DocRegistry registry;
     private final RagService rag;
     private final DocumentRenameService names;
-    private final Path converted;
-
-    private record Headings(long modified, long size, Set<String> paths) {}
-
-    /** 문서마다의 소제목 경로 — 변환 MD 가 바뀌면 다시 읽는다. */
-    private final Map<String, Headings> headings = new ConcurrentHashMap<>();
+    private final DocumentHeadings headings;
 
     public DocumentFamilyService(DocRegistry registry, RagService rag, DocumentRenameService names, AppProperties props) {
         this.registry = registry;
         this.rag = rag;
         this.names = names;
-        this.converted = Path.of(props.dataDir()).resolve("converted");
+        this.headings = new DocumentHeadings(Path.of(props.dataDir()));
     }
 
     // ── 견주기 ────────────────────────────────────────────────────────────────
@@ -164,24 +156,9 @@ public class DocumentFamilyService {
         return out;
     }
 
-    /** 변환 MD 의 소제목 경로 — MD 가 없거나(스캔 PDF) 읽지 못하면 빈 집합이고, 그 문서는 파일명으로만 후보가 된다. */
+    /** 변환 MD 의 소제목 경로 — 비어 있으면 그 문서는 파일명으로만 후보가 된다. */
     private Set<String> paths(Doc d) {
-        for (String suffix : List.of("_corrected.md", ".md")) {
-            Path md = converted.resolve(d.docId() + suffix);
-            try {
-                if (!Files.isRegularFile(md)) continue;
-                long modified = Files.getLastModifiedTime(md).toMillis(), size = Files.size(md);
-                Headings known = headings.get(d.docId());
-                if (known == null || known.modified() != modified || known.size() != size) {
-                    known = new Headings(modified, size, HeadingPaths.of(Files.readString(md)));
-                    headings.put(d.docId(), known);
-                }
-                return known.paths();
-            } catch (IOException e) {
-                log.warn("[FAMILY] 변환 MD 를 읽지 못했다: {} — {}", md.getFileName(), e.getMessage());
-            }
-        }
-        return Set.of();
+        return headings.of(d.docId());
     }
 
     // ── 잇기 · 끊기 ────────────────────────────────────────────────────────────

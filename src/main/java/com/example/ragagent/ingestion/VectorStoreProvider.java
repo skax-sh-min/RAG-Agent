@@ -92,6 +92,11 @@ public interface VectorStoreProvider {
     /** 쓰기가 앱의 SQLite 트랜잭션에 들어가는가 — 거짓이면 도중에 실패했을 때 스스로 되돌아가지 않는다. */
     boolean transactional();
 
+    /** 저장된 벡터 그대로 — 없거나 이 저장소가 주지 않는 청크는 빠지고, 부르는 쪽이 새로 임베딩한다. */
+    default Map<String, float[]> vectors(String version, List<String> springDocIds) {
+        return Map.of();
+    }
+
     /**
      * Overwrites the {@code tags} metadata field on the given chunks in place — the stored
      * embedding is untouched (tags never influence the vector, so no re-embedding is needed).

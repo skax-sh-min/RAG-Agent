@@ -110,6 +110,13 @@ public class DocRegistry {
         jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id = ? AND family_id IS NULL", family, toDocId);
     }
 
+    /** 새 판으로 바꾼 문서 — 과거 답변의 출처 · 열린 신고 · 수정안이 가리키던 문서 id 를 새 문서로. 청크 id 는 그대로 이어져 있다. */
+    public void replaceReferences(String fromDocId, String toDocId) {
+        for (String table : List.of("turn_source_ref", "chunk_report", "change_proposal")) {
+            jdbc.update("UPDATE " + table + " SET doc_id = ? WHERE doc_id = ?", toDocId, fromDocId);
+        }
+    }
+
     // ── 버전이 다른 같은 문서 (DOCUMENT_VERSION_DESIGN §7.1) ─────────────────────────────────
 
     /** 문서 id → 묶음. 이은 문서만. */

@@ -10,6 +10,7 @@ import com.example.ragagent.export.ExportFormat;
 import com.example.ragagent.image.ImageLocation;
 import com.example.ragagent.image.ImageRef;
 import com.example.ragagent.image.ImageStorage;
+import com.example.ragagent.ingestion.CarryOver;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
 import com.example.ragagent.service.DocumentImageMoveService;
@@ -137,10 +138,15 @@ public class DocumentController {
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
             @RequestParam(name = "skipLlmCorrection", defaultValue = "false") boolean skipLlmCorrection,
-            @RequestParam(name = "force", defaultValue = "false") boolean force) throws IOException {
+            @RequestParam(name = "force", defaultValue = "false") boolean force,
+            @RequestParam(required = false) String previous,
+            @RequestParam(required = false) List<Integer> keep,
+            @RequestParam(required = false) String replaces) throws IOException {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
+        final CarryOver.Previous carry = CarryOver.Previous.parse(previous, keep);
+        final String replaced = replaces == null || replaces.isBlank() ? null : replaces;
         requireUploadReady();
         // §6.15 — before stageToTemp(), so a doomed upload never writes a byte anywhere.
         // Propagates as 413 + ProblemDetail via GlobalExceptionHandler (RAG-UP-002).
@@ -178,7 +184,7 @@ public class DocumentController {
         }
         Path dest;
         try {
-            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, ver));
+            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, ver), replaced);
         } catch (IllegalArgumentException e) {
             cleanStagedUpload(tmp);
             log.warn("Rejected upload: {}", e.getMessage());
@@ -194,7 +200,7 @@ public class DocumentController {
         progressService.startWorker(taskId, "idx-upload-", () -> {
             try {
                 DocumentInfo info = ragService.indexUpload(userId, tmp, dest, ver, tagList,
-                    addImageDescriptions, addHeadingNumbers, skipLlm,
+                    addImageDescriptions, addHeadingNumbers, skipLlm, carry, replaced,
                         event -> progressService.publish(taskId, event),
                         () -> progressService.beginUploadCommit(taskId));
                 progressService.publish(taskId, IndexingProgressEvent.done(info));
@@ -202,7 +208,7 @@ public class DocumentController {
                     Map.of("filename", fname, "version", ver, "chunks", info.chunks(),
                         "addImageDescriptions", addImageDescriptions,
                         "addHeadingNumbers", addHeadingNumbers,
-                        "skipLlmCorrection", skipLlm));
+                        "skipLlmCorrection", skipLlm, "replaces", replaced == null ? "" : replaced));
             } catch (IndexingCancelledException e) {
                 log.info("[UPLOAD] cancelled by user: taskId={} file={}", taskId, fname);
             } catch (Exception e) {
@@ -567,9 +573,13 @@ public class DocumentController {
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
             @RequestParam(name = "skipLlmCorrection", defaultValue = "false") boolean skipLlmCorrection,
-            @RequestParam(name = "force", defaultValue = "false") boolean force) throws IOException {
+            @RequestParam(name = "force", defaultValue = "false") boolean force,
+            @RequestParam(required = false) String previous,
+            @RequestParam(required = false) List<Integer> keep,
+            @RequestParam(required = false) String replaces) throws IOException {
 
         if (file.isEmpty()) return ResponseEntity.badRequest().build();
+        String replaced = replaces == null || replaces.isBlank() ? null : replaces;
 
         requireUploadReady();
         storageQuotaService.checkCanAccept(file.getSize(), file.getOriginalFilename());   // §6.15
@@ -589,14 +599,14 @@ public class DocumentController {
                 var problems = fencePreflight(staged, filename);
                 if (problems != null) return ResponseEntity.status(HttpStatus.CONFLICT).body(problems);
             }
-            Path dest = uploadDestination(staged, filename, ragService.userDocumentsDir(userId, version));
+            Path dest = uploadDestination(staged, filename, ragService.userDocumentsDir(userId, version), replaced);
             DocumentInfo info = ragService.indexUpload(userId, staged, dest, version, tagList,
-                    addImageDescriptions, addHeadingNumbers, skipLlm, e -> {}, () -> {});
+                    addImageDescriptions, addHeadingNumbers, skipLlm, CarryOver.Previous.parse(previous, keep), replaced, e -> {}, () -> {});
             auditLogger.log("document.upload", info.docId(),
                     Map.of("filename", dest.getFileName().toString(), "version", version, "chunks", info.chunks(),
                     "addImageDescriptions", addImageDescriptions,
                     "addHeadingNumbers", addHeadingNumbers,
-                    "skipLlmCorrection", skipLlm));
+                    "skipLlmCorrection", skipLlm, "replaces", replaced == null ? "" : replaced));
             return ResponseEntity.ok(info);
         } finally {
             cleanStagedUpload(staged);
@@ -758,7 +768,8 @@ public class DocumentController {
      *
      * @throws IllegalArgumentException if the resolved destination escapes documentsDir
      */
-    private static Path uploadDestination(Path staged, String filename, Path documentsDir) throws IOException {
+    /** @param replaces 이 파일로 바꿀 문서 — 그 문서와 이름이 같으면 {@code _v2} 를 붙이지 않고 그 자리에 둔다(옛 원본은 저장할 때 백업으로 옮긴다) */
+    private static Path uploadDestination(Path staged, String filename, Path documentsDir, String replaces) throws IOException {
         Files.createDirectories(documentsDir);
         Path base = documentsDir.toAbsolutePath().normalize();
         Path dest = base.resolve(filename).normalize();
@@ -769,7 +780,7 @@ public class DocumentController {
             log.debug("Upload no-op: identical content for {}", filename);
             return dest;
         }
-        if (Files.exists(dest)) {
+        if (Files.exists(dest) && !(replaces != null && com.example.ragagent.ingestion.DocRegistry.filenameFromDocId(replaces).equals(filename))) {
             dest = versionedPath(dest);
         }
         return dest;

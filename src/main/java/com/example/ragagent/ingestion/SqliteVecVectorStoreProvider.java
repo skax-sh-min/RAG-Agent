@@ -398,6 +398,22 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     }
 
     @Override
+    public Map<String, float[]> vectors(String version, List<String> springDocIds) {
+        Map<String, float[]> out = new HashMap<>();
+        for (int i = 0; i < springDocIds.size(); i += MOVE_BATCH) {
+            List<String> ids = springDocIds.subList(i, Math.min(springDocIds.size(), i + MOVE_BATCH));
+            jdbc.query("SELECT spring_doc_id, embedding FROM vec_embeddings WHERE spring_doc_id IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")",
+                    (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                        java.nio.FloatBuffer floats = ByteBuffer.wrap(rs.getBytes(2)).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+                        float[] v = new float[floats.remaining()];
+                        floats.get(v);
+                        out.put(rs.getString(1), v);
+                    }, ids.toArray());
+        }
+        return out;
+    }
+
+    @Override
     public void updateTags(String userId, String version, List<String> springDocIds, String tagsCsv) {
         if (springDocIds == null || springDocIds.isEmpty()) return;
         // 읽어서 고쳐 쓰는 사이에 끝난 저장이 바꾼 순번·맥락을 옛 값으로 덮지 않게 한 트랜잭션으로 한다

@@ -1,7 +1,6 @@
 package com.example.ragagent.ingestion;
 
 import com.example.ragagent.config.AppProperties;
-import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.repository.DocVersionRepository;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -66,7 +65,7 @@ public class VersionFolderMover {
 
     /** 이 버전의 원본 폴더 — {@code RagService.userDocumentsDir} 와 같은 규칙. */
     public Path folder(String version) {
-        return DocumentVersion.usesRootFolder(version) ? documents : documents.resolve("versions").resolve(DocumentIndexer.versionKey(version));
+        return DocumentIndexer.sourceFolder(documents, version);
     }
 
     /** 폴더 바로 아래의 파일, 이름(NFC) → 자리 — 숨김 파일과 폴더({@code backup/}·{@code versions/}·{@code .moving/})는 뺀다. */

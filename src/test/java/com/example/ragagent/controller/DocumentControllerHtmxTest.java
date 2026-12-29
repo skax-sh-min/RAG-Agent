@@ -150,7 +150,7 @@ class DocumentControllerHtmxTest {
     void uploadDocument_persistsFileToDocumentsDir() throws Exception {
         when(indexingProgressService.newTaskId()).thenReturn("task-persist");
         when(ragService.indexUpload(any(), any(), any(), any(), any(),
-                anyBoolean(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(invocation -> {
+                anyBoolean(), anyBoolean(), anyBoolean(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Path staged = invocation.getArgument(1);
             Path dest = invocation.getArgument(2);
             assertThat(staged.getParent().getFileName().toString()).isEqualTo(".uploads");
@@ -216,7 +216,7 @@ class DocumentControllerHtmxTest {
         verify(ragService, never()).checkUploadFenceHealth(any());
         verify(ragService, timeout(2000)).indexUpload(any(), any(),
                 eq(tempDir.resolve("documents").resolve("notes.md")), any(), any(),
-                eq(false), eq(false), eq(true), any(), any());
+                eq(false), eq(false), eq(true), any(), any(), any(), any());
     }
 
     @Test
@@ -235,7 +235,7 @@ class DocumentControllerHtmxTest {
         verify(ragService, never()).checkUploadFenceHealth(any());
         verify(ragService, timeout(2000)).indexUpload(any(), any(),
                 eq(tempDir.resolve("documents").resolve("notes.txt")), any(), any(),
-                eq(false), eq(false), eq(false), any(), any());
+                eq(false), eq(false), eq(false), any(), any(), any(), any());
     }
 
     @Test
