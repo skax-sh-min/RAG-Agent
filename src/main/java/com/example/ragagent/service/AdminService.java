@@ -61,6 +61,14 @@ public class AdminService {
     private final DocRegistry docRegistry;
 
     // vec_document_chunks/vec_embeddings live with the vector tables → same template as the provider.
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     @Autowired
     public AdminService(Optional<ChromaApi> chromaApi, @Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc,
                         AppProperties props, ObjectMapper objectMapper,
@@ -285,7 +293,7 @@ public class AdminService {
     /** 컬렉션 이름 → 화면에 보일 버전. 이름에서 거꾸로 풀 수 없어(바꿔 쓴 글자와 해시) 아는 버전들의 이름을 만들어 견준다. */
     private Map<String, String> versionsByCollection() {
         Map<String, String> out = new HashMap<>();
-        out.put(collectionFor("latest"), "latest");
+        for (String v : versions.names()) out.put(collectionFor(v), v);
         out.put(collectionFor(CuratedQaService.CURATED_VERSION), CuratedQaService.CURATED_VERSION);
         if (docRegistry != null) {
             docRegistry.entries(DocRegistry.SHARED).forEach(e -> out.put(collectionFor(e.getValue().version()), e.getValue().version()));
@@ -437,7 +445,7 @@ public class AdminService {
      * backends.
      */
     public String collectionFor(String version) {
-        String v = (version == null || version.isBlank()) ? "latest" : version.strip();
+        String v = (version == null || version.isBlank()) ? versions.defaultName() : version.strip();
         return isSqliteVec() ? v : VectorStoreRegistry.nameOf(DocRegistry.SHARED, v);
     }
 

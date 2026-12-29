@@ -235,6 +235,12 @@ public class DocRegistry {
         jdbc.update("DELETE FROM document_edit WHERE doc_id = ?", docId);
     }
 
+    /** 이 버전에 문서가 하나라도 있는가. */
+    public boolean hasDocuments(String version) {
+        return !jdbc.queryForList("SELECT 1 FROM doc_registry WHERE user_id = ? AND version = ? LIMIT 1",
+                Integer.class, SHARED, version).isEmpty();
+    }
+
     public Set<String> docIds(String userId) {
         return new HashSet<>(jdbc.query(
                 "SELECT doc_id FROM doc_registry WHERE user_id = ?",

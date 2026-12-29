@@ -9,6 +9,7 @@ import com.example.ragagent.image.ImageLocation;
 import com.example.ragagent.image.ImageRef;
 import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.model.DocumentInfo;
+import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.SyncResult;
@@ -798,7 +799,7 @@ public class DocumentIndexer {
     // ── Private helpers ────────────────────────────────────────────────────
 
     private boolean hasLegacySource(String docId, DocRegistry.DocRegistryEntry entry, String filename) {
-        return !"latest".equals(entry.version()) && isLegacyDocumentId(docId, entry.sha256())
+        return !DocumentVersion.usesRootFolder(entry.version()) && isLegacyDocumentId(docId, entry.sha256())
                 && Files.isRegularFile(dataDir.resolve("documents").resolve(filename));
     }
 
@@ -818,7 +819,7 @@ public class DocumentIndexer {
     private String documentId(String filename, String sha256, String version) {
         String legacy = filename + "_" + sha256.substring(0, 8);
         String scoped = filename + "_" + versionKey(version).substring(0, 16) + "-" + sha256.substring(0, 8);
-        if (!"latest".equals(version)) return scoped;
+        if (!DocumentVersion.usesRootFolder(version)) return scoped;
         if (docRegistry.findByDocId(scoped, DocRegistry.SHARED).isPresent()) return scoped;
         var existing = docRegistry.findByDocId(legacy, DocRegistry.SHARED);
         return existing.map(row -> row.version().equals(version) && row.sha256().equals(sha256))

@@ -8,6 +8,7 @@ import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.ingestion.IndexRequest;
 import com.example.ragagent.ingestion.VectorStoreFacade;
 import com.example.ragagent.model.DocumentInfo;
+import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.SyncResult;
 import com.example.ragagent.model.TagUtils;
@@ -67,6 +68,29 @@ public class RagService {
         this.runningWork = runningWork;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /** 이 버전에 문서가 실제로 생겼으면 버전 목록에 더한다 — 색인이 실패해 아무것도 남지 않은 이름(오타)은 버전이 되지 않는다. */
+    private void registerVersion(String version) {
+        if (versions.names().contains(version)) return;
+        try {
+            if (docRegistry.hasDocuments(version)) versions.register(version);
+        } catch (RuntimeException e) {
+            log.warn("[VERSION] 버전 '{}' 을 목록에 더하지 못했다(다음 기동에 다시 한다): {}", version, e.getMessage());
+        }
+    }
+
+    /** 이 버전에 문서가 하나라도 있는가 — 검색 0건의 답변이 "이 버전에는 문서가 없다"를 가려 말한다. */
+    public boolean hasDocuments(String version) {
+        return docRegistry.hasDocuments(version);
+    }
+
     // ── Public API ─────────────────────────────────────────────────────────
 
     public DocumentInfo indexDocument(String userId, Path filePath, String version) throws IOException {
@@ -117,11 +141,15 @@ public class RagService {
                                       boolean addHeadingNumbers,
                                       boolean skipLlmCorrection,
                                       Consumer<IndexingProgressEvent> onProgress) throws IOException {
-        DocumentInfo info = indexer.index(IndexRequest.single(
-                filePath, filename, version, userId, tags,
-                addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress));
-        docRegistry.save();
-        return info;
+        try {
+            DocumentInfo info = indexer.index(IndexRequest.single(
+                    filePath, filename, version, userId, tags,
+                    addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress));
+            docRegistry.save();
+            return info;
+        } finally {
+            registerVersion(version);
+        }
     }
 
     /** Read-only code-fence pre-flight for a {@code .md} upload that skips the LLM correction pass —
@@ -138,6 +166,8 @@ public class RagService {
         try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX)) {
             return publishUpload(userId, staged, destination, version, tags, addImageDescriptions, addHeadingNumbers,
                     skipLlmCorrection, onProgress, beginCommit);
+        } finally {
+            registerVersion(version);
         }
     }
 
@@ -174,6 +204,8 @@ public class RagService {
         Files.createDirectories(documentsDir);
         try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_SYNC)) {
             return indexer.syncDirectory(userId, version, documentsDir, onProgress);
+        } finally {
+            registerVersion(version);
         }
     }
 
@@ -200,7 +232,7 @@ public class RagService {
                 if (other.getKey().equals(docId) || !DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
                         || !entry.sha256().equals(other.getValue().sha256())) continue;
                 String otherVersion = other.getValue().version();
-                if ("latest".equals(otherVersion)) {
+                if (DocumentVersion.usesRootFolder(otherVersion)) {
                     keepRootSource = true;
                 } else if (DocumentIndexer.isLegacyDocumentId(other.getKey(), entry.sha256())) {
                     // Copy the legacy original out of latest's scan before archiving latest's file.
@@ -243,7 +275,7 @@ public class RagService {
             int dot = filename.lastIndexOf('.');
             String base = dot > 0 ? filename.substring(0, dot) : filename;
             String ext  = dot > 0 ? filename.substring(dot) : "";
-            if (!"latest".equals(version)) base += "_" + DocumentIndexer.versionKey(version).substring(0, 16);
+            if (!DocumentVersion.usesRootFolder(version)) base += "_" + DocumentIndexer.versionKey(version).substring(0, 16);
             Path backupDir = root.resolve(DocumentBackupCleaner.BACKUP_DIR_NAME);
             Path dest = backupDir.resolve(base + "_" + BACKUP_TIMESTAMP_FMT.format(Instant.now()) + ext);
             Files.createDirectories(backupDir);
@@ -389,15 +421,9 @@ public class RagService {
         return docRegistry.distinctTagsExcludingCommon(version);
     }
 
-    /** Distinct versions in use for version-selector UI. */
+    /** 화면의 버전 선택이 보이는 이름들 — 기본 버전이 맨 앞이다({@link DocumentVersions#names}). */
     public List<String> listVersions() {
-        Set<String> versions = new HashSet<>();
-        for (Map.Entry<String, DocRegistry.DocRegistryEntry> e : docRegistry.entries(DocRegistry.SHARED)) {
-            String version = e.getValue().version();
-            if (version != null && !version.isBlank()) versions.add(version);
-        }
-        versions.add("latest");
-        return versions.stream().sorted().toList();
+        return versions.names();
     }
 
     /** BM25 keyword (FTS5) search axis for hybrid retrieval. */
@@ -429,7 +455,7 @@ public class RagService {
 
     public Path userDocumentsDir(String userId, String version) {
         Path root = userDocumentsDir(userId);
-        return "latest".equals(version) ? root : root.resolve("versions").resolve(DocumentIndexer.versionKey(version));
+        return DocumentVersion.usesRootFolder(version) ? root : root.resolve("versions").resolve(DocumentIndexer.versionKey(version));
     }
 
     // ── Static utilities (kept here for backward compatibility) ────────────

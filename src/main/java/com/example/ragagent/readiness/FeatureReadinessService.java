@@ -83,6 +83,14 @@ public class FeatureReadinessService {
     private final Background<com.applauncher.client.LauncherClient.Status> launcherSeen = new Background<>();
     private final Background<Boolean> chromaSeen = new Background<>();
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     /** 저장된 기동 설정 — "재시작 후 반영"을 가린다. 없으면(테스트) 그 상태를 쓰지 않는다. */
     private com.example.ragagent.config.boot.BootSettingSources bootSources;
 
@@ -346,7 +354,7 @@ public class FeatureReadinessService {
     private RequirementState documents() {
         boolean any;
         try {
-            any = !docRegistry.docIds(DocRegistry.SHARED).isEmpty();
+            any = docRegistry.hasDocuments(versions.defaultName());
         } catch (RuntimeException e) {
             any = false;
         }

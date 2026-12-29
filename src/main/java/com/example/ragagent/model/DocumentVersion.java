@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
  */
 public final class DocumentVersion {
 
+    /** 기본 버전의 별명이자 처음 이름 — 실제 이름은 {@code DocumentVersions.resolve} 가 푼다. */
     public static final String LATEST = "latest";
     /** 큐레이션 Q&A 의 자리({@code CuratedQaService.CURATED_VERSION}) — 문서가 이 이름을 쓰면 그 축에 섞이고 기동 청소가 색인을 지운다. */
     static final String RESERVED = "curated";
@@ -16,6 +17,14 @@ public final class DocumentVersion {
     private static final Pattern ALLOWED = Pattern.compile("[\\p{L}\\p{M}\\p{N} ._\\-()+,#@:]+");
 
     private DocumentVersion() {}
+
+    /**
+     * 원본 파일이 {@code versions/<해시>/} 가 아니라 문서 폴더 바로 아래에 있고 문서 id 에 버전이 들어가지 않는 버전인가 — 버전이 생기기 전부터 있던
+     * {@code latest} 만 그렇다. 기본 버전인지와는 다른 물음이다(이름이 {@code 9.0} 인 기본 버전의 파일은 9.0 폴더에 있다).
+     */
+    public static boolean usesRootFolder(String version) {
+        return LATEST.equals(version);
+    }
 
     /**
      * @return 앞뒤 공백을 떼고 유니코드 표기를 맞춘 이름(비었으면 {@link #LATEST}) — 같아 보이는 두 이름이 두 버전이 되지 않게

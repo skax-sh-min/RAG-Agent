@@ -91,19 +91,31 @@ class RagServiceTest {
     }
 
     @Test
-    @DisplayName("listVersions — 중복 제거 + 공백 버전 무시 + latest 항상 포함 + 정렬")
-    void listVersions_distinctSortedAndAlwaysIncludesLatest() {
-        Set<Map.Entry<String, DocRegistry.DocRegistryEntry>> entries = new LinkedHashSet<>(List.of(
-                new AbstractMap.SimpleEntry<>("a", entry("a", "2.0", "t", 1)),
-                new AbstractMap.SimpleEntry<>("b", entry("b", "1.0", "t", 1)),
-                new AbstractMap.SimpleEntry<>("c", entry("c", "1.0", "t", 1)), // 중복
-                new AbstractMap.SimpleEntry<>("d", entry("d", "", "t", 1))      // 공백 버전 무시
-        ));
-        when(docRegistry.entries(DocRegistry.SHARED)).thenReturn(entries);
+    @DisplayName("listVersions — 버전 목록(doc_version)을 그대로, 기본 버전이 앞")
+    void listVersions_readsTheVersionList() {
+        DocumentVersions versions = mock(DocumentVersions.class);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        service.setDocumentVersions(versions);
 
-        List<String> versions = service.listVersions();
+        assertThat(service.listVersions()).containsExactly("9.0", "10.0");
+    }
 
-        assertThat(versions).containsExactly("1.0", "2.0", "latest");
+    @Test
+    @DisplayName("새 이름으로 색인하면 버전 목록에 더한다 — 문서가 남지 않았으면(실패한 업로드의 오타) 더하지 않는다")
+    void indexingRegistersTheVersionOnlyWhenADocumentExists() throws Exception {
+        DocumentVersions versions = mock(DocumentVersions.class);
+        when(versions.names()).thenReturn(List.of("latest"));
+        service.setDocumentVersions(versions);
+        when(docRegistry.hasDocuments("10.0")).thenReturn(true);
+        when(docRegistry.hasDocuments("1O.0")).thenReturn(false);
+
+        service.indexDocument("u1", Path.of("/tmp/a.md"), "10.0");
+        when(indexer.index(any())).thenThrow(new IllegalStateException("임베딩 실패"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.indexDocument("u1", Path.of("/tmp/a.md"), "1O.0"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(versions).register("10.0");
+        verify(versions, org.mockito.Mockito.never()).register("1O.0");
     }
 
     @Test

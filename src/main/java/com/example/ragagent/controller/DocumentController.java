@@ -13,6 +13,7 @@ import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
 import com.example.ragagent.service.DocumentImageMoveService;
+import com.example.ragagent.service.DocumentVersions;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.RagService;
 import com.example.ragagent.service.StorageQuotaService;
@@ -88,6 +89,14 @@ public class DocumentController {
         this.storageQuotaService = storageQuotaService;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     // ── Page ──────────────────────────────────────────────────────────
 
     @GetMapping("/documents")
@@ -118,7 +127,7 @@ public class DocumentController {
     public ResponseEntity<?> uploadDocument(
             ThreadContext ctx,
             @RequestParam MultipartFile file,
-            @RequestParam(defaultValue = "latest") String version,
+            @RequestParam(required = false) String version,
             @RequestParam(required = false) String tags,
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
@@ -136,7 +145,7 @@ public class DocumentController {
         final List<String> tagList;
         final String ver;
         try {
-            ver = DocumentVersion.of(version);
+            ver = versions.resolve(version);
             filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
             UploadValidator.checkExtension(filename);
             // Tags are validated BEFORE staging: they don't depend on the file, and when this threw
@@ -262,9 +271,10 @@ public class DocumentController {
     public ResponseEntity<Void> deleteDocumentUi(
             ThreadContext ctx,
             @PathVariable String docId,
-            @RequestParam(defaultValue = "latest") String version) throws IOException {
-        ragService.deleteDocument(ctx.userId(), docId, version);
-        auditLogger.log("document.delete", docId, Map.of("version", version));
+            @RequestParam(required = false) String version) throws IOException {
+        String ver = versions.resolve(version);
+        ragService.deleteDocument(ctx.userId(), docId, ver);
+        auditLogger.log("document.delete", docId, Map.of("version", ver));
         return ResponseEntity.ok().build();
     }
 
@@ -278,18 +288,19 @@ public class DocumentController {
     @ResponseBody
     public ResponseEntity<byte[]> exportDocument(
             @PathVariable String docId,
-            @RequestParam(defaultValue = "latest") String version,
+            @RequestParam(required = false) String version,
             @RequestParam(defaultValue = "md") String format,
             @RequestParam(defaultValue = "false") boolean includeImageDescriptions,   // 기본은 그림 설명 태그 제외
             @RequestParam(defaultValue = "false") boolean addHeadingNumbersAndToc) {
 
         ExportFormat target = ExportFormat.parse(format);   // unknown → 400 via GlobalExceptionHandler
+        String ver = versions.resolve(version);
         DocumentExportService.Result result = exportService.export(
-                docId, version, target,
+                docId, ver, target,
                 new DocumentExportService.Options(includeImageDescriptions, addHeadingNumbersAndToc));
 
         auditLogger.log("document.export", docId, Map.of(
-                "version", version, "format", target.name(), "bytes", result.content().length));
+                "version", ver, "format", target.name(), "bytes", result.content().length));
 
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(result.filename(), StandardCharsets.UTF_8)   // RFC 5987 — Korean filenames
@@ -455,9 +466,11 @@ public class DocumentController {
     public List<String> listTags(@RequestParam(required = false) String version,
                                   @RequestParam(defaultValue = "false") boolean excludeCommon,
                                   @RequestParam(defaultValue = "false") boolean includeCurated) {
+        // 비우면 모든 버전의 태그다 — 채팅과 업로드는 늘 버전을 보내고, 지식 제안 폼만 비운다.
+        String scope = version == null || version.isBlank() ? null : versions.resolve(version);
         List<String> docTags = excludeCommon
-                ? ragService.listTagsExcludingCommon(version)
-                : ragService.listTags(version);
+                ? ragService.listTagsExcludingCommon(scope)
+                : ragService.listTags(scope);
         if (!includeCurated) return docTags;
 
         // 문서 태그 목록의 출처는 doc_registry 이고 큐레이션 항목은 거기 없으므로 그 목록에 잡히지
@@ -485,7 +498,7 @@ public class DocumentController {
     public ResponseEntity<?> uploadDocumentApi(
             ThreadContext ctx,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(name = "version", defaultValue = "latest") String rawVersion,
+            @RequestParam(name = "version", required = false) String rawVersion,
             @RequestParam(value = "tags", required = false) String tags,
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
@@ -500,7 +513,7 @@ public class DocumentController {
         // Same order as the HTMX path, for the same reason: tag validation can't leak a staged copy
         // if nothing is staged yet. Both exceptions reach GlobalExceptionHandler as a ProblemDetail
         // (422 RAG-UP-001 / 400) — a REST client gets the reason instead of an empty body.
-        String version = DocumentVersion.of(rawVersion);
+        String version = versions.resolve(rawVersion);
         String filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
         UploadValidator.checkExtension(filename);
         final List<String> tagList = TagUtils.parseCsv(tags);
@@ -530,9 +543,9 @@ public class DocumentController {
     @ResponseBody
     public ResponseEntity<SyncResult> syncDocumentsApi(
             ThreadContext ctx,
-            @RequestParam(value = "version", defaultValue = "latest") String version) throws IOException {
+            @RequestParam(value = "version", required = false) String version) throws IOException {
         requireUploadReady();
-        SyncResult result = ragService.syncDirectory(ctx.userId(), DocumentVersion.of(version));
+        SyncResult result = ragService.syncDirectory(ctx.userId(), versions.resolve(version));
         auditLogger.log("document.sync", null,
                 Map.of("indexed", result.indexed().size(),
                        "updated", result.updated().size(),
@@ -551,9 +564,10 @@ public class DocumentController {
     public ResponseEntity<Void> deleteDocumentApi(
             ThreadContext ctx,
             @PathVariable String docId,
-            @RequestParam(value = "version", defaultValue = "latest") String version) throws IOException {
-        ragService.deleteDocument(ctx.userId(), docId, version);
-        auditLogger.log("document.delete", docId, Map.of("version", version));
+            @RequestParam(value = "version", required = false) String version) throws IOException {
+        String ver = versions.resolve(version);
+        ragService.deleteDocument(ctx.userId(), docId, ver);
+        auditLogger.log("document.delete", docId, Map.of("version", ver));
         return ResponseEntity.noContent().build();
     }
 
