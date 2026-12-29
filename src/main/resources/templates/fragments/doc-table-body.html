@@ -49,7 +49,7 @@
     <div class="text-nowrap">
         <i class="bi bi-file-earmark-text me-1 text-secondary"></i>
         <span th:if="${hasName}" th:text="${doc.displayName}">표시 이름</span>
-        <span th:class="${hasName} ? 'doc-filename d-none' : 'doc-filename'" th:text="${doc.filename}">파일명</span>
+        <span th:class="${hasName} ? 'doc-filename d-none' : 'doc-filename'" th:attr="data-version=${doc.version}" th:text="${doc.filename}">파일명</span>
         <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-link p-0 ms-1 text-muted"
                 th:attr="hx-get=@{/ui/documents/{id}/display-name/edit(id=${doc.docId})}"
                 hx-target="closest td" hx-swap="outerHTML"

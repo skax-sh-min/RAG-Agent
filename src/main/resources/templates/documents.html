@@ -62,7 +62,7 @@
                         <span class="input-group-text" th:text="#{doc.version.label}">Version</span>
                         <input id="version-input" name="version" type="text"
                                class="form-control"
-                               style="min-width: 100px;" value="latest"
+                               style="min-width: 100px;" th:value="${defaultDocVersion}"
                                list="version-options"
                                th:placeholder="#{doc.version.label}"/>
                     </div>
@@ -246,6 +246,7 @@
 
 <th:block layout:fragment="scripts">
 <script th:inline="javascript">
+    const DEFAULT_DOC_VERSION = /*[[${defaultDocVersion}]]*/ '';   // 기본 버전의 이름
     /* Page-level i18n (complements global I18N from base.html) */
     const PAGE_I18N = {
         statusDone:   /*[[#{status.done}]]*/ 'Done',
@@ -365,9 +366,17 @@
         }
     }
 
-    /** Filenames of documents already indexed — scraped from the live doc table, no extra round trip. */
+    /** 비우면 기본 버전이다 — 이름은 서버가 정한다(DocumentVersions, 위의 인라인 스크립트). */
+    function selectedVersion() {
+        return (document.getElementById('version-input').value || '').trim() || DEFAULT_DOC_VERSION;
+    }
+
+    /** Filenames already indexed <b>in the selected version</b> — scraped from the live doc table, no extra round trip.
+     *  버전마다 원본 폴더가 달라 다른 버전의 같은 이름은 겹치지 않는다(서버도 이름을 바꾸지 않는다). */
     function existingFilenames() {
+        const version = selectedVersion();
         return new Set(Array.from(document.querySelectorAll('#doc-table-body .doc-filename'))
+            .filter(el => el.dataset.version === version)
             .map(el => el.textContent.trim())
             .filter(Boolean));
     }
@@ -468,7 +477,7 @@
     }
 
     document.getElementById('upload-btn').addEventListener('click', () => {
-        const version = (document.getElementById('version-input').value || '').trim() || 'latest';
+        const version = selectedVersion();
         const tags = (document.getElementById('tags-input').value || '').trim();
         const options = {
             addImageDescriptions: document.getElementById('add-image-desc-checkbox').checked,
@@ -1022,7 +1031,7 @@
 
         // Be tolerant to both snake_case and camelCase JSON keys.
         const filename = doc?.filename ?? '';
-        const version = doc?.version ?? 'latest';
+        const version = doc?.version ?? '';
         const tags = Array.isArray(doc?.tags) ? doc.tags : [];
         const chunks = doc?.chunks ?? 0;
         const indexedAt = doc?.indexed_at ?? doc?.indexedAt ?? '';
@@ -1037,7 +1046,7 @@
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td><i class="bi bi-file-earmark-text me-1 text-secondary"></i><span class="doc-filename">${escHtml(filename)}</span></td>
+            <td><i class="bi bi-file-earmark-text me-1 text-secondary"></i><span class="doc-filename" data-version="${escHtml(version)}">${escHtml(filename)}</span></td>
             <td>${escHtml(version)}</td>
             <td>${tagsHtml}</td>
             <td>${chunks}</td>
@@ -1179,14 +1188,12 @@
         });
     }
     function loadVersionSuggestions() {
-        const current = (versionInput.value || '').trim() || 'latest';
+        const current = selectedVersion();
         fetch('/api/v1/versions')
             .then(r => r.ok ? r.json() : [])
             .then(versions => {
                 const items = Array.isArray(versions) ? versions.filter(Boolean) : [];
-                if (!items.includes('latest')) items.push('latest');
                 if (!items.includes(current)) items.push(current);
-                items.sort();
                 versionOptions.innerHTML = items.map(v => `<option value="${escHtml(v)}"></option>`).join('');
                 versionInput.value = current;
             })
@@ -1242,9 +1249,9 @@
         });
     }
     versionInput.addEventListener('change', function () {
-        const v = (this.value || '').trim() || 'latest';
-        this.value = v;
+        this.value = selectedVersion();
         loadTagSuggestions();
+        if (selectedFiles.length > 0 && !uploadSkips) renderFileList();   // 같은 이름 경고는 고른 버전의 문서와 견준다
     });
     tagsInput.addEventListener('input', function () {
         syncTagChipStates();

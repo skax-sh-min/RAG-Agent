@@ -74,6 +74,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChatControllerHtmxTest {
 
     @Autowired MockMvc mvc;
+    @Autowired ChatController controller;
+    @Autowired GlobalModelAdvice advice;
 
     @MockitoBean AgentService agentService;
     @MockitoBean StreamingAgentService streamingAgentService;
@@ -831,6 +833,42 @@ class ChatControllerHtmxTest {
         verify(threadMetaService).generateTitleAsync(any(), eq("t-new"), eq("latest"), eq("sqlite 연결 설정 방법"));
         // 재사용 턴의 질문은 이미 다듬은 문장이다 — 사본을 한 번 더 저장하지 않고 "시도함" 표시만 남긴다.
         verify(memoryService).markClarifiedQuestionTried(99L);
+    }
+
+    @Test
+    @DisplayName("문서 버전 칸 — 새 대화는 열려 있고(링크가 고른 버전으로 시작), 메시지가 있는 대화는 잠기며 다른 버전으로 새 대화를 연다")
+    void versionSelectLocksAfterTheFirstMessage() throws Exception {
+        AppUserDetails principal = new AppUserDetails("id-1", "user@local", "", "User", "USER", true, false);
+        when(threadMetaService.findById(any(), eq("t9"))).thenReturn(Optional.of(
+                new ThreadMeta("t9", "u", "제목", "9.0", "now", "now", "COST_FIRST", "")));
+        String single = mvc.perform(get("/").with(user(principal))).andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(single).doesNotContain("id=\"version-new-chat\"")
+                .contains("name=\"version\" value=\"latest\"");
+
+        com.example.ragagent.service.DocumentVersions versions = org.mockito.Mockito.mock(com.example.ragagent.service.DocumentVersions.class);
+        when(versions.multiple()).thenReturn(true);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        when(versions.defaultName()).thenReturn("9.0");
+        when(versions.resolve(any())).thenAnswer(inv -> inv.getArgument(0) == null ? "9.0" : inv.getArgument(0));
+        controller.setDocumentVersions(versions);
+        advice.setDocumentVersions(versions);
+        try {
+            String fresh = mvc.perform(get("/").with(user(principal)).param("version", "10.0")).andReturn().getResponse().getContentAsString();
+            org.assertj.core.api.Assertions.assertThat(fresh).contains("name=\"version\" value=\"10.0\"")
+                    .doesNotContainPattern("id=\"version-input\"[^>]*disabled")
+                    .containsPattern("class=\"dropdown d-none\" id=\"version-new-chat\"");
+            org.assertj.core.api.Assertions.assertThat(mvc.perform(get("/").with(user(principal)).param("version", "없는 버전")).andReturn().getResponse().getContentAsString())
+                    .contains("name=\"version\" value=\"9.0\"");
+
+            String open = mvc.perform(get("/chat/t9").with(user(principal))).andReturn().getResponse().getContentAsString();
+            org.assertj.core.api.Assertions.assertThat(open).containsPattern("id=\"version-input\"[^>]*disabled")
+                    .containsPattern("class=\"dropdown\" id=\"version-new-chat\"")
+                    .contains("href=\"/?version=10.0\"")
+                    .containsPattern("<li class=\"d-none\">\\s*<a[^>]*data-version=\"9.0\"");
+        } finally {
+            controller.setDocumentVersions(com.example.ragagent.service.DocumentVersions.latestOnly());
+            advice.setDocumentVersions(null);
+        }
     }
 
     @Test

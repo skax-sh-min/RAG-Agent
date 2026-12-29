@@ -53,6 +53,25 @@ class DocumentVersionConventionTest {
     }
 
     @Test
+    @DisplayName("화면에도 박지 않는다 — 기본 버전의 이름은 서버가 내려 준다")
+    void noFixedLatestInPages() throws IOException {
+        Pattern inPage = Pattern.compile("'latest'|\"latest\"|>latest<");
+        List<String> found = new ArrayList<>();
+        for (String root : List.of("src/main/resources/templates", "src/main/resources/static/js")) {
+            try (Stream<Path> files = Files.walk(Path.of(root))) {
+                for (Path f : files.filter(p -> p.toString().endsWith(".html") || p.toString().endsWith(".js"))
+                        .filter(p -> !p.toString().contains("vendor")).toList()) {
+                    List<String> lines = Files.readAllLines(f, StandardCharsets.UTF_8);
+                    for (int i = 0; i < lines.size(); i++) {
+                        if (inPage.matcher(lines.get(i)).find()) found.add(f + ":" + (i + 1) + "  " + lines.get(i).strip());
+                    }
+                }
+            }
+        }
+        assertThat(found).isEmpty();
+    }
+
+    @Test
     @DisplayName("허용 목록에 이제 쓰지 않는 파일이 남아 있지 않다")
     void allowListIsNotStale() throws IOException {
         for (String rel : ALLOWED.keySet()) {

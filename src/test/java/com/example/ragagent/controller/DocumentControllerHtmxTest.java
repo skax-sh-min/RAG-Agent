@@ -71,6 +71,31 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DocumentControllerHtmxTest {
 
     @Autowired MockMvc mvc;
+    @Autowired DocumentController controller;
+
+    @Test
+    @DisplayName("문서 화면 — 업로드 버전은 기본 버전으로 시작하고, 같은 이름 경고가 견줄 버전이 행마다 실린다. version=latest 는 기본 버전이다")
+    void documentsPageUsesTheDefaultVersion() throws Exception {
+        when(ragService.listDocuments(any())).thenReturn(List.of(
+                new DocumentInfo("a.md_1", "a.md", null, "10.0", 1, "2026-01-01T00:00:00Z", "sha", List.of(), List.of())));
+        com.example.ragagent.service.DocumentVersions versions = org.mockito.Mockito.mock(com.example.ragagent.service.DocumentVersions.class);
+        when(versions.multiple()).thenReturn(true);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        when(versions.defaultName()).thenReturn("9.0");
+        when(versions.resolve(any())).thenAnswer(inv -> inv.getArgument(0) == null || "latest".equals(inv.getArgument(0)) ? "9.0" : inv.getArgument(0));
+        controller.setDocumentVersions(versions);
+        try {
+            String html = mvc.perform(get("/documents").with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(
+                    new com.example.ragagent.security.AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false)))).andReturn().getResponse().getContentAsString();
+            assertThat(html).containsPattern("id=\"version-input\"[^>]*value=\"9.0\"").contains("DEFAULT_DOC_VERSION = \"9.0\"")
+                    .containsPattern("class=\"doc-filename\" data-version=\"10.0\"");
+
+            mvc.perform(delete("/ui/documents/a.md_1").param("version", "latest").with(csrf()));
+            verify(ragService).deleteDocument(any(), eq("a.md_1"), eq("9.0"));
+        } finally {
+            controller.setDocumentVersions(com.example.ragagent.service.DocumentVersions.latestOnly());
+        }
+    }
 
     @MockitoBean RagService ragService;
     @MockitoBean com.example.ragagent.repository.CuratedQaRepository curatedQaRepository;

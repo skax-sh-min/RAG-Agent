@@ -104,6 +104,7 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
+        model.addAttribute("defaultDocVersion", versions.defaultName());
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
         model.addAttribute("imageDescriptionAvailable", imageDescriptionAvailable);
         return "documents";

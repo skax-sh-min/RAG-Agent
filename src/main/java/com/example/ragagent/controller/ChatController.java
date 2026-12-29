@@ -561,6 +561,7 @@ public class ChatController {
         model.addAttribute("version", version);
         // 첫 메시지를 보내면 대화의 버전이 정해진다 — 그 뒤로는 고르는 칸을 잠그고 "다른 버전으로 새 대화"를 보인다.
         model.addAttribute("versionLocked", meta != null);
+        model.addAttribute("docVersions", versions.names());
         model.addAttribute("meta", meta);
         model.addAttribute("threads", threadMetaService.getAll(userId));
         model.addAttribute("activeThreadId", threadId);

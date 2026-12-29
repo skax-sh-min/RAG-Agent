@@ -395,9 +395,21 @@
                         <!-- 버전: 하나만 선택 -->
                         <div class="input-group input-group-sm w-auto">
                             <span class="input-group-text">Version</span>
-                            <select id="version-input" class="form-select" style="max-width: 100px;">
-                                <option th:value="${version}" th:text="${version}" selected>latest</option>
+                            <!-- 대화 하나에 버전 하나 — 첫 메시지를 보내면 잠긴다(서버도 저장된 버전만 쓴다, ChatController.conversationVersion) -->
+                            <select id="version-input" class="form-select" style="max-width: 100px;"
+                                    th:disabled="${versionLocked}" th:title="${versionLocked} ? #{chat.version.locked} : null">
+                                <option th:value="${version}" th:text="${version}" selected>9.0</option>
                             </select>
+                        </div>
+                        <div class="dropdown" id="version-new-chat" th:if="${multipleDocVersions}"
+                             th:classappend="${versionLocked} ? '' : 'd-none'">
+                            <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
+                                    data-bs-toggle="dropdown" aria-expanded="false" th:text="#{chat.version.other}">New chat in another version</button>
+                            <ul class="dropdown-menu">
+                                <li th:each="v : ${docVersions}" th:classappend="${v == version} ? 'd-none'">
+                                    <a class="dropdown-item small" th:href="@{/(version=${v})}" th:attr="data-version=${v}" th:text="${v}">10.0</a>
+                                </li>
+                            </ul>
                         </div>
 
                         <!-- 검색 스코프 태그: 칩으로만 선택한다(별도 입력창 없음).
@@ -938,20 +950,31 @@
 
     /* Sync version selector → hidden form field */
     versionInput.addEventListener('change', function () {
-        const ver = (this.value || '').trim() || 'latest';
-        document.getElementById('form-version').value = ver;
+        document.getElementById('form-version').value = (this.value || '').trim();   // 비면 서버가 기본 버전으로 푼다
         loadChatTagSuggestions();   // 버전 변경 시 해당 버전 태그로 갱신
     });
 
+    /* 첫 메시지가 받아들여지면 부른다(chat-stream.js · 답변 재사용). 대화의 버전은 그때 서버에 저장되고, 뒤로는 무엇을 고르든 저장된 버전이
+       쓰인다 — 고를 수 있어 보이면 화면이 거짓말을 하게 된다. */
+    window.lockChatVersion = function () {
+        if (versionInput.disabled) return;
+        versionInput.disabled = true;
+        versionInput.title = /*[[#{chat.version.locked}]]*/ '';
+        const other = document.getElementById('version-new-chat');
+        if (!other) return;
+        const current = document.getElementById('form-version').value;
+        other.querySelectorAll('[data-version]').forEach(a =>
+            a.parentElement.classList.toggle('d-none', a.dataset.version === current));
+        other.classList.remove('d-none');
+    };
+
     function loadVersionOptions() {
-        const current = (document.getElementById('form-version').value || 'latest').trim();
+        const current = (document.getElementById('form-version').value || '').trim();
         fetch('/api/v1/versions')
             .then(r => r.ok ? r.json() : [])
             .then(versions => {
                 const list = Array.isArray(versions) ? versions.filter(Boolean) : [];
-                if (!list.includes(current)) list.push(current);
-                if (!list.includes('latest')) list.push('latest');
-                list.sort();
+                if (current && !list.includes(current)) list.push(current);   // 목록의 순서는 서버가 정한다(기본 버전이 앞)
                 versionInput.innerHTML = list.map(v =>
                     `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join('');
                 versionInput.value = current;
@@ -1315,7 +1338,7 @@
 
     async function onSelectSuggestion(turnId) {
         const threadId = chatForm.querySelector('input[name="threadId"]').value;
-        const version = document.getElementById('form-version').value || 'latest';
+        const version = document.getElementById('form-version').value || '';
         try {
             const body = new URLSearchParams({ turnId: String(turnId), threadId, version });
             const res = await fetch('/api/v1/questions/reuse', {
@@ -1328,6 +1351,7 @@
             hideQuestionSuggestions();
 
             if (data.reused) {
+                window.lockChatVersion();
                 questionInput.value = '';
                 questionInput.style.height = 'auto';
                 appendReusedTurn(data.question || '', data.answer || '', data.turnId || '', data.provider || 'db-reuse', data.sources || [],
@@ -1446,7 +1470,8 @@
         // threadId: 서버가 이 값으로 "현재 대화" 항목을 가른다 — 폼의 hidden 값이 곧 지금 열린 대화다.
         const threadId = chatForm.querySelector('input[name="threadId"]').value || '';
         // 앞부분만 보낸다 — 통째로 실으면 긴 붙여넣기가 요청 줄 한도(8KB)를 넘겨 Tomcat 이 400 으로 끊는다.
-        const params = new URLSearchParams({ q: q.slice(0, SUGGEST_MAX_QUERY_CHARS).trim(), threadId, limit: '20' });
+        const params = new URLSearchParams({ q: q.slice(0, SUGGEST_MAX_QUERY_CHARS).trim(), threadId, limit: '20',
+            version: document.getElementById('form-version').value || '' });
         try {
             const res = await fetch('/api/v1/questions/suggest?' + params.toString(), {
                 headers: getCsrfHeaders()
