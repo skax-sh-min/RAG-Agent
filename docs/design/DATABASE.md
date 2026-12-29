@@ -286,6 +286,8 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 인덱스: `idx_doc_version_default` UNIQUE(`is_default`) WHERE `is_default = 1`
 
 > 처음에는 `latest`(기본) 한 행과 이미 있던 문서의 버전들이 들어갑니다. 새 이름으로 문서를 올리거나 동기화해 **문서가 실제로 생기면** 행이 늘고, 문서에만 있는 버전은 기동 때 채웁니다. 읽기는 `DocumentVersions` 의 메모리 사본에서 합니다. 요청의 `latest`(또는 빈 값)는 이름이 아니라 **기본 버전의 별명**입니다(DOCUMENT_VERSION_DESIGN §4.2).
+>
+> **버전 이름이 적힌 칸은 이 표 말고도 많습니다** — `doc_registry` · `chunk_report` · `thread_meta`(제목 앞의 `[버전]` 도) · `conversation_turns` · `change_job` · `curated_qa` · `curated_submission` 과 검색 색인(`vec_embeddings` 의 파티션 · `vec_document_chunks` 와 그 메타데이터 · `chunk_fts` · `chunk_fts_key`). 이름을 바꾸면 `DocumentVersionService` 가 한 트랜잭션에서 모두 바꿉니다. 버전 칸을 새로 만들면 `DocVersionRepositoryTest` 가 알려 줍니다.
 
 ### 5.1b `document_image` — DB 에 둔 문서 그림 하나 (V19)
 

@@ -77,6 +77,7 @@ src/main/resources/
         ├── chat-stream.js                # SSE 스트리밍 클라이언트 (fetch + ReadableStream)
         ├── document-editor.js            # 문서 편집 화면
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
+        ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
 ```
@@ -124,9 +125,14 @@ src/main/resources/
 | GET / PATCH | `/ui/documents/{docId}/tags/edit`·`/tags/view`·`/tags` | 프래그먼트 | 문서 태그 인라인 편집(편집 폼 / 보기 / 저장 — `doc_registry.tags`·벡터 메타·`chunk_fts.doc_tags` 세 곳을 함께 갱신). 편집·저장은 관리자 게이트, 보기는 게스트 개방 |
 | GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 표시 이름(별칭) 인라인 편집 — 파일명은 그대로 두고 화면 라벨만 바꾼다(`DocumentInfo.displayLabel()`) |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
+| GET | `/admin/versions` | `fragments/doc-versions :: card` | 「버전」 카드(`DocumentVersionController`, 관리자 전용) — 화면은 `viewerAdmin` 일 때만 부른다(`isAdmin` 은 정식 인증에서 누구에게나 참) |
+| GET | `/admin/versions/dialog?action=rename\|move&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |
+| POST | `/admin/versions/plan` | `fragments/doc-versions :: plan` | 미리보기 — 바뀌는 것 또는 막는 까닭. 아무것도 쓰지 않는다 |
+| POST | `/admin/versions/rename` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
+| POST | `/admin/versions/default` · `/admin/versions/delete` (`name`) | `204` + `HX-Refresh: true` / `409` | 기본 버전 바꾸기 · 빈 버전 지우기 — 버전 이름이 화면 여러 곳에 있어 페이지를 새로 그린다 |
 | GET / POST | `/ui/documents/{docId}/images` · `/ui/documents/{docId}/images/move?target=db\|local` | `fragments/doc-images :: panel` | 행의 **그림** 버튼이 여는 「그림 위치」 다이얼로그 — 이 문서 그림의 위치(디스크/DB)와 개수를 보여 주고 전부 옮긴다(동기 실행). 관리자 전용 |
 | GET | `/api/v1/tags` | JSON 배열 | 태그 목록 — `?version`, `?excludeCommon=true`(채팅 칩: 스코프 내 모든 문서에 공통인 태그 제외), `?includeCurated=true`(지식 제안 폼: 큐레이션 태그 합집합) — §4 |
-| GET | `/api/v1/versions` | JSON 배열 | 문서 버전 이름(`doc_version`) — 기본 버전이 맨 앞. 채팅의 버전 셀렉터 · 업로드의 버전 제안 · 「적용 버전」 칸(`js/doc-version-scope.js`)이 채운다 |
+| GET | `/api/v1/versions` | JSON 배열 | 문서 버전 이름(`doc_version`) — 기본 버전이 맨 앞. 채팅의 버전 셀렉터 · 업로드의 버전 목록(새 버전이 생기면 다시 읽는다) · 「적용 버전」 칸(`js/doc-version-scope.js`)이 채운다 |
 | GET | `/api/v1/images/{dir}/{file}` · `/api/v1/images/db/{dir}/{file}` | 이미지 / 404 | 답변·출처·편집 화면이 쓰는 그림 — 앞은 디스크, 뒤는 DB 에 둔 문서 그림. 래스터 형식이 아니면 첨부 파일로 내려보낸다 |
 
 > **관리 전용 인증 모드**(`app.auth.management-only=true`, §6.17 B안)에서는 `POST /ui/documents/upload`, `POST /ui/documents/progress/*/cancel`, `DELETE /ui/documents/{docId}`, `PATCH /ui/documents/{id}/tags`, `GET /ui/documents/{id}/tags/edit`, `PATCH /ui/documents/{id}/display-name`, `GET /ui/documents/{id}/display-name/edit`, `GET /ui/documents/{id}/export`, 그리고 REST 쓰기 3종(`POST /api/v1/documents`, `POST /api/v1/documents/sync`, `DELETE /api/v1/documents/{id}`)이 `hasRole("ADMIN")`로 게이트된다(`SecurityConfig.gateDocumentManagement()` — 전체 인증 모드도 같은 목록) — 비로그인은 `/login` 리다이렉트, 관리자 아닌 로그인은 403. `GET /documents`·`GET /ui/documents/list`·태그 조회는 게스트에게 그대로 열려 있다. 자세한 내용은 [OPERATOR_MANUAL.md §9.4.2](../OPERATOR_MANUAL.md#942-관리-전용-인증-management-only) 참고. 내보내기는 읽기 동작이지만 문서 전체를 한 번에 반출하는 벌크 기능이라 이 그룹에 포함됐다.

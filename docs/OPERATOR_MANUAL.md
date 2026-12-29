@@ -106,7 +106,7 @@ rag_java/
 │   └── hooks/
 │       └── pre-commit          # .env 우발 커밋 방지
 ├── data/                       # 런타임 생성 (DATA_DIR)
-│   ├── documents/              # 업로드된 문서 원본 (Sync 대상, 공유). versions/ = latest 가 아닌 버전, backup/ = 지운 원본의 보관
+│   ├── documents/              # 업로드된 문서 원본 (Sync 대상, 공유). versions/ = latest 가 아닌 버전(폴더 이름 = 버전 이름의 SHA-256), 그 안의 .moving/ = 옮기는 중인 사본(손으로 지우지 말 것), backup/ = 지운 원본의 보관
 │   ├── images/                 # 추출된 이미지 ({imageId}/ 하위 — 문서 SHA-256 기반 해시 키, docId와 별개, 공유)
 │   ├── image-originals/        # 「붙여넣기로 내용 바꾸기」 전의 원본 그림
 │   ├── converted/              # 문서 → Markdown 변환 결과 ({docId}.md 원본, {docId}_corrected.md 교정본, 공유)
@@ -708,6 +708,7 @@ EMBED_MODEL=text-embedding-3-large
 | `curated.submission.create` / `.update` / `.withdraw` / `.approve` / `.reject` | 지식 제안 — 작성자의 등록·수정·철회(승인본 회수 건수 포함), 관리자의 승인·거부. §10.11 이전의 `curated.edit`(채팅 버블의 좋아요 편집)는 그 경로와 함께 사라졌다 |
 | `chunk.report` / `chunk.report.resolve` / `chunk.report.reject` | 청크 오류 신고 접수 · 관리자 처리(닫은 건수 포함, 관리자 매뉴얼 §7) |
 | `document.images_move` / `chunk.image_overwrite` | 문서 그림의 저장 위치 옮기기(디스크 ↔ DB) · 청크 편집의 「붙여넣기로 내용 바꾸기」 |
+| `document.version.rename` / `.move` / `.default` / `.delete` | 문서 버전의 이름 바꾸기 · 문서 옮기기(원래 버전, 새 버전, 문서 · 청크 · 파일 수, 백업 이름) · 기본 버전 바꾸기 · 빈 버전 지우기 |
 | `change.propose` / `.edit` / `.withdraw` / `.regenerate-context` / `.approve` / `.reject` / `.apply` | 문서 유지보수 수정안 — 외부 에이전트의 제안 · 고치기 · 빼기 · 맥락·키워드 다시 만들기 · 승인 · 거절 · 청크별 적용 결과(본문은 남기지 않는다, 관리자 매뉴얼 §10) |
 | `tool.call` / `tool.denied` / `mcp.auth.denied` | 채팅·MCP 의 Tool 호출과 권한 거부 · MCP API 키 인증 실패 |
 | `settings.update` / `settings.reset` / `settings.provider.toggle` / `.save` / `.delete` / `.revert` / `settings.context-window.reprobe` | `/settings` 변경 · 프로바이더 켜고 끄기·편집·삭제·되돌리기 · 컨텍스트 창 재탐지(§8) |
@@ -2134,6 +2135,14 @@ Rename-Item data/vector.db memory.db
 `app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron 은 「기동 설정」 카드에서 넣을 수 있고(재기동 뒤 반영, 틀린 식은 저장되지 않습니다), 폴더는 환경변수로만 정합니다.
 
 **문서 유지보수가 뜨는 사본** — 수정안을 적용하기 직전(관리자 매뉴얼 §10.2)에도 같은 방식으로 사본을 뜹니다. **작업당 한 번**, 그 작업의 첫 적용 직전에만 뜨고 이름을 작업에 남깁니다(`change_job.backup_name`) — 검토 화면에서 청크를 수십 번 확인해도 사본은 하나입니다(정기 백업과 보존 개수 `keep` 을 함께 쓰므로, 확인마다 뜨면 정기 백업이 밀려납니다). 그 사본이 보존 정리로 지워졌으면 다음 적용 때 새로 뜹니다. **되돌릴 때 주의**: 그 사본은 "그 작업의 첫 적용 직전" 시점이라, 작업이 여러 날에 걸쳤다면 그 사이의 다른 변경(대화·업로드·다른 수정)까지 함께 되돌아갑니다. 한두 청크만 되돌리려면 복원 대신 `/admin` 청크 화면에서 다시 고치세요.
+
+**문서 버전을 옮기기 전의 사본**(`pre-version`) — 버전 이름 바꾸기와 문서 옮기기(관리자 매뉴얼 §3.2)도 시작할 때 사본을 뜹니다. 되돌릴 때는 사본이 아니라 **화면에서 거꾸로 바꾸는 것**이 낫습니다. DB 만 사본으로 되돌리면 원본 파일은 새 버전의 폴더에 남아 있어서, **그대로 동기화하면 "파일이 없어진 문서"로 보고 지웁니다.** 꼭 사본으로 되돌려야 하면, 앱을 멈춘 동안 파일도 원래 폴더로 옮긴 뒤 띄우세요.
+
+```bash
+# 예: latest → 9.0 을 바꾸기 전으로 — 9.0 폴더의 원본을 문서 폴더 바로 아래로
+D=data/documents/versions/$(printf '%s' '9.0' | sha256sum | cut -c1-64)
+mv "$D"/* data/documents/
+```
 
 **유지보수 작업을 사본으로 되돌릴 때는 변환 MD 도 함께 되돌립니다.** 적용은 `converted/` 의 MD(`…_corrected.md`)에도 수정을 되써 두므로, DB 만 되돌리면 그 문서를 재인덱싱하는 순간 되돌린 수정이 다시 나타납니다. 그래서 작업 사본을 뜰 때 그 작업이 건드릴 문서의 **적용 전 MD 를 사본 옆 폴더** `db-backups/memory-….db.converted/` 에 함께 떠 둡니다(사본이 정리되면 같이 지워집니다). 아래 복구 3) 다음에 이것을 덧붙이세요:
 

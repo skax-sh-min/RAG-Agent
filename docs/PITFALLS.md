@@ -1148,6 +1148,18 @@ public class Deep {
 - **승인과 적용은 작업의 버전이 아니라 문서가 지금 있는 버전을 읽는다**(`AdminService.collectionOfDocument`). 작업의 버전(`change_job.doc_version`)은 "어디서 찾았는가"의 기록이고, 수정안을 만든 뒤 문서가 옮겨지거나 기본 버전이 바뀔 수 있다.
 - **버전 표시는 둘 이상일 때만 붙인다**(`DocumentVersions.labelOf` 가 하나면 `null`). `AnswerPromptGoldenTest` 가 하나일 때 프롬프트가 바이트까지 같음을 지킨다. Tool 결과처럼 문서가 아닌 근거(`doc_id` 가 없다)에는 붙이지 않는다.
 
+### 버전 이름 바꾸기 · 문서 옮기기
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §4.3. `service/DocumentVersionService` · `ingestion/VersionFolderMover`.
+
+- **문서 id 에는 처음 색인한 버전이 들어 있고, 옮긴 뒤에도 바꾸지 않는다.** 그래서 "이 버전의 이 파일은 id 가 무엇인가"를 계산하면 틀린다 — `DocumentIndexer.documentId()` 는 같은 버전에 이름과 내용이 같은 문서가 있는지를 먼저 본다. 빠뜨리면 다음 동기화가 옮긴 문서를 새로 색인하고 옛것을 지운다. 새 id 를 만들 때는 옮겨 간 문서가 이미 쓰는 id 를 건너뛴다.
+- **vec0 의 파티션 키는 UPDATE 할 수 없다** — 벡터를 읽고 지운 뒤 다시 넣는다. 500개씩 지운다(하나씩이면 두 배 넘게 느리다).
+- **파일은 트랜잭션에 들어가지 않는다.** 새 폴더의 `.moving/` 에 사본과 기록을 먼저 두고, DB 를 커밋한 뒤 제자리로 옮긴다. 멈춘 뒤의 판단은 예외나 기억이 아니라 **DB 에 물어서** 한다(`committed()`) — 커밋한 뒤에 실패했을 수도 있다. `.moving/` 을 손으로 지우지 말 것: 커밋 뒤에 멈춘 것이면 원본이 거기 있다.
+- **대화 한 턴은 처음에 푼 버전 이름을 끝까지 쓴다.** 그사이 이름이 바뀌면 검색이 0건이 되고 턴이 없는 버전에 저장된다. 채팅 진입점 넷은 버전을 풀기 **전에** `DocumentVersions.stay()` 를 잡고 저장까지 쥔다(SSE 는 워커가 닫는다). 새 진입점을 만들면 함께 잡을 것. 세마포어가 공정해야 한다 — 아니면 질문이 이어지는 동안 옮기기가 시작되지 못한다.
+- **문서 폴더를 쓰는 작업은 `RagService.enterCorpus()` 를 지난다**(업로드 · 동기화 · 삭제 — 공유 잠금). 옮기는 중이면 거절하고, 요청이 푼 이름이 그사이 없어진 `latest` 여도 거절한다. 안 그러면 없는 버전에 문서가 생긴다. 청크만 고치는 쓰기는 잠그지 않아도 된다 — 쓰기 직전에 같은 트랜잭션에서 저장된 버전을 다시 읽는다.
+- **버전을 정해 두고 오래 도는 작업은 막는 목록에 넣는다**(`DocumentVersionService.BLOCKING` — 영향도 분석 · 수정안 …). 새 `RunningWork.Kind` 가 버전으로 검색하면 여기에도 더한다.
+- **HTMX 로 넣은 폼을 바로 제출시키지 말 것** — `htmx.ajax().then()` 은 새 조각에 핸들러가 붙기 전에 풀려서 신호가 사라진다(오류도 없다). 다이얼로그를 미리보기까지 열 때는 서버가 함께 그려 준다. 슬라이스 테스트로는 잡히지 않고 브라우저에서만 보였다.
+
 ### 임베딩 모델 교체(sqlite-vec) — 벡터만 새로, 동기화로는 안 된다
 
 - **`vec_embeddings` 의 차원은 DDL 리터럴이라 모델을 바꾸면 테이블을 새 차원으로 다시 만들어야 한다**(다른 차원의 insert 는 `Dimension mismatch`). 차원이 같은 모델끼리도 벡터 공간이 달라 옛 벡터를 쓸 수 없다. 도구는 `/admin` 「임베딩 재생성」 카드(`EmbeddingRebuildService`, sqlite-vec 전용), 절차는 OPERATOR_MANUAL §7.3.
