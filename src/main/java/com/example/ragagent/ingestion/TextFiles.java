@@ -1,6 +1,7 @@
 package com.example.ragagent.ingestion;
 
 import com.example.ragagent.exception.UnsupportedFileTypeException;
+import com.example.ragagent.export.ExportStamp;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -21,6 +22,11 @@ import java.util.List;
 public final class TextFiles {
 
     private static final Charset KOREAN = Charset.forName("MS949");
+
+    /** 색인할 글 — 이 앱에서 내보낸 파일이면 첫 줄({@link ExportStamp})을 뗀다. 줄 번호를 사람에게 보이는 자리는 파일과 어긋나지 않게 {@link #read} 를 쓴다. */
+    public static String content(Path path) throws IOException {
+        return ExportStamp.strip(read(path));
+    }
 
     /** BOM 이 있으면 그 인코딩으로(BOM 은 뗀다 — 남기면 첫 줄의 {@code #} 이 제목이 아니게 된다), 없으면 UTF-8, 아니면 MS949. */
     public static String read(Path path) throws IOException {

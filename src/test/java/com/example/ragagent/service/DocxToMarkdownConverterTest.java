@@ -38,14 +38,14 @@ class DocxToMarkdownConverterTest {
     }
 
     @Test
-    @DisplayName("앱이 내보낸 Word 문서를 다시 올려도 자동 목차와 바닥글의 쪽 번호는 본문으로 들어오지 않는다")
+    @DisplayName("앱이 내보낸 Word 문서를 다시 올려도 자동 목차와 머리글 · 바닥글은 본문으로 들어오지 않는다")
     void exportedTocAndFooterAreNotContent() throws Exception {
         Path file = tempDir().resolve("exported.docx");
-        java.nio.file.Files.write(file, com.example.ragagent.export.DocxRenderer.render("# 가이드\n\n## 1 설치 & 설정\n본문\n\n## 2 운영\n본문", "제목", true));
+        java.nio.file.Files.write(file, com.example.ragagent.export.DocxRenderer.render("# 가이드\n\n## 1 설치 & 설정\n본문\n\n## 2 운영\n본문", "제목", true, "가이드 · v1.7 · 2026-12-29 내보냄"));
 
         String md = converter.convert(file, "doc1", tempDir());
 
-        assertThat(md).containsOnlyOnce("설치 & 설정").containsOnlyOnce("운영").doesNotContain("목차").doesNotContain("PAGE").doesNotContain("TOC");
+        assertThat(md).containsOnlyOnce("설치 & 설정").containsOnlyOnce("운영").doesNotContain("목차").doesNotContain("내보냄").doesNotContain("PAGE").doesNotContain("TOC");
     }
 
     @Test

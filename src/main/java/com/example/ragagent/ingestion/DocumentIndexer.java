@@ -235,7 +235,7 @@ public class DocumentIndexer {
             // then run it through the same MD pipeline DOCX uses (format correction → section split).
             // Graceful: convert()/correct() keep the original text if the LLM is unavailable.
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "TXT → Markdown 구조화 중..."));
-            String plainText = TextFiles.read(req.path());
+            String plainText = TextFiles.content(req.path());
             String structuredMd = textToMarkdownService.convert(plainText, docId,
                     (done, total) -> req.onProgress().accept(
                             IndexingProgressEvent.of("structuring", done, total, req.filename(),
@@ -251,7 +251,7 @@ public class DocumentIndexer {
             rawDocs = loaderService.loadFromMarkdown(sourceMd);
         } else if (lower.endsWith(".md")) {
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "Markdown 로드 중..."));
-            String rawMd = TextFiles.read(req.path());
+            String rawMd = TextFiles.content(req.path());
             Files.createDirectories(rawMdPath.getParent());
             Files.writeString(rawMdPath, rawMd);
             if (req.skipLlmCorrection()) {

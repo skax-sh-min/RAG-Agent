@@ -100,17 +100,26 @@ public final class DocxRenderer {
     }
 
     public static byte[] render(String markdown, String title) throws Exception {
-        return render(markdown, title, false);
+        return render(markdown, title, false, null);
     }
 
     /**
      * @param toc 제목 아래에 Word 의 자동 목차를 넣는다. 쪽 번호는 글꼴과 용지에 따라 Word 가 정하는 것이라 앱은 적지 않는다 — 목차와 바닥글에는
      *            필드만 넣고, 파일을 열 때 Word 가 채운다
+     * @param stamp 쪽마다 머리글에 적을 줄({@link ExportStamp}), 없으면 {@code null}
      */
-    public static byte[] render(String markdown, String title, boolean toc) throws Exception {
+    public static byte[] render(String markdown, String title, boolean toc, String stamp) throws Exception {
         try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             addHeadingStyles(doc);
             setUpPages(doc);
+            if (stamp != null) {
+                XWPFParagraph p = doc.createHeader(HeaderFooterType.DEFAULT).createParagraph();
+                p.setAlignment(ParagraphAlignment.RIGHT);
+                XWPFRun r = p.createRun();
+                r.setText(stamp);
+                r.setFontSize(9);
+                r.setColor("808080");
+            }
             if (title != null && !title.isBlank()) {
                 XWPFParagraph p = doc.createParagraph();
                 p.setAlignment(ParagraphAlignment.CENTER);
