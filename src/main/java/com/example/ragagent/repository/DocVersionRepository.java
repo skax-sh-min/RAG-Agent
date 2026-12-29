@@ -92,6 +92,13 @@ public class DocVersionRepository {
         return n == null ? 0 : n;
     }
 
+    /** {@code from} 에서는 쓰는데 {@code to} 에서는 쓰지 않는 큐레이션 항목의 질문. */
+    public List<String> curatedOnlyUsedIn(String from, String to) {
+        return jdbc.query("SELECT question, doc_versions FROM curated_qa WHERE status = 'active' AND doc_versions IS NOT NULL ORDER BY id",
+                        (rs, n) -> new String[] {rs.getString(1), rs.getString(2)}).stream()
+                .filter(q -> DocumentVersion.scopeCovers(q[1], from) && !DocumentVersion.scopeCovers(q[1], to)).map(q -> q[0]).toList();
+    }
+
     /**
      * 문서는 있는데 목록에 없는 버전을 채운다 — 옛 앱으로 되돌렸다가 다시 올린 배포는 그사이 만든 버전이 목록에 없다.
      *

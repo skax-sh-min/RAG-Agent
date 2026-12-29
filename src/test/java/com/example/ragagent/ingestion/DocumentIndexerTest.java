@@ -765,6 +765,8 @@ class DocumentIndexerTest {
         assertThat(docRegistry.searchName(first.docId())).as("이름이 없으면 원본 파일명으로 만든 것이다").isNull();
         docRegistry.updateDisplayName(first.docId(), DocRegistry.SHARED, "운영 안내");
         docRegistry.updateEdition(first.docId(), "v1.7");
+        docRegistry.put("other.txt_1", DocRegistry.SHARED, new DocRegistry.DocRegistryEntry("sha", "v2", "2026-01-01T00:00:00Z", 0, List.of(), List.of()));
+        docRegistry.link("family", first.docId(), "other.txt_1", null);
         assertThat(docRegistry.docIdsWithOldSearchName()).containsExactly(first.docId());
 
         Files.writeString(file, "완전히 다른 내용 버전 B 입니다. 문장이 바뀌었습니다.");
@@ -773,6 +775,7 @@ class DocumentIndexerTest {
         assertThat(updated.docId()).isNotEqualTo(first.docId());
         assertThat(updated.displayName()).isEqualTo("운영 안내");
         assertThat(docRegistry.editions()).containsExactly(Map.entry(updated.docId(), "v1.7"));
+        assertThat(docRegistry.families()).as("다른 버전과 이은 것도").containsOnly(Map.entry(updated.docId(), "family"), Map.entry("other.txt_1", "family"));
         assertThat(docRegistry.docIdsWithOldSearchName()).isEmpty();
         org.mockito.ArgumentCaptor<List<Document>> stored = org.mockito.ArgumentCaptor.forClass(List.class);
         verify(vectorStore, atLeastOnce()).add(any(), eq("v1"), stored.capture(), any());

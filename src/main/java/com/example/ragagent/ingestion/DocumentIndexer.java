@@ -405,7 +405,7 @@ public class DocumentIndexer {
                 usedOverlap, preservedDisplayName);
         docRegistry.put(docId, DocRegistry.SHARED, entry);
         docRegistry.markSearchName(docId, preservedDisplayName);
-        if (!priorDocId.equals(docId)) docRegistry.carryEdition(priorDocId, docId);
+        if (!priorDocId.equals(docId)) docRegistry.carryLabels(priorDocId, docId);
         // put() 의 UPSERT 는 tags 를 건드리지 않는다(재인덱싱이 태그를 보존하는 이유). 그래서
         // 이 문서의 태그는 여기서 명시적으로 기록해야 한다 — 빼먹으면 새 문서의 tags 가 NULL 로
         // 남아 DocTagsBackfill 이 "옛 행"으로 오인한다.
@@ -842,7 +842,8 @@ public class DocumentIndexer {
         return docRegistry.findByDocId(docId, DocRegistry.SHARED).isEmpty();
     }
 
-    private static boolean isSupportedExtension(String filename) {
+    /** 동기화가 문서로 보는 파일인가. */
+    public static boolean isSupportedExtension(String filename) {
         if (filename == null) return false;
         String lower = filename.toLowerCase();
         return List.of(".pdf", ".pptx", ".docx", ".txt", ".md").stream().anyMatch(lower::endsWith);

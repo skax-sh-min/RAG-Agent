@@ -7,6 +7,7 @@ import com.example.ragagent.context.ThreadContextResolver;
 import com.example.ragagent.model.DocumentInfo;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.security.AppUserDetails;
+import com.example.ragagent.service.DocumentFamilyService;
 import com.example.ragagent.service.DocumentVersionService;
 import com.example.ragagent.service.DocumentVersionService.Plan;
 import com.example.ragagent.service.DocumentVersionService.Result;
@@ -110,7 +111,8 @@ class DocumentVersionControllerWebMvcTest {
         String html = html(get("/admin/versions"));
         assertThat(html).contains("2,388").contains("data-version=\"9.0\"").contains("value=\"10.0 #1&quot;&gt;&lt;b&gt;\"").doesNotContain("\"><b>")
                 .doesNotContain("지금 문서는 어느 버전인가요?");
-        assertThat(Pattern.compile("hx-post=\"/admin/versions/default\"").matcher(html).results().count()).isEqualTo(1);
+        assertThat(Pattern.compile("openVersionCheck\\(this.dataset.version\\)").matcher(html).results().count()).isEqualTo(1);
+        assertThat(html).as("문서가 없는 버전은 이을 것이 없다").doesNotContain("openLinkDialog");
         assertThat(Pattern.compile("hx-post=\"/admin/versions/delete\"").matcher(html).results().count()).isEqualTo(1);
     }
 
@@ -212,6 +214,23 @@ class DocumentVersionControllerWebMvcTest {
     }
 
     @Test
+    @DisplayName("전환 점검 조각 — 빠지는 것을 보이고, 막는 까닭이 있으면 버튼이 꺼진다")
+    void switchCheck() throws Exception {
+        DocumentFamilyService.Doc doc = new DocumentFamilyService.Doc("id-a", "빠뜨린 <문서>", "a.md", true, "9.0", 3, List.of());
+        when(service.checkDefault("10.0")).thenReturn(new DocumentVersionService.SwitchCheck("9.0", "10.0", 5, List.of(doc), List.of("b.md"), 2, List.of("포트는?"), List.of()));
+        String html = html(get("/admin/versions/check").param("name", "10.0"));
+        assertThat(html).contains("“9.0” 에만 있는 문서 1개").contains("빠뜨린 &lt;문서&gt;").contains("b.md").contains("2개 있습니다").contains("포트는?")
+                .contains("openLinkDialog(this.dataset.left, this.dataset.right)").doesNotContain("disabled").doesNotContain("빠지는 것이 없습니다");
+
+        when(service.checkDefault("10.0")).thenReturn(new DocumentVersionService.SwitchCheck("latest", "10.0", 5, List.of(), List.of(), 0, List.of(), List.of(new Why("latest-has-documents", List.of()))));
+        assertThat(html(get("/admin/versions/check").param("name", "10.0"))).contains("latest 의 이름을 바꾸거나").contains("disabled");
+        when(service.checkDefault("10.0")).thenReturn(new DocumentVersionService.SwitchCheck("9.0", "10.0", 5, List.of(), List.of(), 0, List.of(), List.of()));
+        assertThat(html(get("/admin/versions/check").param("name", "10.0"))).contains("빠지는 것이 없습니다. 문서 5개");
+        when(service.checkDefault("10.0")).thenReturn(new DocumentVersionService.SwitchCheck("9.0", "10.0", 0, List.of(), List.of(), 0, List.of(), List.of()));
+        assertThat(html(get("/admin/versions/check").param("name", "10.0"))).contains("색인된 문서가 없습니다").doesNotContain("빠지는 것이 없습니다");
+    }
+
+    @Test
     @DisplayName("기본 버전 · 지우기 — 끝나면 화면을 새로 그리게 하고 감사 기록을 남긴다")
     void defaultAndDelete() throws Exception {
         mvc.perform(post("/admin/versions/default").param("name", "10.0 #1").with(user(ADMIN)).with(csrf()))
@@ -231,6 +250,7 @@ class DocumentVersionControllerWebMvcTest {
         Matcher m = Pattern.compile("\"([a-z]+(?:-[a-z]+)*)\"").matcher(source.substring(source.indexOf("// ── 보기")));
         while (m.find()) if (!m.group(1).equals("pre-version")) keys.add("version.why." + m.group(1));
         for (Step s : Step.values()) keys.add("version.step." + s.name());
+        keys.addAll(List.of("version.why.link-same-version", "version.why.link-taken"));        // DocumentFamilyService
         assertThat(keys).hasSizeGreaterThan(20);
         for (String bundle : List.of("messages.properties", "messages_ko.properties")) {
             Properties p = new Properties();

@@ -106,7 +106,7 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
-        addStaleNames(docs, model);
+        addLabels(docs, model);
         model.addAttribute("defaultDocVersion", versions.defaultName());
         model.addAttribute("docVersions", versions.names());
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
@@ -499,11 +499,21 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
-        addStaleNames(docs, model);
+        addLabels(docs, model);
         return "fragments/doc-table-body :: body";
     }
 
-    private void addStaleNames(java.util.List<DocumentInfo> docs, Model model) {
+    private com.example.ragagent.service.DocumentFamilyService familyService;
+
+    /** 버전이 다른 같은 문서 — 세터 주입(슬라이스 테스트에는 없다). */
+    @Autowired(required = false)
+    public void setFamilyService(com.example.ragagent.service.DocumentFamilyService familyService) {
+        this.familyService = familyService;
+    }
+
+    /** 문서마다 함께 보일 것 — 옛 이름으로 남은 검색용 글, 이은 문서. */
+    private void addLabels(java.util.List<DocumentInfo> docs, Model model) {
+        if (familyService != null) model.addAttribute("partners", familyService.partners(docs));
         java.util.Set<String> stale = staleNames();
         model.addAttribute("staleNames", stale);
         model.addAttribute("staleNameChunks", docs.stream().filter(d -> stale.contains(d.docId())).mapToInt(DocumentInfo::chunks).sum());

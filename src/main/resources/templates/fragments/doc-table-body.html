@@ -13,7 +13,9 @@
     <tr th:each="doc : ${documents}" th:attr="data-version=${doc.version}"
         th:classappend="${doc.errors != null and !#lists.isEmpty(doc.errors)} ? 'table-warning'">
         <td th:replace="~{::nameView}"></td>
-        <td th:text="${doc.version}">버전</td>
+        <td class="text-nowrap"><span th:text="${doc.version}">버전</span>
+            <i th:if="${partners != null and partners.containsKey(doc.docId)}" class="bi bi-link-45deg text-secondary"
+               th:title="#{link.partner(${#strings.listJoin(partners.get(doc.docId), ', ')})}"></i></td>
         <td th:replace="~{::tagsView}"></td>
         <td th:text="${doc.chunks}">청크</td>
         <td class="text-nowrap"><time th:replace="~{fragments/time :: utc(${doc.indexedAt}, 'minute')}">시각</time></td>

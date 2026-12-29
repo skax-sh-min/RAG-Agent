@@ -1,6 +1,7 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.ingestion.DocRegistry;
+import com.example.ragagent.ingestion.DocumentIndexer;
 import com.example.ragagent.ingestion.DocumentWriteLocks;
 import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.ingestion.VectorStoreFacade;
@@ -119,12 +120,13 @@ public class DocumentVersionService {
     private final DatabaseBackupService backups;
     private final RunningWork runningWork;
     private final ObjectProvider<EmbeddingRebuildService> rebuild;
+    private final DocumentFamilyService families;
     private final TransactionTemplate tx;
 
     public DocumentVersionService(DocVersionRepository repository, DocumentVersions versions, DocRegistry registry,
                                   VectorStoreFacade vectors, KeywordSearchRepository keywords, VersionFolderMover folders,
                                   DocumentWriteLocks locks, DatabaseBackupService backups, RunningWork runningWork,
-                                  ObjectProvider<EmbeddingRebuildService> rebuild,
+                                  ObjectProvider<EmbeddingRebuildService> rebuild, DocumentFamilyService families,
                                   @Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc) {
         this.repository = repository;
         this.versions = versions;
@@ -136,6 +138,7 @@ public class DocumentVersionService {
         this.backups = backups;
         this.runningWork = runningWork;
         this.rebuild = rebuild;
+        this.families = families;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(jdbc.getDataSource())));
     }
 
@@ -196,11 +199,16 @@ public class DocumentVersionService {
         if (to != null && from.contains(to)) why.add(Why.of("same-version", to));
         if (to != null && why.isEmpty()) {
             Map<String, Path> there = folders.filesIn(to);
+            Map<String, String> family = registry.families();
+            Set<String> familiesThere = new HashSet<>();
+            registry.entries(DocRegistry.SHARED).stream().filter(e -> e.getValue().version().equals(to)).map(e -> family.get(e.getKey()))
+                    .filter(Objects::nonNull).forEach(familiesThere::add);
             Set<String> chosen = new HashSet<>();
             for (Map.Entry<String, DocRegistry.DocRegistryEntry> e : docs) {
                 String filename = DocRegistry.filenameFromDocId(e.getKey());
                 if (inTarget.contains(filename) || there.containsKey(filename)) why.add(Why.of("file-exists", filename, to));
                 else if (!chosen.add(filename)) why.add(Why.of("file-twice", filename));
+                else if (familiesThere.contains(family.get(e.getKey()))) why.add(Why.of("linked-there", filename, to));
             }
         }
         return plan(false, from.isEmpty() ? null : from.iterator().next(), to, docs, 0, why);
@@ -346,6 +354,46 @@ public class DocumentVersionService {
     }
 
     // ── 기본 버전 · 지우기 ─────────────────────────────────────────────────────
+
+    /**
+     * 기본 버전을 바꾸기 전에 보이는 것 (§7.4) — 바꾸면 기본 검색에서 빠지는 것들이다. 막는 것은 {@code blockers} 뿐이고 나머지는 알리기만 한다.
+     *
+     * @param onlyInOld  지금 기본 버전에만 있는 문서(이은 것도 후보도 없다) — 새 버전에 올리다 빠뜨렸을 수 있다
+     * @param unfinished 새 버전에서 색인이 끝나지 않은 문서와, 폴더에는 있는데 색인하지 않은 파일
+     * @param candidates 같은 문서로 보이는데 잇지 않은 짝 수
+     * @param curated    지금 기본 버전에서는 쓰는데 새 버전에서는 쓰지 않는 지식 항목
+     */
+    public record SwitchCheck(String from, String to, int documents, List<DocumentFamilyService.Doc> onlyInOld, List<String> unfinished,
+                              int candidates, List<String> curated, List<Why> blockers) {
+        public boolean clean() {
+            return documents > 0 && onlyInOld.isEmpty() && unfinished.isEmpty() && candidates == 0 && curated.isEmpty();
+        }
+    }
+
+    public SwitchCheck checkDefault(String name) {
+        String old = versions.defaultName();
+        List<Why> why = new ArrayList<>();
+        if (!versions.names().contains(name)) why.add(Why.of("gone", name));
+        else if (name.equals(old)) why.add(Why.of("already-default", name));
+        else if (DocumentVersion.usesRootFolder(old)) {
+            if (hasDocumentsOrFiles(old)) why.add(Why.of("latest-has-documents"));
+            int only = repository.countCuratedOnlyIn(old);
+            if (only > 0) why.add(Why.of("curated-only", old, only));
+        }
+        DocumentFamilyService.Comparison c = families.compare(old, name);
+        Set<Map.Entry<String, DocRegistry.DocRegistryEntry>> there = documentsOf(name);
+        List<String> unfinished = new ArrayList<>();
+        Set<String> indexed = new HashSet<>();
+        for (Map.Entry<String, DocRegistry.DocRegistryEntry> e : there) {
+            String filename = DocRegistry.filenameFromDocId(e.getKey());
+            if (e.getValue().chunks() > 0) indexed.add(filename);
+            else unfinished.add(filename);
+        }
+        folders.filesIn(name).keySet().stream().filter(f -> !indexed.contains(f) && !unfinished.contains(f) && DocumentIndexer.isSupportedExtension(f)
+                && !folders.belongsToAnotherVersion(name, f)).forEach(unfinished::add);
+        return new SwitchCheck(old, name, indexed.size(), c.onlyLeft(), List.copyOf(unfinished), c.candidates().size(),
+                repository.curatedOnlyUsedIn(old, name), List.copyOf(why));
+    }
 
     /**
      * 기본 버전을 바꾼다. {@code latest} 라는 이름은 기본 버전만 가질 수 있다(§4.2) — 거기 문서가 남아 있으면 아무도 닿지 못하게 되므로 거절하고, 비었으면

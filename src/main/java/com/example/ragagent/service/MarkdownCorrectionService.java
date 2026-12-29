@@ -102,6 +102,11 @@ public class MarkdownCorrectionService {
     private static final Pattern SHAPE_GROUP_CLOSE = Pattern.compile("^\\[/도형 그룹(?: \\d+)?]$");
     private static final Pattern FENCED_BLOCK = Pattern.compile("(?s)```(.*?)\\n(.*?)\\n```");
     private static final Pattern HEADING_NUMBER_PREFIX = Pattern.compile("^(?:\\d+(?:\\.\\d+)*(?:\\.)?|\\d+[\\)])\\s+");
+
+    /** 제목 글자에서 앞의 번호({@code 1.2.3 }·{@code 3) })를 뗀 것 — 번호를 다시 매길 때 떼는 규칙과 같다. */
+    public static String withoutHeadingNumber(String headingText) {
+        return HEADING_NUMBER_PREFIX.matcher(headingText).replaceFirst("").trim();
+    }
     /** Any comment-ish line — used to detect "function already has a comment right above it". */
     private static final Pattern COMMENT_LINE = Pattern.compile("^(?://|#|--|/\\*|\\*|\"\"\"|''')");
     /** Block-comment / docstring openers — always treated as the start of a "multi-line comment". */
@@ -1931,7 +1936,7 @@ public class MarkdownCorrectionService {
             counters[idx]++;
             for (int j = idx + 1; j < counters.length; j++) counters[j] = 0;
 
-            String cleanHeading = HEADING_NUMBER_PREFIX.matcher(headingText).replaceFirst("").trim();
+            String cleanHeading = withoutHeadingNumber(headingText);
             String prefix = buildHeadingPrefix(counters, idx);
             lines[i] = "#".repeat(headingLevel) + " " + prefix + " " + cleanHeading;
         }

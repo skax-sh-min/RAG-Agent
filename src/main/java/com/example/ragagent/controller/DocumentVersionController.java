@@ -153,6 +153,15 @@ public class DocumentVersionController {
         return r.leftover().isEmpty() ? done : done + "\n" + text("version.done.leftover", locale, String.join(", ", r.leftover()));
     }
 
+    /** 기본 버전을 바꾸기 전에 — 바꾸면 기본 검색에서 빠지는 것을 보인다(§7.4). */
+    @GetMapping("/admin/versions/check")
+    public String check(@RequestParam String name, Locale locale, Model model) {
+        DocumentVersionService.SwitchCheck check = service.checkDefault(name);
+        model.addAttribute("check", check);
+        model.addAttribute("blockers", texts(check.blockers(), locale));
+        return "fragments/doc-links :: check";
+    }
+
     /** 화면 곳곳(업로드의 버전, 문서 목록, 기본 표시)이 바뀌므로 페이지를 새로 그리게 한다. */
     @PostMapping("/admin/versions/default")
     public ResponseEntity<Void> setDefault(@RequestParam String name) {

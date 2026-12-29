@@ -111,6 +111,7 @@ class DocumentControllerHtmxTest {
     @MockitoBean com.example.ragagent.image.ImageStorage imageStorage;
     @MockitoBean com.example.ragagent.service.DocumentImageMoveService imageMoveService;
     @MockitoBean com.example.ragagent.service.DocumentRenameService renameService;
+    @MockitoBean com.example.ragagent.service.DocumentFamilyService familyService;
 
     @TempDir Path tempDir;
 
@@ -609,6 +610,15 @@ class DocumentControllerHtmxTest {
         when(renameService.outdated()).thenReturn(java.util.Set.of("guide.md_1", "b.md_2"));
         String both = mvc.perform(get("/ui/documents/list")).andReturn().getResponse().getContentAsString();
         assertThat(both).containsOnlyOnce("refreshDocNames()").contains("1,203");
+    }
+
+    @Test
+    @DisplayName("문서 목록 — 다른 버전의 같은 문서와 이은 문서에는 상대가 보인다")
+    void listShowsLinkedDocuments() throws Exception {
+        when(ragService.listDocuments(any())).thenReturn(List.of(named("운영 안내", null)));
+        when(familyService.partners(any())).thenReturn(java.util.Map.of("guide.md_1", List.of("9.0 · 안내", "8.0 · 안내")));
+        String html = mvc.perform(get("/ui/documents/list")).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("bi-link-45deg").contains("9.0 · 안내, 8.0 · 안내");
     }
 
     @Test

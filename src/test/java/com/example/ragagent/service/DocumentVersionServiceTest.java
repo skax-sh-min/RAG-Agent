@@ -76,6 +76,7 @@ class DocumentVersionServiceTest {
     private DatabaseBackupService backups;
     private VersionFolderMover folders;
     private RagService rag;
+    private DocumentFamilyService families;
     private DocumentVersionService service;
 
     @BeforeEach
@@ -128,9 +129,6 @@ class DocumentVersionServiceTest {
         backups = mock(DatabaseBackupService.class);
         when(backups.run(anyString())).thenReturn(new DatabaseBackupService.RunResult("pre-version", Instant.now(), "memory-1.db", 1, 1, null));
         folders = new VersionFolderMover(props, registry, repository);
-        ObjectProvider<EmbeddingRebuildService> noRebuild = mock();
-        service = new DocumentVersionService(repository, versions, registry, vectors, keywords, folders, locks, backups, work, noRebuild, jdbc);
-
         MarkdownCorrectionService correction = mock(MarkdownCorrectionService.class);
         when(correction.correct(any(), any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(i -> i.getArgument(0));
         DocumentLoaderService loader = mock(DocumentLoaderService.class);
@@ -146,6 +144,9 @@ class DocumentVersionServiceTest {
         rag = new RagService(indexer, registry, vectors, keywords, props, mock(DocumentBackupCleaner.class));
         rag.setWriteLocks(locks);
         rag.setDocumentVersions(versions);
+        families = new DocumentFamilyService(registry, rag, mock(DocumentRenameService.class), props);
+        ObjectProvider<EmbeddingRebuildService> noRebuild = mock();
+        service = new DocumentVersionService(repository, versions, registry, vectors, keywords, folders, locks, backups, work, noRebuild, families, jdbc);
     }
 
     @AfterEach
@@ -469,6 +470,58 @@ class DocumentVersionServiceTest {
     }
 
     @Test
+    @DisplayName("전환 점검 — 올리다 빠뜨린 문서, 색인이 끝나지 않은 문서와 파일, 잇지 않은 후보, 쓰이지 않게 되는 지식 항목을 보인다. 막지는 않는다")
+    void switchCheck() throws IOException {
+        String guide = "# 안내 %s\n## 설치\n## 점검\n## 복구\n";
+        rename("latest", "9.0");
+        upload("9.0", "guide9.md", guide.formatted("9.0"));
+        DocumentInfo linked = upload("9.0", "linked.md", "이은 문서"), linked10 = upload("10.0", "linked10.md", "이은 문서의 새 글");
+        upload("9.0", "forgotten.md", "빠뜨린 문서");
+        upload("10.0", "guide10.md", guide.formatted("10.0"));
+        families.link(linked.docId(), linked10.docId());
+        jdbc.update("UPDATE doc_registry SET chunks = 0 WHERE doc_id = ?", upload("10.0", "failed.md", "색인 실패").docId());
+        Files.writeString(folders.folder("10.0").resolve("dropped.md"), "아직 색인 안 함");
+        Files.writeString(folders.folder("10.0").resolve("desktop.ini"), "문서가 아니다");
+        jdbc.update("INSERT INTO curated_qa(source_user_id, source_thread_id, question, answer, created_at, updated_at, doc_versions) VALUES "
+                + "('u', 't', '9.0 만', 'a', 't', 't', '9.0'), ('u', 't', '둘 다', 'a', 't', 't', '9.0\n10.0'), ('u', 't', '모두', 'a', 't', 't', NULL)");
+
+        DocumentVersionService.SwitchCheck c = service.checkDefault("10.0");
+
+        assertThat(c.from()).isEqualTo("9.0");
+        assertThat(c.documents()).isEqualTo(2);
+        assertThat(c.onlyInOld()).extracting(DocumentFamilyService.Doc::filename).containsExactly("forgotten.md");
+        assertThat(c.unfinished()).containsExactlyInAnyOrder("failed.md", "dropped.md");
+        assertThat(c.candidates()).isEqualTo(1);
+        assertThat(c.curated()).containsExactly("9.0 만");
+        assertThat(c.blockers()).isEmpty();
+        assertThat(c.clean()).isFalse();
+        service.setDefault("10.0");
+        assertThat(versions.defaultName()).as("알리기만 하고 막지 않는다").isEqualTo("10.0");
+    }
+
+    @Test
+    @DisplayName("전환 점검 — 바꿀 수 없는 까닭은 눌러 보기 전에 보인다")
+    void switchCheckBlockers() throws IOException {
+        upload("latest", "a.md", "운영 8080");
+        upload("10.0", "a.md", "운영 7070");
+        assertThat(service.checkDefault("10.0").blockers()).extracting(DocumentVersionService.Why::key).containsExactly("latest-has-documents");
+        assertThat(service.checkDefault("latest").blockers()).extracting(DocumentVersionService.Why::key).containsExactly("already-default");
+        assertThat(service.checkDefault("없는 버전").blockers()).extracting(DocumentVersionService.Why::key).containsExactly("gone");
+    }
+
+    @Test
+    @DisplayName("이은 문서가 이미 있는 버전으로는 옮기지 않는다 — 한 버전에 같은 문서가 둘이 된다. 버전 이름을 바꿔도 이은 것은 그대로다")
+    void linkedDocumentsAndMoves() throws IOException {
+        DocumentInfo a = upload("latest", "a.md", "운영 8080"), b = upload("10.0", "b.md", "운영 7070");
+        families.link(a.docId(), b.docId());
+        assertThat(keysOf(service.planMove(List.of(a.docId()), "10.0"))).containsExactly("linked-there");
+        rename("latest", "9.0");
+        assertThat(families.compare("9.0", "10.0").linked()).hasSize(1);
+        move("8.0", a.docId());
+        assertThat(families.compare("8.0", "10.0").linked()).hasSize(1);
+    }
+
+    @Test
     @DisplayName("빈 버전만 지운다 — 문서나 파일이 있거나, 기본이거나, 그 버전에만 쓰는 큐레이션 항목이 있으면 거절")
     void deletesOnlyEmptyVersions() throws IOException {
         DocumentInfo b = upload("10.0", "b.md", "개발 9090");
@@ -509,7 +562,7 @@ class DocumentVersionServiceTest {
         VectorStoreFacade chroma = mock(VectorStoreFacade.class);
         ObjectProvider<EmbeddingRebuildService> noRebuild = mock();
         DocumentVersionService s = new DocumentVersionService(new DocVersionRepository(jdbc), versions, registry, chroma, keywords, folders, locks,
-                backups, work, noRebuild, jdbc);
+                backups, work, noRebuild, families, jdbc);
         assertThat(s.supported()).isFalse();
         assertRefused(() -> s.apply(s.planRename("latest", "9.0"), () -> {}, x -> {}), "chroma");
         verify(chroma, never()).moveVersion(any(), any());

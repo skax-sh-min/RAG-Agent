@@ -1,0 +1,131 @@
+<!-- 두 버전의 같은 문서 잇기(DocumentFamilyController) — documents.html 의 #version-modal-body 로 들어간다. 잇거나 끊으면 통째로 다시 그린다. -->
+<div th:fragment="dialog">
+    <h6 class="mb-2" th:text="#{link.title}">같은 문서 잇기</h6>
+    <p class="small text-muted mb-3" th:text="#{link.hint}">설명</p>
+
+    <form class="d-flex align-items-center gap-2 mb-3" hx-get="/admin/versions/links" hx-trigger="change" hx-target="#version-modal-body">
+        <select name="left" class="form-select form-select-sm" th:aria-label="#{doc.version.label}">
+            <option th:each="v : ${versions}" th:value="${v}" th:text="${v}" th:selected="${v == left}"></option>
+        </select>
+        <i class="bi bi-arrow-left-right text-muted"></i>
+        <select name="right" class="form-select form-select-sm" th:aria-label="#{doc.version.label}">
+            <option th:each="v : ${versions}" th:value="${v}" th:text="${v}" th:selected="${v == right}"></option>
+        </select>
+    </form>
+
+    <div th:if="${comparison == null}" class="alert alert-light border small py-2" th:text="#{link.choose-two}">서로 다른 버전을 고르세요</div>
+    <div th:if="${result != null}" class="alert alert-info small py-2">
+        <span th:text="${result}">이었습니다</span>
+        <ul th:unless="${#lists.isEmpty(problems)}" class="mb-0 ps-3">
+            <li th:each="p : ${problems}" class="text-break" th:text="${p}">까닭</li>
+        </ul>
+    </div>
+
+    <th:block th:if="${comparison != null}">
+        <!-- 후보 -->
+        <form th:unless="${#lists.isEmpty(comparison.candidates())}" hx-post="/admin/versions/links" hx-target="#version-modal-body" class="mb-3">
+            <input type="hidden" name="left" th:value="${left}"/>
+            <input type="hidden" name="right" th:value="${right}"/>
+            <div class="small fw-semibold mb-1" th:text="#{link.candidates(${#lists.size(comparison.candidates())})}">같은 문서로 보이는 것</div>
+            <div class="border rounded px-2 py-1 overflow-auto" style="max-height:260px;">
+                <div class="form-check border-bottom py-1" th:each="c, i : ${comparison.candidates()}">
+                    <input type="checkbox" class="form-check-input" name="pair" th:id="'link-pair-' + ${i.index}" th:checked="${c.preselected()}"
+                           th:value="${c.pair().left().docId() + '/' + c.pair().right().docId()}"/>
+                    <label class="form-check-label small d-block text-break" th:for="'link-pair-' + ${i.index}">
+                        <span class="badge text-bg-light border float-end ms-2" th:title="#{link.percent.title}"
+                              th:text="${c.sameFile() and c.percent() < 20} ? #{link.same-file} : #{link.percent(${c.percent()})}">92%</span>
+                        <span th:text="${c.pair().left().name()}" th:title="${c.pair().left().filename()}">왼쪽</span>
+                        <span class="text-muted">↔</span>
+                        <span th:text="${c.pair().right().name()}" th:title="${c.pair().right().filename()}">오른쪽</span>
+                        <span th:if="${c.pair().fillName() != null}" class="d-block text-muted" th:text="#{link.fill.name(${c.pair().fillName()})}">이름</span>
+                        <span th:unless="${#lists.isEmpty(c.pair().fillTags())}" class="d-block text-muted"
+                              th:text="#{link.fill.tags(${#strings.listJoin(c.pair().fillTags(), ', ')})}">태그</span>
+                    </label>
+                </div>
+            </div>
+            <div class="d-flex align-items-center justify-content-between mt-2 gap-2">
+                <div class="form-check mb-0">
+                    <input type="checkbox" class="form-check-input" id="link-fill" name="fill" value="true" checked/>
+                    <label class="form-check-label small" for="link-fill" th:title="#{link.fill.title}" th:text="#{link.fill}">빈 이름과 태그 채우기</label>
+                </div>
+                <button type="submit" class="btn btn-sm btn-primary text-nowrap" th:text="#{link.btn.link}">고른 문서 잇기</button>
+            </div>
+        </form>
+        <div th:if="${#lists.isEmpty(comparison.candidates())}" class="small text-muted mb-3" th:text="#{link.no-candidates}">후보가 없습니다</div>
+
+        <!-- 직접 고르기 -->
+        <details th:unless="${#lists.isEmpty(comparison.onlyLeft()) and #lists.isEmpty(comparison.onlyRight()) and #lists.isEmpty(comparison.candidates())}" class="mb-3">
+            <summary class="small fw-semibold" th:text="#{link.rest(${left}, ${#lists.size(comparison.onlyLeft())}, ${right}, ${#lists.size(comparison.onlyRight())})}">나머지</summary>
+            <form hx-post="/admin/versions/links" hx-target="#version-modal-body" class="mt-2">
+                <input type="hidden" name="left" th:value="${left}"/>
+                <input type="hidden" name="right" th:value="${right}"/>
+                <input type="hidden" name="fill" value="true"/>
+                <select name="manualLeft" class="form-select form-select-sm mb-1" required th:aria-label="${left}">
+                    <option value="" th:text="#{link.manual.pick(${left})}">문서</option>
+                    <option th:each="d : ${comparison.onlyLeft()}" th:value="${d.docId()}" th:text="${d.name()}"></option>
+                    <option th:each="c : ${comparison.candidates()}" th:value="${c.pair().left().docId()}" th:text="${c.pair().left().name()}"></option>
+                </select>
+                <select name="manualRight" class="form-select form-select-sm mb-2" required th:aria-label="${right}">
+                    <option value="" th:text="#{link.manual.pick(${right})}">문서</option>
+                    <option th:each="d : ${comparison.onlyRight()}" th:value="${d.docId()}" th:text="${d.name()}"></option>
+                    <option th:each="c : ${comparison.candidates()}" th:value="${c.pair().right().docId()}" th:text="${c.pair().right().name()}"></option>
+                </select>
+                <div class="text-end"><button type="submit" class="btn btn-sm btn-outline-primary" th:text="#{link.btn.manual}">두 문서 잇기</button></div>
+            </form>
+        </details>
+
+        <!-- 이은 문서 -->
+        <th:block th:unless="${#lists.isEmpty(comparison.linked())}">
+            <div class="small fw-semibold mb-1" th:text="#{link.linked(${#lists.size(comparison.linked())})}">이은 문서</div>
+            <div class="border rounded px-2 overflow-auto" style="max-height:200px;">
+                <form th:each="p : ${comparison.linked()}" hx-post="/admin/versions/links/remove" hx-target="#version-modal-body"
+                      class="d-flex align-items-center border-bottom py-1 small gap-2">
+                    <input type="hidden" name="left" th:value="${left}"/>
+                    <input type="hidden" name="right" th:value="${right}"/>
+                    <input type="hidden" name="docId" th:value="${p.right().docId()}"/>
+                    <span class="flex-grow-1 text-break"><span th:text="${p.left().name()}" th:title="${p.left().filename()}">왼쪽</span>
+                        <i class="bi bi-link-45deg"></i> <span th:text="${p.right().name()}" th:title="${p.right().filename()}">오른쪽</span></span>
+                    <button type="submit" class="btn btn-sm btn-link text-danger p-0 text-nowrap" th:text="#{link.btn.unlink}">끊기</button>
+                </form>
+            </div>
+        </th:block>
+    </th:block>
+</div>
+
+<!-- 기본 버전을 바꾸기 전에 (§7.4) — 막는 것은 blockers 뿐이고 나머지는 알리기만 한다 -->
+<form th:fragment="check" hx-post="/admin/versions/default" hx-swap="none">
+    <input type="hidden" name="name" th:value="${check.to()}"/>
+    <h6 class="mb-2 text-break" th:text="#{switch.title(${check.from()}, ${check.to()})}">9.0 → 10.0</h6>
+    <p class="small text-muted" th:text="#{switch.hint}">설명</p>
+
+    <div th:unless="${#lists.isEmpty(blockers)}" class="alert alert-warning small py-2">
+        <span class="fw-semibold" th:text="#{version.plan.blocked}">할 수 없습니다</span>
+        <ul class="mb-0 ps-3"><li th:each="b : ${blockers}" class="text-break" th:text="${b}">까닭</li></ul>
+    </div>
+    <div th:if="${check.clean()}" class="alert alert-success small py-2" th:text="#{switch.clean(${check.documents()})}">빠지는 것이 없습니다</div>
+    <div th:if="${check.documents() == 0}" class="alert alert-danger small py-2" th:text="#{switch.empty(${check.to()})}">문서가 없습니다</div>
+
+    <div th:unless="${#lists.isEmpty(check.onlyInOld())}" class="alert alert-warning small py-2">
+        <div class="fw-semibold" th:text="#{switch.only-old(${check.from()}, ${#lists.size(check.onlyInOld())})}">지금 버전에만 있는 문서</div>
+        <div class="overflow-auto" style="max-height:160px;">
+            <ul class="mb-0 ps-3"><li th:each="d : ${check.onlyInOld()}" class="text-break" th:text="${d.name()}" th:title="${d.filename()}">문서</li></ul>
+        </div>
+    </div>
+    <div th:unless="${#lists.isEmpty(check.unfinished())}" class="alert alert-warning small py-2">
+        <div class="fw-semibold" th:text="#{switch.unfinished(${check.to()}, ${#lists.size(check.unfinished())})}">색인이 끝나지 않은 문서</div>
+        <ul class="mb-0 ps-3"><li th:each="f : ${check.unfinished()}" class="text-break" th:text="${f}">파일</li></ul>
+    </div>
+    <div th:if="${check.candidates() > 0}" class="alert alert-light border small py-2 d-flex justify-content-between align-items-center gap-2">
+        <span th:text="#{switch.candidates(${check.candidates()})}">잇지 않은 후보</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" th:attr="data-left=${check.from()},data-right=${check.to()}"
+                onclick="openLinkDialog(this.dataset.left, this.dataset.right)" th:text="#{link.btn.open}">문서 잇기</button>
+    </div>
+    <div th:unless="${#lists.isEmpty(check.curated())}" class="alert alert-light border small py-2">
+        <div class="fw-semibold" th:text="#{switch.curated(${check.to()}, ${#lists.size(check.curated())})}">쓰이지 않게 되는 지식 항목</div>
+        <ul class="mb-0 ps-3"><li th:each="q : ${check.curated()}" class="text-break" th:text="${q}">질문</li></ul>
+    </div>
+
+    <div class="text-end">
+        <button type="submit" class="btn btn-sm btn-primary" th:disabled="${!#lists.isEmpty(blockers)}" th:text="#{switch.btn(${check.to()})}">기본 버전으로</button>
+    </div>
+</form>

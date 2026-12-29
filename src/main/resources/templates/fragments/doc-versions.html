@@ -36,11 +36,15 @@
                 <td class="text-end" th:text="${#numbers.formatInteger(v.chunks(), 1, 'COMMA')}">0</td>
                 <td class="text-end" th:text="${#numbers.formatInteger(v.conversations(), 1, 'COMMA')}">0</td>
                 <td class="text-end text-nowrap pe-3">
-                    <form th:unless="${v.isDefault()}" class="d-inline" hx-post="/admin/versions/default" hx-swap="none"
-                          th:attr="hx-confirm=#{version.confirm.default(${v.name()})}">
-                        <input type="hidden" name="name" th:value="${v.name()}"/>
-                        <button type="submit" class="btn btn-sm btn-outline-primary" th:text="#{version.btn.default}">기본으로</button>
-                    </form>
+                    <th:block th:unless="${v.isDefault()}">
+                        <button type="button" class="btn btn-sm btn-outline-primary" th:attr="data-version=${v.name()}"
+                                onclick="openVersionCheck(this.dataset.version)" th:text="#{version.btn.default}">기본으로</button>
+                        <!-- 기본 버전과 견준다. 후보 수는 카드를 그린 뒤에 따로 묻는다 -->
+                        <button th:if="${v.documents() > 0}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
+                                th:attr="data-left=${versionRows[0].name()},data-right=${v.name()}"
+                                onclick="openLinkDialog(this.dataset.left, this.dataset.right)"><span th:text="#{link.btn.open}">문서 잇기</span>
+                            <span class="badge text-bg-warning" th:attr="hx-get=@{/admin/versions/links/count(version=${v.name()})}" hx-trigger="load"></span></button>
+                    </th:block>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported}" th:attr="data-version=${v.name()}"
                             onclick="openVersionDialog('rename', this.dataset.version)" th:text="#{version.btn.rename}">이름 바꾸기</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported or v.documents() == 0}"

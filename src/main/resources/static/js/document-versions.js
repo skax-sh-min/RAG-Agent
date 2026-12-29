@@ -8,10 +8,29 @@ let versionTaskDone = false;
 
 /** @param action rename | move   @param to 새 이름을 이미 받았으면(첫 버전 나누기) — 서버가 미리보기까지 그려 준다 */
 function openVersionDialog(action, from, to) {
-    const query = new URLSearchParams({ action, from, to: to || '' });
-    htmx.ajax('GET', '/admin/versions/dialog?' + query, { target: '#version-modal-body', swap: 'innerHTML' })
+    openVersionModal('/admin/versions/dialog?' + new URLSearchParams({ action, from, to: to || '' }));
+}
+
+function openVersionModal(url) {
+    htmx.ajax('GET', url, { target: '#version-modal-body', swap: 'innerHTML' })
         .then(() => bootstrap.Modal.getOrCreateInstance(document.getElementById('versionModal')).show());
 }
+
+/** 두 버전의 같은 문서 잇기 — fragments/doc-links */
+function openLinkDialog(left, right) {
+    openVersionModal('/admin/versions/links?' + new URLSearchParams({ left, right }));
+}
+
+/** 기본 버전을 바꾸기 전 점검 — 바꾸기는 그 안의 버튼이 한다 */
+function openVersionCheck(name) {
+    openVersionModal('/admin/versions/check?' + new URLSearchParams({ name }));
+}
+
+// 이은 표시는 문서 목록에, 후보 수는 버전 카드에 있다
+document.body.addEventListener('doc-links-changed', () => {
+    htmx.ajax('GET', '/ui/documents/list', { target: '#doc-table-body', swap: 'outerHTML' });
+    htmx.trigger(document.body, 'versions-changed');
+});
 
 async function startVersionTask(form) {
     if (versionTaskRunning) return;

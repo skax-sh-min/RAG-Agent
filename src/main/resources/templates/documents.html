@@ -1254,9 +1254,8 @@
             .then(r => r.ok ? r.json() : null)
             .then(versions => {
                 if (!Array.isArray(versions) || !versions.length) return;
-                const changed = versions.length !== versionSelect.options.length - 1;
                 renderVersions(versions);
-                if (changed) htmx.trigger(document.body, 'versions-changed');
+                htmx.trigger(document.body, 'versions-changed');      // 카드의 문서 · 청크 수와 잇기 후보도 달라졌다
             })
             .catch(() => {});
     }

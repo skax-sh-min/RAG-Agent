@@ -99,10 +99,38 @@ public class DocRegistry {
         return jdbc.update("UPDATE doc_registry SET edition = ? WHERE doc_id = ?", edition, docId);
     }
 
-    /** 내용이 바뀌어 새 id 가 된 문서에 앞 문서의 판을 잇는다. */
-    public void carryEdition(String fromDocId, String toDocId) {
+    /** 내용이 바뀌어 새 id 가 된 문서에 앞 문서의 판과 이은 문서를 잇는다 — 앞 문서의 행은 곧 지워진다. */
+    public void carryLabels(String fromDocId, String toDocId) {
         jdbc.update("UPDATE doc_registry SET edition = (SELECT edition FROM doc_registry WHERE doc_id = ?) WHERE doc_id = ? AND edition IS NULL",
                 fromDocId, toDocId);
+        String family = families().get(fromDocId);
+        if (family == null) return;
+        // 한 버전에 같은 문서는 하나만(유일 색인) — 먼저 놓고 나서 잡는다
+        jdbc.update("UPDATE doc_registry SET family_id = NULL WHERE doc_id = ?", fromDocId);
+        jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id = ? AND family_id IS NULL", family, toDocId);
+    }
+
+    // ── 버전이 다른 같은 문서 (DOCUMENT_VERSION_DESIGN §7.1) ─────────────────────────────────
+
+    /** 문서 id → 묶음. 이은 문서만. */
+    public Map<String, String> families() {
+        Map<String, String> out = new HashMap<>();
+        jdbc.query("SELECT doc_id, family_id FROM doc_registry WHERE family_id IS NOT NULL",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> out.put(rs.getString(1), rs.getString(2)));
+        return out;
+    }
+
+    /**
+     * 두 문서를 한 묶음으로. 한 버전에 같은 문서가 둘이 되면 유일 색인이 막는다(확인은 {@code DocumentFamilyService} 가 먼저 한다).
+     *
+     * @param merged 없어지는 묶음 — 그 문서들도 {@code family} 로 온다. 없으면 {@code null}
+     */
+    public void link(String family, String docId, String other, String merged) {
+        jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id IN (?, ?) OR family_id = ?", family, docId, other, merged);
+    }
+
+    public void unlink(String docId) {
+        jdbc.update("UPDATE doc_registry SET family_id = NULL WHERE doc_id = ?", docId);
     }
 
     /** 지금 색인의 검색용 글이 어느 이름으로 만들어졌는가 — {@code null} 이면 원본 파일명. */
