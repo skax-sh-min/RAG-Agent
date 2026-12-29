@@ -816,14 +816,27 @@ public class DocumentIndexer {
         }
     }
 
+    /**
+     * 이 파일의 문서 id. <b>같은 버전에 같은 파일이 이미 있으면 그 문서의 id</b> 다(DOCUMENT_VERSION_DESIGN §4.4) — id 는 만들 때의 버전을 담고
+     * 있어, 다른 버전으로 옮긴 문서를 이름만으로 다시 계산하면 동기화가 새 문서로 알고 전부 다시 색인한다.
+     *
+     * <p>없으면 새로 만든다. 옮겨 간 문서가 이 버전에서 만들 id 를 이미 쓰고 있을 수 있어(9.0 에서 10.0 으로 옮긴 뒤 같은 파일을 9.0 에 다시
+     * 올린다), 다른 문서가 쓰는 id 는 건너뛴다 — 그대로 쓰면 그 문서의 행을 덮는다.
+     */
     private String documentId(String filename, String sha256, String version) {
-        String legacy = filename + "_" + sha256.substring(0, 8);
-        String scoped = filename + "_" + versionKey(version).substring(0, 16) + "-" + sha256.substring(0, 8);
-        if (!DocumentVersion.usesRootFolder(version)) return scoped;
-        if (docRegistry.findByDocId(scoped, DocRegistry.SHARED).isPresent()) return scoped;
-        var existing = docRegistry.findByDocId(legacy, DocRegistry.SHARED);
-        return existing.map(row -> row.version().equals(version) && row.sha256().equals(sha256))
-                .orElse(true) ? legacy : scoped;
+        java.util.Optional<String> here = docRegistry.findDocIdOfFile(filename, sha256, version);
+        if (here.isPresent()) return here.get();
+        String content = sha256.substring(0, 8);
+        if (DocumentVersion.usesRootFolder(version) && isFree(filename + "_" + content)) return filename + "_" + content;
+        for (int n = 0; ; n++) {
+            String key = versionKey(n == 0 ? version : version + "\n" + n).substring(0, 16);
+            String id = filename + "_" + key + "-" + content;
+            if (isFree(id)) return id;
+        }
+    }
+
+    private boolean isFree(String docId) {
+        return docRegistry.findByDocId(docId, DocRegistry.SHARED).isEmpty();
     }
 
     private static boolean isSupportedExtension(String filename) {

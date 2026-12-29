@@ -323,6 +323,16 @@ public class DocRegistry {
                 String.class, imageId.length(), imageId);
     }
 
+    /**
+     * 이 버전에 <b>같은 파일</b>(원본 이름과 내용)로 등록된 문서. id 는 만들 때의 버전을 담고 있어 문서를 다른 버전으로 옮기면 id 로는 알아볼 수
+     * 없다 — 색인이 끝난 행을 먼저 고른다.
+     */
+    public Optional<String> findDocIdOfFile(String filename, String sha256, String version) {
+        return jdbc.queryForList("SELECT doc_id FROM doc_registry WHERE sha256 = ? AND version = ? AND user_id = ? "
+                        + "ORDER BY chunks > 0 DESC, doc_id", String.class, sha256, version, SHARED)
+                .stream().filter(id -> filenameFromDocId(id).equals(filename)).findFirst();
+    }
+
     public Optional<String> findStaleDocId(String filename, String newDocId, String version, String userId) {
         return jdbc.query(
                 "SELECT doc_id FROM doc_registry WHERE version = ? AND user_id = ?",
