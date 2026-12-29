@@ -268,7 +268,8 @@ public class AdminController {
                         // 요약·키워드의 단일 출처는 이 컬럼들이다 — 청크 화면의 같은 이름 칸은
                         // 재임베딩마다 여기서 다시 쓰이는 사본이라 거기서는 읽기 전용이다.
                         "summary",  row.summary()  == null ? "" : row.summary(),
-                        "keywords", row.keywords() == null ? "" : row.keywords())))
+                        "keywords", row.keywords() == null ? "" : row.keywords(),
+                        "docVersions", row.docVersionList())))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
@@ -288,8 +289,13 @@ public class AdminController {
         String newQuestion = body.get("question") instanceof String q ? q : null;
         String newSummary  = body.get("summary")  instanceof String s ? s : null;
         String newKeywords = body.get("keywords") instanceof String s ? s : null;
+        // 적용 버전은 검색이 표에서 바로 읽는 값이라 재임베딩과 무관하다. 이름이 틀리면 아무것도 저장하기 전에 400.
+        java.util.List<String> docVersions = CuratedSubmissionController.stringList(body.get("docVersions"));
+        if (docVersions != null && !curatedQaService.updateScope(id, versions.toScope(docVersions))) {
+            return ResponseEntity.notFound().build();
+        }
         boolean updated = curatedQaService.updateEntry(id, newQuestion, newAnswer, newSummary, newKeywords);
-        return updated ? ResponseEntity.ok().build() : ResponseEntity.notFound().build();
+        return updated || docVersions != null ? ResponseEntity.ok().build() : ResponseEntity.notFound().build();
     }
 
     /**
@@ -524,6 +530,7 @@ public class AdminController {
                             "title",  s.title(),
                             "body",   s.body(),
                             "tags",   s.tags() == null ? "" : s.tags(),
+                            "docVersions", s.docVersionList(),
                             "author", s.authorUserId(),
                             "status", s.displayStatus(),
                             // 승인 시 몇 개 청크로 나뉘는지 미리 보여준다(승인 후에는 실제 생성된 개수).
@@ -550,6 +557,14 @@ public class AdminController {
      * of an answer prompt — the review UI shows the body in full for exactly that reason, and there
      * is deliberately no bulk-approve or auto-approve path.
      */
+    /** 문서 버전의 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     /** 준비 상태 — 없으면(슬라이스 테스트) 검사하지 않는다. 생성자가 길어 세터 주입. */
     private com.example.ragagent.readiness.FeatureReadinessService readiness;
 
@@ -571,7 +586,9 @@ public class AdminController {
         List<String> tags = (body != null && body.get("tags") instanceof String s)
                 ? com.example.ragagent.model.TagUtils.parseTagList(s) : null;
 
-        return submissionService.approve(id, currentUser.userId(), title, text, tags)
+        java.util.List<String> docVersions = body == null ? null : CuratedSubmissionController.stringList(body.get("docVersions"));
+
+        return submissionService.approve(id, currentUser.userId(), title, text, tags, docVersions)
                 .map(curatedId -> ResponseEntity.ok(Map.<String, Object>of("curatedId", curatedId)))
                 .orElseGet(() -> ResponseEntity.status(409).body(Map.<String, Object>of(
                         "status", "not_pending",

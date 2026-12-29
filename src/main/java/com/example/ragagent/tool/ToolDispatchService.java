@@ -90,6 +90,19 @@ public class ToolDispatchService {
                 (System.nanoTime() - startedAtNanos) / 1_000_000);
     }
 
+    /** 관리자 화면 링크에 싣는 이 대화의 문서 버전 — 버전이 하나뿐이면 싣지 않는다(고를 것이 없다). */
+    private String versionParam(AgentState state) {
+        return versions.multiple() && state.version() != null ? "&version=" + enc(state.version()) : "";
+    }
+
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     /**
      * @return 성공이면 {@code retrievedDocs} 에 Tool 결과 문서 하나가 실리고 {@code sources} 는 빈 채 {@link AgentState#toolPlan()} 이 남는다. 실패면
      *         {@code toolPlan} 이 {@code null} 이고 나머지는 그대로다 — 호출자(그래프)는 그것으로 {@code RETRIEVAL} 로 갈라진다
@@ -99,7 +112,7 @@ public class ToolDispatchService {
         if (plan == null) return state;
         long startedAt = System.nanoTime();
         // 호출자는 서버가 정한다 — 요청 스레드에서 구해 상태에 실린 관리자 여부(모델이 만든 인자·이름은 권한을 넓히지 못한다).
-        ToolCaller caller = new ToolCaller(state.userId(), state.callerAdmin(), "chat");
+        ToolCaller caller = new ToolCaller(state.userId(), state.callerAdmin(), "chat", state.version());
         try {
             if (plan.isExpiredConfirmation()) {
                 return expiredAnswer(state, plan);   // 아무것도 부르지 않는다
@@ -185,7 +198,7 @@ public class ToolDispatchService {
             pending.put(state.userId(), state.threadId(), new PendingChangeConfirmations.Pending(instruction.isEmpty() ? from + " → " + to : instruction, from, to));
             log.info("[TOOL] 유지보수 되묻기 user={} thread={}", state.userId(), state.threadId());
             return fixedAnswer(state, text("chat.answer.change-ask", "「{0}」을(를) 「{1}」(으)로 바꾸는 수정안을 만들까요? 만들려면 네 라고 답해 주세요. "
-                    + "옵션은 {2} 에서 직접 요청하세요.", state, from, to, "/admin/change-jobs?from=" + enc(from) + "&to=" + enc(to)));
+                    + "옵션은 {2} 에서 직접 요청하세요.", state, from, to, "/admin/change-jobs?from=" + enc(from) + "&to=" + enc(to) + versionParam(state)));
         }
         String json = MAPPER.createObjectNode().put("instruction", instruction.isEmpty() ? from + " → " + to : instruction)
                 .put("from", from).put("to", to).toString();
@@ -220,6 +233,7 @@ public class ToolDispatchService {
             StringBuilder link = new StringBuilder("/admin/change-jobs?type=").append(enc(intent.type()))
                     .append("&subject=").append(enc(intent.subject() == null ? "" : intent.subject()));
             if (intent.content() != null) link.append("&content=").append(enc(intent.content()));
+            link.append(versionParam(state));
             return fixedAnswer(state, text("chat.answer.edit-form-only." + intent.type(), intent.type().equals(EditIntent.REMOVE)
                             ? "「{0}」에 대한 설명을 지우는 요청은 채팅으로 받지 않습니다 — 원문을 지우는 수정이라 관리자 화면에서 유형을 직접 고르고 수정안을 하나씩 확인해야 합니다: [{1}]({1})"
                             : "「{0}」의 설명을 고치는 요청은 채팅으로 받지 않습니다 — 원문을 바꾸는 수정이라 관리자 화면에서 유형을 직접 고르고 수정안을 하나씩 확인해야 합니다: [{1}]({1})",
@@ -229,7 +243,7 @@ public class ToolDispatchService {
             pending.put(state.userId(), state.threadId(), new PendingChangeConfirmations.Pending(question, intent.from(), intent.to()));
             return fixedAnswer(state, text("chat.answer.change-ask", "「{0}」을(를) 「{1}」(으)로 바꾸는 수정안을 만들까요? 만들려면 네 라고 답해 주세요. "
                     + "옵션은 {2} 에서 직접 요청하세요.", state, intent.from(), intent.to(),
-                    "/admin/change-jobs?from=" + enc(intent.from()) + "&to=" + enc(intent.to())));
+                    "/admin/change-jobs?from=" + enc(intent.from()) + "&to=" + enc(intent.to()) + versionParam(state)));
         }
         pending.put(state.userId(), state.threadId(), new PendingChangeConfirmations.Pending(question, null, null,
                 intent.type(), intent.subject(), intent.content(), intent.replacement()));

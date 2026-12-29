@@ -1,5 +1,6 @@
 package com.example.ragagent.service;
 
+import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.model.TextHash;
 import org.springframework.ai.chroma.vectorstore.ChromaApi;
 import org.springframework.ai.chroma.vectorstore.ChromaVectorStore;
@@ -22,7 +23,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public class VectorStoreRegistry {
 
     private static final int MAX_NAME_LEN = 63;
-    private static final String FALLBACK_VERSION = "latest";
 
     private final ConcurrentHashMap<String, ChromaVectorStore> stores = new ConcurrentHashMap<>();
     private final ChromaApi chromaApi;
@@ -54,7 +54,7 @@ public class VectorStoreRegistry {
         uid = uid.substring(0, Math.min(8, uid.length()));
         if (uid.isBlank()) uid = "anon";
 
-        String raw = (version == null || version.isBlank()) ? FALLBACK_VERSION : version;
+        String raw = (version == null || version.isBlank()) ? DocumentVersion.LATEST : version;
         String ver = raw.replaceAll("[^a-zA-Z0-9._\\-]", "_");
         // Chroma 가 받지 않는 글자를 바꿨으면 원래 이름의 해시를 붙인다 — 안 그러면 '개발' 과 '운영' 이 한 컬렉션이 된다
         if (!ver.equals(raw)) ver = ver.substring(0, Math.min(30, ver.length())) + "_" + TextHash.sha256(raw).substring(0, 12);

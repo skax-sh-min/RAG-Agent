@@ -91,19 +91,31 @@ class RagServiceTest {
     }
 
     @Test
-    @DisplayName("listVersions — 중복 제거 + 공백 버전 무시 + latest 항상 포함 + 정렬")
-    void listVersions_distinctSortedAndAlwaysIncludesLatest() {
-        Set<Map.Entry<String, DocRegistry.DocRegistryEntry>> entries = new LinkedHashSet<>(List.of(
-                new AbstractMap.SimpleEntry<>("a", entry("a", "2.0", "t", 1)),
-                new AbstractMap.SimpleEntry<>("b", entry("b", "1.0", "t", 1)),
-                new AbstractMap.SimpleEntry<>("c", entry("c", "1.0", "t", 1)), // 중복
-                new AbstractMap.SimpleEntry<>("d", entry("d", "", "t", 1))      // 공백 버전 무시
-        ));
-        when(docRegistry.entries(DocRegistry.SHARED)).thenReturn(entries);
+    @DisplayName("listVersions — 버전 목록(doc_version)을 그대로, 기본 버전이 앞")
+    void listVersions_readsTheVersionList() {
+        DocumentVersions versions = mock(DocumentVersions.class);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        service.setDocumentVersions(versions);
 
-        List<String> versions = service.listVersions();
+        assertThat(service.listVersions()).containsExactly("9.0", "10.0");
+    }
 
-        assertThat(versions).containsExactly("1.0", "2.0", "latest");
+    @Test
+    @DisplayName("새 이름으로 색인하면 버전 목록에 더한다 — 문서가 남지 않았으면(실패한 업로드의 오타) 더하지 않는다")
+    void indexingRegistersTheVersionOnlyWhenADocumentExists() throws Exception {
+        DocumentVersions versions = mock(DocumentVersions.class);
+        when(versions.names()).thenReturn(List.of("latest"));
+        service.setDocumentVersions(versions);
+        when(docRegistry.hasDocuments("10.0")).thenReturn(true);
+        when(docRegistry.hasDocuments("1O.0")).thenReturn(false);
+
+        service.indexDocument("u1", Path.of("/tmp/a.md"), "10.0");
+        when(indexer.index(any())).thenThrow(new IllegalStateException("임베딩 실패"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.indexDocument("u1", Path.of("/tmp/a.md"), "1O.0"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(versions).register("10.0");
+        verify(versions, org.mockito.Mockito.never()).register("1O.0");
     }
 
     @Test
@@ -271,57 +283,6 @@ class RagServiceTest {
         verifyNoInteractions(vectorStore, keywordRepo);
     }
 
-    @Test
-    @DisplayName("updateDisplayName — UPDATE가 1행에 영향 → 갱신 후 재조회한 DocumentInfo(실제 DB 상태)를 반환한다")
-    void updateDisplayName_updatesAndReturnsRefetchedEntry() {
-        when(docRegistry.updateDisplayName("doc1", DocRegistry.SHARED, "별칭")).thenReturn(1);
-        DocRegistry.DocRegistryEntry updated = new DocRegistry.DocRegistryEntry(
-                "sha", "v2", "2026-01-01T00:00:00Z", 3, List.of("doc1"), List.of(), null, "별칭");
-        when(docRegistry.findByDocId("doc1", DocRegistry.SHARED)).thenReturn(java.util.Optional.of(updated));
-
-        DocumentInfo result = service.updateDisplayName("u1", "doc1", "  별칭  ");
-
-        assertThat(result.displayName()).isEqualTo("별칭");
-        verify(docRegistry).updateDisplayName("doc1", DocRegistry.SHARED, "별칭");
-    }
-
-    @Test
-    @DisplayName("updateDisplayName — UPDATE가 0행에 영향(존재하지 않는 문서) → IllegalArgumentException, 재조회하지 않는다")
-    void updateDisplayName_zeroRowsAffected_throwsWithoutRefetch() {
-        // Regression: the pre-fix version pre-checked existence with a SELECT, then returned the
-        // requested name unconditionally without ever checking whether the UPDATE itself affected
-        // any rows — a write that silently no-oped still reported success with the new name, which
-        // reverted on the next page load. The UPDATE's own row count is now the sole existence check.
-        when(docRegistry.updateDisplayName("missing", DocRegistry.SHARED, "별칭")).thenReturn(0);
-
-        assertThatThrownBy(() -> service.updateDisplayName("u1", "missing", "별칭"))
-                .isInstanceOf(IllegalArgumentException.class);
-        verify(docRegistry, never()).findByDocId(anyString(), anyString());
-    }
-
-    @Test
-    @DisplayName("updateDisplayName — 공백만 있는 이름은 null(해제)로 저장되고 반환된다")
-    void updateDisplayName_blankClearsOverride() {
-        when(docRegistry.updateDisplayName("doc1", DocRegistry.SHARED, null)).thenReturn(1);
-        DocRegistry.DocRegistryEntry cleared = new DocRegistry.DocRegistryEntry(
-                "sha", "v2", "2026-01-01T00:00:00Z", 3, List.of("doc1"), List.of(), null, null);
-        when(docRegistry.findByDocId("doc1", DocRegistry.SHARED)).thenReturn(java.util.Optional.of(cleared));
-
-        DocumentInfo result = service.updateDisplayName("u1", "doc1", "   ");
-
-        assertThat(result.displayName()).isNull();
-        verify(docRegistry).updateDisplayName("doc1", DocRegistry.SHARED, null);
-    }
-
-    @Test
-    @DisplayName("updateDisplayName — 200자 초과 → IllegalArgumentException, DB 접근 없음")
-    void updateDisplayName_tooLong_throwsBeforeAnyDbCall() {
-        String tooLong = "a".repeat(201);
-
-        assertThatThrownBy(() -> service.updateDisplayName("u1", "doc1", tooLong))
-                .isInstanceOf(IllegalArgumentException.class);
-        verifyNoInteractions(docRegistry);
-    }
 
     @Test
     @DisplayName("isSupportedExtension — 대소문자 무관 지원 확장자 판별")
@@ -349,8 +310,45 @@ class RagServiceTest {
         assertThat(work.describe()).isEmpty();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.syncDirectory("u1", "latest")).hasMessage("disk");
         assertThat(work.describe()).isEmpty();
-        svc.indexUpload("u1", tmp.resolve("a"), tmp.resolve("a.md"), "latest", List.of(), false, false, false, e -> {}, () -> {});
+        svc.indexUpload("u1", tmp.resolve("a"), tmp.resolve("a.md"), "latest", List.of(), false, false, false, com.example.ragagent.ingestion.CarryOver.Previous.AUTO, null, e -> {}, () -> {});
         assertThat(work.describe()).isEmpty();
         assertThat(seen).containsExactly("문서 폴더 동기화 중 (1개)", "문서 폴더 동기화 중 (1개)", "문서 인덱싱 중 (1개)");
+    }
+
+    @Test
+    @DisplayName("새 판으로 바꾸기 — 옛 원본은 backup/ 으로 가고 새 파일만 남는다(이름이 같아도, 달라도). 이 버전에 없는 문서는 바꿀 수 없다")
+    void replacingADocument_archivesTheOldSource(@TempDir Path tmp) throws Exception {
+        AppProperties props = mock(AppProperties.class);
+        when(props.dataDir()).thenReturn(tmp.toString());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        Path docs = Files.createDirectories(tmp.resolve("documents"));
+        when(indexer.index(any(), any())).thenAnswer(i -> {
+            ((DocumentIndexer.UploadPublication) i.getArgument(1)).publishSource();
+            return new com.example.ragagent.model.DocumentInfo("new.md_1", "new.md", null, "latest", 1, "", "", List.of(), List.of());
+        });
+        for (String next : List.of("guide.md", "guide v2.md")) {
+            Path old = Files.writeString(docs.resolve("guide.md"), "옛 " + next);
+            when(docRegistry.findByDocId("guide.md_a1b2c3d4", DocRegistry.SHARED)).thenReturn(Optional.of(new DocRegistry.DocRegistryEntry(
+                    DocumentIndexer.computeSha256(old), "latest", "", 1, List.of("c"), List.of())));
+            Path staged = Files.writeString(tmp.resolve("staged"), "새 " + next);
+
+            svc.indexUpload("u1", staged, docs.resolve(next), "latest", List.of(), false, false, false, com.example.ragagent.ingestion.CarryOver.Previous.AUTO,
+                    "guide.md_a1b2c3d4", e -> {}, () -> {});
+
+            assertThat(docs.resolve(next)).hasContent("새 " + next);
+            try (var files = Files.list(docs)) {
+                assertThat(files.filter(Files::isRegularFile)).containsExactly(docs.resolve(next));
+            }
+            Files.delete(docs.resolve(next));
+            try (var files = Files.list(docs.resolve("backup"))) {
+                for (Path f : files.toList()) {
+                    assertThat(f).hasContent("옛 " + next);
+                    Files.delete(f);
+                }
+            }
+        }
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> svc.indexUpload("u1", tmp.resolve("x"), docs.resolve("x.md"), "10.0", List.of(), false, false, false,
+                com.example.ragagent.ingestion.CarryOver.Previous.AUTO, "guide.md_a1b2c3d4", e -> {}, () -> {})).hasMessageContaining("이 버전에 없습니다");
     }
 }

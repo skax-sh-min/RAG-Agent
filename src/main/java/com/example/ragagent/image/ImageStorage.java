@@ -259,6 +259,32 @@ public class ImageStorage {
         return Files.isRegularFile(originalsRoot().resolve(ref.dir()).resolve(ref.file()).normalize());
     }
 
+    /** 떠 둔 원본의 내용 — 앱에서 바꾼 적이 없으면 비어 있다. */
+    public Optional<byte[]> original(ImageRef ref) {
+        Path file = originalsRoot().resolve(ref.dir()).resolve(ref.file()).normalize();
+        if (!file.startsWith(originalsRoot()) || !Files.isRegularFile(file)) return Optional.empty();
+        try {
+            return Optional.of(Files.readAllBytes(file));
+        } catch (IOException e) {
+            log.warn("[IMAGE] 떠 둔 원본을 읽지 못했다: {} — {}", ref.path(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /** 앱에서 바꾼 그림을 새 판으로 옮길 때 그 원본도 함께 — 이미 있으면 두고, 못 써도 그림은 그대로다. */
+    public void saveOriginals(String dir, java.util.Map<String, byte[]> files) {
+        files.forEach((file, content) -> {
+            Path target = originalsRoot().resolve(dir).resolve(file).normalize();
+            if (!target.startsWith(originalsRoot()) || Files.exists(target)) return;
+            try {
+                Files.createDirectories(target.getParent());
+                Files.write(target, content);
+            } catch (IOException e) {
+                log.warn("[IMAGE] 원본을 떠 두지 못했다: {}/{} — {}", dir, file, e.getMessage());
+            }
+        });
+    }
+
     /** {@code dir} 의 그림을 <b>양쪽 모두에서</b> 지운다 — 문서 삭제(그 {@code dir} 을 쓰는 마지막 문서일 때). 떠 둔 원본도 함께. */
     public void deleteDir(String dir) {
         deleteDir(dir, ImageLocation.LOCAL);

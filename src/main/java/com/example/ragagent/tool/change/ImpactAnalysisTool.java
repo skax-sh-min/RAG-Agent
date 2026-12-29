@@ -44,7 +44,7 @@ public class ImpactAnalysisTool {
         ToolCaller caller = ToolCaller.from(context);
         guard.require(caller, ToolAccess.PUBLIC, "analyzeImpact");
         try {
-            ImpactAnalysisWorkflow.Started s = workflow.start(caller.userId(), subject, changeNote, Locale.KOREAN);
+            ImpactAnalysisWorkflow.Started s = workflow.start(caller.userId(), guard.versionOf(caller), subject, changeNote, Locale.KOREAN);
             return new Started(s.jobId(), s.status());
         } catch (IllegalStateException busy) {
             return new Started(0, STATUS_BUSY);

@@ -57,7 +57,43 @@ class QuestionReuseServiceTest {
         // c2는 이미 수정되어 해시가 바뀌었지만 검증 대상이 아니다.
         when(repo.currentChunkHashes(java.util.Set.of("c1"))).thenReturn(java.util.Map.of("c1", "h1"));
 
-        assertThat(service.validateTurn(7L).reusable()).isTrue();
+        assertThat(service.validateTurn(7L, "latest").reusable()).isTrue();
+    }
+
+    @Test
+    @DisplayName("근거 청크가 지금 그 버전에 없으면 재사용하지 않는다 — 문서를 옮겼거나 큐레이션의 적용 버전을 바꾼 경우")
+    void validateTurn_blocksWhenEvidenceLeftTheVersion() {
+        QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
+        com.example.ragagent.repository.CuratedQaRepository curated = mock(com.example.ragagent.repository.CuratedQaRepository.class);
+        QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
+        service.setCuratedRepository(curated);
+        when(repo.findAllSourceRefs(7L)).thenReturn(List.of(
+                new QuestionReuseRepository.SourceSnapshot("c1", "d1", "h1"),
+                new QuestionReuseRepository.SourceSnapshot("curated-3", "curated:3", "h3")));
+        when(repo.currentChunkHashes(java.util.Set.of("c1", "curated-3"))).thenReturn(java.util.Map.of("c1", "h1", "curated-3", "h3"));
+        when(repo.currentChunkVersions(java.util.Set.of("c1", "curated-3")))
+                .thenReturn(java.util.Map.of("c1", "9.0", "curated-3", "curated"));
+
+        assertThat(service.validateTurn(7L, "9.0").reusable()).isTrue();     // 적용 버전이 없는 큐레이션 = 모든 버전
+        assertThat(service.validateTurn(7L, "10.0").reusable()).isFalse();
+
+        when(curated.scopesOf(java.util.Set.of(3L))).thenReturn(java.util.Map.of(3L, "10.0"));
+        assertThat(service.validateTurn(7L, "9.0").reusable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("누를 때 다른 버전의 턴이면 재사용하지 않는다 — 목록을 본 뒤 버전이 달라졌을 수 있다")
+    void reuseLookup_rejectsAnotherVersion() {
+        QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
+        QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
+        when(repo.findTurnForReuse(5L)).thenReturn(new QuestionReuseRepository.CandidateTurn(
+                5L, "u2", "t2", "sqlite 연결 설정 방법", "a", "2026-09-19 10:00:00", "N", false, "", null, false, "9.0"));
+
+        QuestionReuseService.ReuseLookup out = service.reuseLookup(5L, "10.0");
+
+        assertThat(out.reusable()).isFalse();
+        assertThat(out.reason()).contains("다른 버전");
+        assertThat(out.question()).isEqualTo("sqlite 연결 설정 방법");   // 일반 질의로 이어진다
     }
 
     @Test
@@ -71,7 +107,7 @@ class QuestionReuseServiceTest {
                 new QuestionReuseRepository.SourceSnapshot("c2", "d1", "h2", 0.0, "active")));
         when(repo.currentChunkHashes(java.util.Set.of("c1"))).thenReturn(java.util.Map.of("c1", "CHANGED"));
 
-        assertThat(service.validateTurn(8L).reusable()).isFalse();
+        assertThat(service.validateTurn(8L, "latest").reusable()).isFalse();
     }
 
     @Test
@@ -86,7 +122,7 @@ class QuestionReuseServiceTest {
         when(repo.currentChunkHashes(java.util.Set.of("c1", "c2")))
                 .thenReturn(java.util.Map.of("c1", "h1", "c2", "CHANGED"));
 
-        assertThat(service.validateTurn(9L).reusable()).isFalse();
+        assertThat(service.validateTurn(9L, "latest").reusable()).isFalse();
     }
 
     @Test
@@ -95,7 +131,7 @@ class QuestionReuseServiceTest {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
 
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(
                         new QuestionReuseRepository.CandidateTurn(12L, "u1", "t1", "Spring Boot 설정 방법", "a1", "2026-08-05 10:00:00"),
                         new QuestionReuseRepository.CandidateTurn(11L, "u1", "t2", "spring   boot   설정 방법", "a2", "2026-08-05 09:00:00"),
@@ -109,7 +145,7 @@ class QuestionReuseServiceTest {
                 .thenReturn(java.util.Map.of("c1", "h1"));
 
         List<QuestionReuseService.Suggestion> suggestions =
-                service.suggest("u1", null, "spring", 10);
+                service.suggest("u1", null, "latest", "spring", 10);
 
         assertThat(suggestions).hasSize(2);
         assertThat(suggestions.get(0).question()).isEqualTo("Spring Boot 설정 방법");
@@ -128,7 +164,7 @@ class QuestionReuseServiceTest {
                 + "특히 인증서 갱신, 비밀값 교체, 감사 로그 보존 기간까지 운영자가 매달 확인해야 할 항목을 빠짐없이 정리해 주세요";
         assertThat(longQuestion.length()).isGreaterThan(QuestionReuseService.MAX_SUGGESTION_QUESTION_LENGTH);
 
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(
                         new QuestionReuseRepository.CandidateTurn(20L, "u1", "t1", longQuestion, "a1", "2026-08-05 10:00:00"),
                         new QuestionReuseRepository.CandidateTurn(19L, "u1", "t2", "로그인 오류 401 원인", "a2", "2026-08-05 09:00:00")
@@ -141,7 +177,7 @@ class QuestionReuseServiceTest {
                 .thenReturn(java.util.Map.of("c1", "h1"));
 
         List<QuestionReuseService.Suggestion> suggestions =
-                service.suggest("u1", null, "로그인", 10);
+                service.suggest("u1", null, "latest", "로그인", 10);
 
         assertThat(suggestions).hasSize(1);
         assertThat(suggestions.get(0).question()).isEqualTo("로그인 오류 401 원인");
@@ -156,11 +192,11 @@ class QuestionReuseServiceTest {
         String question = "Spring Boot에서 보안 설정을 운영 환경에서 단계별로 점검하는 상세 절차와 확인 항목을 알려주세요";
         assertThat(question.length()).isBetween(51, 100);
         stubReusable(repo, 21L);
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(new QuestionReuseRepository.CandidateTurn(
                         21L, "u1", "t1", question, "a1", "2026-08-05 10:00:00")));
 
-        assertThat(service.suggest("u1", null, "보안 설정", 10))
+        assertThat(service.suggest("u1", null, "latest", "보안 설정", 10))
                 .extracting(QuestionReuseService.Suggestion::question).containsExactly(question);
     }
 
@@ -174,14 +210,14 @@ class QuestionReuseServiceTest {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
         stubReusable(repo, 22L);
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(new QuestionReuseRepository.CandidateTurn(
                         22L, "u1", "t1", "그거 왜 안 돼?", "a1", "2026-08-05 10:00:00",
                         "N", false, "", "MCI 연동 타임아웃 오류는 왜 발생하나요?")));
 
         assertThat(QuestionReuseService.isDirectiveOnlyQuestion("그거 왜 안 돼?"))
                 .as("원문만으로는 지시어뿐이라 추천에서 빠지던 질문").isTrue();
-        assertThat(service.suggest("u1", null, "타임아웃", 10))
+        assertThat(service.suggest("u1", null, "latest", "타임아웃", 10))
                 .extracting(QuestionReuseService.Suggestion::question)
                 .containsExactly("MCI 연동 타임아웃 오류는 왜 발생하나요?");
     }
@@ -192,13 +228,13 @@ class QuestionReuseServiceTest {
     void suggest_usesOnlyTheHeadOfALongInput() {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt())).thenReturn(List.of());
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt())).thenReturn(List.of());
 
         String longInput = "?".repeat(17_500);   // 내용어가 없어 입력 전체가 키워드 하나로 간다
-        service.suggest("u1", null, longInput, 10);
+        service.suggest("u1", null, "latest", longInput, 10);
 
         org.mockito.ArgumentCaptor<List<String>> keywords = org.mockito.ArgumentCaptor.captor();
-        org.mockito.Mockito.verify(repo).findSuggestionCandidates(keywords.capture(), anyString(), any(), anyInt());
+        org.mockito.Mockito.verify(repo).findSuggestionCandidates(keywords.capture(), anyString(), any(), any(), anyInt());
         assertThat(keywords.getValue()).allSatisfy(k ->
                 assertThat(k.length()).isLessThanOrEqualTo(QuestionReuseService.SUGGEST_MAX_QUERY_CHARS));
     }
@@ -214,7 +250,7 @@ class QuestionReuseServiceTest {
                 23L, "u1", "t1", "그거 어떻게 설정해?", "답변", "2026-08-05 10:00:00",
                 "N", false, "", "MCI 연동 타임아웃은 어떻게 설정하나요?"));
 
-        QuestionReuseService.ReuseLookup lookup = service.reuseLookup(23L);
+        QuestionReuseService.ReuseLookup lookup = service.reuseLookup(23L, "latest");
 
         assertThat(lookup.reusable()).isTrue();
         assertThat(lookup.question()).isEqualTo("MCI 연동 타임아웃은 어떻게 설정하나요?");
@@ -234,7 +270,7 @@ class QuestionReuseServiceTest {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
 
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(
                         new QuestionReuseRepository.CandidateTurn(30L, "u1", "t1", "캐시 설정 방법", "원본 답변", "2026-08-06 10:00:00")
                 ));
@@ -246,7 +282,7 @@ class QuestionReuseServiceTest {
                 .thenReturn(java.util.Map.of("c1", "h1"));
 
         List<QuestionReuseService.Suggestion> suggestions =
-                service.suggest("admin", null, "캐시", 8);
+                service.suggest("admin", null, "latest", "캐시", 8);
 
         assertThat(suggestions).hasSize(1);
         assertThat(suggestions.get(0).question()).isEqualTo("캐시 설정 방법");
@@ -269,7 +305,7 @@ class QuestionReuseServiceTest {
                 .thenReturn(java.util.Map.of("c1", "h1"));
 
         QuestionReuseService.ReuseLookup lookup =
-                service.reuseLookup(55L);
+                service.reuseLookup(55L, "latest");
 
         assertThat(lookup.reusable()).isTrue();
         assertThat(lookup.answer()).isEqualTo("원본 turn 답변");
@@ -299,7 +335,7 @@ class QuestionReuseServiceTest {
                 .thenReturn(java.util.Map.of("c1", "h1"));
 
         QuestionReuseService.ReuseLookup lookup =
-                service.reuseLookup(56L);
+                service.reuseLookup(56L, "latest");
 
         assertThat(lookup.reusable()).isTrue();
         assertThat(lookup.responseMode()).isEqualTo("N");
@@ -475,7 +511,7 @@ class QuestionReuseServiceTest {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
 
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(
                         // 현재 대화 — 출처 행이 하나도 없다(Direct 턴). 재사용이라면 탈락할 자리.
                         new QuestionReuseRepository.CandidateTurn(40L, "u1", "t-here",  "포트 설정 방법", "a1", "2026-09-19 10:00:00"),
@@ -485,7 +521,7 @@ class QuestionReuseServiceTest {
         when(repo.findAllSourceRefs(anyLong())).thenReturn(List.of());
 
         List<QuestionReuseService.Suggestion> suggestions =
-                service.suggest("u1", "t-here", "포트", 10);
+                service.suggest("u1", "t-here", "latest", "포트", 10);
 
         assertThat(suggestions).hasSize(1);
         assertThat(suggestions.get(0).turnId()).isEqualTo(40L);
@@ -502,7 +538,7 @@ class QuestionReuseServiceTest {
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
 
         // 리포지토리는 현재 대화를 먼저 준다(ORDER BY) — 서비스의 중복 제거는 그 순서를 믿는다.
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(
                         new QuestionReuseRepository.CandidateTurn(50L, "u1", "t-here",  "캐시 설정 방법", "a1", "2026-09-19 09:00:00"),
                         new QuestionReuseRepository.CandidateTurn(51L, "u2", "t-x",     "캐시  설정 방법", "a2", "2026-09-19 10:00:00")
@@ -513,7 +549,7 @@ class QuestionReuseServiceTest {
                 .thenReturn(java.util.Map.of("c1", "h1"));
 
         List<QuestionReuseService.Suggestion> suggestions =
-                service.suggest("u1", "t-here", "캐시", 10);
+                service.suggest("u1", "t-here", "latest", "캐시", 10);
 
         assertThat(suggestions).hasSize(1);
         assertThat(suggestions.get(0).turnId()).isEqualTo(50L);
@@ -525,7 +561,7 @@ class QuestionReuseServiceTest {
     /** 다른 대화의 후보 하나: 출처 c1 이 스냅샷 h1 에서 바뀌었다(통지 없이 — 해시 대조에서만 드러나는 실패). */
     private static QuestionReuseRepository stubChangedChunkCandidate(long turnId) {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(new QuestionReuseRepository.CandidateTurn(
                         turnId, "u2", "t-other", "sqlite 연결 설정 방법", "a1", "2026-09-19 10:00:00")));
         when(repo.findAllSourceRefs(turnId))
@@ -541,12 +577,12 @@ class QuestionReuseServiceTest {
         QuestionReuseRepository repo = stubChangedChunkCandidate(60L);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
 
-        assertThat(service.suggest("u1", "t-here", "sqlite", 10)).isEmpty();
+        assertThat(service.suggest("u1", "t-here", "latest", "sqlite", 10)).isEmpty();
         assertThat(service.isRecentlyInvalid(60L)).isTrue();
 
         // 두 번째·세 번째 입력 — 결과는 같고, 출처 조회는 처음 한 번뿐이다.
-        assertThat(service.suggest("u1", "t-here", "sqlite 연", 10)).isEmpty();
-        assertThat(service.suggest("u1", "t-here", "sqlite 연결", 10)).isEmpty();
+        assertThat(service.suggest("u1", "t-here", "latest", "sqlite 연", 10)).isEmpty();
+        assertThat(service.suggest("u1", "t-here", "latest", "sqlite 연결", 10)).isEmpty();
         org.mockito.Mockito.verify(repo, org.mockito.Mockito.times(1)).findAllSourceRefs(60L);
         org.mockito.Mockito.verify(repo, org.mockito.Mockito.times(1)).currentChunkHashes(java.util.Set.of("c1"));
     }
@@ -562,18 +598,18 @@ class QuestionReuseServiceTest {
         QuestionReuseRepository repo = stubChangedChunkCandidate(61L);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class), nanos::get);
 
-        assertThat(service.suggest("u1", "t-here", "sqlite", 10)).isEmpty();
+        assertThat(service.suggest("u1", "t-here", "latest", "sqlite", 10)).isEmpty();
 
         // 청크가 원래 내용으로 돌아왔다 — TTL 안에서는 캐시가 그걸 아직 모른다.
         when(repo.currentChunkHashes(java.util.Set.of("c1"))).thenReturn(java.util.Map.of("c1", "h1"));
         nanos.addAndGet(QuestionReuseService.INVALID_TURN_TTL.minusSeconds(1).toNanos());
-        assertThat(service.suggest("u1", "t-here", "sqlite", 10)).isEmpty();
+        assertThat(service.suggest("u1", "t-here", "latest", "sqlite", 10)).isEmpty();
         org.mockito.Mockito.verify(repo, org.mockito.Mockito.times(1)).findAllSourceRefs(61L);
 
         // TTL 을 넘기면 다시 확인한다 — 이제 통과하므로 추천에 오른다.
         nanos.addAndGet(java.time.Duration.ofSeconds(2).toNanos());
         List<QuestionReuseService.Suggestion> back =
-                service.suggest("u1", "t-here", "sqlite", 10);
+                service.suggest("u1", "t-here", "latest", "sqlite", 10);
         assertThat(back).extracting(QuestionReuseService.Suggestion::turnId).containsExactly(61L);
         assertThat(service.isRecentlyInvalid(61L)).isFalse();
         org.mockito.Mockito.verify(repo, org.mockito.Mockito.times(2)).findAllSourceRefs(61L);
@@ -593,14 +629,14 @@ class QuestionReuseServiceTest {
         when(repo.currentChunkHashes(java.util.Set.of("c1"))).thenReturn(java.util.Map.of("c1", "CHANGED"));
 
         // 클릭 → 실패: 사유는 그대로 전달되고 캐시에 남는다.
-        QuestionReuseService.ReuseLookup failed = service.reuseLookup(62L);
+        QuestionReuseService.ReuseLookup failed = service.reuseLookup(62L, "latest");
         assertThat(failed.reusable()).isFalse();
         assertThat(failed.reason()).contains("청크 내용이 변경");
         assertThat(service.isRecentlyInvalid(62L)).isTrue();
 
         // 청크가 되돌아온 직후의 클릭 — 캐시가 아니라 저장소를 본다(최종 관문). 성공은 캐시를 지운다.
         when(repo.currentChunkHashes(java.util.Set.of("c1"))).thenReturn(java.util.Map.of("c1", "h1"));
-        QuestionReuseService.ReuseLookup ok = service.reuseLookup(62L);
+        QuestionReuseService.ReuseLookup ok = service.reuseLookup(62L, "latest");
         assertThat(ok.reusable()).isTrue();
         assertThat(service.isRecentlyInvalid(62L)).isFalse();
         org.mockito.Mockito.verify(repo, org.mockito.Mockito.times(2)).findAllSourceRefs(62L);
@@ -615,14 +651,14 @@ class QuestionReuseServiceTest {
                 63L, "u1", "t-here", "sqlite 연결 설정 방법", "a1", "2026-09-19 10:00:00");
         when(repo.findTurnForReuse(63L)).thenReturn(here);
         when(repo.findAllSourceRefs(63L)).thenReturn(List.of());   // 출처 없음 → 재사용 불가
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of(here));
 
-        assertThat(service.reuseLookup(63L).reusable()).isFalse();
+        assertThat(service.reuseLookup(63L, "latest").reusable()).isFalse();
         assertThat(service.isRecentlyInvalid(63L)).isTrue();
 
         List<QuestionReuseService.Suggestion> suggestions =
-                service.suggest("u1", "t-here", "sqlite", 10);
+                service.suggest("u1", "t-here", "latest", "sqlite", 10);
         assertThat(suggestions).extracting(QuestionReuseService.Suggestion::turnId).containsExactly(63L);
         assertThat(suggestions.get(0).origin()).isEqualTo(QuestionReuseService.Origin.THREAD);
     }
@@ -634,14 +670,14 @@ class QuestionReuseServiceTest {
     void suggest_passesExtractedKeywordsToTheRepository() {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of());
 
-        service.suggest("u1", null, "sqlite 연결은 어떻게 설정하나요?", 10);
+        service.suggest("u1", null, "latest", "sqlite 연결은 어떻게 설정하나요?", 10);
 
         org.mockito.Mockito.verify(repo).findSuggestionCandidates(
                 org.mockito.ArgumentMatchers.eq(List.of("sqlite", "연결", "설정")),
-                anyString(), any(), anyInt());
+                anyString(), any(), any(), anyInt());
     }
 
     @Test
@@ -649,13 +685,13 @@ class QuestionReuseServiceTest {
     void suggest_fallsBackToTheWholeInputWhenNoKeywordSurvives() {
         QuestionReuseRepository repo = mock(QuestionReuseRepository.class);
         QuestionReuseService service = new QuestionReuseService(repo, mock(DocRegistry.class));
-        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), anyInt()))
+        when(repo.findSuggestionCandidates(anyList(), anyString(), any(), any(), anyInt()))
                 .thenReturn(List.of());
 
-        service.suggest("u1", null, "이거 왜 안 돼요", 10);
+        service.suggest("u1", null, "latest", "이거 왜 안 돼요", 10);
 
         org.mockito.Mockito.verify(repo).findSuggestionCandidates(
                 org.mockito.ArgumentMatchers.eq(List.of("이거 왜 안 돼요")),
-                anyString(), any(), anyInt());
+                anyString(), any(), any(), anyInt());
     }
 }

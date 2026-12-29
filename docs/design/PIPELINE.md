@@ -368,6 +368,21 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
 > 두 업로드 경로는 같은 옵션을 받는다 — `addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`
 > ([§6.3 6번](#63-docx--md--임베딩-db-저장-상세-이미지-포함) 참고).
 
+### 6.1-bis. 이전 판에서 이어받기
+
+DOCX · MD 이고 같은 문서의 이전 판이 있으면 아래 6.2 의 **변환** 다음부터 다른 길로 간다(`DocumentIndexer.carry` → `CarryOver` ← `editor/CarryOverService`, 설계 [DOCUMENT_VERSION_DESIGN §7.3](DOCUMENT_VERSION_DESIGN.md#73-이전-버전의-청크에서-출발하기)). 이전 판은 같은 이름의 옛 내용(동기화)이나 바꿀 문서로 고른 것(`replaces`)이 먼저이고, 없으면 다른 버전에서 소제목 경로가 50% 이상 겹치는 문서다.
+
+```
+새 원본 ─ 변환 ─┐
+이전 원본 ─ 지금 변환기로 다시 변환 ─┴─ EditionDiff(절끼리) ─ 이전 판의 지금 MD 에 얹을 수정
+   → 바뀐 절만 correct() → EditPlanner(문서 편집과 같은 계획, 제목 번호 다시 매기기)
+   → 같음 · 번호만: 맥락 · 키워드를 가져온다 / 고침 · 새로: enrichParallel
+   → 검색용 글이 그대로면 벡터를 가져오고, 나머지만 임베딩
+   → 한 트랜잭션: 벡터 · FTS · 레지스트리 · 원본과 변환 MD
+```
+
+계획을 세울 수 없거나 겹침이 모자라면 6.2 그대로 전체를 색인한다. 끝나면 진행 이벤트 `carried` 가 `done` 바로 앞에 한 번 와서 결과를 말한다.
+
 ### 6.2. 단일 파일 인덱싱
 
 ```
@@ -626,6 +641,8 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
     진행률(`onSectionDone`, `correcting` 스테이지)과는 별개 콜백이며 항상 먼저 끝난다 — 이 프리패스가
     오래 걸려도 화면이 직전 단계 메시지(예: "PPTX → Markdown 변환 중...")에 멈춰 있지 않게 하기 위함.
   - 교정본 MD: data/converted/{docId}_corrected.md
+  - 가져온 그대로의 MD: data/converted/{docId}_imported.md — 교정본의 사본. 앱에서 고쳐도 바뀌지 않아, 다음 판을 이어받을 때
+    "앱에서 고친 절"을 가린다
   - 이후 파이프라인은 교정본을 source로 사용
 
 6-bis) 레지스트리 체크포인트
@@ -679,7 +696,7 @@ PROGRESSIVE 모드 AND sufficient=false AND retryCount >= max
   묶어 배치당 1회 LLM 호출(§10.8.2, enrichKeywordsBatch()); 나머지 1개짜리(마지막 배치 등)는
   기존 단일 청크 경로(enrichKeywords())를 그대로 사용:
   - excerpt_keywords 메타데이터 추가
-  - chunk_context 메타데이터 추가 ("{filename} > {heading}" 구조적 맥락 + LLM 1~2문장 맥락;
+  - chunk_context 메타데이터 추가 ("{문서 이름} > {heading}" 구조적 맥락 — 이름이 없으면 원본 파일명 + LLM 1~2문장 맥락;
     LLM 실패/타임아웃 또는 배치 응답에 결과 마커가 모두 없으면(파싱 실패) 해당 청크(들)만
     구조적 맥락만으로 폴백 — 사용량은 context: 라벨로 기록)
 

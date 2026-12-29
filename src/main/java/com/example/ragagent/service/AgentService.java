@@ -145,7 +145,7 @@ public class AgentService {
                 request.directMode(), request.routingMode(), request.threadId(), ctx.locale().getLanguage());
         AgentState initial;
         if (request.directMode()) {
-            String history = resolveHistory(userId, request.threadId(), true,
+            String history = resolveHistory(userId, request.threadId(), request.version(), true,
                     request.responseMode(), request.routingMode(), request.question());
             initial = AgentState.of(request.question(), request.version(), request.threadId(),
                     userId, history, request.routingMode(), true, ctx.locale());
@@ -155,16 +155,16 @@ public class AgentService {
                 try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
                     Executor exec = MdcPropagation.propagating(pool);
                     CompletableFuture<String> historyF = CompletableFuture.supplyAsync(
-                            () -> resolveHistory(userId, request.threadId(), false,
+                            () -> resolveHistory(userId, request.threadId(), request.version(), false,
                                     request.responseMode(), request.routingMode(), request.question()), exec);
                     // §6.30 칸 4 — 직전 Direct 답변의 요약. 이력 문자열에는 없어 따로 읽는다(RAG 턴만 — 사다리는 RAG 답변 전용).
                     CompletableFuture<String> digestF = CompletableFuture.supplyAsync(
-                            () -> memoryService.lastDirectAnswerDigest(userId, request.threadId()), exec);
+                            () -> memoryService.lastDirectAnswerDigest(userId, request.threadId(), request.version()), exec);
                     // §10.12 — 짧은 후속 질문이면 먼저 독립화하고, 분류는 그 결과를 본다. 게이트가
                     // 순수해서(길이만 본다) 긴 질문에서는 이 future 가 이미 완료된 채로 만들어지므로
                     // 분류가 즉시 출발한다 — 오늘의 병렬성이 그대로다.
                     CompletableFuture<QuestionCondenser.Condensed> condensedF =
-                            condenseAsync(userId, request.threadId(), request.question(), ctx.locale(), exec);
+                            condenseAsync(userId, request.threadId(), request.version(), request.question(), ctx.locale(), exec);
                     CompletableFuture<String> typeF = condensedF.thenApplyAsync(
                             c -> classifierService.classifyOnly(
                                     c == null ? request.question() : c.searchQuestion(), ctx.locale()), exec);
@@ -249,13 +249,13 @@ public class AgentService {
      * 값이 {@code null} 이면 "재작성 없음"이고, 그 경우 검색·분류는 원문을 쓴다.
      */
     private CompletableFuture<QuestionCondenser.Condensed> condenseAsync(
-            String userId, String threadId, String question,
+            String userId, String threadId, String version, String question,
             java.util.Locale locale, java.util.concurrent.Executor exec) {
         if (questionCondenser == null || !questionCondenser.needsPreparation(question)) {
             return CompletableFuture.completedFuture(null);
         }
         return CompletableFuture.supplyAsync(
-                () -> questionCondenser.prepare(userId, threadId, question, locale).orElse(null), exec);
+                () -> questionCondenser.prepare(userId, threadId, version, question, locale).orElse(null), exec);
     }
 
     /**
@@ -265,11 +265,11 @@ public class AgentService {
      * 같은 스레드가 요약 캐시 유무에 따라 다른 맥락을 보고, 캐시 TTL 이 지나는 순간 이력이 갑자기
      * 달라진다. {@code streaming=false} — 이 경로는 블로킹 호출이라 출력 예약이 그만큼 크다.
      */
-    private String resolveHistory(String userId, String threadId, boolean askingDirect,
+    private String resolveHistory(String userId, String threadId, String version, boolean askingDirect,
                                   ResponseMode mode, RoutingMode routingMode, String question) {
         int budget = memoryService.maxConversationChars(askingDirect, mode, routingMode, false, question);
-        String precomputed = summarizerService.buildContext(userId, threadId, budget, askingDirect);
+        String precomputed = summarizerService.buildContext(userId, threadId, version, budget, askingDirect);
         return precomputed != null ? precomputed
-                : memoryService.getHistory(userId, threadId, budget, askingDirect);
+                : memoryService.getHistory(userId, threadId, version, budget, askingDirect);
     }
 }

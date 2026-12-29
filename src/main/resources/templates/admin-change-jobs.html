@@ -52,6 +52,15 @@
                     </div>
                     <div class="form-text" th:text="#{maint.type.hint}">hint</div>
                 </div>
+                <div class="row g-2 mb-3" th:if="${multipleDocVersions}">
+                    <div class="col-md-4">
+                        <label class="form-label small" for="version" th:text="#{maint.version}">Document version</label>
+                        <select class="form-select" id="version" name="version">
+                            <option th:each="v : ${docVersions}" th:value="${v}" th:text="${v}" th:selected="${v == prefillVersion}">9.0</option>
+                        </select>
+                    </div>
+                    <div class="form-text" th:text="#{maint.version.hint}">hint</div>
+                </div>
                 <div class="row g-2 mb-3">
                     <div class="col-md-6">
                         <label class="form-label small" for="from" th:text="#{maint.from}">From</label>
@@ -81,7 +90,8 @@
     <div class="list-group">
         <a th:each="j : ${jobs}" class="list-group-item list-group-item-action d-flex justify-content-between"
            th:href="@{/admin/change-jobs/{id}(id=${j.id})}">
-            <span><strong th:text="'#' + ${j.id}">#1</strong> <span th:text="${j.requestText}">text</span></span>
+            <span><strong th:text="'#' + ${j.id}">#1</strong> <span th:text="${j.requestText}">text</span>
+                <span th:if="${multipleDocVersions}" class="badge bg-light text-dark border ms-1" th:text="${j.docVersion}">9.0</span></span>
             <span class="badge bg-secondary" th:text="${j.status}">done</span>
         </a>
         <div th:if="${jobs.isEmpty()}" class="list-group-item text-muted" th:text="#{maint.none}">None</div>

@@ -79,6 +79,21 @@ public class HybridSearchService {
                 .build();
     }
 
+    /** 큐레이션 항목의 적용 버전 — 세터 주입(테스트가 생성자를 직접 부른다). 없으면 모든 버전에 쓰는 것으로 본다. */
+    private com.example.ragagent.repository.CuratedQaRepository curatedRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCuratedRepository(com.example.ragagent.repository.CuratedQaRepository curatedRepository) {
+        this.curatedRepository = curatedRepository;
+    }
+
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     /**
      * 검색 한 번의 입력. {@code question} 은 질의 확장 게이트가 보는 <b>원문</b>이고({@link #shouldExpand}),
      * {@code searchQuestion}·{@code keywordQuestion} 은 각각 벡터 축과 키워드 축이 보는 질의다(독립화·긴 질문 처리 결과 —
@@ -127,7 +142,7 @@ public class HybridSearchService {
             // the point), scoped to the reserved "curated" version namespace.
             CompletableFuture<CuratedHits> curatedF = CompletableFuture.supplyAsync(
                     () -> curatedQaEnabled
-                            ? curatedAxis(req.userId(), req.searchQuestion(), req.keywordQuestion(), fetchK, hybridEnabled)
+                            ? curatedAxis(req.userId(), req.version(), req.searchQuestion(), req.keywordQuestion(), fetchK, hybridEnabled)
                             : CuratedHits.EMPTY,
                     exec);
             // 게이트는 **원문 길이**로 판단한다 — 독립화된 질의는 원문보다 길어지는 것이 정상이라
@@ -280,12 +295,14 @@ public class HybridSearchService {
      * 긴 질문이면 벡터 절반과 키워드 절반이 <b>다른 질의</b>를 본다 — 벡터는 짧은 검색문, 키워드(와 그 내용어 문턱)는 추려 둔 검색어.
      * 짧은 질문에서는 둘이 같은 문자열이라 위 오버로드와 동작이 같다.
      */
-    private CuratedHits curatedAxis(String userId, String vectorQuestion, String keywordQuestion,
+    private CuratedHits curatedAxis(String userId, String version, String vectorQuestion, String keywordQuestion,
                                     int fetchK, boolean hybridEnabled) {
-        List<Document> vectorHits =
-                ragService.search(userId, vectorQuestion, CuratedQaService.CURATED_VERSION, fetchK);
+        // 다른 버전의 항목은 받은 뒤에 거르므로, 버전이 둘 이상이면 넉넉히 받는다 — 안 그러면 다른 버전의 항목이 자리를 다 차지할 수 있다.
+        int k = versions.multiple() ? fetchK * 2 : fetchK;
+        List<Document> vectorHits = usableIn(version, fetchK,
+                ragService.search(userId, vectorQuestion, CuratedQaService.CURATED_VERSION, k));
         List<Document> keywordHits = hybridEnabled
-                ? ragService.keywordSearch(CuratedQaService.CURATED_VERSION, keywordQuestion, fetchK)
+                ? usableIn(version, fetchK, ragService.keywordSearch(CuratedQaService.CURATED_VERSION, keywordQuestion, k))
                 : List.of();
         CuratedHits gated = gateCurated(vectorHits, keywordHits, keywordQuestion, props.searchCuratedQaMinSimilaritySafe());
         if (log.isDebugEnabled() && (gated.vector().size() < vectorHits.size() || !keywordHits.isEmpty())) {
@@ -293,6 +310,26 @@ public class HybridSearchService {
                     vectorHits.size(), gated.vector().size(), keywordHits.size(), gated.keyword().size());
         }
         return gated;
+    }
+
+    /**
+     * 적용 버전이 {@code version} 을 담지 않는 큐레이션 항목을 뺀다(DOCUMENT_VERSION_DESIGN §6.3). 값은 벡터 메타데이터가 아니라 표에서 읽는다 —
+     * 항목이 적어 충분하고, 사본을 두면 관리자가 고친 값과 어긋난다.
+     */
+    private List<Document> usableIn(String version, int limit, List<Document> hits) {
+        if (hits.isEmpty() || curatedRepository == null) return hits;
+        Set<Long> ids = new HashSet<>();
+        for (Document d : hits) rowIdOf(d).ifPresent(ids::add);
+        Map<Long, String> scopes = curatedRepository.scopesOf(ids);
+        if (scopes.isEmpty()) return hits.size() > limit ? hits.subList(0, limit) : hits;
+        return hits.stream().filter(d -> {
+            java.util.OptionalLong id = rowIdOf(d);
+            return id.isEmpty() || com.example.ragagent.model.DocumentVersion.scopeCovers(scopes.get(id.getAsLong()), version);
+        }).limit(limit).toList();
+    }
+
+    private static java.util.OptionalLong rowIdOf(Document curatedHit) {
+        return CuratedQaService.rowIdOf(String.valueOf(curatedHit.getMetadata().get(MetaKey.DOC_ID)));
     }
 
     /** 키워드로만 찾힌 큐레이션 항목이 받아들여지려면 본문에 있어야 하는 질문의 내용어 수(질문의 내용어가 더 적으면 그 수). */

@@ -7,6 +7,7 @@ import com.example.ragagent.ingestion.KeywordExtractor;
 import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.ingestion.SearchTextBuilder;
 import com.example.ragagent.ingestion.VectorStoreFacade;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.VectorStoreAdminView;
 import tools.jackson.core.type.TypeReference;
@@ -61,6 +62,14 @@ public class AdminService {
     private final DocRegistry docRegistry;
 
     // vec_document_chunks/vec_embeddings live with the vector tables → same template as the provider.
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     @Autowired
     public AdminService(Optional<ChromaApi> chromaApi, @Qualifier("vectorJdbcTemplate") JdbcTemplate jdbc,
                         AppProperties props, ObjectMapper objectMapper,
@@ -101,6 +110,8 @@ public class AdminService {
                            Map<String, String> metadata) {
         public String docId()     { return metadata.getOrDefault(MetaKey.DOC_ID, ""); }
         public String filename()  { return metadata.getOrDefault(MetaKey.FILENAME, ""); }
+        /** 사람과 모델에게 보일 문서 이름 — 관리자가 정한 이름, 없으면 원본 파일명. */
+        public String docName()   { return DocName.of(metadata, ""); }
         public String pageSlide() { return metadata.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""); }
         /** "0" means no real chapter (pre-heading text, PPTX, scanned PDF) — shown blank, mirroring RetrievalService's citation logic. */
         public String chapterNo() {
@@ -285,7 +296,7 @@ public class AdminService {
     /** 컬렉션 이름 → 화면에 보일 버전. 이름에서 거꾸로 풀 수 없어(바꿔 쓴 글자와 해시) 아는 버전들의 이름을 만들어 견준다. */
     private Map<String, String> versionsByCollection() {
         Map<String, String> out = new HashMap<>();
-        out.put(collectionFor("latest"), "latest");
+        for (String v : versions.names()) out.put(collectionFor(v), v);
         out.put(collectionFor(CuratedQaService.CURATED_VERSION), CuratedQaService.CURATED_VERSION);
         if (docRegistry != null) {
             docRegistry.entries(DocRegistry.SHARED).forEach(e -> out.put(collectionFor(e.getValue().version()), e.getValue().version()));
@@ -437,8 +448,18 @@ public class AdminService {
      * backends.
      */
     public String collectionFor(String version) {
-        String v = (version == null || version.isBlank()) ? "latest" : version.strip();
+        String v = (version == null || version.isBlank()) ? versions.defaultName() : version.strip();
         return isSqliteVec() ? v : VectorStoreRegistry.nameOf(DocRegistry.SHARED, v);
+    }
+
+    /**
+     * 이 문서의 청크가 <b>지금</b> 들어 있는 곳 — 수정안을 만든 뒤 문서가 다른 버전으로 옮겨졌거나 기본 버전이 바뀌어도 맞는 청크를 읽고 쓴다.
+     * 등록되지 않은 문서면 기본 버전.
+     */
+    public String collectionOfDocument(String docId) {
+        String version = docRegistry == null || docId == null ? null
+                : docRegistry.findByDocId(docId, DocRegistry.SHARED).map(DocRegistry.DocRegistryEntry::version).orElse(null);
+        return collectionFor(version);
     }
 
     public ChunkRow getChunk(String collectionName, String chunkId) {
@@ -791,6 +812,9 @@ public class AdminService {
             if (v == null) meta.remove(k);
             else meta.put(k, v);
         });
+        // 이름이 바뀌기 전에 만든 수정안의 맥락이 옛 이름을 되살리지 않게 — 첫 줄은 언제나 지금 이름으로 쓴다
+        Object context = meta.get(MetaKey.CHUNK_CONTEXT);
+        if (context != null) meta.put(MetaKey.CHUNK_CONTEXT, KeywordExtractor.withStructuralLine(context.toString(), row.metadata(), meta));
         return SearchTextBuilder.precompute(new Document(row.id(), text, meta));
     }
 

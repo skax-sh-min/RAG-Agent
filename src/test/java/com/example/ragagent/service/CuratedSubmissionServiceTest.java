@@ -79,6 +79,24 @@ class CuratedSubmissionServiceTest {
     // ── 등록 검증 ────────────────────────────────────────────────────────────
 
     @Test
+    @DisplayName("승인 — 제안의 적용 버전이 큐레이션 항목으로 가고, 관리자가 고치면 그 값이 간다")
+    void approve_carriesTheVersionScope() {
+        Submission row = new Submission(1L, AUTHOR, "제목", "본문", "pending", null, null, null, "t", "t", null, null, null, null, null,
+                null, null, 0, 0, 0, 0, "9.0");
+        when(repository.findById(1L)).thenReturn(Optional.of(row));
+        when(curatedQaService.createFromSubmission(anyLong(), any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of(5L));
+        when(repository.markApproved(anyLong(), any(), any(), any(), any(), anyLong(), any(), any())).thenReturn(true);
+
+        service.approve(1L, ADMIN, null, null, null, null);
+        verify(curatedQaService).createFromSubmission(anyLong(), any(), any(), any(), any(), any(), any(), eq("9.0"));
+        service.approve(1L, ADMIN, null, null, null, List.of("latest"));
+        verify(curatedQaService).createFromSubmission(anyLong(), any(), any(), any(), any(), any(), any(), eq("latest"));
+        verify(repository).updateScope(1L, "latest");
+        assertThatThrownBy(() -> service.approve(1L, ADMIN, null, null, null, List.of("없는 버전")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("submit — 정상 입력이면 저장하고 감사 로그를 남긴다")
     void submit_valid_insertsAndAudits() {
         when(repository.countPendingByAuthor(AUTHOR)).thenReturn(0);
@@ -160,15 +178,15 @@ class CuratedSubmissionServiceTest {
     @DisplayName("approve — 관리자 수정본으로 curated 행을 만들고 제안을 승인 처리한다")
     void approve_usesAdminEdits() {
         when(repository.findById(1L)).thenReturn(Optional.of(submission(1L, "pending")));
-        when(curatedQaService.createFromSubmission(eq(1L), eq(AUTHOR), eq("고친 제목"), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(eq(1L), eq(AUTHOR), eq("고친 제목"), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(55L));
         when(repository.markApproved(eq(1L), eq(ADMIN), eq("고친 제목"), eq("고친 본문"), any(), eq(55L), any(), any()))
                 .thenReturn(true);
 
-        Optional<Long> result = service.approve(1L, ADMIN, "고친 제목", "고친 본문", null);
+        Optional<Long> result = service.approve(1L, ADMIN, "고친 제목", "고친 본문", null, null);
 
         assertThat(result).contains(55L);
-        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), eq("고친 제목"), any(), any(), any(), any());
+        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), eq("고친 제목"), any(), any(), any(), any(), any());
         verify(auditLogger).log(eq("curated.submission.approve"), eq("submission:1"), any());
     }
 
@@ -176,13 +194,13 @@ class CuratedSubmissionServiceTest {
     @DisplayName("approve — 수정본이 비면 작성자 원문을 그대로 쓴다")
     void approve_fallsBackToOriginalText() {
         when(repository.findById(1L)).thenReturn(Optional.of(submission(1L, "pending")));
-        when(curatedQaService.createFromSubmission(eq(1L), eq(AUTHOR), eq("원래 제목"), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(eq(1L), eq(AUTHOR), eq("원래 제목"), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(55L));
         when(repository.markApproved(eq(1L), eq(ADMIN), eq("원래 제목"), eq("원래 본문"), any(), eq(55L), any(), any()))
                 .thenReturn(true);
 
-        assertThat(service.approve(1L, ADMIN, null, "  ", null)).contains(55L);
-        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), eq("원래 제목"), any(), any(), any(), any());
+        assertThat(service.approve(1L, ADMIN, null, "  ", null, null)).contains(55L);
+        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), eq("원래 제목"), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -191,21 +209,21 @@ class CuratedSubmissionServiceTest {
         when(repository.findById(1L)).thenReturn(Optional.of(submission(1L, "approved")));
         when(repository.findById(2L)).thenReturn(Optional.empty());
 
-        assertThat(service.approve(1L, ADMIN, null, null, null)).isEmpty();
-        assertThat(service.approve(2L, ADMIN, null, null, null)).isEmpty();
-        verify(curatedQaService, never()).createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any());
+        assertThat(service.approve(1L, ADMIN, null, null, null, null)).isEmpty();
+        assertThat(service.approve(2L, ADMIN, null, null, null, null)).isEmpty();
+        verify(curatedQaService, never()).createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any());
     }
 
     @Test
     @DisplayName("approve — 동시 승인으로 CAS에 지면 방금 만든 curated 행을 되돌린다")
     void approve_lostRace_rollsBackCuratedRow() {
         when(repository.findById(1L)).thenReturn(Optional.of(submission(1L, "pending")));
-        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(55L));
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(false);
 
-        assertThat(service.approve(1L, ADMIN, null, null, null)).isEmpty();
+        assertThat(service.approve(1L, ADMIN, null, null, null, null)).isEmpty();
 
         // 전부/전무: 제안 단위로 되돌린다(청크가 여러 개일 수 있으므로 개별 id 로 지우지 않는다).
         verify(curatedQaService).forceRemoveBySubmission(1L);
@@ -254,17 +272,17 @@ class CuratedSubmissionServiceTest {
         Submission row = new Submission(1L, AUTHOR, "제목", longBody, "pending", null, null,
                 null, "2026-01-01", "2026-01-01", null, null, "인프라", null, null, null, null, 0, 0, 0, 0);
         when(repository.findById(1L)).thenReturn(Optional.of(row));
-        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(10L, 11L, 12L));
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        assertThat(service.approve(1L, ADMIN, null, null, null)).contains(10L);
+        assertThat(service.approve(1L, ADMIN, null, null, null, null)).contains(10L);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<String>> chunks = ArgumentCaptor.forClass(List.class);
         verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), eq("제목"),
-                chunks.capture(), eq("인프라"), any(), any());
+                chunks.capture(), eq("인프라"), any(), any(), any());
         assertThat(chunks.getValue()).containsExactly("조각1", "조각2", "조각3");
         // 첫 청크 id 가 제안의 대표 포인터로 저장된다.
         verify(repository).markApproved(eq(1L), eq(ADMIN), eq("제목"), eq(longBody), eq("인프라"), eq(10L), any(), any());
@@ -274,15 +292,15 @@ class CuratedSubmissionServiceTest {
     @DisplayName("approve — 관리자가 태그를 넘기면 그 값이 모든 청크에 쓰이고 제안에도 저장된다")
     void approve_usesAdminTags() {
         when(repository.findById(1L)).thenReturn(Optional.of(submission(1L, "pending")));
-        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(55L));
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        service.approve(1L, ADMIN, null, null, List.of("보안", "VPN"));
+        service.approve(1L, ADMIN, null, null, List.of("보안", "VPN"), null);
 
         // TagUtils 정규화(소문자·중복제거)를 거친 CSV 가 전달된다.
-        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), anyString(), any(), eq("보안,vpn"), any(), any());
+        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), anyString(), any(), eq("보안,vpn"), any(), any(), any());
         verify(repository).markApproved(eq(1L), eq(ADMIN), anyString(), anyString(), eq("보안,vpn"), eq(55L), any(), any());
     }
 
@@ -292,14 +310,14 @@ class CuratedSubmissionServiceTest {
         Submission row = new Submission(1L, AUTHOR, "제목", "본문", "pending", null, null,
                 null, "2026-01-01", "2026-01-01", null, null, "인프라", null, null, null, null, 0, 0, 0, 0);
         when(repository.findById(1L)).thenReturn(Optional.of(row));
-        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(55L));
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        service.approve(1L, ADMIN, null, null, null);
+        service.approve(1L, ADMIN, null, null, null, null);
 
-        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), anyString(), any(), eq("인프라"), any(), any());
+        verify(curatedQaService).createFromSubmission(eq(1L), eq(AUTHOR), anyString(), any(), eq("인프라"), any(), any(), any());
     }
 
     @Test

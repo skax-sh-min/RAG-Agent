@@ -44,6 +44,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -71,6 +72,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DocumentControllerHtmxTest {
 
     @Autowired MockMvc mvc;
+    @Autowired DocumentController controller;
+
+    @Test
+    @DisplayName("문서 화면 — 업로드 버전은 기본 버전으로 시작하고, 같은 이름 경고가 견줄 버전이 행마다 실린다. version=latest 는 기본 버전이다")
+    void documentsPageUsesTheDefaultVersion() throws Exception {
+        when(ragService.listDocuments(any())).thenReturn(List.of(
+                new DocumentInfo("a.md_1", "a.md", null, "10.0", 1, "2026-01-01T00:00:00Z", "sha", List.of(), List.of())));
+        com.example.ragagent.service.DocumentVersions versions = org.mockito.Mockito.mock(com.example.ragagent.service.DocumentVersions.class);
+        when(versions.multiple()).thenReturn(true);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        when(versions.defaultName()).thenReturn("9.0");
+        when(versions.resolve(any())).thenAnswer(inv -> inv.getArgument(0) == null || "latest".equals(inv.getArgument(0)) ? "9.0" : inv.getArgument(0));
+        controller.setDocumentVersions(versions);
+        try {
+            String html = mvc.perform(get("/documents").with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(
+                    new com.example.ragagent.security.AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false)))).andReturn().getResponse().getContentAsString();
+            assertThat(html).containsPattern("<option value=\"9.0\" selected=\"selected\">9.0</option>").contains("DOC_VERSIONS = [\"9.0\",\"10.0\"]")
+                    .containsPattern("<tr data-version=\"10.0\"").contains("hx-get=\"/admin/versions\"")
+                    .containsPattern("class=\"doc-filename\" data-version=\"10.0\"");
+
+            mvc.perform(delete("/ui/documents/a.md_1").param("version", "latest").with(csrf()));
+            verify(ragService).deleteDocument(any(), eq("a.md_1"), eq("9.0"));
+        } finally {
+            controller.setDocumentVersions(com.example.ragagent.service.DocumentVersions.latestOnly());
+        }
+    }
 
     @MockitoBean RagService ragService;
     @MockitoBean com.example.ragagent.repository.CuratedQaRepository curatedQaRepository;
@@ -83,6 +110,8 @@ class DocumentControllerHtmxTest {
     @MockitoBean StorageQuotaService storageQuotaService;
     @MockitoBean com.example.ragagent.image.ImageStorage imageStorage;
     @MockitoBean com.example.ragagent.service.DocumentImageMoveService imageMoveService;
+    @MockitoBean com.example.ragagent.service.DocumentRenameService renameService;
+    @MockitoBean com.example.ragagent.service.DocumentFamilyService familyService;
 
     @TempDir Path tempDir;
 
@@ -121,7 +150,7 @@ class DocumentControllerHtmxTest {
     void uploadDocument_persistsFileToDocumentsDir() throws Exception {
         when(indexingProgressService.newTaskId()).thenReturn("task-persist");
         when(ragService.indexUpload(any(), any(), any(), any(), any(),
-                anyBoolean(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(invocation -> {
+                anyBoolean(), anyBoolean(), anyBoolean(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Path staged = invocation.getArgument(1);
             Path dest = invocation.getArgument(2);
             assertThat(staged.getParent().getFileName().toString()).isEqualTo(".uploads");
@@ -187,7 +216,7 @@ class DocumentControllerHtmxTest {
         verify(ragService, never()).checkUploadFenceHealth(any());
         verify(ragService, timeout(2000)).indexUpload(any(), any(),
                 eq(tempDir.resolve("documents").resolve("notes.md")), any(), any(),
-                eq(false), eq(false), eq(true), any(), any());
+                eq(false), eq(false), eq(true), any(), any(), any(), any());
     }
 
     @Test
@@ -206,7 +235,7 @@ class DocumentControllerHtmxTest {
         verify(ragService, never()).checkUploadFenceHealth(any());
         verify(ragService, timeout(2000)).indexUpload(any(), any(),
                 eq(tempDir.resolve("documents").resolve("notes.txt")), any(), any(),
-                eq(false), eq(false), eq(false), any(), any());
+                eq(false), eq(false), eq(false), any(), any(), any(), any());
     }
 
     @Test
@@ -539,6 +568,69 @@ class DocumentControllerHtmxTest {
         assertThat(off).contains("disabled=\"disabled\"").contains("opacity-50");
         assertThat(html).containsPattern("<span[^>]*title=\"[^\"]+\"[^>]*>\\s*<button[^>]*data-doc-id=\"plain.md_2\"");
         assertThat(html.split("<td class=\"text-nowrap\"><time", -1)).hasSize(3);
+    }
+
+    private static DocumentInfo named(String name, String edition) {
+        return new DocumentInfo("guide.md_1", "guide.md", name, edition, "latest", 3, "2026-12-11 01:00:00", "a".repeat(64), List.of(), List.of());
+    }
+
+    @Test
+    @DisplayName("이름 바꾸기 — 새 이름과 판이 보이고, 검색용 글을 고치는 작업의 번호를 HX-Trigger 로 알린다")
+    void renameAnnouncesTheTask() throws Exception {
+        when(renameService.rename(any(), eq("guide.md_1"), eq("운영 <안내>"), eq("v1.7"))).thenReturn(named("운영 <안내>", "v1.7"));
+        when(renameService.refresh(any(), any())).thenReturn("task-9");
+        String html = mvc.perform(patch("/ui/documents/guide.md_1/display-name").param("displayName", "운영 <안내>").param("edition", "v1.7").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("HX-Trigger", "{\"doc-name-task\":{\"taskId\":\"task-9\"}}"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("운영 &lt;안내&gt;").contains(">v1.7</span>").contains("class=\"doc-filename d-none\"").doesNotContain("refreshDocNames");
+        verify(auditLogger).log(eq("document.rename"), eq("guide.md_1"), any());
+
+        when(renameService.refresh(any(), any())).thenReturn(null);
+        mvc.perform(patch("/ui/documents/guide.md_1/display-name").param("displayName", "운영 <안내>").param("edition", "v1.7").with(csrf()))
+                .andExpect(header().doesNotExist("HX-Trigger"));
+    }
+
+    @Test
+    @DisplayName("다른 작업이 쥔 문서의 이름을 바꾸면 409 와 까닭")
+    void renameWhileBusy() throws Exception {
+        when(renameService.rename(any(), any(), any(), any())).thenThrow(new com.example.ragagent.exception.DocumentBusyException("이 문서에 다른 작업이 진행 중입니다."));
+        mvc.perform(patch("/ui/documents/guide.md_1/display-name").param("displayName", "이름").with(csrf()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value("이 문서에 다른 작업이 진행 중입니다."));
+    }
+
+    @Test
+    @DisplayName("문서 목록 — 검색용 글이 옛 이름인 문서를 표시하고, 여럿이면 [모두 갱신]을 보인다")
+    void listMarksOldSearchNames() throws Exception {
+        DocumentInfo other = new DocumentInfo("b.md_2", "b.md", "latest", 1_200, "2026-12-11 01:00:00", "b".repeat(64), List.of(), List.of());
+        when(ragService.listDocuments(any())).thenReturn(List.of(named("운영 안내", null), other));
+        when(renameService.outdated()).thenReturn(java.util.Set.of("guide.md_1"));
+        String one = mvc.perform(get("/ui/documents/list")).andReturn().getResponse().getContentAsString();
+        assertThat(one).containsOnlyOnce("refreshDocNames(this.dataset.docId)").doesNotContain("refreshDocNames()");
+        when(renameService.outdated()).thenReturn(java.util.Set.of("guide.md_1", "b.md_2"));
+        String both = mvc.perform(get("/ui/documents/list")).andReturn().getResponse().getContentAsString();
+        assertThat(both).containsOnlyOnce("refreshDocNames()").contains("1,203");
+    }
+
+    @Test
+    @DisplayName("문서 목록 — 다른 버전의 같은 문서와 이은 문서에는 상대가 보인다")
+    void listShowsLinkedDocuments() throws Exception {
+        when(ragService.listDocuments(any())).thenReturn(List.of(named("운영 안내", null)));
+        when(familyService.partners(any())).thenReturn(java.util.Map.of("guide.md_1", List.of("9.0 · 안내", "8.0 · 안내")));
+        String html = mvc.perform(get("/ui/documents/list")).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("bi-link-45deg").contains("9.0 · 안내, 8.0 · 안내");
+    }
+
+    @Test
+    @DisplayName("검색용 글 다시 만들기 — 문서를 고르지 않으면 옛 이름으로 남은 것 전부. 고칠 것이 없으면 작업 번호가 없다")
+    void refreshNames() throws Exception {
+        when(renameService.outdated()).thenReturn(java.util.Set.of("guide.md_1"));
+        when(renameService.refresh(eq(java.util.Set.of("guide.md_1")), any())).thenReturn("task-9");
+        mvc.perform(post("/admin/document-names/refresh").with(csrf())).andExpect(jsonPath("$.taskId").value("task-9"));
+        mvc.perform(post("/admin/document-names/refresh").param("docIds", "b, c.md_2").with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.taskId").doesNotExist());
+        verify(renameService).refresh(eq(List.of("b, c.md_2")), any());
+        mvc.perform(post("/admin/document-names/refresh").with(csrf()).with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                .user("someone").roles("USER"))).andExpect(status().isForbidden());
     }
 
     /** 행의 「그림」 버튼 태그 하나(내보내기 버튼도 data-doc-id 를 가져서 onclick 으로 고른다). */

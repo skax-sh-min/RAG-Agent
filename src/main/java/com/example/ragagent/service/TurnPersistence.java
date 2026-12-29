@@ -76,6 +76,8 @@ final class TurnPersistence {
                 result.responseMode().name(), TagUtils.toMetaValue(turn.selectedTags()),
                 turn.directMode());
 
+        // 이 답변을 만든 문서 버전 — 이후 턴의 이력·요약과 답변 재사용이 같은 버전의 턴만 고른다.
+        memoryService.saveDocVersion(turnId, result.version());
         // §6.31 — 요청이 아니라 결과에서 읽는다(응답 모드와 같은 규칙): meta 로 판정돼 이력으로 답한 턴은 그래프가 껐다.
         if (result.excludeHistory()) memoryService.markHistoryExcluded(turnId);
         // 긴 질문(1,000자 초과)의 LLM 검색문 — 이후 턴의 이력이 원문 대신 싣는다. 이 턴의 [현재 질문]·화면·재사용은 원문(question) 그대로.
@@ -94,7 +96,7 @@ final class TurnPersistence {
             questionReuseService.recordTurnSources(turnId, turn.userId(), turn.threadId(),
                     result.retrievedDocs(), result.sources());
         }
-        summarizerService.precomputeAfterTurn(turn.userId(), turn.threadId(), turnId, turn.locale());
+        summarizerService.precomputeAfterTurn(turn.userId(), turn.threadId(), result.version(), turnId, turn.locale());
         if (postAnswerService != null) {
             // 다듬은 질문·추가 질문 — 가상 스레드에서 돌아 이 저장을 기다리게 하지 않는다. 화면이 done 직후
             // 결과를 물으므로 기다림은 이 호출 안에서(= done 보다 먼저) 등록된다.

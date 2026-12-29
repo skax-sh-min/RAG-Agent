@@ -118,13 +118,13 @@ class QuestionCondenserTest {
     void materialCarriesQuestionsOnly() {
         String inventedTerm = "SseSuperTurboHandler";
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString())).thenReturn(List.of(
+        when(memory.getRecentTurns(anyString(), anyString(), any())).thenReturn(List.of(
                 turn(1, "SSE 타임아웃 설정 어떻게 바꿔?", "답변에는 " + inventedTerm + " 를 쓰면 됩니다", true)));
 
         LlmRouter router = routerReturning("SSE 타임아웃 설정은 어디에 있어?");
         QuestionCondenser condenser = new QuestionCondenser(router, memory, bundle(), props());
 
-        condenser.condense("u1", "t1", "그거 어디야?", Locale.KOREAN);
+        condenser.condense("u1", "t1", "latest", "그거 어디야?", Locale.KOREAN);
 
         ArgumentCaptor<Function<ChatModel, ChatResponse>> fn = ArgumentCaptor.forClass(Function.class);
         verify(router).executeGatedWithUsage(eq(TaskType.MICRO_TEXT), eq(RoutingMode.COST_FIRST), fn.capture());
@@ -151,12 +151,12 @@ class QuestionCondenserTest {
     @DisplayName("첫 질문이면 LLM 을 부르지 않는다 — 기댈 맥락이 없으므로 짧은 것이 후속 질문이라는 뜻이 아니다")
     void firstQuestionSkipsTheCallEntirely() {
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString())).thenReturn(List.of());
+        when(memory.getRecentTurns(anyString(), anyString(), any())).thenReturn(List.of());
         LlmRouter router = mock(LlmRouter.class);
 
         QuestionCondenser condenser = new QuestionCondenser(router, memory, bundle(), props());
 
-        assertThat(condenser.condense("u1", "t1", "그거 어디야?", Locale.KOREAN)).isEmpty();
+        assertThat(condenser.condense("u1", "t1", "latest", "그거 어디야?", Locale.KOREAN)).isEmpty();
         verify(router, never()).executeGatedWithUsage(any(), any(), any());
     }
 
@@ -166,14 +166,14 @@ class QuestionCondenserTest {
     @DisplayName("재작성되면 그 질문과 호출 토큰을 함께 돌려준다 — 그래프 밖 호출이라 호출부가 실어 줘야 한다")
     void returnsRewriteWithUsage() {
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString()))
+        when(memory.getRecentTurns(anyString(), anyString(), any()))
                 .thenReturn(List.of(turn(1, "SSE 타임아웃 설정 어떻게 바꿔?", "답변", false)));
 
         QuestionCondenser condenser = new QuestionCondenser(
                 routerReturning("SSE 타임아웃 설정은 어디에 있어?"), memory, bundle(), props());
 
         Optional<QuestionCondenser.Condensed> out =
-                condenser.condense("u1", "t1", "그거 어디야?", Locale.KOREAN);
+                condenser.condense("u1", "t1", "latest", "그거 어디야?", Locale.KOREAN);
 
         assertThat(out).isPresent();
         assertThat(out.get().searchQuestion()).isEqualTo("SSE 타임아웃 설정은 어디에 있어?");
@@ -185,20 +185,20 @@ class QuestionCondenserTest {
     @DisplayName("이미 자립적이라 모델이 원문을 그대로 돌려주면 '재작성 없음'이다 — 짧지만 자립적인 질문의 오염 방지")
     void unchangedRewriteCountsAsNoRewrite() {
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString()))
+        when(memory.getRecentTurns(anyString(), anyString(), any()))
                 .thenReturn(List.of(turn(1, "인덱싱 청크 크기 얼마야?", "답변", false)));
 
         QuestionCondenser condenser = new QuestionCondenser(
                 routerReturning("SSE 타임아웃?"), memory, bundle(), props());
 
-        assertThat(condenser.condense("u1", "t1", "SSE 타임아웃?", Locale.KOREAN)).isEmpty();
+        assertThat(condenser.condense("u1", "t1", "latest", "SSE 타임아웃?", Locale.KOREAN)).isEmpty();
     }
 
     @Test
     @DisplayName("호출이 실패하면 원문으로 검색한다 — 재작성이 없다고 검색을 멈추지 않는다")
     void llmFailureFallsBackToTheOriginal() {
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString()))
+        when(memory.getRecentTurns(anyString(), anyString(), any()))
                 .thenReturn(List.of(turn(1, "SSE 타임아웃 설정 어떻게 바꿔?", "답변", false)));
 
         LlmRouter router = mock(LlmRouter.class);
@@ -207,33 +207,33 @@ class QuestionCondenserTest {
 
         QuestionCondenser condenser = new QuestionCondenser(router, memory, bundle(), props());
 
-        assertThat(condenser.condense("u1", "t1", "그거 어디야?", Locale.KOREAN)).isEmpty();
+        assertThat(condenser.condense("u1", "t1", "latest", "그거 어디야?", Locale.KOREAN)).isEmpty();
     }
 
     @Test
     @DisplayName("재작성이 앞 질문과 같으면 버린다 — 주제를 바꾼 질문을 앞 질문으로 되돌려 쓴 실패(문장부호·공백 차이는 무시)")
     void rewriteThatRepeatsAPreviousQuestionIsDiscarded() {
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString()))
+        when(memory.getRecentTurns(anyString(), anyString(), any()))
                 .thenReturn(List.of(turn(1, "IBatchContext 객체는 무엇을 전달하기 위한 것인가?", "답변", false)));
 
         QuestionCondenser condenser = new QuestionCondenser(
                 routerReturning("IBatchContext 객체는 무엇을 전달하기 위한 것인가"), memory, bundle(), props());
 
-        assertThat(condenser.condense("u1", "t1", "메타 로더는?", Locale.KOREAN)).isEmpty();
+        assertThat(condenser.condense("u1", "t1", "latest", "메타 로더는?", Locale.KOREAN)).isEmpty();
     }
 
     @Test
     @DisplayName("앞 질문을 포함하더라도 새 내용이 더해진 재작성은 그대로 쓴다 — 같을 때만 버린다")
     void rewriteThatExtendsAPreviousQuestionIsKept() {
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString()))
+        when(memory.getRecentTurns(anyString(), anyString(), any()))
                 .thenReturn(List.of(turn(1, "IBatchContext 는 무엇이야?", "답변", false)));
 
         QuestionCondenser condenser = new QuestionCondenser(
                 routerReturning("IBatchContext 에서 처리일자를 어떻게 꺼내나요?"), memory, bundle(), props());
 
-        assertThat(condenser.condense("u1", "t1", "처리일자는 어떻게 꺼내?", Locale.KOREAN)).isPresent();
+        assertThat(condenser.condense("u1", "t1", "latest", "처리일자는 어떻게 꺼내?", Locale.KOREAN)).isPresent();
     }
 
     @Test

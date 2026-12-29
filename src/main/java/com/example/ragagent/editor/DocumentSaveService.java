@@ -543,7 +543,6 @@ public class DocumentSaveService {
 
     private static Map<String, Object> chunkMeta(AdminService.ChunkRow base, AdminService.ChunkRow own, String text, Map<String, Object> section, int index, String time) {
         Map<String, Object> m = new HashMap<>(base.metadata());
-        String breadcrumb = KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)));
         if (own == null) {
             for (String k : List.of(MetaKey.IMAGE_PATHS, MetaKey.EDITED_AT, MetaKey.EXCERPT_KEYWORDS, MetaKey.CHUNK_CONTEXT, "section")) m.remove(k);
         }
@@ -560,10 +559,8 @@ public class DocumentSaveService {
         String images = AdminService.syncImagePaths(own == null ? null : own.metadata().get(MetaKey.IMAGE_PATHS), own == null ? null : own.fullText(), text);
         if (images == null) m.remove(MetaKey.IMAGE_PATHS);
         else m.put(MetaKey.IMAGE_PATHS, images);
-        String now = KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)));
-        String context = own == null ? now : own.metadata().getOrDefault(MetaKey.CHUNK_CONTEXT, "");
-        if (own != null && !breadcrumb.isBlank() && (context.equals(breadcrumb) || context.startsWith(breadcrumb + "\n"))) context = now + context.substring(breadcrumb.length());
-        m.put(MetaKey.CHUNK_CONTEXT, context);
+        m.put(MetaKey.CHUNK_CONTEXT, own == null ? KeywordExtractor.buildStructuralContext(new Document("", new HashMap<>(m)))
+                : KeywordExtractor.withStructuralLine(own.metadata().getOrDefault(MetaKey.CHUNK_CONTEXT, ""), base.metadata(), m));
         return m;
     }
 
@@ -594,23 +591,8 @@ public class DocumentSaveService {
         for (int i = 0; i < docs.size(); i++) if (kinds.get(i) != EditPlanner.Kind.FOLLOW) at.add(i);
         if (at.isEmpty()) return 0;
         stage(taskId, "enriching", 0, at.size(), "맥락·키워드");
-        List<Document> made = keywordExtractor.enrichParallel(at.stream().map(docs::get).toList(), new Semaphore(props.indexingSafe().maxConcurrentLlmCalls()),
+        return ChunkNotes.make(keywordExtractor, docs, at, i -> kinds.get(i) == EditPlanner.Kind.NEW, new Semaphore(props.indexingSafe().maxConcurrentLlmCalls()),
                 d.filename(), e -> progress.publish(taskId, e));
-        int failed = 0;
-        for (int i = 0; i < at.size(); i++) {
-            Document doc = docs.get(at.get(i));
-            Map<String, Object> m = new HashMap<>(doc.getMetadata());
-            String context = Objects.toString(made.get(i).getMetadata().get(MetaKey.CHUNK_CONTEXT), "");
-            // 모델이 답하지 않으면 추출기는 위치만 있는 맥락과 단어 빈도 키워드로 물러난다
-            boolean answered = !context.isBlank() && !context.equals(KeywordExtractor.buildStructuralContext(doc));
-            if (!answered) failed++;
-            if (answered || kinds.get(at.get(i)) == EditPlanner.Kind.NEW) {
-                m.put(MetaKey.CHUNK_CONTEXT, context);
-                m.put(MetaKey.EXCERPT_KEYWORDS, Objects.toString(made.get(i).getMetadata().get(MetaKey.EXCERPT_KEYWORDS), ""));
-            }
-            docs.set(at.get(i), new Document(doc.getId(), doc.getText(), m));
-        }
-        return failed;
     }
 
     // ── 저장 취소 ─────────────────────────────────────────────────────────────

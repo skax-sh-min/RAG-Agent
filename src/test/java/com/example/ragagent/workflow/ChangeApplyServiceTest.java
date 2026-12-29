@@ -57,11 +57,11 @@ class ChangeApplyServiceTest {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmp.toString());
         converted = Files.createDirectories(tmp.resolve("converted"));
-        when(admin.collectionFor(anyString())).thenReturn("latest");
+        when(admin.collectionOfDocument(any())).thenReturn("latest");
         when(backups.run(anyString())).thenReturn(new DatabaseBackupService.RunResult("pre", Instant.now(), "b.db", 1, 1, null));
         service = new ChangeApplyService(proposals, jobs, admin, backups, props);
 
-        jobId = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "PostgreSQL → Oracle", "root");
+        jobId = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "PostgreSQL → Oracle", "root", "latest");
         jobs.finish(jobId, ChangeJobRepository.DONE,
                 "{\"instruction\":\"x\",\"from\":\"PostgreSQL\",\"to\":\"Oracle\",\"mentions\":2,\"truncated\":false,\"tooShort\":false,"
                         + "\"proposals\":2,\"unchanged\":0,\"manualCurated\":0,\"discarded\":[]}", null);
@@ -375,7 +375,7 @@ class ChangeApplyServiceTest {
     @Test
     @DisplayName("변형 규칙으로 만든 작업은 제목·남은 말 검사·MD 되쓰기가 모두 같은 규칙을 쓴다(대문자 변형이 남아 있으면 MD 를 건드리지 않는다)")
     void applyUsesTheSameCaseVariantRuleAsTheProposals() throws IOException {
-        long job2 = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "Oracle → PostgreSQL", "root");
+        long job2 = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "Oracle → PostgreSQL", "root", "latest");
         jobs.finish(job2, ChangeJobRepository.DONE,
                 "{\"instruction\":\"x\",\"from\":\"Oracle\",\"to\":\"PostgreSQL\",\"mentions\":2,\"truncated\":false,\"tooShort\":false,"
                         + "\"proposals\":1,\"unchanged\":0,\"manualCurated\":0,\"discarded\":[],\"caseVariants\":true,\"caseVariantChunks\":1}", null);
@@ -399,7 +399,7 @@ class ChangeApplyServiceTest {
     @Test
     @DisplayName("변형 규칙인데 다른 청크에 대문자 변형이 남아 있으면 MD_CONFLICT — 남은 말 검사도 같은 규칙")
     void leftoverCaseVariantsBlockTheMdWhenTheRuleIncludesThem() throws IOException {
-        long job2 = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "Oracle → PostgreSQL", "root");
+        long job2 = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "Oracle → PostgreSQL", "root", "latest");
         jobs.finish(job2, ChangeJobRepository.DONE,
                 "{\"instruction\":\"x\",\"from\":\"Oracle\",\"to\":\"PostgreSQL\",\"mentions\":2,\"truncated\":false,\"tooShort\":false,"
                         + "\"proposals\":1,\"unchanged\":0,\"manualCurated\":0,\"discarded\":[],\"caseVariants\":true,\"caseVariantChunks\":1}", null);
@@ -458,7 +458,7 @@ class ChangeApplyServiceTest {
         assertThat(locks.isLocked("d1")).as("적용이 끝났으니 잠금이 풀렸다").isFalse();
 
         // 백업 실패(예외 없는 조기 반환)·예상 밖 예외에서도 풀린다
-        long job2 = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "x", "root");
+        long job2 = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "x", "root", "latest");
         proposals.insertAll(List.of(new ChangeProposalRepository.NewProposal(job2, "d3", "d3.pdf", "c9", ChangeProposalRepository.KIND_LITERAL,
                 "PostgreSQL", "Oracle", TextHash.sha256("PostgreSQL"), null, null, null, null, "r")));
         proposals.transitionDocument(job2, "d3", ChangeProposalRepository.PENDING, ChangeProposalRepository.APPROVED, "root");
@@ -470,7 +470,7 @@ class ChangeApplyServiceTest {
 
     /** 신고 청크 c0 에서 시작한 글자 치환 작업 — 같은 문서의 다른 청크(c1)에는 바꿀 말이 남아 있다. */
     private long reportJob() {
-        long id = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "PostgreSQL → Oracle", "root", "c0");
+        long id = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "PostgreSQL → Oracle", "root", "c0", "latest");
         jobs.finish(id, ChangeJobRepository.DONE,
                 "{\"instruction\":\"x\",\"from\":\"PostgreSQL\",\"to\":\"Oracle\",\"mentions\":1,\"truncated\":false,\"tooShort\":false,"
                         + "\"proposals\":1,\"unchanged\":0,\"manualCurated\":0,\"discarded\":[]}", null);

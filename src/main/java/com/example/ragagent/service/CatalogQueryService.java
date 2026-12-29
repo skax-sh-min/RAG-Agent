@@ -24,7 +24,6 @@ public class CatalogQueryService {
 
     public static final int MAX_ROWS = 50;
     static final int DEFAULT_RECENT = 10;
-    static final String VERSION = "latest";
 
     /** 조회 이름과 관리자 전용 여부. 이름은 호출자가 보는 값 그대로다. */
     public enum Query {
@@ -73,26 +72,27 @@ public class CatalogQueryService {
 
     /**
      * @param param 조회마다 한 가지 선택 인자 — {@code documents.list} 는 태그 필터, {@code documents.recent} 는 개수. 나머지는 무시한다
+     * @param version 문서와 태그를 볼 버전 — 신고와 사용량은 버전과 상관없이 배포 전체다
      * @throws IllegalArgumentException 모르는 이름
      */
-    public Result query(Query query, String param) {
+    public Result query(Query query, String param, String version) {
         return switch (query) {
-            case DOCUMENTS_LIST -> documents(query, param, MAX_ROWS);
-            case DOCUMENTS_RECENT -> documents(query, null, recentCount(param));
-            case TAGS_LIST -> tags();
+            case DOCUMENTS_LIST -> documents(query, param, MAX_ROWS, version);
+            case DOCUMENTS_RECENT -> documents(query, null, recentCount(param), version);
+            case TAGS_LIST -> tags(version);
             case REPORTS_OPEN -> openReports();
             case USAGE_SUMMARY -> usage();
         };
     }
 
-    private Result documents(Query query, String tag, int limit) {
+    private Result documents(Query query, String tag, int limit, String version) {
         String wanted = tag == null ? "" : tag.strip();
         List<Map<String, Object>> rows = new ArrayList<>();
         boolean truncated = false;
         // listDocuments 는 색인 시각 내림차순이다(최근 문서가 앞).
         for (DocumentInfo d : ragService.listDocuments(DocRegistry.SHARED)) {
             if (!wanted.isEmpty() && (d.tags() == null || d.tags().stream().noneMatch(wanted::equalsIgnoreCase))) continue;
-            if (d.version() != null && !VERSION.equals(d.version())) continue;
+            if (d.version() != null && !d.version().equals(version)) continue;
             if (rows.size() >= limit) { truncated = true; break; }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("docId", d.docId());
@@ -105,8 +105,8 @@ public class CatalogQueryService {
         return new Result(query.wireName(), List.copyOf(rows), truncated);
     }
 
-    private Result tags() {
-        List<String> all = ragService.listTags(VERSION);
+    private Result tags(String version) {
+        List<String> all = ragService.listTags(version);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String t : all) {
             if (rows.size() >= MAX_ROWS) break;

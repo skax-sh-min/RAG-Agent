@@ -65,7 +65,7 @@ class ChangeProposalServiceTest {
     @Test
     @DisplayName("통과한 제안은 새 외부 작업의 pending 수정안이 될 뿐이다 — 청크 쓰기는 일어나지 않는다")
     void acceptedProposalOnlyQueues() {
-        ChangeProposalService.ProposeResult r = service.proposeExternal("mcp-admin", "c1", TextHash.sha256(BODY), note(), null, false,
+        ChangeProposalService.ProposeResult r = service.proposeExternal("mcp-admin", "latest", "c1", TextHash.sha256(BODY), note(), null, false,
                 "A 기능 사용 중단 안내", null);
 
         assertThat(r.accepted()).isTrue();
@@ -89,18 +89,18 @@ class ChangeProposalServiceTest {
     @DisplayName("같은 jobId 로 이어 붙인다 — 남의 작업·글자 치환 작업에는 못 붙이고, 같은 청크의 대기 수정안이 있으면 거절")
     void appendsOnlyToOwnExternalJob() {
         chunk("c2", "C 는 따로 쓴다.", null);
-        long job = service.proposeExternal("mcp-admin", "c1", TextHash.sha256(BODY), note(), null, false, "안내", null).jobId();
+        long job = service.proposeExternal("mcp-admin", "latest", "c1", TextHash.sha256(BODY), note(), null, false, "안내", null).jobId();
 
-        assertThat(service.proposeExternal("mcp-admin", "c2", TextHash.sha256("C 는 따로 쓴다."), null, "C 는 쓰지 않는다.", false, "C", job)
+        assertThat(service.proposeExternal("mcp-admin", "latest", "c2", TextHash.sha256("C 는 따로 쓴다."), null, "C 는 쓰지 않는다.", false, "C", job)
                 .accepted()).isTrue();
         assertThat(proposals.listByJob(job)).hasSize(2);
 
-        assertThat(service.proposeExternal("someone-else", "c2", TextHash.sha256("C 는 따로 쓴다."), null, "x", false, "C", job)
+        assertThat(service.proposeExternal("someone-else", "latest", "c2", TextHash.sha256("C 는 따로 쓴다."), null, "x", false, "C", job)
                 .violations().get(0)).contains("외부 작업이 아닙니다");
-        long literal = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "A → B", "mcp-admin");
-        assertThat(service.proposeExternal("mcp-admin", "c2", TextHash.sha256("C 는 따로 쓴다."), null, "x", false, "C", literal)
+        long literal = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "A → B", "mcp-admin", "latest");
+        assertThat(service.proposeExternal("mcp-admin", "latest", "c2", TextHash.sha256("C 는 따로 쓴다."), null, "x", false, "C", literal)
                 .accepted()).isFalse();
-        assertThat(service.proposeExternal("mcp-admin", "c1", TextHash.sha256(BODY), note(), null, false, "다시", job)
+        assertThat(service.proposeExternal("mcp-admin", "latest", "c1", TextHash.sha256(BODY), note(), null, false, "다시", job)
                 .violations().get(0)).contains("이미 있습니다");
     }
 
@@ -109,9 +109,9 @@ class ChangeProposalServiceTest {
     void staleHashMissingOrCuratedAreRejected() {
         chunk("cq", "Q&A", "curated_qa");
 
-        assertThat(service.proposeExternal("a", "c1", "old", note(), null, false, "x", null).violations().get(0)).contains("바뀌었습니다");
-        assertThat(service.proposeExternal("a", "nope", "h", note(), null, false, "x", null).violations().get(0)).contains("찾을 수 없습니다");
-        assertThat(service.proposeExternal("a", "cq", TextHash.sha256("Q&A"), null, "Q&A!", false, "x", null).violations().get(0))
+        assertThat(service.proposeExternal("a", "latest", "c1", "old", note(), null, false, "x", null).violations().get(0)).contains("바뀌었습니다");
+        assertThat(service.proposeExternal("a", "latest", "nope", "h", note(), null, false, "x", null).violations().get(0)).contains("찾을 수 없습니다");
+        assertThat(service.proposeExternal("a", "latest", "cq", TextHash.sha256("Q&A"), null, "Q&A!", false, "x", null).violations().get(0))
                 .contains("찾을 수 없습니다");
         assertThat(jobs.recentByKind(ChangeJobRepository.KIND_MAINTENANCE, 10)).isEmpty();
     }
@@ -119,7 +119,7 @@ class ChangeProposalServiceTest {
     @Test
     @DisplayName("편집 하나라도 가드에 걸리면 전부 받지 않고 작업별 사유를 돌려준다(일부만 적용되면 뜻이 달라질 수 있다)")
     void partialFailureRejectsTheWholeProposal() {
-        ChangeProposalService.ProposeResult r = service.proposeExternal("a", "c1", TextHash.sha256(BODY), List.of(
+        ChangeProposalService.ProposeResult r = service.proposeExternal("a", "latest", "c1", TextHash.sha256(BODY), List.of(
                 AnchoredEdit.Operation.replace("30초", "60초"),
                 AnchoredEdit.Operation.replace("images/x/1.png", "images/y/2.png")), null, false, "x", null);
 
@@ -131,26 +131,26 @@ class ChangeProposalServiceTest {
     @Test
     @DisplayName("newText 는 마커·펜스 불변식만, deleteWholeChunk 는 빈 본문의 delete_chunk 수정안 — 형태는 정확히 하나")
     void newTextAndDeleteForms() {
-        assertThat(service.proposeExternal("a", "c1", TextHash.sha256(BODY), null, "# A 기능\n\n바뀐 설명", false, "x", null)
+        assertThat(service.proposeExternal("a", "latest", "c1", TextHash.sha256(BODY), null, "# A 기능\n\n바뀐 설명", false, "x", null)
                 .violations().get(0)).contains("이미지 마커");
 
-        ChangeProposalService.ProposeResult del = service.proposeExternal("a", "c1", TextHash.sha256(BODY), null, null, true, "A 삭제", null);
+        ChangeProposalService.ProposeResult del = service.proposeExternal("a", "latest", "c1", TextHash.sha256(BODY), null, null, true, "A 삭제", null);
         assertThat(del.accepted()).isTrue();
         ChangeProposalRepository.Proposal p = proposals.find(del.proposalId()).orElseThrow();
         assertThat(p.kind()).isEqualTo(ChangeProposalRepository.KIND_DELETE_CHUNK);
         assertThat(p.afterText()).isEmpty();
 
-        assertThat(service.proposeExternal("a", "c1", TextHash.sha256(BODY), note(), null, true, "x", null).violations().get(0))
+        assertThat(service.proposeExternal("a", "latest", "c1", TextHash.sha256(BODY), note(), null, true, "x", null).violations().get(0))
                 .contains("정확히 하나");
-        assertThat(service.proposeExternal("a", "c1", TextHash.sha256(BODY), note(), null, false, " ", null).violations().get(0))
+        assertThat(service.proposeExternal("a", "latest", "c1", TextHash.sha256(BODY), note(), null, false, " ", null).violations().get(0))
                 .contains("rationale");
     }
 
     @Test
     @DisplayName("작업 조회 — 상태별 수, 축약 Diff, 검토 주소. 유지보수 작업이 아니면 비어 있다")
     void jobSummaryShowsStatusesAndDiffs() {
-        long job = service.proposeExternal("a", "c1", TextHash.sha256(BODY), note(), null, false, "안내", null).jobId();
-        long impact = jobs.create(ChangeJobRepository.KIND_IMPACT, "X", "a");
+        long job = service.proposeExternal("a", "latest", "c1", TextHash.sha256(BODY), note(), null, false, "안내", null).jobId();
+        long impact = jobs.create(ChangeJobRepository.KIND_IMPACT, "X", "a", "latest");
 
         ChangeProposalService.JobSummary s = service.jobSummary(job, 50, 1_500).orElseThrow();
 

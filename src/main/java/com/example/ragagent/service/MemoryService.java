@@ -62,8 +62,8 @@ public class MemoryService {
         this(repository, props, null, null, ThinkingBudget.none());
     }
 
-    public String getHistory(String userId, String threadId) {
-        return repository.getHistory(userId, threadId, maxConversationChars());
+    public String getHistory(String userId, String threadId, String version) {
+        return repository.getHistory(userId, threadId, version, maxConversationChars());
     }
 
     /**
@@ -71,8 +71,8 @@ public class MemoryService {
      * ({@code ConversationSummarizerService.buildContext})와 <b>같은 두 값</b>을 받아야 두 경로가
      * 캐시 유무에 따라 다른 맥락을 만들지 않는다.
      */
-    public String getHistory(String userId, String threadId, int maxChars, boolean askingDirect) {
-        return repository.getHistory(userId, threadId, maxChars, askingDirect);
+    public String getHistory(String userId, String threadId, String version, int maxChars, boolean askingDirect) {
+        return repository.getHistory(userId, threadId, version, maxChars, askingDirect);
     }
 
     /**
@@ -82,8 +82,8 @@ public class MemoryService {
      * <p>이력 문자열에서 얻을 수 없어 따로 읽는다: Direct 답변은 다음 RAG 턴의 이력에 {@code ## 요약}·{@code ## 참고} 를 뗀 본문으로
      * 실리기 때문이다(§10.13 — 그 턴에는 복제될 문서가 없었다). RAG 턴은 이미 그 요약으로 실려 있어 줄일 것이 없다.
      */
-    public String lastDirectAnswerDigest(String userId, String threadId) {
-        return repository.getLastTurn(userId, threadId)
+    public String lastDirectAnswerDigest(String userId, String threadId, String version) {
+        return repository.getLastTurn(userId, threadId, version)
                 .filter(MemoryRepository.Turn::directMode)
                 .map(t -> HistoryPolicy.digest(t.answer()))
                 .orElse(null);
@@ -281,6 +281,20 @@ public class MemoryService {
         }
     }
 
+    /** 이 턴의 답변을 만든 문서 버전 — 없는 턴이면 {@code null}. */
+    public String docVersionOf(long turnId) {
+        return repository.findDocVersion(turnId).orElse(null);
+    }
+
+    /** 이 턴의 답변을 만든 문서 버전을 적는다. 실패해도 삼킨다 — 그 턴이 이후 이력·재사용에서 빠질 수 있을 뿐이다. */
+    public void saveDocVersion(long turnId, String version) {
+        try {
+            repository.saveDocVersion(turnId, version);
+        } catch (Exception e) {
+            log.warn("[VERSION] 턴의 문서 버전 저장 실패 turnId={} — 무시하고 진행: {}", turnId, e.toString());
+        }
+    }
+
     public void saveClarifiedQuestion(long turnId, String clarifiedQuestion) {
         try {
             repository.saveClarifiedQuestion(turnId, clarifiedQuestion);
@@ -388,8 +402,8 @@ public class MemoryService {
      * call (e.g. {@code ConversationSummarizerService}) — {@link #getTurns} is unbounded and only
      * safe for UI-only uses (like restoring a thread's full message history on page load).
      */
-    public List<MemoryRepository.Turn> getRecentTurns(String userId, String threadId) {
-        return repository.getRecentTurns(userId, threadId);
+    public List<MemoryRepository.Turn> getRecentTurns(String userId, String threadId, String version) {
+        return repository.getRecentTurns(userId, threadId, version);
     }
 
     /** 이 턴 앞의 질문들(최근 {@code limit} 개, 오래된 것부터) — {@link MemoryRepository#findQuestionsBefore} 참고. */

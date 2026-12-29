@@ -53,7 +53,7 @@ class QuestionReuseClarifiedQuestionTest {
         turn(1L, "그거 어떻게 설정해?", "MCI 연동 타임아웃은 어떻게 설정하나요?", null);
 
         List<QuestionReuseRepository.CandidateTurn> found =
-                repo.findSuggestionCandidates(List.of("타임아웃"), "u1", null, 10);
+                repo.findSuggestionCandidates(List.of("타임아웃"), "u1", null, "latest", 10);
 
         assertThat(found).singleElement().satisfies(c -> {
             assertThat(c.question()).isEqualTo("그거 어떻게 설정해?");
@@ -67,8 +67,8 @@ class QuestionReuseClarifiedQuestionTest {
     void stillMatchesTheOriginalWording() {
         turn(1L, "디비 접속 설정 알려줘", "데이터베이스 접속 설정 방법은?", null);
 
-        assertThat(repo.findSuggestionCandidates(List.of("디비"), "u1", null, 10)).hasSize(1);
-        assertThat(repo.findSuggestionCandidates(List.of("데이터베이스"), "u1", null, 10)).hasSize(1);
+        assertThat(repo.findSuggestionCandidates(List.of("디비"), "u1", null, "latest", 10)).hasSize(1);
+        assertThat(repo.findSuggestionCandidates(List.of("데이터베이스"), "u1", null, "latest", 10)).hasSize(1);
     }
 
     @Test

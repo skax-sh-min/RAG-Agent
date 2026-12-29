@@ -275,7 +275,7 @@ class KnowledgeEditEvaluationTest {
                 var jdbc = SqliteTestDatabase.open(dbFile);
                 ChangeJobRepository jobs = new ChangeJobRepository(jdbc);
                 ChangeProposalRepository proposals = new ChangeProposalRepository(jdbc);
-                long jobId = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, instruction, "eval");
+                long jobId = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, instruction, "eval", "latest");
                 calls.clear();
                 KnowledgeEditWorkflow.Report report = wf.propose(jobId, instruction, intent, Locale.KOREAN);
 

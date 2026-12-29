@@ -1,6 +1,7 @@
 package com.example.ragagent.tool.knowledge;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.TagUtils;
 import com.example.ragagent.service.CrossEncoderReranker;
@@ -26,7 +27,7 @@ import java.util.Set;
 /**
  * 지식 검색 Tool 둘 — {@code searchKnowledge}(청크 단위)와 {@code findRelatedDocuments}(문서 단위). AGENT_MCP_DESIGN §3.3.
  *
- * <p><b>인자에 {@code version}·{@code userId} 가 없다.</b> 서버가 {@value #VERSION} 으로 고정한다 — 모델이 만든 값이 예약
+ * <p><b>인자에 {@code version}·{@code userId} 가 없다.</b> 버전은 서버가 정한다({@link ToolGuard#versionOf}) — 모델이 만든 값이 예약
  * 네임스페이스({@code curated})에 닿을 길을 없앤다. 큐레이션 Q&amp;A 는 {@link HybridSearchService} 의 한 축으로 결과에 섞여 나오며
  * 이 Tool 이 그 저장소를 직접 열지는 않는다.
  *
@@ -36,9 +37,6 @@ import java.util.Set;
  */
 @Component
 public class KnowledgeSearchTool {
-
-    /** 이 Tool 이 보는 문서 버전 — 인자로 받지 않는다. */
-    static final String VERSION = "latest";
 
     public record Hit(String chunkId, String docId, String file, Object page, String snippet, Double score) {}
 
@@ -84,7 +82,7 @@ public class KnowledgeSearchTool {
         int candidateK = reranker ? props.effectiveRerankCandidates() : props.searchTopKSafe();
 
         HybridSearchService.SearchResult found = hybrid.search(new HybridSearchService.SearchRequest(
-                caller.userId(), VERSION, q, q, kw, TagUtils.parseTagList(tags), Set.of(), Optional.empty(),
+                caller.userId(), guard.versionOf(caller), q, q, kw, TagUtils.parseTagList(tags), Set.of(), Optional.empty(),
                 candidateK, false));
         List<Document> candidates = hybrid.withStoredText(found.candidates());
 
@@ -119,7 +117,7 @@ public class KnowledgeSearchTool {
         int max = ToolResultFormatter.clamp(limit, 1, ToolResultFormatter.MAX_ROWS, 10);
 
         HybridSearchService.SearchResult found = hybrid.search(new HybridSearchService.SearchRequest(
-                caller.userId(), VERSION, s, s, s, List.of(), Set.of(), Optional.empty(),
+                caller.userId(), guard.versionOf(caller), s, s, s, List.of(), Set.of(), Optional.empty(),
                 props.searchTopKSafe() * 2, false));
         // 문서 단위로 묶는다 — 큐레이션 Q&A 는 문서가 아니라 제외한다. 처음 나온 순서(= 검색 순위)를 지킨다.
         Map<String, List<Document>> byDoc = new LinkedHashMap<>();
@@ -147,7 +145,7 @@ public class KnowledgeSearchTool {
     private static Hit hit(Document d, Double score) {
         Map<String, Object> m = d.getMetadata();
         return new Hit(d.getId(), String.valueOf(m.getOrDefault(MetaKey.DOC_ID, "")),
-                String.valueOf(m.getOrDefault(MetaKey.FILENAME, "")), m.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""),
+                DocName.of(m, ""), m.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""),
                 ToolResultFormatter.snippet(d.getText()), score);
     }
 }

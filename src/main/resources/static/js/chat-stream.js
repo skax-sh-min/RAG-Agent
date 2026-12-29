@@ -1109,7 +1109,8 @@
             return;
         }
         switch (name) {
-            case 'stage':     onStage(bubbleId, data);          break;
+            case 'stage':     window.lockChatVersion?.();   // 서버가 메시지를 받아들였다 — 대화의 문서 버전이 정해졌다
+                              onStage(bubbleId, data);          break;
             case 'sources':   onSources(bubbleId, data);        break;
             case 'images':    onImages(bubbleId, data);         break;
             case 'token':     onToken(bubbleId, data.text);     break;

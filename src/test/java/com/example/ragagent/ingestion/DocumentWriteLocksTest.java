@@ -103,6 +103,31 @@ class DocumentWriteLocksTest {
         assertThat(winners.get()).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("전부 잠그기 — 문서 하나나 폴더 작업이라도 있으면 거절하고, 잡으면 모두 거절한다")
+    void allExcludesEverything() {
+        try (DocumentWriteLocks.Lease one = locks.tryAcquire("d1")) {
+            assertThat(one).isNotNull();
+            assertThat(locks.tryAcquireAll()).isNull();
+        }
+        try (DocumentWriteLocks.Lease a = locks.tryShare(); DocumentWriteLocks.Lease b = locks.tryShare(); DocumentWriteLocks.Lease one = locks.tryAcquire("d1")) {
+            assertThat(a).isNotNull();
+            assertThat(b).as("폴더 작업끼리는 막지 않는다").isNotNull();
+            assertThat(one).as("폴더 작업은 문서 하나의 작업을 막지 않는다").isNotNull();
+        }
+        DocumentWriteLocks.Lease all = locks.tryAcquireAll();
+        assertThat(all).isNotNull();
+        assertThat(locks.tryAcquire("d1")).isNull();
+        assertThat(locks.tryShare()).isNull();
+        assertThat(locks.tryAcquireAll()).isNull();
+        assertThat(locks.isLocked("d1")).isTrue();
+        all.close();
+        all.close();
+        try (DocumentWriteLocks.Lease again = locks.tryAcquireAll()) {
+            assertThat(again).isNotNull();
+        }
+    }
+
     private static void join(Thread t) {
         try {
             t.join(5_000);

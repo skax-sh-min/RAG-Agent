@@ -5,6 +5,7 @@ public final class MetaKey {
     // 현재 사용
     public static final String DOC_ID        = "doc_id";
     public static final String FILENAME      = "filename";
+    public static final String DOC_NAME      = "doc_name";          // 관리자가 정한 문서 이름의 사본(출처는 doc_registry.display_name, 쓰는 길은 DocumentRenameService 와 색인). 없으면 원본 파일명이 이름이다 — 읽기는 DocName.of()
     public static final String VERSION       = "version";
     public static final String PAGE_OR_SLIDE = "page_or_slide";
     public static final String IMAGE_PATHS   = "image_paths";

@@ -38,22 +38,22 @@ class ChangeRequestToolTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("proposeChunkEdit");
         }
-        verify(edit, never()).start(any(), any(), any(), any());
-        verify(maintenance, never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(edit, never()).start(any(), any(), any(), any(), any());
+        verify(maintenance, never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
     @Test
     @DisplayName("type=deprecate 는 그 의도로, 지시문만이면 해석을 워크플로에 맡긴다(폼 전용 유형이면 거기서 실패한다)")
     void deprecateAndInstructionOnlyStart() {
-        when(edit.start(anyString(), anyString(), any(), any())).thenReturn(new KnowledgeEditWorkflow.Started(7, "running"));
+        when(edit.start(anyString(), any(), anyString(), any(), any())).thenReturn(new KnowledgeEditWorkflow.Started(7, "running"));
 
         assertThat(tool.requestDocumentChange("A 사용 중단", null, null, null, null, "deprecate", "A", null, null, admin).jobId()).isEqualTo(7);
         ArgumentCaptor<EditIntent> intent = ArgumentCaptor.forClass(EditIntent.class);
-        verify(edit).start(eq("root"), eq("A 사용 중단"), intent.capture(), eq(Locale.KOREAN));
+        verify(edit).start(eq("root"), any(), eq("A 사용 중단"), intent.capture(), eq(Locale.KOREAN));
         assertThat(intent.getValue().type()).isEqualTo("deprecate");
 
         tool.requestDocumentChange("B 설명을 지워", null, null, null, null, null, null, null, null, admin);
-        verify(edit).start(eq("root"), eq("B 설명을 지워"), eq(null), eq(Locale.KOREAN));
+        verify(edit).start(eq("root"), any(), eq("B 설명을 지워"), eq(null), eq(Locale.KOREAN));
     }
 }

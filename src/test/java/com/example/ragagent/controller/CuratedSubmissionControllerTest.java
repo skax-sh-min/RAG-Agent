@@ -129,7 +129,18 @@ class CuratedSubmissionControllerTest {
                         .param("summary", "한 줄 요약").param("keywords", "배포, 인프라"))
                 .andExpect(status().is3xxRedirection());
 
-        verify(service).submit(USER, "제목", "본문", List.of(), null, null, "한 줄 요약", "배포, 인프라");
+        verify(service).submit(USER, "제목", "본문", List.of(), null, null, "한 줄 요약", "배포, 인프라", null);
+    }
+
+    @Test
+    @DisplayName("POST — 적용 버전: 쉼표가 든 이름 하나가 둘로 쪼개지지 않고, 칸이 보였는데 비었으면 모든 버전(빈 목록)이다")
+    void submit_forwardsTheVersionScope() throws Exception {
+        mvc.perform(post("/curated/submissions").with(csrf()).with(user(PRINCIPAL)).param("title", "제목").param("body", "본문")
+                .param("docVersionsShown", "1").param("docVersions", "9.0, 패치"));
+        verify(service).submit(USER, "제목", "본문", List.of(), null, null, null, null, List.of("9.0, 패치"));
+        mvc.perform(post("/curated/submissions").with(csrf()).with(user(PRINCIPAL)).param("title", "제목").param("body", "본문")
+                .param("docVersionsShown", "1"));
+        verify(service).submit(USER, "제목", "본문", List.of(), null, null, null, null, List.of());
     }
 
     /** 검증 실패에서 초안을 되돌릴 때 이 둘도 함께여야 한다 — 아니면 자동 생성을 다시 눌러야 한다. */
@@ -137,7 +148,7 @@ class CuratedSubmissionControllerTest {
     @DisplayName("POST — 검증 실패 시 요약·키워드 초안도 함께 되돌려준다")
     void submit_returnsEnrichmentDraftOnFailure() throws Exception {
         org.mockito.Mockito.doThrow(new IllegalArgumentException("본문을 입력해 주세요."))
-                .when(service).submit(anyString(), anyString(), anyString(), any(), any(), any(), any(), any());
+                .when(service).submit(anyString(), anyString(), anyString(), any(), any(), any(), any(), any(), any());
 
         mvc.perform(post("/curated/submissions").with(csrf()).with(user(PRINCIPAL))
                         .param("title", "제목").param("body", "본문")
@@ -191,7 +202,7 @@ class CuratedSubmissionControllerTest {
     void page_prefillsFromChatTurn() throws Exception {
         when(service.prefillFromTurn(USER, "t1", 42L)).thenReturn(java.util.Optional.of(
                 new CuratedSubmissionService.TurnPrefill(42L, "t1", "원래 질문", "원래 답변 본문",
-                        "답변 한 줄 요약", "인프라", 0, "DN")));
+                        "답변 한 줄 요약", "인프라", 0, "DN", List.of())));
 
         mvc.perform(get("/curated/submissions").with(user(PRINCIPAL)).param("lang", "ko")
                         .param("fromThread", "t1").param("fromTurn", "42"))
@@ -226,7 +237,7 @@ class CuratedSubmissionControllerTest {
                         .param("sourceThreadId", "t1").param("sourceTurnId", "42"))
                 .andExpect(status().is3xxRedirection());
 
-        verify(service).submit(USER, "제목", "본문", List.of(), "t1", 42L, null, null);
+        verify(service).submit(USER, "제목", "본문", List.of(), "t1", 42L, null, null, null);
     }
 
     @Test
@@ -271,21 +282,21 @@ class CuratedSubmissionControllerTest {
     @Test
     @DisplayName("POST /{id} — 저장은 200, 이미 처리된 제안은 409, 검증 실패는 400 + 메시지")
     void update_reportsOutcomeInline() throws Exception {
-        when(service.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
+        when(service.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any(), any()))
                 .thenReturn(true);
         mvc.perform(post("/curated/submissions/1").with(csrf()).with(user(PRINCIPAL))
                         .contentType("application/json")
                         .content("{\"title\":\"제목\",\"body\":\"본문\",\"tags\":\"인프라\"}"))
                 .andExpect(status().isOk());
-        verify(service).updateByAuthor(1L, USER, "제목", "본문", List.of("인프라"), null, null);
+        verify(service).updateByAuthor(1L, USER, "제목", "본문", List.of("인프라"), null, null, null);
 
-        when(service.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
+        when(service.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any(), any()))
                 .thenReturn(false);
         mvc.perform(post("/curated/submissions/1").with(csrf()).with(user(PRINCIPAL))
                         .contentType("application/json").content("{\"title\":\"제목\",\"body\":\"본문\"}"))
                 .andExpect(status().isConflict());
 
-        when(service.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
+        when(service.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any(), any()))
                 .thenThrow(new IllegalArgumentException("제목이 너무 깁니다"));
         mvc.perform(post("/curated/submissions/1").with(csrf()).with(user(PRINCIPAL))
                         .contentType("application/json").content("{\"title\":\"제목\",\"body\":\"본문\"}"))
@@ -342,7 +353,7 @@ class CuratedSubmissionControllerTest {
     @Test
     @DisplayName("POST — 검증 실패 시 오류 메시지와 입력 초안을 되돌려준다 (JSON 오류가 아니라 플래시)")
     void submit_validationFailure_returnsDraft() throws Exception {
-        when(service.submit(anyString(), anyString(), anyString(), any(), any(), any(), any(), any()))
+        when(service.submit(anyString(), anyString(), anyString(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalArgumentException("본문이 너무 깁니다 (최대 800자, 입력: 900자)"));
 
         mvc.perform(post("/curated/submissions").with(csrf()).with(user(PRINCIPAL))

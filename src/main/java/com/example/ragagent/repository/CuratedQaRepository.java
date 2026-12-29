@@ -38,7 +38,7 @@ public class CuratedQaRepository {
     private static final String COLUMNS =
             "id, source_turn_id, source_user_id, source_thread_id, question, answer, " +
             "status, source_doc_version, created_at, updated_at, embed_status, " +
-            "origin, source_submission_id, tags, chunk_count, summary, keywords ";
+            "origin, source_submission_id, tags, chunk_count, summary, keywords, doc_versions ";
 
     private final JdbcTemplate jdbc;
 
@@ -64,7 +64,8 @@ public class CuratedQaRepository {
                 rs.getString("tags"),
                 rs.getInt("chunk_count"),
                 rs.getString("summary"),
-                rs.getString("keywords"));
+                rs.getString("keywords"),
+                rs.getString("doc_versions"));
     };
 
     public CuratedQaRepository(JdbcTemplate jdbc) {
@@ -281,6 +282,31 @@ public class CuratedQaRepository {
                 ROW_MAPPER, limit, offset);
     }
 
+    /**
+     * 이 항목을 쓰는 문서 버전을 바꾼다({@code null} = 모든 버전). 검색이 이 표를 읽으므로 다시 임베딩하지 않는다.
+     */
+    public void updateScope(long id, String docVersions) {
+        jdbc.update("UPDATE curated_qa SET doc_versions = ?, updated_at = ? WHERE id = ?", docVersions, now(), id);
+    }
+
+    /** 제안 하나에서 나온 항목 전부의 적용 버전 — 제안 하나는 한 스코프다(태그와 같다). */
+    public void updateScopeBySubmission(long submissionId, String docVersions) {
+        jdbc.update("UPDATE curated_qa SET doc_versions = ?, updated_at = ? WHERE source_submission_id = ?",
+                docVersions, now(), submissionId);
+    }
+
+    /**
+     * 적용 버전이 정해진 항목만 — id → 저장된 값({@code DocumentVersion.parseScope}). 여기 없는 항목은 모든 버전에 쓴다.
+     */
+    public java.util.Map<Long, String> scopesOf(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return java.util.Map.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        java.util.Map<Long, String> out = new java.util.HashMap<>();
+        jdbc.query("SELECT id, doc_versions FROM curated_qa WHERE doc_versions IS NOT NULL AND id IN (" + placeholders + ")",
+                rs -> { out.put(rs.getLong("id"), rs.getString("doc_versions")); }, ids.toArray());
+        return out;
+    }
+
     /** §10.10 embedding-fallback — marks a row's last embed attempt as failed (both the full-text
      *  and core-sections-only attempts errored out). Surfaced as a badge in chat.html (owner) and
      *  the /admin curated panel. */
@@ -348,7 +374,22 @@ public class CuratedQaRepository {
                             String question, String answer, String status, String sourceDocVersion,
                             String createdAt, String updatedAt, String embedStatus,
                             String origin, Long sourceSubmissionId, String tags, int chunkCount,
-                            String summary, String keywords) {
+                            String summary, String keywords, String docVersions) {
+
+        /** 적용 버전(V22) 이전의 모양 — 모든 버전에 쓰는 항목. 테스트 편의용. */
+        public CuratedQa(long id, Long sourceTurnId, String sourceUserId, String sourceThreadId,
+                         String question, String answer, String status, String sourceDocVersion,
+                         String createdAt, String updatedAt, String embedStatus,
+                         String origin, Long sourceSubmissionId, String tags, int chunkCount,
+                         String summary, String keywords) {
+            this(id, sourceTurnId, sourceUserId, sourceThreadId, question, answer, status, sourceDocVersion, createdAt, updatedAt,
+                    embedStatus, origin, sourceSubmissionId, tags, chunkCount, summary, keywords, null);
+        }
+
+        /** 이 항목을 쓰는 문서 버전 — 비었으면 모든 버전. */
+        public java.util.List<String> docVersionList() {
+            return com.example.ragagent.model.DocumentVersion.parseScope(docVersions);
+        }
 
         public boolean isManual() { return ORIGIN_MANUAL.equals(origin); }
     }

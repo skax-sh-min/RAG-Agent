@@ -273,6 +273,19 @@ public class CuratedQaService {
     }
 
     /**
+     * 이 항목을 쓰는 문서 버전을 바꾼다 — 제안에서 온 항목이면 같은 제안의 나머지 항목도 함께. 다시 임베딩하지 않는다.
+     *
+     * @param docVersions {@link DocumentVersions#toScope} 의 값 — {@code null} 이면 모든 버전
+     */
+    public boolean updateScope(long curatedId, String docVersions) {
+        Optional<CuratedQa> row = repository.findById(curatedId);
+        if (row.isEmpty()) return false;
+        if (row.get().sourceSubmissionId() != null) repository.updateScopeBySubmission(row.get().sourceSubmissionId(), docVersions);
+        else repository.updateScope(curatedId, docVersions);
+        return true;
+    }
+
+    /**
      * 청크 추가 — admin approval of a user-submitted chunk. Creates the {@code curated_qa} row
      * synchronously (so the approving request can report success and link the submission to it),
      * then embeds on a background virtual thread exactly like the edit path: no debounce and no
@@ -282,10 +295,12 @@ public class CuratedQaService {
      * embeds {@code question + answer}, so a descriptive title is what makes a manually written
      * chunk retrievable by a question-shaped query at all. Returns one curated row id per chunk the
      * body was split into (see {@link #splitForEmbedding}).
+     *
+     * @param docVersions 이 항목을 쓰는 문서 버전({@link DocumentVersions#toScope}) — {@code null} 이면 모든 버전
      */
     public List<Long> createFromSubmission(long submissionId, String authorUserId, String title,
                                            List<String> bodyChunks, String tags,
-                                           String summary, String keywords) {
+                                           String summary, String keywords, String docVersions) {
         List<Long> curatedIds = new java.util.ArrayList<>(bodyChunks.size());
         for (String chunk : bodyChunks) {
             // 제목은 모든 청크에 반복 부여한다 — defaultSearchText()가 question+answer를 임베딩하므로
@@ -296,6 +311,8 @@ public class CuratedQaService {
             curatedIds.add(repository.insertManual(submissionId, authorUserId, title, chunk, tags,
                     summary, keywords));
         }
+        // 임베딩보다 먼저 — 벡터가 생기는 순간부터 다른 버전의 검색에 나오지 않아야 한다.
+        for (long curatedId : curatedIds) repository.updateScope(curatedId, docVersions);
         for (long curatedId : curatedIds) {
             inBackground("curated-embed-" + curatedId, () -> embedActiveRow(curatedId, "submission"));
         }
@@ -321,12 +338,13 @@ public class CuratedQaService {
      */
     public long createFromLikedTurn(long submissionId, long turnId, String userId, String threadId,
                                     String title, String body, String tags,
-                                    String summary, String keywords) {
+                                    String summary, String keywords, String docVersions) {
         String version = threadMetaService.findById(userId, threadId)
                 .map(t -> t.version())
                 .orElse(null);
         long curatedId = repository.upsertActive(turnId, userId, threadId, title, body, version,
                 tags, submissionId, summary, keywords);
+        repository.updateScope(curatedId, docVersions);   // 임베딩보다 먼저(위와 같은 이유)
         inBackground("curated-embed-" + curatedId, () -> embedActiveRow(curatedId, "submission-like"));
         return curatedId;
     }

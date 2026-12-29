@@ -84,6 +84,79 @@ public class DocRegistry {
                 displayName, docId, userId);
     }
 
+    // ── 판과 검색용 글의 이름 (DOCUMENT_VERSION_DESIGN §5) ─ put() 은 둘 다 건드리지 않는다 ─────────
+
+    /** 문서마다의 판({@code v1.7}) — 적은 문서만. */
+    public Map<String, String> editions() {
+        Map<String, String> out = new HashMap<>();
+        jdbc.query("SELECT doc_id, edition FROM doc_registry WHERE edition IS NOT NULL AND edition <> ''",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> out.put(rs.getString(1), rs.getString(2)));
+        return out;
+    }
+
+    /** @param edition {@code null} 이면 지운다 */
+    public int updateEdition(String docId, String edition) {
+        return jdbc.update("UPDATE doc_registry SET edition = ? WHERE doc_id = ?", edition, docId);
+    }
+
+    /** 내용이 바뀌어 새 id 가 된 문서에 앞 문서의 판과 이은 문서를 잇는다 — 앞 문서의 행은 곧 지워진다. */
+    public void carryLabels(String fromDocId, String toDocId) {
+        jdbc.update("UPDATE doc_registry SET edition = (SELECT edition FROM doc_registry WHERE doc_id = ?) WHERE doc_id = ? AND edition IS NULL",
+                fromDocId, toDocId);
+        String family = families().get(fromDocId);
+        if (family == null) return;
+        // 한 버전에 같은 문서는 하나만(유일 색인) — 먼저 놓고 나서 잡는다
+        jdbc.update("UPDATE doc_registry SET family_id = NULL WHERE doc_id = ?", fromDocId);
+        jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id = ? AND family_id IS NULL", family, toDocId);
+    }
+
+    /** 새 판으로 바꾼 문서 — 과거 답변의 출처 · 열린 신고 · 수정안이 가리키던 문서 id 를 새 문서로. 청크 id 는 그대로 이어져 있다. */
+    public void replaceReferences(String fromDocId, String toDocId) {
+        for (String table : List.of("turn_source_ref", "chunk_report", "change_proposal")) {
+            jdbc.update("UPDATE " + table + " SET doc_id = ? WHERE doc_id = ?", toDocId, fromDocId);
+        }
+    }
+
+    // ── 버전이 다른 같은 문서 (DOCUMENT_VERSION_DESIGN §7.1) ─────────────────────────────────
+
+    /** 문서 id → 묶음. 이은 문서만. */
+    public Map<String, String> families() {
+        Map<String, String> out = new HashMap<>();
+        jdbc.query("SELECT doc_id, family_id FROM doc_registry WHERE family_id IS NOT NULL",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> out.put(rs.getString(1), rs.getString(2)));
+        return out;
+    }
+
+    /**
+     * 두 문서를 한 묶음으로. 한 버전에 같은 문서가 둘이 되면 유일 색인이 막는다(확인은 {@code DocumentFamilyService} 가 먼저 한다).
+     *
+     * @param merged 없어지는 묶음 — 그 문서들도 {@code family} 로 온다. 없으면 {@code null}
+     */
+    public void link(String family, String docId, String other, String merged) {
+        jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id IN (?, ?) OR family_id = ?", family, docId, other, merged);
+    }
+
+    public void unlink(String docId) {
+        jdbc.update("UPDATE doc_registry SET family_id = NULL WHERE doc_id = ?", docId);
+    }
+
+    /** 지금 색인의 검색용 글이 어느 이름으로 만들어졌는가 — {@code null} 이면 원본 파일명. */
+    public String searchName(String docId) {
+        List<String> found = jdbc.queryForList("SELECT search_name FROM doc_registry WHERE doc_id = ?", String.class, docId);
+        return found.isEmpty() ? null : found.getFirst();
+    }
+
+    public void markSearchName(String docId, String displayName) {
+        jdbc.update("UPDATE doc_registry SET search_name = ? WHERE doc_id = ?",
+                displayName == null || displayName.isBlank() ? null : displayName, docId);
+    }
+
+    /** 검색용 글이 지금 이름으로 만들어지지 않은 문서. */
+    public Set<String> docIdsWithOldSearchName() {
+        return new LinkedHashSet<>(jdbc.queryForList("SELECT doc_id FROM doc_registry "
+                + "WHERE chunks > 0 AND COALESCE(display_name, '') <> COALESCE(search_name, '') ORDER BY doc_id", String.class));
+    }
+
     /** Updates only the search-scope tags, leaving every other column untouched (same shape as
      *  {@link #updateDisplayName}). {@code tagsCsv} 는 {@code TagUtils.toMetaValue()} 형식이며
      *  빈 문자열은 "태그 없음"이다(NULL 과 다르다 — 클래스 설명 참조).
@@ -235,6 +308,12 @@ public class DocRegistry {
         jdbc.update("DELETE FROM document_edit WHERE doc_id = ?", docId);
     }
 
+    /** 이 버전에 문서가 하나라도 있는가. */
+    public boolean hasDocuments(String version) {
+        return !jdbc.queryForList("SELECT 1 FROM doc_registry WHERE user_id = ? AND version = ? LIMIT 1",
+                Integer.class, SHARED, version).isEmpty();
+    }
+
     public Set<String> docIds(String userId) {
         return new HashSet<>(jdbc.query(
                 "SELECT doc_id FROM doc_registry WHERE user_id = ?",
@@ -315,6 +394,16 @@ public class DocRegistry {
         return jdbc.queryForList(
                 "SELECT doc_id FROM doc_registry WHERE substr(sha256, 1, ?) = ? ORDER BY doc_id",
                 String.class, imageId.length(), imageId);
+    }
+
+    /**
+     * 이 버전에 <b>같은 파일</b>(원본 이름과 내용)로 등록된 문서. id 는 만들 때의 버전을 담고 있어 문서를 다른 버전으로 옮기면 id 로는 알아볼 수
+     * 없다 — 색인이 끝난 행을 먼저 고른다.
+     */
+    public Optional<String> findDocIdOfFile(String filename, String sha256, String version) {
+        return jdbc.queryForList("SELECT doc_id FROM doc_registry WHERE sha256 = ? AND version = ? AND user_id = ? "
+                        + "ORDER BY chunks > 0 DESC, doc_id", String.class, sha256, version, SHARED)
+                .stream().filter(id -> filenameFromDocId(id).equals(filename)).findFirst();
     }
 
     public Optional<String> findStaleDocId(String filename, String newDocId, String version, String userId) {

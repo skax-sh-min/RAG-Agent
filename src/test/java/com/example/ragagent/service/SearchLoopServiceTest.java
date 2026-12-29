@@ -93,7 +93,7 @@ class SearchLoopServiceTest {
     }
 
     private void nextQueries(String... queries) {
-        var stub = when(rewriter.nextQuery(anyString(), anyString(), anyString(), anyList(), anyList(), any()));
+        var stub = when(rewriter.nextQuery(anyString(), anyString(), any(), anyString(), anyList(), anyList(), any()));
         org.mockito.stubbing.OngoingStubbing<Optional<SearchQueryRewriter.Next>> chain = null;
         for (String q : queries) {
             Optional<SearchQueryRewriter.Next> next = Optional.of(new SearchQueryRewriter.Next(q, 100, 10));
@@ -113,7 +113,7 @@ class SearchLoopServiceTest {
         assertThat(r.topScore()).isEqualTo(2.5);
         assertThat(r.rewriteCalls()).isZero();
         verify(hybrid, times(1)).search(any());
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
         verify(listener, never()).onSearchRetry(anyInt(), anyInt());
     }
 
@@ -162,7 +162,7 @@ class SearchLoopServiceTest {
         assertThat(r.inputTokens()).isZero();
         assertThat(r.topScore()).isEqualTo(4.0);
         assertThat(r.docs().get(0).getText()).startsWith("XA 타입이면?");
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
         verify(listener).onSearchRetry(2, 3);
         ArgumentCaptor<HybridSearchService.SearchRequest> cap = ArgumentCaptor.forClass(HybridSearchService.SearchRequest.class);
         verify(hybrid, times(3)).search(cap.capture());   // 첫 회차(독립화) + 같은 회차의 원문 풀 + 원문 시험 회차
@@ -276,7 +276,7 @@ class SearchLoopServiceTest {
         assertThat(r.attempts()).isEqualTo(3);
         assertThat(r.rewriteCalls()).isEqualTo(2);
         verify(hybrid, times(3)).search(any());
-        verify(rewriter, times(2)).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, times(2)).nextQuery(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -288,7 +288,7 @@ class SearchLoopServiceTest {
         SearchLoopService.Result r = loop.run(params("q0", true));
 
         assertThat(r.attempts()).isEqualTo(1);
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -299,7 +299,7 @@ class SearchLoopServiceTest {
         SearchLoopService.Result r = loop.run(params("q0", false));
 
         assertThat(r.attempts()).isEqualTo(1);
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -318,7 +318,7 @@ class SearchLoopServiceTest {
     @DisplayName("새 검색어가 비어 있으면(실패·이미 쓴 검색어) 그때까지 찾은 결과로 끝난다")
     void stopsWhenNoNewQuery() {
         scores(Map.of("q0", new double[]{-5, -6}));
-        when(rewriter.nextQuery(anyString(), anyString(), anyString(), anyList(), anyList(), any()))
+        when(rewriter.nextQuery(anyString(), anyString(), any(), anyString(), anyList(), anyList(), any()))
                 .thenReturn(Optional.empty());
 
         SearchLoopService.Result r = loop.run(params("q0", true));
@@ -373,7 +373,7 @@ class SearchLoopServiceTest {
         assertThat(r.unavailable()).isTrue();
         assertThat(r.candidates()).hasSize(5);
         verify(hybrid, times(1)).search(any());
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

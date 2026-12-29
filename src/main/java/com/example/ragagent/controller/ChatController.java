@@ -5,6 +5,7 @@ import com.example.ragagent.security.PromptInjectionGuard;
 import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.web.MdcPropagation;
 import com.example.ragagent.service.LlmOutageMessages;
+import com.example.ragagent.exception.DocumentsMovingException;
 import com.example.ragagent.exception.LlmBackpressureException;
 import com.example.ragagent.exception.LlmContextOverflowException;
 import com.example.ragagent.exception.LlmProviderExhaustedException;
@@ -15,6 +16,7 @@ import com.example.ragagent.repository.DbTimestamp;
 import com.example.ragagent.service.AgentService;
 import com.example.ragagent.service.ChatImageAnalysisSkipRegistry;
 import com.example.ragagent.service.ConversationSummarizerService;
+import com.example.ragagent.service.DocumentVersions;
 import com.example.ragagent.service.MemoryService;
 import com.example.ragagent.service.PostAnswerService;
 import com.example.ragagent.service.QuestionReuseService;
@@ -99,13 +101,24 @@ public class ChatController {
         this.retrievalMetricsService = retrievalMetricsService;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     // ── Page routes ───────────────────────────────────────────────────
 
+    /** @param version 새 대화를 시작할 문서 버전 — "다른 버전으로 새 대화"가 붙인다. 없거나 모르는 이름이면 기본 버전 */
     @GetMapping("/")
-    public String home(ThreadContext ctx, HttpSession session, Model model) {
+    public String home(ThreadContext ctx, HttpSession session,
+                       @RequestParam(required = false) String version, Model model) {
         String threadId = UUID.randomUUID().toString();
         session.setAttribute("threadId", threadId);
-        populateChatModel(model, ctx.userId(), threadId, "latest", null);
+        String start = version != null && versions.names().contains(version) ? version : versions.defaultName();
+        populateChatModel(model, ctx.userId(), threadId, start, null);
         return "chat";
     }
 
@@ -114,7 +127,7 @@ public class ChatController {
         session.setAttribute("threadId", threadId);
         String userId = ctx.userId();
         ThreadMeta meta = threadMetaService.findById(userId, threadId).orElse(null);
-        String version = meta != null ? meta.version() : "latest";
+        String version = conversationVersion(meta, null);
         populateChatModel(model, userId, threadId, version, meta);
         if (meta != null) {
             model.addAttribute("historyCount", threadMetaService.countTurns(userId, threadId));
@@ -167,7 +180,8 @@ public class ChatController {
     public void precomputeSummary(ThreadContext ctx, @RequestParam String threadId) {
         String userId = ctx.userId();
         Locale locale = ctx.locale();
-        Thread.ofVirtual().start(MdcPropagation.wrap(() -> summarizerService.precompute(userId, threadId, locale)));
+        String version = conversationVersion(threadMetaService.findById(userId, threadId).orElse(null), null);
+        Thread.ofVirtual().start(MdcPropagation.wrap(() -> summarizerService.precompute(userId, threadId, version, locale)));
     }
 
     /**
@@ -185,9 +199,37 @@ public class ChatController {
     public SseEmitter streamChat(ThreadContext ctx,
                                  @ModelAttribute ChatForm form,
                                  @RequestParam(name = "response-mode-radio", required = false) String responseModeRadio) {
-        final ChatForm normalizedForm = normalizeResponseMode(form, responseModeRadio);
         final long sseTimeoutMs = props.sseTimeoutMs();   // 핫 설정 — 이 스트림에 실제로 건 값을 아래 로그도 말한다
         SseEmitter emitter = new SseEmitter(sseTimeoutMs);
+        final DocumentVersions.Stay stay;
+        try {
+            stay = versions.stay();
+        } catch (DocumentsMovingException e) {
+            refuse(emitter, e.getMessage());
+            return emitter;
+        }
+        boolean handedOver = false;                       // 워커를 띄웠으면 워커가 닫는다
+        try {
+            handedOver = startStream(ctx, normalize(ctx.userId(), form, responseModeRadio), sseTimeoutMs, emitter, stay);
+            return emitter;
+        } finally {
+            if (!handedOver) stay.close();
+        }
+    }
+
+    /** 화면이 이미 그리는 SSE error 이벤트로 거절한다. */
+    private static void refuse(SseEmitter emitter, String message) {
+        try {
+            emitter.send(SseEmitter.event().name("error").data(Map.of("message", message), MediaType.APPLICATION_JSON));
+            emitter.complete();
+        } catch (java.io.IOException io) {
+            emitter.completeWithError(io);
+        }
+    }
+
+    /** @return 워커를 띄웠는가 — 아니면 거절을 이미 보냈다 */
+    private boolean startStream(ThreadContext ctx, ChatForm normalizedForm, long sseTimeoutMs, SseEmitter emitter,
+                                DocumentVersions.Stay stay) {
         // 스레드 행을 만들기 전에 거른다 — 거절된 질문이 사이드바에 빈 대화를 남기지 않게. 거절은 화면이 이미 그리는
         // SSE error 이벤트로 보낸다(completeWithError 는 비동기 재디스패치에서 ProblemDetail 을 text/event-stream 으로
         // 쓰려다 실패할 뿐 화면에 아무 말도 하지 않는다). StreamingAgentService.run() 도 같은 검사를 첫 줄에 둔다.
@@ -195,14 +237,8 @@ public class ChatController {
             if (questionLimit != null) questionLimit.validate(normalizedForm, true);
             else PromptInjectionGuard.validateChat(normalizedForm.question());
         } catch (IllegalArgumentException e) {
-            try {
-                emitter.send(SseEmitter.event().name("error")
-                        .data(Map.of("message", e.getMessage()), MediaType.APPLICATION_JSON));
-                emitter.complete();
-            } catch (java.io.IOException io) {
-                emitter.completeWithError(io);
-            }
-            return emitter;
+            refuse(emitter, e.getMessage());
+            return false;
         }
         String userId = ctx.userId();
         final boolean admin = ctx.admin();   // 요청 스레드에서 구한 값 — 아래 워커에는 SecurityContext 도 언어도 없다
@@ -210,7 +246,11 @@ public class ChatController {
         rememberThread(userId, normalizedForm);
         // MdcPropagation — 워커(와 그 안의 future·검색·Vision)가 이 요청의 traceId 로 로그를 남긴다.
         Thread worker = Thread.ofVirtual().start(
-                MdcPropagation.wrap(() -> streamingAgentService.run(userId, admin, locale, normalizedForm, emitter)));
+                MdcPropagation.wrap(() -> {
+                    try (stay) {
+                        streamingAgentService.run(userId, admin, locale, normalizedForm, emitter);
+                    }
+                }));
         emitter.onTimeout(() -> {
             log.warn("[TIMEOUT:SSE] thread={} timeoutMs={} (app.sse-timeout-seconds={}s)",
                     normalizedForm.threadId(), sseTimeoutMs, sseTimeoutMs / 1000);
@@ -226,7 +266,7 @@ public class ChatController {
             log.debug("[SSE] completed thread={}", normalizedForm.threadId());
             worker.interrupt();
         });
-        return emitter;
+        return true;
     }
 
     /**
@@ -248,14 +288,19 @@ public class ChatController {
                            @ModelAttribute ChatForm form,
                            @RequestParam(name = "response-mode-radio", required = false) String responseModeRadio,
                            Model model, HttpServletResponse response) {
-        form = normalizeResponseMode(form, responseModeRadio);
+        try (var stay = versions.stay()) {
+            return answer(ctx, normalize(ctx.userId(), form, responseModeRadio), model, response);
+        }
+    }
+
+    private String answer(ThreadContext ctx, ChatForm form, Model model, HttpServletResponse response) {
+        String userId = ctx.userId();
         if (form.question() == null || form.question().isBlank()) {
             return "fragments/message-error :: message";
         }
-        String userId = ctx.userId();
         try {
             rememberThread(userId, form);
-            RoutingMode rm = RoutingMode.valueOf(form.routingMode());   // normalizeResponseMode 가 이미 있는 값으로 맞췄다
+            RoutingMode rm = RoutingMode.valueOf(form.routingMode());   // normalize 가 이미 있는 값으로 맞췄다
             log.debug("[postChat] threadId={} directMode={} routingMode={} question={}",
                     form.threadId(), form.isDirectMode(), rm, form.question());
             ChatRequest req = new ChatRequest(form.question(), form.version(), form.threadId(), rm,
@@ -335,8 +380,9 @@ public class ChatController {
         if (request.question() == null || request.question().isBlank()) {
             return ResponseEntity.badRequest().build();
         }
-        ChatResponse response = agentService.chat(ctx, withAvailableResponseMode(request));
-        return ResponseEntity.ok(response);
+        try (var stay = versions.stay()) {
+            return ResponseEntity.ok(agentService.chat(ctx, normalize(request)));
+        }
     }
 
     /**
@@ -350,8 +396,10 @@ public class ChatController {
      * <p>강등을 여기서 하는 이유는 {@code ChatForm} 이 레코드라 설정 계층에 닿을 수 없기 때문이다
      * (Direct 배타 가드는 요청 자체에서 파생되므로 레코드 안에 있다). HTMX·SSE 두 경로가 모두
      * 이 메서드를 지나므로 저장되는 {@code response_mode} 도 실제로 답한 모드와 일치한다.
+     *
+     * <p><b>문서 버전도 여기서 정해진다</b>({@link #conversationVersion}) — 이미 있는 대화면 폼의 값이 아니라 그 대화의 버전이다.
      */
-    private ChatForm normalizeResponseMode(ChatForm form, String responseModeRadio) {
+    private ChatForm normalize(String userId, ChatForm form, String responseModeRadio) {
         String raw = (responseModeRadio == null || responseModeRadio.isBlank())
                 ? form.responseMode()
                 : responseModeRadio;
@@ -359,12 +407,24 @@ public class ChatController {
         return new ChatForm(
                 form.question(),
                 form.threadId(),
-                form.version(),
+                conversationVersion(threadMetaService.findById(userId, form.threadId()).orElse(null), form.version()),
                 routingModeOf(form.routingMode()).name(),
                 form.directMode(),
                 form.tags(),
                 selected.name(),
                 form.excludeHistory());
+    }
+
+    /**
+     * 화면의 대화가 쓰는 문서 버전 — <b>대화 하나에 버전 하나</b>다(DOCUMENT_VERSION_DESIGN §6.1). 첫 메시지가 정하고, 그 뒤로는 폼이 무엇을 보내든
+     * 저장된 값이 이긴다: 도중에 바뀌면 앞 버전의 답변이 이력으로 실려 다음 답변에 섞인다. REST({@code /api/v1/chat})는 대화 행이 없어 요청의
+     * 버전을 그대로 쓰고, 섞이는 것은 이력 조회가 막는다.
+     *
+     * @param requested 폼이 보낸 버전 — 대화가 아직 없을 때만 쓴다. 없으면 기본 버전
+     */
+    private String conversationVersion(ThreadMeta meta, String requested) {
+        String stored = meta == null ? null : meta.version();
+        return versions.resolve(stored == null || stored.isBlank() ? requested : stored);
     }
 
     /** 이름이 맞으면 그 전략, 비었거나 모르는 이름이면 배포의 기본값({@code LLM_ROUTING_MODE}). */
@@ -386,14 +446,14 @@ public class ChatController {
     }
 
     /**
-     * REST 요청의 응답 모드에 같은 운영자 스위치를 적용한다 — 채팅 UI 를 거치지 않는 경로라
+     * REST 요청의 버전을 실제 이름으로 풀고({@code latest} = 기본 버전), 응답 모드에 같은 운영자 스위치를 적용한다 — 채팅 UI 를 거치지 않는 경로라
      * 버튼 감추기가 존재하지 않고, 서버 판정만이 유일한 관문이다({@code ChatRequest} 의 Direct 배타
      * 가드와 같은 자리, 다른 이유). 항상 새 레코드를 만들어 compact 생성자의 기존 가드도 다시 지난다.
      */
-    private ChatRequest withAvailableResponseMode(ChatRequest request) {
+    private ChatRequest normalize(ChatRequest request) {
         return new ChatRequest(
                 request.question(),
-                request.version(),
+                versions.resolve(request.version()),
                 request.threadId(),
                 request.routingMode() == null ? defaultRoutingMode() : request.routingMode(),
                 request.directMode(),
@@ -421,11 +481,19 @@ public class ChatController {
             ThreadContext ctx,
             @RequestParam(name = "q", defaultValue = "") String q,
             @RequestParam(name = "threadId", required = false) String threadId,
+            @RequestParam(name = "version", required = false) String version,
             @RequestParam(name = "limit", defaultValue = "12") int limit) {
         if (questionReuseService == null || q == null || q.strip().length() < 2) return List.of();
         // 이전 질문 제안은 최대 20개 (요청이 더 크게 와도 서버에서 자른다; 목록 상자는 220px 에서 스크롤)
         int bounded = Math.max(1, Math.min(limit, MAX_QUESTION_SUGGESTIONS));
-        return questionReuseService.suggest(ctx.userId(), threadId, q, bounded);
+        return questionReuseService.suggest(ctx.userId(), threadId, reuseVersion(ctx.userId(), threadId, version), q, bounded);
+    }
+
+    /** 추천·재사용이 보는 버전 — 이미 있는 대화면 그 대화의 버전, 아니면 화면이 고른 버전. */
+    private String reuseVersion(String userId, String threadId, String requested) {
+        ThreadMeta meta = threadId == null || threadId.isBlank() ? null
+                : threadMetaService.findById(userId, threadId).orElse(null);
+        return conversationVersion(meta, requested);
     }
 
     /**
@@ -437,7 +505,7 @@ public class ChatController {
             ThreadContext ctx,
             @RequestParam("turnId") long turnId,
             @RequestParam("threadId") String threadId,
-            @RequestParam(name = "version", defaultValue = "latest") String version) {
+            @RequestParam(name = "version", required = false) String requestedVersion) {
         if (questionReuseService == null) {
             return ResponseEntity.ok(Map.of(
                 "reused", false,
@@ -445,8 +513,14 @@ public class ChatController {
                 "message", "질문 재사용 기능을 사용할 수 없습니다."));
         }
 
+        try (var stay = versions.stay()) {
+            return reuse(ctx, turnId, threadId, reuseVersion(ctx.userId(), threadId, requestedVersion));
+        }
+    }
+
+    private ResponseEntity<Map<String, Object>> reuse(ThreadContext ctx, long turnId, String threadId, String version) {
         QuestionReuseService.ReuseLookup lookup =
-            questionReuseService.reuseLookup(turnId);
+            questionReuseService.reuseLookup(turnId, version);
         if (!lookup.reusable()) {
             return ResponseEntity.ok(Map.of(
                 "reused", false,
@@ -475,6 +549,7 @@ public class ChatController {
             lookup.question(), "",
             askedAt, 0, 0, 0,
             "db-reuse", 0, responseMode, lookup.selectedTags(), lookup.directMode(), lookup.sourceTurnId());
+        memoryService.saveDocVersion(savedTurnId, version);
         // 새 턴의 질문은 이미 다듬은 문장이다(QuestionReuseService.reuseLookup) — 다시 다듬을 것이 없다는 표시만 남긴다
         // (같은 문장을 한 번 더 저장하지 않는다 — 화면엔 한 줄로 보이고, 다시 다듬으려는 시도도 생기지 않는다).
         memoryService.markClarifiedQuestionTried(savedTurnId);
@@ -522,6 +597,9 @@ public class ChatController {
     private void populateChatModel(Model model, String userId, String threadId, String version, ThreadMeta meta) {
         model.addAttribute("threadId", threadId);
         model.addAttribute("version", version);
+        // 첫 메시지를 보내면 대화의 버전이 정해진다 — 그 뒤로는 고르는 칸을 잠그고 "다른 버전으로 새 대화"를 보인다.
+        model.addAttribute("versionLocked", meta != null);
+        model.addAttribute("docVersions", versions.names());
         model.addAttribute("meta", meta);
         model.addAttribute("threads", threadMetaService.getAll(userId));
         model.addAttribute("activeThreadId", threadId);

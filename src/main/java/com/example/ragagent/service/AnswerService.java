@@ -4,6 +4,7 @@ import com.example.ragagent.agent.AgentGraph;
 import com.example.ragagent.agent.AgentState;
 import com.example.ragagent.config.AppProperties;
 import com.example.ragagent.ingestion.MarkdownNoiseNormalizer;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.ResponseMode;
 import com.example.ragagent.model.SentPrompt;
@@ -176,6 +177,22 @@ public class AnswerService {
             new BeanOutputConverter<>(EvalOutput.class, com.example.ragagent.llm.LenientJson.MAPPER);
     private final BeanOutputConverter<CreativeEvalOutput> creativeEvalConverter =
             new BeanOutputConverter<>(CreativeEvalOutput.class, com.example.ragagent.llm.LenientJson.MAPPER);
+
+    /** 버전이 둘 이상인 배포에서만 이름에 버전을 붙인다 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /** 문서가 하나도 없는 버전인지 묻는다 — 세터 주입, 없으면 묻지 않는다. */
+    private com.example.ragagent.ingestion.DocRegistry docRegistry;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocRegistry(com.example.ragagent.ingestion.DocRegistry docRegistry) {
+        this.docRegistry = docRegistry;
+    }
 
     /** 채팅 답변 스트리밍({@code stream=true})의 단일 경로 — 생각 수준·생각 델타·거부 재시도·관측(§6.29 3단계). */
     private final AnswerStreamer answerStreamer;
@@ -411,7 +428,9 @@ public class AnswerService {
      */
     private AgentState answerWithoutDocuments(AgentState state, GraphListener listener) {
         if (!state.retrievedDocs().isEmpty()) return null;
-        String answer = messageSource.getMessage("chat.answer.no-documents", null, state.locale());
+        String answer = isEmptyVersion(state.version())
+                ? messageSource.getMessage("chat.answer.no-documents.version", new Object[]{state.version()}, state.locale())
+                : messageSource.getMessage("chat.answer.no-documents", null, state.locale());
         log.info("[ANSWER] 검색 결과 0건 — LLM 호출 없이 정형 응답 thread={} mode={}->S",
                 state.threadId(), state.responseMode());
         // 스트리밍 클라이언트는 answer 노드 진입에서 단계 표시를 바꾸고 토큰으로 말풍선을 채운다.
@@ -428,6 +447,28 @@ public class AnswerService {
                 .usedDocIndices(List.of())
                 .inventedSymbols(List.of())
                 .build();
+    }
+
+    /**
+     * 버전이 여럿인데 이 버전에는 문서가 하나도 없는가 — "관련 정보가 없다"고 답하면 문서에 그 내용이 없다는 뜻으로 읽힌다. 버전이 하나뿐인 배포의
+     * 답은 예전 그대로다(문서가 없다는 안내는 준비 상태 알림이 따로 한다).
+     */
+    private boolean isEmptyVersion(String version) {
+        if (docRegistry == null || !versions.multiple()) return false;
+        try {
+            return !docRegistry.hasDocuments(version);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** 문서 이름 — 버전이 둘 이상이면 {@code 이름 (9.0)}. 모델이 다른 버전의 문서로 알고 답하지 않게 한다. */
+    private String promptName(Document doc, String conversationVersion) {
+        String name = DocName.of(doc.getMetadata(), "unknown");
+        // Tool 결과처럼 문서가 아닌 것에는 버전이 없다
+        String version = doc.getMetadata().get(MetaKey.DOC_ID) == null ? null
+                : versions.labelOf(doc.getMetadata().getOrDefault(MetaKey.VERSION, conversationVersion));
+        return version == null ? name : name + " (" + version + ")";
     }
 
     /**
@@ -1407,7 +1448,7 @@ public class AnswerService {
                     String label = "curated_qa".equals(doc.getMetadata().get(MetaKey.DOC_TYPE))
                             ? "[큐레이션 Q&A]"
                             : "[%s | p.%s]".formatted(
-                                    String.valueOf(doc.getMetadata().getOrDefault(MetaKey.FILENAME, "unknown")),
+                                    promptName(doc, state.version()),
                                     String.valueOf(doc.getMetadata().getOrDefault(MetaKey.PAGE_OR_SLIDE, "?")));
                     // Normalized (no context header, §10.1) — decorative markdown is stripped so it
                     // doesn't consume prompt tokens; the stored/displayed text elsewhere stays raw.

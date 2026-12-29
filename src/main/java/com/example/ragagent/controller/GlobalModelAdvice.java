@@ -22,6 +22,20 @@ public class GlobalModelAdvice {
         this.readiness = readiness;
     }
 
+    /** 문서 버전 목록 — 슬라이스 테스트에는 빈이 없으므로 선택이다. */
+    private com.example.ragagent.service.DocumentVersions versions;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /** 문서 버전이 둘 이상인가 — 화면은 그때만 버전 배지를 붙인다. */
+    @ModelAttribute("multipleDocVersions")
+    public boolean multipleDocVersions() {
+        return versions != null && versions.multiple();
+    }
+
     /**
      * 화면 위 알림줄 · 기능 자리(FIRST_RUN_SETUP_DESIGN §6.5 ②·③). 계산은 5초 캐시라 화면마다 다시 재지 않는다. 빈이 없거나 계산이
      * 실패하면 {@code null} — 템플릿은 아무것도 그리지 않는다(알림이 화면을 깨뜨리면 안 된다).
@@ -41,6 +55,7 @@ public class GlobalModelAdvice {
      * 실제 관리자인가 — {@link #isAdmin()} 은 정식 인증 모드에서 누구에게나 참이라 그 모드에서는 {@code ROLE_ADMIN} 을 따로 본다
      * ({@code SettingsController.viewerIsAdmin} 과 같은 규칙). 로그인 없는 평문 모드는 단일 운영자 전제라 참.
      */
+    @ModelAttribute("viewerAdmin")
     public boolean viewerIsAdmin() {
         if (!isAdmin()) return false;
         if (!authEnabled()) return true;

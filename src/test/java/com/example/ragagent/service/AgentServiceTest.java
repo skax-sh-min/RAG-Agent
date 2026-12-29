@@ -74,7 +74,7 @@ class AgentServiceTest {
     @Test
     @DisplayName("chat() 은 history+classifier 를 병렬 호출하고 결과를 AgentState 에 주입")
     void chat_parallelJoin_setsHistoryAndQuestionType() {
-        when(memoryService.getHistory(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn("이전 대화");
+        when(memoryService.getHistory(anyString(), eq("t1"), any(), anyInt(), anyBoolean())).thenReturn("이전 대화");
         when(classifierService.classifyOnly(anyString(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
 
@@ -91,7 +91,7 @@ class AgentServiceTest {
         assertThat(initial.questionType()).isEqualTo("manual");
         assertThat(initial.routingMode()).isEqualTo(RoutingMode.COST_FIRST);
 
-        verify(memoryService, times(1)).getHistory(anyString(), eq("t1"), anyInt(), eq(false));
+        verify(memoryService, times(1)).getHistory(anyString(), eq("t1"), any(), anyInt(), eq(false));
         verify(classifierService, times(1)).classifyOnly(anyString(), any());
     }
 
@@ -101,9 +101,9 @@ class AgentServiceTest {
         QuestionCondenser condenser = mock(QuestionCondenser.class);
         String longQuestion = "가".repeat(800);
         when(condenser.needsPreparation(longQuestion)).thenReturn(true);
-        when(condenser.prepare(anyString(), eq("t1"), eq(longQuestion), any()))
+        when(condenser.prepare(anyString(), eq("t1"), any(), eq(longQuestion), any()))
                 .thenReturn(java.util.Optional.of(new QuestionCondenser.Condensed("짧은 검색문", 900, 40, "FooService BarHandler")));
-        when(memoryService.getHistory(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(anyString(), eq("t1"), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(anyString(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
         AgentService svc = new AgentService(agentGraph, memoryService, classifierService, summarizerService, null, condenser);
@@ -125,7 +125,7 @@ class AgentServiceTest {
     @Test
     @DisplayName("ChatResponse 매핑 — AgentState 모든 필드가 응답에 정확히 전이")
     void chat_mapsAgentStateToChatResponse() {
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
 
@@ -147,7 +147,7 @@ class AgentServiceTest {
     void chat_progressiveUpgrade_exposesPremiumProvider() {
         AgentState upgradedResult = fullResult().toBuilder().premiumUpgraded("gemini-pro").build();
 
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(upgradedResult);
 
@@ -165,7 +165,7 @@ class AgentServiceTest {
         // 넘었다(정확히 520ms 로 실패한 적이 있다).
         CountDownLatch bothInFlight = new CountDownLatch(2);
         AtomicInteger metTheOther = new AtomicInteger();
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenAnswer(inv -> {
             bothInFlight.countDown();
             if (bothInFlight.await(5, TimeUnit.SECONDS)) metTheOther.incrementAndGet();
             return "";
@@ -187,7 +187,7 @@ class AgentServiceTest {
     @Test
     @DisplayName("classifyOnly 가 questionType=null 반환해도 OK (AgentGraph 의 CLASSIFIER 가 처리)")
     void chat_classifyReturnsNull_propagatesToGraph() {
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn(null);
         when(agentGraph.run(any())).thenReturn(fullResult());
 
@@ -201,7 +201,7 @@ class AgentServiceTest {
     @Test
     @DisplayName("chat() 호출마다 AgentGraph.run 정확히 1회")
     void chat_invokesGraphOnce() {
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
 
@@ -220,7 +220,7 @@ class AgentServiceTest {
     @Test
     @DisplayName("§6.10 — summarizerService.buildContext() 가 값을 반환하면 그것을 history 로 사용 (getHistory 폴백 안 함)")
     void chat_usesPrecomputedSummaryContext_whenAvailable() {
-        when(summarizerService.buildContext(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn("[Conversation Summary]\n요약본");
+        when(summarizerService.buildContext(anyString(), eq("t1"), any(), anyInt(), anyBoolean())).thenReturn("[Conversation Summary]\n요약본");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
 
@@ -229,14 +229,14 @@ class AgentServiceTest {
         ArgumentCaptor<AgentState> captor = ArgumentCaptor.forClass(AgentState.class);
         verify(agentGraph).run(captor.capture());
         assertThat(captor.getValue().conversationHistory()).isEqualTo("[Conversation Summary]\n요약본");
-        verify(memoryService, never()).getHistory(anyString(), anyString(), anyInt(), anyBoolean());
+        verify(memoryService, never()).getHistory(anyString(), anyString(), any(), anyInt(), anyBoolean());
     }
 
     @Test
     @DisplayName("§6.10 — summarizerService.buildContext() 가 null 이면 memoryService.getHistory() 로 폴백")
     void chat_fallsBackToRawHistory_whenNoSummaryCached() {
-        when(summarizerService.buildContext(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn(null);
-        when(memoryService.getHistory(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn("원본 히스토리");
+        when(summarizerService.buildContext(anyString(), eq("t1"), any(), anyInt(), anyBoolean())).thenReturn(null);
+        when(memoryService.getHistory(anyString(), eq("t1"), any(), anyInt(), anyBoolean())).thenReturn("원본 히스토리");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
 
@@ -250,7 +250,7 @@ class AgentServiceTest {
     @Test
     @DisplayName("새 turn 저장 후 summarizerService.precomputeAfterTurn() 호출 (답변 완료 직후 요약 재생성 트리거)")
     void chat_precomputesSummary_afterNewTurnPersisted() {
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
         when(memoryService.addTurn(any(), any(), any(), any(), any(),
@@ -258,7 +258,7 @@ class AgentServiceTest {
 
         service.chat(CTX, new ChatRequest("질문", "v1", "t1", RoutingMode.COST_FIRST));
 
-        verify(summarizerService, times(1)).precomputeAfterTurn("anonymous", "t1", 42L, Locale.KOREAN);
+        verify(summarizerService, times(1)).precomputeAfterTurn("anonymous", "t1", "v1", 42L, Locale.KOREAN);
     }
 
     /** StreamingAgentService 와 같은 이유 — join() 의 CompletionException 을 풀어 REST 핸들러가 503 을 내게. */
@@ -283,7 +283,7 @@ class AgentServiceTest {
         com.example.ragagent.tool.ToolPlan plan = new com.example.ragagent.tool.ToolPlan("requestDocumentChange", "{}", true);
         when(planner.planFor(anyBoolean(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
                 .thenReturn(new com.example.ragagent.tool.ToolPlanService.Planned(plan, 10, 5, true));
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
         service.setToolPlanService(planner);
@@ -304,7 +304,7 @@ class AgentServiceTest {
         com.example.ragagent.tool.ToolPlanService planner = mock(com.example.ragagent.tool.ToolPlanService.class);
         when(planner.planFor(anyBoolean(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
                 .thenReturn(com.example.ragagent.tool.ToolPlanService.Planned.none());
-        when(memoryService.getHistory(any(), any(), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("manual");
         when(agentGraph.run(any())).thenReturn(fullResult());
         service.setToolPlanService(planner);
@@ -324,7 +324,7 @@ class AgentServiceTest {
         RunningWork work = new RunningWork();
         service.setRunningWork(work);
         java.util.List<String> seen = new java.util.ArrayList<>();
-        when(memoryService.getHistory(anyString(), eq("t1"), anyInt(), anyBoolean())).thenReturn("");
+        when(memoryService.getHistory(anyString(), eq("t1"), any(), anyInt(), anyBoolean())).thenReturn("");
         when(classifierService.classifyOnly(anyString(), any())).thenReturn("manual");
         when(agentGraph.run(any()))
                 .thenAnswer(inv -> { seen.add(work.describe().orElse("-")); return fullResult(); })

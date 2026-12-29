@@ -324,7 +324,7 @@ class SearchQualityEvaluationTest {
                         boolean condense = "condensed".equals(variant) || ("pipeline".equals(variant) && gateOpen);
                         long t0 = System.nanoTime();
                         rewritten = condense
-                                ? condenser.condense(USER, thread, fu.question(), Locale.KOREAN) : Optional.empty();
+                                ? condenser.condense(USER, thread, "latest", fu.question(), Locale.KOREAN) : Optional.empty();
                         AgentState state = AgentState.of(question, set.version(), thread, "", RoutingMode.COST_FIRST).toBuilder()
                                 .searchQuestion(rewritten.map(QuestionCondenser.Condensed::searchQuestion).orElse(null))
                                 .build();

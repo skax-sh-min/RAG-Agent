@@ -77,6 +77,9 @@ src/main/resources/
         ├── chat-stream.js                # SSE 스트리밍 클라이언트 (fetch + ReadableStream)
         ├── document-editor.js            # 문서 편집 화면
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
+        ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
+        ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
+        ├── document-carry.js             # 올리기 전에 이전 판과 견주기 · 새 판으로 바꾸기
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
 ```
@@ -115,18 +118,29 @@ src/main/resources/
 | Method | Path | 반환 | 설명 |
 |--------|------|------|------|
 | GET | `/documents` | `documents.html` | 문서 관리 페이지 |
-| POST | `/ui/documents/upload` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","filename","problems":[…]}` | 파일 업로드 수신 → 비동기 인덱싱 시작. 폼 필드 `version`·`tags`·`addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`. `.md` + `skipLlmCorrection=true` + `force` 없음이면 코드 펜스 사전 점검에 걸릴 때 **아무것도 저장하지 않고** 409(아래 "LLM 교정 건너뛰기" 참고) |
+| POST | `/ui/documents/upload` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","filename","problems":[…]}` | 파일 업로드 수신 → 비동기 인덱싱 시작. 폼 필드 `version`·`tags`·`addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`·`previous`(`auto`·`none`·문서 ID)·`keep`(앱에서 고친 글을 남길 절, 여러 번)·`replaces`(바꿀 같은 버전의 문서). `.md` + `skipLlmCorrection=true` + `force` 없음이면 코드 펜스 사전 점검에 걸릴 때 **아무것도 저장하지 않고** 409(아래 "LLM 교정 건너뛰기" 참고) |
+| POST | `/admin/documents/compare` | `fragments/doc-compare :: result` | 올리기 전에 이전 판과 견주기(관리자) — 파일·`version`·`addHeadingNumbers`·`replaces` 를 받아 이어받을 문서, 바뀌는 절, 고를 수 있는 절을 그린다. 아무것도 저장하지 않는다. 파일 행 아래에 놓이고 `js/document-carry.js` 가 고른 값을 업로드에 싣는다 |
 | GET | `/ui/documents/progress/{taskId}` | `text/event-stream` (SSE) | 인덱싱 진행 이벤트 (`stage`, `done`, `error`) |
 | GET | `/ui/documents/progress/{taskId}/status` | JSON (`IndexingProgressEvent`) | 1회성 상태 조회 — SSE를 새로 열지 않고도 마지막 상태(`buffers`에 있으면 그 이벤트, 워커만 등록돼 있으면 `running`, 둘 다 없으면 `unknown`)를 즉시 확인 |
 | POST | `/ui/documents/progress/{taskId}/cancel` | `204` | 진행 중인 업로드/인덱싱 취소(워커 `interrupt()`, §6.16.1) — 관리자 게이트 |
 | DELETE | `/ui/documents/{docId}` | `200` | 문서 삭제 |
 | GET | `/ui/documents/{docId}/export` | 바이너리(MD/TXT/DOCX, MD+이미지는 ZIP) | 현재 색인된 청크로 문서를 재구성해 다운로드(§ 문서 내보내기, [ADMIN_MANUAL.md §3.3](../ADMIN_MANUAL.md#33-문서-내보내기) 참고) — 관리자 전용 |
 | GET / PATCH | `/ui/documents/{docId}/tags/edit`·`/tags/view`·`/tags` | 프래그먼트 | 문서 태그 인라인 편집(편집 폼 / 보기 / 저장 — `doc_registry.tags`·벡터 메타·`chunk_fts.doc_tags` 세 곳을 함께 갱신). 편집·저장은 관리자 게이트, 보기는 게스트 개방 |
-| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 표시 이름(별칭) 인라인 편집 — 파일명은 그대로 두고 화면 라벨만 바꾼다(`DocumentInfo.displayLabel()`) |
+| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 이름과 판 편집(`displayName` · `edition` — `edition` 을 보내지 않으면 그대로). 이름은 바로 바뀌고, 검색용 글을 다시 만드는 작업이 시작되면 `HX-Trigger: {"doc-name-task":{"taskId"}}` 로 알린다(`js/document-names.js` 가 따라간다). 다른 작업이 쥔 문서면 409 `RAG-DOC-002` |
+| POST | `/admin/document-names/refresh` (`docIds` 없으면 전부) | JSON `{"taskId"}` / `{}` | 옛 이름으로 남은 검색용 글 다시 만들기 — 진행은 `/ui/documents/progress/{taskId}`(`stage=renaming`). 이미 돌고 있으면 그 작업에 더하고 같은 번호를 돌려준다 |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
+| GET | `/admin/versions` | `fragments/doc-versions :: card` | 「버전」 카드(`DocumentVersionController`, 관리자 전용) — 화면은 `viewerAdmin` 일 때만 부른다(`isAdmin` 은 정식 인증에서 누구에게나 참) |
+| GET | `/admin/versions/dialog?action=rename\|move&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |
+| POST | `/admin/versions/plan` | `fragments/doc-versions :: plan` | 미리보기 — 바뀌는 것 또는 막는 까닭. 아무것도 쓰지 않는다 |
+| POST | `/admin/versions/rename` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
+| POST | `/admin/versions/default` · `/admin/versions/delete` (`name`) | `204` + `HX-Refresh: true` / `409` | 기본 버전 바꾸기 · 빈 버전 지우기 — 버전 이름이 화면 여러 곳에 있어 페이지를 새로 그린다 |
+| GET | `/admin/versions/check?name=` | `fragments/doc-links :: check` | [기본으로]를 누르면 여는 점검 — 바꾸면 기본 검색에서 빠지는 것. 바꾸기는 그 안의 버튼이 `POST /admin/versions/default` 로 한다 |
+| GET / POST | `/admin/versions/links?left=&right=` | `fragments/doc-links :: dialog` | 두 버전의 같은 문서 잇기(`DocumentFamilyController`) — POST 는 `pair`(`왼쪽 id/오른쪽 id`, 여러 개) 또는 `manualLeft`·`manualRight`, `fill`. `HX-Trigger: doc-links-changed` 로 목록과 카드를 새로 읽게 하고, 이름을 채웠으면 `doc-name-task` 도 싣는다 |
+| POST | `/admin/versions/links/remove` (`docId`) | `fragments/doc-links :: dialog` | 끊기 |
+| GET | `/admin/versions/links/count?version=` | 글자(`후보 2` / 빈 글자) | 카드의 배지 — 카드를 그린 뒤에 따로 묻는다 |
 | GET / POST | `/ui/documents/{docId}/images` · `/ui/documents/{docId}/images/move?target=db\|local` | `fragments/doc-images :: panel` | 행의 **그림** 버튼이 여는 「그림 위치」 다이얼로그 — 이 문서 그림의 위치(디스크/DB)와 개수를 보여 주고 전부 옮긴다(동기 실행). 관리자 전용 |
 | GET | `/api/v1/tags` | JSON 배열 | 태그 목록 — `?version`, `?excludeCommon=true`(채팅 칩: 스코프 내 모든 문서에 공통인 태그 제외), `?includeCurated=true`(지식 제안 폼: 큐레이션 태그 합집합) — §4 |
-| GET | `/api/v1/versions` | JSON 배열 | 색인된 문서 버전 목록 — 채팅 사이드바의 version 셀렉터가 채운다 |
+| GET | `/api/v1/versions` | JSON 배열 | 문서 버전 이름(`doc_version`) — 기본 버전이 맨 앞. 채팅의 버전 셀렉터 · 업로드의 버전 목록(새 버전이 생기면 다시 읽는다) · 「적용 버전」 칸(`js/doc-version-scope.js`)이 채운다 |
 | GET | `/api/v1/images/{dir}/{file}` · `/api/v1/images/db/{dir}/{file}` | 이미지 / 404 | 답변·출처·편집 화면이 쓰는 그림 — 앞은 디스크, 뒤는 DB 에 둔 문서 그림. 래스터 형식이 아니면 첨부 파일로 내려보낸다 |
 
 > **관리 전용 인증 모드**(`app.auth.management-only=true`, §6.17 B안)에서는 `POST /ui/documents/upload`, `POST /ui/documents/progress/*/cancel`, `DELETE /ui/documents/{docId}`, `PATCH /ui/documents/{id}/tags`, `GET /ui/documents/{id}/tags/edit`, `PATCH /ui/documents/{id}/display-name`, `GET /ui/documents/{id}/display-name/edit`, `GET /ui/documents/{id}/export`, 그리고 REST 쓰기 3종(`POST /api/v1/documents`, `POST /api/v1/documents/sync`, `DELETE /api/v1/documents/{id}`)이 `hasRole("ADMIN")`로 게이트된다(`SecurityConfig.gateDocumentManagement()` — 전체 인증 모드도 같은 목록) — 비로그인은 `/login` 리다이렉트, 관리자 아닌 로그인은 403. `GET /documents`·`GET /ui/documents/list`·태그 조회는 게스트에게 그대로 열려 있다. 자세한 내용은 [OPERATOR_MANUAL.md §9.4.2](../OPERATOR_MANUAL.md#942-관리-전용-인증-management-only) 참고. 내보내기는 읽기 동작이지만 문서 전체를 한 번에 반출하는 벌크 기능이라 이 그룹에 포함됐다.
@@ -498,6 +512,11 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 (`flex-grow-1` 스페이서로 뒤의 셋을 행 오른쪽 끝에 붙임). 구분선(Bootstrap `.vr` + `.chat-option-divider` — 글자 높이로 줄여
 가운데 정렬)은 두 손잡이가 다른 축(이 메시지가 무엇을 보는가 / 답변의 성격)이라 체크박스가 `응답옵션`의 일부로 읽히지 않게 가른다. 좁은 화면에서는 `flex-wrap` 으로 다음 줄로 내려간다(375px 에서 가로 넘침 없음).
 
+> **버전 셀렉터는 첫 메시지 뒤에 잠긴다**: 대화 하나에 문서 버전 하나다(`DOCUMENT_VERSION_DESIGN` §6.1). 다시 연 대화는 서버가 `disabled` 로
+> 그리고(`versionLocked` = `thread_meta` 행이 있다), 새 대화는 서버가 메시지를 받아들인 첫 신호(SSE `stage`, 답변 재사용의 성공)에
+> `lockChatVersion()` 이 잠근다. 화면이 무엇을 보내든 서버는 저장된 버전을 쓴다(`ChatController.conversationVersion`). 옆의 **다른 버전으로
+> 새 대화** 메뉴는 버전이 둘 이상일 때만 있고 `GET /?version=…` 로 간다.
+
 > **태그 입력창은 없다**: 검색 스코프 태그는 이 행의 **칩을 클릭해서만** 토글한다(별도 텍스트 입력창 없음).
 > 칩 토글 결과는 hidden 필드 `#chat-tags-input`(`name="tags"`)에 쉼표로 모여 전송되므로 서버 계약은 그대로다.
 
@@ -646,7 +665,7 @@ PROGRESSIVE 업그레이드 시 `🔝 고추론 재분석 → {premiumProvider}`
 
 ### 출처 Hover 미리보기
 
-**출처 라벨 형식**: `RetrievalService.formatSource()`가 청크 메타데이터의 `chapter_no`(H2~H6 헤딩 기반 계층 번호, 예: `1.5.3`)가 "0"이 아니면 `"파일명 | 1.5.3"`, 아니면(프롤로그·PPTX·비스캔 PDF — 이 세 경우는 chapter_no가 항상 "0") `page_or_slide`로 폴백해 `"파일명 | p.12"`로 표시한다 — 문서 버전은 라벨에 포함되지 않는다. **페이지도 모르면 그 자리를 비운다**(`"파일명"`) — 예전에는 `"파일명 | p.?"` 였는데, 챕터 쪽은 이미 같은 규칙(`"ch ?"` 대신 파일명만)이라 페이지 쪽만 물음표를 찍고 있었다. 이게 드러나는 자리는 **삭제된 청크**다: 다시 연 대화의 출처는 위치를 라이브 조인으로 가져오므로 청크가 지워지면 그 조인이 비어 온다(그래서 `turn_source_ref` 가 턴 저장 시 위치를 함께 스냅샷해 두고, 조인이 비면 그 값을 쓴다 — 다만 그 컬럼이 생기기 전에 저장된 턴은 스냅샷이 없어 여전히 비어 온다). 그때 `?` 는 "페이지가 있는데 못 읽었다"처럼 보이지만 실제로는 가리킬 페이지가 더는 존재하지 않는다. **스냅샷도 없으면 파일명은 `doc_id` 에서 꺼낸다**(`DocRegistry.filenameFromDocId()`) — `doc_id` 가 `파일명_sha256앞8자리`라 파일명이 거기 들어 있고, 문서 목록도 같은 규칙으로 파일명을 얻는다. 추가 조회가 없으니 대화를 열 때 턴마다 도는 경로(SQLite pool=1)에 부담이 없고, 문서까지 지워진 출처도 같은 이름을 얻는다. 처음에는 `doc_registry` 에서 파일명을 읽으려 했는데(`DocRegistry.findFilenames()`) 그 테이블에는 파일명 컬럼이 없어, 이 경로를 타는 대화가 열리지 않았다(2026-09-28 수정). **큐레이션 Q&A**(§10.10 · §10.11, 승인된 지식 제안)가 출처로 포함된 경우엔 파일명·페이지가 없으므로 `"💬 큐레이션 Q&A"` 고정 라벨로 표시된다.
+**출처 라벨 형식**: `RetrievalService.formatSource()`가 청크 메타데이터의 `chapter_no`(H2~H6 헤딩 기반 계층 번호, 예: `1.5.3`)가 "0"이 아니면 `"파일명 | 1.5.3"`, 아니면(프롤로그·PPTX·비스캔 PDF — 이 세 경우는 chapter_no가 항상 "0") `page_or_slide`로 폴백해 `"파일명 | p.12"`로 표시한다 — 문서 버전이 **둘 이상일 때만** 이름 뒤에 버전이 붙는다(`"파일명 (9.0) | p.12"`, `DocumentVersions.labelOf`; 하나면 글자까지 예전과 같다). **페이지도 모르면 그 자리를 비운다**(`"파일명"`) — 예전에는 `"파일명 | p.?"` 였는데, 챕터 쪽은 이미 같은 규칙(`"ch ?"` 대신 파일명만)이라 페이지 쪽만 물음표를 찍고 있었다. 이게 드러나는 자리는 **삭제된 청크**다: 다시 연 대화의 출처는 위치를 라이브 조인으로 가져오므로 청크가 지워지면 그 조인이 비어 온다(그래서 `turn_source_ref` 가 턴 저장 시 위치를 함께 스냅샷해 두고, 조인이 비면 그 값을 쓴다 — 다만 그 컬럼이 생기기 전에 저장된 턴은 스냅샷이 없어 여전히 비어 온다). 그때 `?` 는 "페이지가 있는데 못 읽었다"처럼 보이지만 실제로는 가리킬 페이지가 더는 존재하지 않는다. **스냅샷도 없으면 파일명은 `doc_id` 에서 꺼낸다**(`DocRegistry.filenameFromDocId()`) — `doc_id` 가 `파일명_sha256앞8자리`라 파일명이 거기 들어 있고, 문서 목록도 같은 규칙으로 파일명을 얻는다. 추가 조회가 없으니 대화를 열 때 턴마다 도는 경로(SQLite pool=1)에 부담이 없고, 문서까지 지워진 출처도 같은 이름을 얻는다. 처음에는 `doc_registry` 에서 파일명을 읽으려 했는데(`DocRegistry.findFilenames()`) 그 테이블에는 파일명 컬럼이 없어, 이 경로를 타는 대화가 열리지 않았다(2026-09-28 수정). **큐레이션 Q&A**(§10.10 · §10.11, 승인된 지식 제안)가 출처로 포함된 경우엔 파일명·페이지가 없으므로 `"💬 큐레이션 Q&A"` 고정 라벨로 표시된다.
 
 출처 목록 항목에 Bootstrap Popover (`hover focus` 트리거). `SourceRef.preview`에 청크 텍스트 앞 700자 포함.
 

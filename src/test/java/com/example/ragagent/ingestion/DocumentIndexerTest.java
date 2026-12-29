@@ -645,7 +645,7 @@ class DocumentIndexerTest {
 
         for (var entry : java.util.Map.of(newUpload, docs.resolve("new.txt"), replacement, current).entrySet()) {
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                    rag.indexUpload("u", entry.getKey(), entry.getValue(), "latest", List.of(), false, false, false,
+                    rag.indexUpload("u", entry.getKey(), entry.getValue(), "latest", List.of(), false, false, false, CarryOver.Previous.AUTO, null,
                             e -> {}, () -> { throw new com.example.ragagent.exception.IndexingCancelledException("cancelled"); }))
                     .isInstanceOf(com.example.ragagent.exception.IndexingCancelledException.class);
         }
@@ -753,6 +753,36 @@ class DocumentIndexerTest {
         assertThat(updated.tags()).containsExactlyInAnyOrder("alpha", "beta");
         assertThat(keywordRepo.tagsByDocIds(List.of(updated.docId())).get(updated.docId()))
                 .containsExactlyInAnyOrder("alpha", "beta");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("내용이 바뀌어도 관리자가 정한 이름과 판을 잇는다 — 청크와 검색용 글의 첫 줄도 그 이름으로 만들어진다")
+    void index_carriesNameAndEdition() throws IOException {
+        Path file = tmpDir.resolve("notes.txt");
+        Files.writeString(file, "최초 내용 버전 A 입니다.");
+        DocumentInfo first = indexer.index(IndexRequest.single(file, "notes.txt", "v1", "anonymous", List.of(), e -> {}));
+        assertThat(docRegistry.searchName(first.docId())).as("이름이 없으면 원본 파일명으로 만든 것이다").isNull();
+        docRegistry.updateDisplayName(first.docId(), DocRegistry.SHARED, "운영 안내");
+        docRegistry.updateEdition(first.docId(), "v1.7");
+        docRegistry.put("other.txt_1", DocRegistry.SHARED, new DocRegistry.DocRegistryEntry("sha", "v2", "2026-01-01T00:00:00Z", 0, List.of(), List.of()));
+        docRegistry.link("family", first.docId(), "other.txt_1", null);
+        assertThat(docRegistry.docIdsWithOldSearchName()).containsExactly(first.docId());
+
+        Files.writeString(file, "완전히 다른 내용 버전 B 입니다. 문장이 바뀌었습니다.");
+        DocumentInfo updated = indexer.index(IndexRequest.parallel(file, "v1", DocRegistry.SHARED, new Semaphore(2), first.docId()));
+
+        assertThat(updated.docId()).isNotEqualTo(first.docId());
+        assertThat(updated.displayName()).isEqualTo("운영 안내");
+        assertThat(docRegistry.editions()).containsExactly(Map.entry(updated.docId(), "v1.7"));
+        assertThat(docRegistry.families()).as("다른 버전과 이은 것도").containsOnly(Map.entry(updated.docId(), "family"), Map.entry("other.txt_1", "family"));
+        assertThat(docRegistry.docIdsWithOldSearchName()).isEmpty();
+        org.mockito.ArgumentCaptor<List<Document>> stored = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(vectorStore, atLeastOnce()).add(any(), eq("v1"), stored.capture(), any());
+        assertThat(stored.getValue()).allSatisfy(d -> {
+            assertThat(d.getMetadata()).containsEntry(MetaKey.DOC_NAME, "운영 안내").containsEntry(MetaKey.FILENAME, "notes.txt");
+            assertThat(d.getMetadata().get(MetaKey.CHUNK_CONTEXT).toString()).startsWith("운영 안내");
+        });
     }
 
     @Test

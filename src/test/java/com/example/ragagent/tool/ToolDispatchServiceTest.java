@@ -97,7 +97,7 @@ class ToolDispatchServiceTest {
     @DisplayName("영향도 Tool — 근거 문서가 아니라 정형 답(작업 링크)을 남기고 S 모드로, 출처·판정은 비운다")
     void impactToolLeavesAFixedAnswer() {
         ImpactAnalysisWorkflow workflow = mock(ImpactAnalysisWorkflow.class);
-        org.mockito.Mockito.when(workflow.start(org.mockito.ArgumentMatchers.eq("u1"), org.mockito.ArgumentMatchers.eq("ABC API"),
+        org.mockito.Mockito.when(workflow.start(org.mockito.ArgumentMatchers.eq("u1"), any(), org.mockito.ArgumentMatchers.eq("ABC API"),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new ImpactAnalysisWorkflow.Started(1234, "running"));
         ToolGuard guard = new ToolGuard(mock(AuditLogger.class));
@@ -121,7 +121,7 @@ class ToolDispatchServiceTest {
     @DisplayName("영향도 Tool — 이미 진행 중이면 새로 시작하지 않고 안내만(예외로 던져 검색으로 내려가지 않는다)")
     void impactToolBusyAnswer() {
         ImpactAnalysisWorkflow workflow = mock(ImpactAnalysisWorkflow.class);
-        org.mockito.Mockito.when(workflow.start(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+        org.mockito.Mockito.when(workflow.start(org.mockito.ArgumentMatchers.any(), any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenThrow(new IllegalStateException("busy"));
         ToolCatalog catalog = new ToolCatalog(List.of(new ImpactAnalysisTool(workflow, new ToolGuard(mock(AuditLogger.class)))));
 
@@ -186,7 +186,7 @@ class ToolDispatchServiceTest {
         assertThat(p.type()).isEqualTo("deprecate");
         assertThat(p.subject()).isEqualTo("A 기능");
         assertThat(p.instruction()).isEqualTo("A 기능은 더 이상 사용되지 않습니다");
-        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
@@ -208,7 +208,7 @@ class ToolDispatchServiceTest {
         assertThat(out.answer()).contains("「B 기능」").contains("채팅으로 받지 않습니다")
                 .contains("/admin/change-jobs?type=remove&subject=B+%EA%B8%B0%EB%8A%A5");
         assertThat(pending.isPending("root", "t1")).isFalse();
-        verify(edit, org.mockito.Mockito.never()).start(any(), any(), any(), any());
+        verify(edit, org.mockito.Mockito.never()).start(any(), any(), any(), any(), any());
 
         org.mockito.Mockito.when(edit.interpret(org.mockito.ArgumentMatchers.eq("A 기능 설명을 60초로 고쳐"), any()))
                 .thenReturn(new com.example.ragagent.workflow.EditIntent("revise", "A 기능", "60초", null, null, null));
@@ -237,7 +237,7 @@ class ToolDispatchServiceTest {
         changeWorkflow = mock(MaintenanceWorkflow.class);
         pending = new PendingChangeConfirmations();
         com.example.ragagent.workflow.KnowledgeEditWorkflow edit = mock(com.example.ragagent.workflow.KnowledgeEditWorkflow.class);
-        org.mockito.Mockito.when(edit.start(any(), any(), any(), any())).thenReturn(new com.example.ragagent.workflow.KnowledgeEditWorkflow.Started(77, "running"));
+        org.mockito.Mockito.when(edit.start(any(), any(), any(), any(), any())).thenReturn(new com.example.ragagent.workflow.KnowledgeEditWorkflow.Started(77, "running"));
         ToolCatalog catalog = new ToolCatalog(List.of(new ChangeRequestTool(changeWorkflow, new ToolGuard(mock(AuditLogger.class)), edit)));
         ToolDispatchService dispatch = new ToolDispatchService(catalog, null, pending);
         dispatch.setKnowledgeEdit(edit);
@@ -248,7 +248,7 @@ class ToolDispatchServiceTest {
         assertThat(out.answer()).contains("/admin/change-jobs/77");
         org.mockito.ArgumentCaptor<com.example.ragagent.workflow.EditIntent> intent =
                 org.mockito.ArgumentCaptor.forClass(com.example.ragagent.workflow.EditIntent.class);
-        verify(edit).start(org.mockito.ArgumentMatchers.eq("root"), org.mockito.ArgumentMatchers.eq("A 기능은 더 이상 사용되지 않습니다"),
+        verify(edit).start(org.mockito.ArgumentMatchers.eq("root"), any(), org.mockito.ArgumentMatchers.eq("A 기능은 더 이상 사용되지 않습니다"),
                 intent.capture(), any());
         assertThat(intent.getValue().type()).isEqualTo("deprecate");
         assertThat(intent.getValue().subject()).isEqualTo("A 기능");
@@ -267,7 +267,7 @@ class ToolDispatchServiceTest {
         assertThat(out.responseMode()).isEqualTo(com.example.ragagent.model.ResponseMode.S);
         assertThat(out.retrievedDocs()).isEmpty();
         assertThat(pending.isPending("root", "t1")).isTrue();
-        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
@@ -276,13 +276,13 @@ class ToolDispatchServiceTest {
     void optionsAreAlwaysOffInChat() {
         changeSetUp();
         String withOptions = "{\"instruction\":\"x\",\"from\":\"PostgreSQL\",\"to\":\"Oracle\",\"semantic\":true,\"caseVariants\":true}";
-        org.mockito.Mockito.when(changeWorkflow.start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        org.mockito.Mockito.when(changeWorkflow.start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(new MaintenanceWorkflow.Started(1234, "running"));
 
         changeDispatch.execute(adminState(new ToolPlan("requestDocumentChange", withOptions), true));      // 되묻기
         changeDispatch.execute(adminState(new ToolPlan("requestDocumentChange", withOptions, true), true)); // 확정
 
-        verify(changeWorkflow).start(org.mockito.ArgumentMatchers.eq("root"), any(), org.mockito.ArgumentMatchers.eq("PostgreSQL"),
+        verify(changeWorkflow).start(org.mockito.ArgumentMatchers.eq("root"), any(), any(), org.mockito.ArgumentMatchers.eq("PostgreSQL"),
                 org.mockito.ArgumentMatchers.eq("Oracle"), org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq(false), any());
     }
 
@@ -290,7 +290,7 @@ class ToolDispatchServiceTest {
     @DisplayName("확정된 계획만 시작한다 — Tool 이 실제로 불리고 작업 링크가 답이 된다(번호는 천 단위 서식 없이)")
     void confirmedPlanStartsTheJob() {
         changeSetUp();
-        org.mockito.Mockito.when(changeWorkflow.start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        org.mockito.Mockito.when(changeWorkflow.start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(new MaintenanceWorkflow.Started(1234, "running"));
 
         AgentState out = changeDispatch.execute(adminState(new ToolPlan("requestDocumentChange", ARGS, true), true));
@@ -312,7 +312,7 @@ class ToolDispatchServiceTest {
         assertThat(nl.responseMode()).isEqualTo(com.example.ragagent.model.ResponseMode.S);
         assertThat(nl.retrievedDocs()).isEmpty();
         assertThat(replace.answer()).contains("PostgreSQL → Oracle");
-        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
@@ -331,7 +331,7 @@ class ToolDispatchServiceTest {
     @DisplayName("이미 진행 중이면 예외로 던지지 않고 안내만 한다(검색으로 내려가면 안내가 사라진다)")
     void busyIsAnAnswerNotAFallback() {
         changeSetUp();
-        org.mockito.Mockito.when(changeWorkflow.start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        org.mockito.Mockito.when(changeWorkflow.start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any())).thenThrow(new IllegalStateException("busy"));
 
         AgentState out = changeDispatch.execute(adminState(new ToolPlan("requestDocumentChange", ARGS, true), true));
@@ -352,7 +352,7 @@ class ToolDispatchServiceTest {
         assertThat(asked.answer()).isNull();
         assertThat(confirmed.toolPlan()).isNull();
         assertThat(pending.isPending("root", "t1")).isFalse();
-        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
@@ -381,7 +381,7 @@ class ToolDispatchServiceTest {
         AgentState out = noStore.execute(adminState(new ToolPlan("requestDocumentChange", ARGS, true), true));
 
         assertThat(out.toolPlan()).isNull();
-        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
+        verify(changeWorkflow, org.mockito.Mockito.never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 

@@ -405,6 +405,25 @@ class AdminServiceTest {
     }
 
     @Test
+    @DisplayName("collectionOfDocument: 문서가 지금 있는 버전 — 모르는 문서와 빈 버전은 기본 버전")
+    void collectionOfDocument_followsTheDocument() {
+        AppProperties vec = mock(AppProperties.class);
+        when(vec.vectorStoreSafe()).thenReturn(new VectorStoreConfig("sqlite-vec"));
+        com.example.ragagent.ingestion.DocRegistry registry = mock(com.example.ragagent.ingestion.DocRegistry.class);
+        when(registry.findByDocId("d1", "shared")).thenReturn(Optional.of(
+                new com.example.ragagent.ingestion.DocRegistry.DocRegistryEntry("sha", "10.0", "t", 1, List.of("c1"), List.of())));
+        AdminService svc = new AdminService(Optional.empty(), mock(JdbcTemplate.class), vec, OM, mock(VectorStoreFacade.class),
+                mock(KeywordSearchRepository.class), mock(KeywordExtractor.class), null, registry);
+        com.example.ragagent.service.DocumentVersions versions = mock(com.example.ragagent.service.DocumentVersions.class);
+        when(versions.defaultName()).thenReturn("9.0");
+        svc.setDocumentVersions(versions);
+
+        assertThat(svc.collectionOfDocument("d1")).isEqualTo("10.0");
+        assertThat(svc.collectionOfDocument("gone")).isEqualTo("9.0");
+        assertThat(svc.collectionFor(null)).isEqualTo("9.0");
+    }
+
+    @Test
     @DisplayName("collectionFor: sqlite-vec은 버전 그대로, chroma는 색인이 실제로 쓰는 컬렉션 이름 (빈 값은 latest)")
     void collectionFor_perBackend() {
         AppProperties vec = mock(AppProperties.class);

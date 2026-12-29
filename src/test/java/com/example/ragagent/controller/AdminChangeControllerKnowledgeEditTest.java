@@ -63,8 +63,8 @@ class AdminChangeControllerKnowledgeEditTest {
     @BeforeEach
     void setUp() {
         when(currentUser.userId()).thenReturn("root");
-        when(knowledgeEdit.start(any(), any(), any(), any())).thenReturn(new KnowledgeEditWorkflow.Started(9, "running"));
-        when(workflow.start(any(), any(), any(), any(), anyBoolean(), anyBoolean(), any())).thenReturn(new MaintenanceWorkflow.Started(8, "running"));
+        when(knowledgeEdit.start(any(), any(), any(), any(), any())).thenReturn(new KnowledgeEditWorkflow.Started(9, "running"));
+        when(workflow.start(any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any())).thenReturn(new MaintenanceWorkflow.Started(8, "running"));
     }
 
     @Test
@@ -74,18 +74,18 @@ class AdminChangeControllerKnowledgeEditTest {
                         .param("type", "add_note").param("subject", "B").param("content", "호출 전에 초기화한다"))
                 .andExpect(header().string("Location", "/admin/change-jobs/9"));
         ArgumentCaptor<EditIntent> intent = ArgumentCaptor.forClass(EditIntent.class);
-        verify(knowledgeEdit).start(eq("root"), eq(""), intent.capture(), any());
+        verify(knowledgeEdit).start(eq("root"), any(), eq(""), intent.capture(), any());
         assertThat(intent.getValue().type()).isEqualTo("add_note");
         assertThat(intent.getValue().content()).isEqualTo("호출 전에 초기화한다");
 
         mvc.perform(post("/admin/change-requests").with(user(ADMIN)).with(csrf()).param("instruction", "A 기능은 더 이상 사용되지 않습니다"))
                 .andExpect(header().string("Location", "/admin/change-jobs/9"));
-        verify(knowledgeEdit).start(eq("root"), eq("A 기능은 더 이상 사용되지 않습니다"), eq(null), any());
+        verify(knowledgeEdit).start(eq("root"), any(), eq("A 기능은 더 이상 사용되지 않습니다"), eq(null), any());
 
         mvc.perform(post("/admin/change-requests").with(user(ADMIN)).with(csrf())
                         .param("instruction", "x").param("from", "PostgreSQL").param("to", "Oracle").param("caseVariants", "true"))
                 .andExpect(header().string("Location", "/admin/change-jobs/8"));
-        verify(workflow).start(eq("root"), eq("x"), eq("PostgreSQL"), eq("Oracle"), eq(false), eq(true), any());
+        verify(workflow).start(eq("root"), any(), eq("x"), eq("PostgreSQL"), eq("Oracle"), eq(false), eq(true), any());
 
         mvc.perform(post("/admin/change-requests").with(user(ADMIN)).with(csrf()).param("type", "replace"))
                 .andExpect(header().string("Location", "/admin/change-jobs?error=invalid"));

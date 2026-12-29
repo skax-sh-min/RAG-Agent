@@ -5,6 +5,7 @@ import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.ThinkingControl;
 import com.example.ragagent.llm.ThinkingSite;
+import com.example.ragagent.model.DocName;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.repository.ChangeJobRepository;
 import com.example.ragagent.security.PromptInjectionGuard;
@@ -60,8 +61,6 @@ public class ImpactAnalysisWorkflow {
     static final int MAX_OUTPUT_TOKENS = 512;
     /** 판정에 싣는 청크 본문의 글자 상한. */
     static final int MAX_CHUNK_CHARS = 2_500;
-    /** 버전 — 영향도는 최신 코퍼스를 본다(Tool 은 version 인자를 받지 않는다). */
-    static final String VERSION = "latest";
 
     public static final String VERDICT_IMPACTED = "impacted";
     public static final String VERDICT_NOT_IMPACTED = "not_impacted";
@@ -96,6 +95,14 @@ public class ImpactAnalysisWorkflow {
     @Autowired(required = false)
     public void setRunningWork(RunningWork runningWork) {
         this.runningWork = runningWork;
+    }
+
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
     }
 
     @Autowired
@@ -137,14 +144,15 @@ public class ImpactAnalysisWorkflow {
     /**
      * 작업을 만들고 가상 스레드에서 돌린다. 이 사용자의 작업이 이미 돌고 있으면 새로 만들지 않는다.
      *
+     * @param version 이 버전의 문서에서만 찾는다 — 다른 버전의 언급은 이 버전의 변경과 무관하다
      * @throws IllegalStateException 이미 진행 중인 작업이 있을 때
      * @throws IllegalArgumentException 대상이 비었을 때
      */
-    public Started start(String userId, String subject, String changeNote, Locale locale) {
+    public Started start(String userId, String version, String subject, String changeNote, Locale locale) {
         if (subject == null || subject.isBlank()) throw new IllegalArgumentException("subject 이(가) 필요합니다");
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 영향도 분석이 있습니다");
         String text = changeNote == null || changeNote.isBlank() ? subject.strip() : subject.strip() + " — " + changeNote.strip();
-        long id = jobs.create(ChangeJobRepository.KIND_IMPACT, text, userId);
+        long id = jobs.create(ChangeJobRepository.KIND_IMPACT, text, userId, versions.resolve(version));
         Thread.ofVirtual().name("impact-" + id).start(MdcPropagation.wrap(
                 runningWork.tracked(RunningWork.Kind.IMPACT_ANALYSIS, () -> analyzeAndStore(id, subject, changeNote, locale))));
         return new Started(id, ChangeJobRepository.RUNNING);
@@ -153,7 +161,7 @@ public class ImpactAnalysisWorkflow {
     /** 분석을 동기로 돌려 리포트를 저장한다 — {@link #start} 의 작업 몸체이자 테스트의 입구. 어떤 실패도 {@code failed} 로 남는다. */
     void analyzeAndStore(long jobId, String subject, String changeNote, Locale locale) {
         try {
-            Report report = analyze(subject, changeNote, locale);
+            Report report = analyze(versions.resolve(jobs.docVersion(jobId)), subject, changeNote, locale);
             jobs.finish(jobId, ChangeJobRepository.DONE, MAPPER.writeValueAsString(report), null);
             log.info("[IMPACT] 완료 job={} 언급={} 판정={} 영향={}", jobId, report.mentions(), report.judged(),
                     report.findings().stream().filter(f -> VERDICT_IMPACTED.equals(f.verdict())).count());
@@ -164,9 +172,9 @@ public class ImpactAnalysisWorkflow {
     }
 
     /** 리포트를 만든다(저장하지 않는다). */
-    Report analyze(String subject, String changeNote, Locale locale) {
+    Report analyze(String version, String subject, String changeNote, Locale locale) {
         String term = subject.strip();
-        KeywordSearchRepository.Mentions mentions = keywords.findMentions(VERSION, term, MENTION_LIMIT);
+        KeywordSearchRepository.Mentions mentions = keywords.findMentions(version, term, MENTION_LIMIT);
         if (mentions.tooShort()) {
             return new Report(term, changeNote, 0, false, true, 0, List.of(), List.of());
         }
@@ -179,7 +187,7 @@ public class ImpactAnalysisWorkflow {
                 // 다른 숫자·식별자의 일부로만 나온다(예: 8080 ↔ req-80801234) — 모델에 묻지 않고 영향 없음으로 남긴다. 사유는 리포트에 보인다.
                 Map<String, Object> m = chunk.getMetadata();
                 String docId = String.valueOf(m.getOrDefault(MetaKey.DOC_ID, ""));
-                findings.add(new Finding(docId, String.valueOf(m.getOrDefault(MetaKey.FILENAME, docId)), chunk.getId(),
+                findings.add(new Finding(docId, DocName.of(m, docId), chunk.getId(),
                         String.valueOf(m.getOrDefault(MetaKey.PAGE_OR_SLIDE, "")), VERDICT_NOT_IMPACTED,
                         "다른 식별자·숫자의 일부로만 나온다(단어 경계 밖)", ""));
                 continue;
@@ -190,7 +198,7 @@ public class ImpactAnalysisWorkflow {
         Map<String, Unjudged> rest = new LinkedHashMap<>();
         for (Document d : chunks.subList(toJudge.size(), chunks.size())) {
             String docId = String.valueOf(d.getMetadata().getOrDefault(MetaKey.DOC_ID, ""));
-            String file = String.valueOf(d.getMetadata().getOrDefault(MetaKey.FILENAME, docId));
+            String file = DocName.of(d.getMetadata(), docId);
             rest.merge(docId, new Unjudged(docId, file, 1), (a, b) -> new Unjudged(a.docId(), a.file(), a.chunks() + 1));
         }
         return new Report(term, changeNote, chunks.size(), mentions.truncated(), false,
@@ -200,7 +208,7 @@ public class ImpactAnalysisWorkflow {
     private Finding judge(String subject, String changeNote, Document chunk, Locale locale) {
         Map<String, Object> meta = chunk.getMetadata();
         String docId = String.valueOf(meta.getOrDefault(MetaKey.DOC_ID, ""));
-        String file = String.valueOf(meta.getOrDefault(MetaKey.FILENAME, docId));
+        String file = DocName.of(meta, docId);
         String page = String.valueOf(meta.getOrDefault(MetaKey.PAGE_OR_SLIDE, ""));
         String text = chunk.getText() == null ? "" : chunk.getText();
         String shown = text.length() > MAX_CHUNK_CHARS ? text.substring(0, MAX_CHUNK_CHARS) : text;

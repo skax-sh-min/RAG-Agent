@@ -16,7 +16,7 @@ public record ChatRequest(
         @JsonProperty("exclude_history") boolean excludeHistory
 ) {
     public ChatRequest {
-        if (version == null || version.isBlank()) version = "latest";
+        if (version == null || version.isBlank()) version = DocumentVersion.LATEST;   // 별명 — 진입점(ChatController · AgentService)이 실제 이름으로 푼다
         if (threadId == null || threadId.isBlank()) threadId = "default";
         if (responseMode == null) responseMode = ResponseMode.DEFAULT;
         // Direct 배타 (PLAN §6.24 Step 4-a) — 검색 결과가 전제인 모드는 검색 없는 호출과 함께

@@ -10,14 +10,18 @@ import com.example.ragagent.export.ExportFormat;
 import com.example.ragagent.image.ImageLocation;
 import com.example.ragagent.image.ImageRef;
 import com.example.ragagent.image.ImageStorage;
+import com.example.ragagent.ingestion.CarryOver;
 import com.example.ragagent.security.UploadValidator;
 import com.example.ragagent.service.DocumentExportService;
 import com.example.ragagent.service.DocumentImageMoveService;
+import com.example.ragagent.service.DocumentRenameService;
+import com.example.ragagent.service.DocumentVersions;
 import com.example.ragagent.service.IndexingProgressService;
 import com.example.ragagent.service.RagService;
 import com.example.ragagent.service.StorageQuotaService;
 import com.example.ragagent.llm.LlmRouter;
 import com.example.ragagent.llm.TaskType;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -88,6 +92,14 @@ public class DocumentController {
         this.storageQuotaService = storageQuotaService;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     // ── Page ──────────────────────────────────────────────────────────
 
     @GetMapping("/documents")
@@ -95,6 +107,9 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
+        addLabels(docs, model);
+        model.addAttribute("defaultDocVersion", versions.defaultName());
+        model.addAttribute("docVersions", versions.names());
         boolean imageDescriptionAvailable = llmRouter.hasEnabledProviderFor(TaskType.VISION);
         model.addAttribute("imageDescriptionAvailable", imageDescriptionAvailable);
         return "documents";
@@ -118,15 +133,20 @@ public class DocumentController {
     public ResponseEntity<?> uploadDocument(
             ThreadContext ctx,
             @RequestParam MultipartFile file,
-            @RequestParam(defaultValue = "latest") String version,
+            @RequestParam(required = false) String version,
             @RequestParam(required = false) String tags,
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
             @RequestParam(name = "skipLlmCorrection", defaultValue = "false") boolean skipLlmCorrection,
-            @RequestParam(name = "force", defaultValue = "false") boolean force) throws IOException {
+            @RequestParam(name = "force", defaultValue = "false") boolean force,
+            @RequestParam(required = false) String previous,
+            @RequestParam(required = false) List<Integer> keep,
+            @RequestParam(required = false) String replaces) throws IOException {
         if (file.isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
+        final CarryOver.Previous carry = CarryOver.Previous.parse(previous, keep);
+        final String replaced = replaces == null || replaces.isBlank() ? null : replaces;
         requireUploadReady();
         // §6.15 — before stageToTemp(), so a doomed upload never writes a byte anywhere.
         // Propagates as 413 + ProblemDetail via GlobalExceptionHandler (RAG-UP-002).
@@ -136,7 +156,7 @@ public class DocumentController {
         final List<String> tagList;
         final String ver;
         try {
-            ver = DocumentVersion.of(version);
+            ver = versions.resolve(version);
             filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
             UploadValidator.checkExtension(filename);
             // Tags are validated BEFORE staging: they don't depend on the file, and when this threw
@@ -164,7 +184,7 @@ public class DocumentController {
         }
         Path dest;
         try {
-            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, ver));
+            dest = uploadDestination(tmp, filename, ragService.userDocumentsDir(userId, ver), replaced);
         } catch (IllegalArgumentException e) {
             cleanStagedUpload(tmp);
             log.warn("Rejected upload: {}", e.getMessage());
@@ -180,7 +200,7 @@ public class DocumentController {
         progressService.startWorker(taskId, "idx-upload-", () -> {
             try {
                 DocumentInfo info = ragService.indexUpload(userId, tmp, dest, ver, tagList,
-                    addImageDescriptions, addHeadingNumbers, skipLlm,
+                    addImageDescriptions, addHeadingNumbers, skipLlm, carry, replaced,
                         event -> progressService.publish(taskId, event),
                         () -> progressService.beginUploadCommit(taskId));
                 progressService.publish(taskId, IndexingProgressEvent.done(info));
@@ -188,7 +208,7 @@ public class DocumentController {
                     Map.of("filename", fname, "version", ver, "chunks", info.chunks(),
                         "addImageDescriptions", addImageDescriptions,
                         "addHeadingNumbers", addHeadingNumbers,
-                        "skipLlmCorrection", skipLlm));
+                        "skipLlmCorrection", skipLlm, "replaces", replaced == null ? "" : replaced));
             } catch (IndexingCancelledException e) {
                 log.info("[UPLOAD] cancelled by user: taskId={} file={}", taskId, fname);
             } catch (Exception e) {
@@ -262,9 +282,10 @@ public class DocumentController {
     public ResponseEntity<Void> deleteDocumentUi(
             ThreadContext ctx,
             @PathVariable String docId,
-            @RequestParam(defaultValue = "latest") String version) throws IOException {
-        ragService.deleteDocument(ctx.userId(), docId, version);
-        auditLogger.log("document.delete", docId, Map.of("version", version));
+            @RequestParam(required = false) String version) throws IOException {
+        String ver = versions.resolve(version);
+        ragService.deleteDocument(ctx.userId(), docId, ver);
+        auditLogger.log("document.delete", docId, Map.of("version", ver));
         return ResponseEntity.ok().build();
     }
 
@@ -278,18 +299,19 @@ public class DocumentController {
     @ResponseBody
     public ResponseEntity<byte[]> exportDocument(
             @PathVariable String docId,
-            @RequestParam(defaultValue = "latest") String version,
+            @RequestParam(required = false) String version,
             @RequestParam(defaultValue = "md") String format,
             @RequestParam(defaultValue = "false") boolean includeImageDescriptions,   // 기본은 그림 설명 태그 제외
             @RequestParam(defaultValue = "false") boolean addHeadingNumbersAndToc) {
 
         ExportFormat target = ExportFormat.parse(format);   // unknown → 400 via GlobalExceptionHandler
+        String ver = versions.resolve(version);
         DocumentExportService.Result result = exportService.export(
-                docId, version, target,
+                docId, ver, target,
                 new DocumentExportService.Options(includeImageDescriptions, addHeadingNumbersAndToc));
 
         auditLogger.log("document.export", docId, Map.of(
-                "version", version, "format", target.name(), "bytes", result.content().length));
+                "version", ver, "format", target.name(), "bytes", result.content().length));
 
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(result.filename(), StandardCharsets.UTF_8)   // RFC 5987 — Korean filenames
@@ -345,21 +367,63 @@ public class DocumentController {
         DocumentInfo doc = ragService.findDocument(ctx.userId(), docId)
                 .orElseThrow(() -> new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId));
         model.addAttribute("doc", doc);
+        model.addAttribute("staleNames", staleNames());
+        return "fragments/doc-table-body :: nameView";
+    }
+
+    private DocumentRenameService renameService;
+
+    /** 이름 바꾸기 — 세터 주입(슬라이스 테스트에는 없다). */
+    @Autowired(required = false)
+    public void setRenameService(DocumentRenameService renameService) {
+        this.renameService = renameService;
+    }
+
+    private DocumentRenameService requireRenamer() {
+        if (renameService == null) throw new IllegalStateException("이름 바꾸기를 쓸 수 없습니다");
+        return renameService;
+    }
+
+    /** 검색용 글이 옛 이름으로 남은 문서 — 조회가 실패하면 표시만 빠진다. */
+    private java.util.Set<String> staleNames() {
+        if (renameService == null) return java.util.Set.of();
+        try {
+            return renameService.outdated();
+        } catch (RuntimeException e) {
+            log.warn("[DOC-NAME] 옛 이름으로 남은 문서를 읽지 못했다: {}", e.getMessage());
+            return java.util.Set.of();
+        }
+    }
+
+    /**
+     * 문서의 이름과 판을 바꾼다(이름을 비우면 원본 파일명). 이름은 곧바로 목록 · 프롬프트 · 출처에 쓰이고, 검색용 글은 뒤에서 다시 임베딩한다 — 그 작업의
+     * 번호를 {@code HX-Trigger} 의 {@code doc-name-task} 로 알린다.
+     */
+    @PatchMapping("/ui/documents/{docId}/display-name")
+    public String updateDisplayNameUi(ThreadContext ctx, @PathVariable String docId, @RequestParam(defaultValue = "") String displayName,
+                                       @RequestParam(required = false) String edition, Locale locale, HttpServletResponse response, Model model) {
+        DocumentInfo doc = requireRenamer().rename(ctx.userId(), docId, displayName, edition);
+        auditLogger.log("document.rename", docId, Map.of("name", doc.displayLabel(), "edition", doc.edition() == null ? "" : doc.edition()));
+        String taskId = renameService.refresh(List.of(docId), locale);
+        if (taskId != null) response.setHeader("HX-Trigger", "{\"doc-name-task\":{\"taskId\":\"" + taskId + "\"}}");
+        model.addAttribute("doc", doc);
+        model.addAttribute("nameApplying", taskId != null);
         return "fragments/doc-table-body :: nameView";
     }
 
     /**
-     * Sets (blank clears) a document's display-name override — cosmetic only, the underlying
-     * docId/vector-store data/files on disk are untouched.
+     * 옛 이름으로 남은 검색용 글을 다시 만든다 — {@code docIds} 가 없으면 전부. 진행은 업로드와 같은 {@code /ui/documents/progress/{taskId}}.
+     * {@code /admin/**} 아래라 관리자 전용이다.
      */
-    @PatchMapping("/ui/documents/{docId}/display-name")
-    public String updateDisplayNameUi(ThreadContext ctx, @PathVariable String docId,
-                                       @RequestParam(defaultValue = "") String displayName, Model model) {
-        DocumentInfo doc = ragService.updateDisplayName(ctx.userId(), docId, displayName);
-        auditLogger.log("document.display_name_update", docId,
-                Map.of("displayName", doc.displayName() == null ? "" : doc.displayName()));
-        model.addAttribute("doc", doc);
-        return "fragments/doc-table-body :: nameView";
+    @PostMapping("/admin/document-names/refresh")
+    @ResponseBody
+    public Map<String, String> refreshNames(@RequestParam org.springframework.util.MultiValueMap<String, String> form, Locale locale) {
+        requireUploadReady();                                    // 임베딩 서버가 설정돼 있어야 한다
+        List<String> docIds = DocumentVersionController.docIds(form);
+        java.util.Collection<String> ids = docIds.isEmpty() ? requireRenamer().outdated() : docIds;
+        String taskId = requireRenamer().refresh(ids, locale);
+        auditLogger.log("document.name_refresh", null, Map.of("documents", ids.size()));
+        return taskId == null ? Map.of() : Map.of("taskId", taskId);
     }
 
     // ── 그림 위치 (문서 하나의 그림 전부를 디스크↔DB 로) ─────────────────────────────────────────
@@ -441,7 +505,24 @@ public class DocumentController {
         java.util.List<DocumentInfo> docs = ragService.listDocuments(ctx.userId());
         model.addAttribute("documents", docs);
         model.addAttribute("docsWithImages", docsWithImages(docs));
+        addLabels(docs, model);
         return "fragments/doc-table-body :: body";
+    }
+
+    private com.example.ragagent.service.DocumentFamilyService familyService;
+
+    /** 버전이 다른 같은 문서 — 세터 주입(슬라이스 테스트에는 없다). */
+    @Autowired(required = false)
+    public void setFamilyService(com.example.ragagent.service.DocumentFamilyService familyService) {
+        this.familyService = familyService;
+    }
+
+    /** 문서마다 함께 보일 것 — 옛 이름으로 남은 검색용 글, 이은 문서. */
+    private void addLabels(java.util.List<DocumentInfo> docs, Model model) {
+        if (familyService != null) model.addAttribute("partners", familyService.partners(docs));
+        java.util.Set<String> stale = staleNames();
+        model.addAttribute("staleNames", stale);
+        model.addAttribute("staleNameChunks", docs.stream().filter(d -> stale.contains(d.docId())).mapToInt(DocumentInfo::chunks).sum());
     }
 
     /**
@@ -455,9 +536,11 @@ public class DocumentController {
     public List<String> listTags(@RequestParam(required = false) String version,
                                   @RequestParam(defaultValue = "false") boolean excludeCommon,
                                   @RequestParam(defaultValue = "false") boolean includeCurated) {
+        // 비우면 모든 버전의 태그다 — 채팅과 업로드는 늘 버전을 보내고, 지식 제안 폼만 비운다.
+        String scope = version == null || version.isBlank() ? null : versions.resolve(version);
         List<String> docTags = excludeCommon
-                ? ragService.listTagsExcludingCommon(version)
-                : ragService.listTags(version);
+                ? ragService.listTagsExcludingCommon(scope)
+                : ragService.listTags(scope);
         if (!includeCurated) return docTags;
 
         // 문서 태그 목록의 출처는 doc_registry 이고 큐레이션 항목은 거기 없으므로 그 목록에 잡히지
@@ -485,14 +568,18 @@ public class DocumentController {
     public ResponseEntity<?> uploadDocumentApi(
             ThreadContext ctx,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(name = "version", defaultValue = "latest") String rawVersion,
+            @RequestParam(name = "version", required = false) String rawVersion,
             @RequestParam(value = "tags", required = false) String tags,
             @RequestParam(name = "addImageDescriptions", defaultValue = "false") boolean addImageDescriptions,
             @RequestParam(name = "addHeadingNumbers", defaultValue = "false") boolean addHeadingNumbers,
             @RequestParam(name = "skipLlmCorrection", defaultValue = "false") boolean skipLlmCorrection,
-            @RequestParam(name = "force", defaultValue = "false") boolean force) throws IOException {
+            @RequestParam(name = "force", defaultValue = "false") boolean force,
+            @RequestParam(required = false) String previous,
+            @RequestParam(required = false) List<Integer> keep,
+            @RequestParam(required = false) String replaces) throws IOException {
 
         if (file.isEmpty()) return ResponseEntity.badRequest().build();
+        String replaced = replaces == null || replaces.isBlank() ? null : replaces;
 
         requireUploadReady();
         storageQuotaService.checkCanAccept(file.getSize(), file.getOriginalFilename());   // §6.15
@@ -500,7 +587,7 @@ public class DocumentController {
         // Same order as the HTMX path, for the same reason: tag validation can't leak a staged copy
         // if nothing is staged yet. Both exceptions reach GlobalExceptionHandler as a ProblemDetail
         // (422 RAG-UP-001 / 400) — a REST client gets the reason instead of an empty body.
-        String version = DocumentVersion.of(rawVersion);
+        String version = versions.resolve(rawVersion);
         String filename = UploadValidator.sanitizeFilename(file.getOriginalFilename());
         UploadValidator.checkExtension(filename);
         final List<String> tagList = TagUtils.parseCsv(tags);
@@ -512,14 +599,14 @@ public class DocumentController {
                 var problems = fencePreflight(staged, filename);
                 if (problems != null) return ResponseEntity.status(HttpStatus.CONFLICT).body(problems);
             }
-            Path dest = uploadDestination(staged, filename, ragService.userDocumentsDir(userId, version));
+            Path dest = uploadDestination(staged, filename, ragService.userDocumentsDir(userId, version), replaced);
             DocumentInfo info = ragService.indexUpload(userId, staged, dest, version, tagList,
-                    addImageDescriptions, addHeadingNumbers, skipLlm, e -> {}, () -> {});
+                    addImageDescriptions, addHeadingNumbers, skipLlm, CarryOver.Previous.parse(previous, keep), replaced, e -> {}, () -> {});
             auditLogger.log("document.upload", info.docId(),
                     Map.of("filename", dest.getFileName().toString(), "version", version, "chunks", info.chunks(),
                     "addImageDescriptions", addImageDescriptions,
                     "addHeadingNumbers", addHeadingNumbers,
-                    "skipLlmCorrection", skipLlm));
+                    "skipLlmCorrection", skipLlm, "replaces", replaced == null ? "" : replaced));
             return ResponseEntity.ok(info);
         } finally {
             cleanStagedUpload(staged);
@@ -530,9 +617,9 @@ public class DocumentController {
     @ResponseBody
     public ResponseEntity<SyncResult> syncDocumentsApi(
             ThreadContext ctx,
-            @RequestParam(value = "version", defaultValue = "latest") String version) throws IOException {
+            @RequestParam(value = "version", required = false) String version) throws IOException {
         requireUploadReady();
-        SyncResult result = ragService.syncDirectory(ctx.userId(), DocumentVersion.of(version));
+        SyncResult result = ragService.syncDirectory(ctx.userId(), versions.resolve(version));
         auditLogger.log("document.sync", null,
                 Map.of("indexed", result.indexed().size(),
                        "updated", result.updated().size(),
@@ -551,9 +638,10 @@ public class DocumentController {
     public ResponseEntity<Void> deleteDocumentApi(
             ThreadContext ctx,
             @PathVariable String docId,
-            @RequestParam(value = "version", defaultValue = "latest") String version) throws IOException {
-        ragService.deleteDocument(ctx.userId(), docId, version);
-        auditLogger.log("document.delete", docId, Map.of("version", version));
+            @RequestParam(value = "version", required = false) String version) throws IOException {
+        String ver = versions.resolve(version);
+        ragService.deleteDocument(ctx.userId(), docId, ver);
+        auditLogger.log("document.delete", docId, Map.of("version", ver));
         return ResponseEntity.noContent().build();
     }
 
@@ -680,7 +768,8 @@ public class DocumentController {
      *
      * @throws IllegalArgumentException if the resolved destination escapes documentsDir
      */
-    private static Path uploadDestination(Path staged, String filename, Path documentsDir) throws IOException {
+    /** @param replaces 이 파일로 바꿀 문서 — 그 문서와 이름이 같으면 {@code _v2} 를 붙이지 않고 그 자리에 둔다(옛 원본은 저장할 때 백업으로 옮긴다) */
+    private static Path uploadDestination(Path staged, String filename, Path documentsDir, String replaces) throws IOException {
         Files.createDirectories(documentsDir);
         Path base = documentsDir.toAbsolutePath().normalize();
         Path dest = base.resolve(filename).normalize();
@@ -691,7 +780,7 @@ public class DocumentController {
             log.debug("Upload no-op: identical content for {}", filename);
             return dest;
         }
-        if (Files.exists(dest)) {
+        if (Files.exists(dest) && !(replaces != null && com.example.ragagent.ingestion.DocRegistry.filenameFromDocId(replaces).equals(filename))) {
             dest = versionedPath(dest);
         }
         return dest;

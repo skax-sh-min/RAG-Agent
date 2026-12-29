@@ -46,6 +46,8 @@ class AdminChangeControllerTest {
     private static final AppUserDetails USER = new AppUserDetails("u1", "u1@example.com", null, "사용자", "USER", true, false);
 
     @Autowired MockMvc mvc;
+    @Autowired AdminChangeController controller;
+    @Autowired GlobalModelAdvice advice;
 
     @MockitoBean MaintenanceWorkflow workflow;
     @MockitoBean ChangeApplyService applyService;
@@ -82,7 +84,33 @@ class AdminChangeControllerTest {
         mvc.perform(get("/admin/change-jobs/5").with(user(USER))).andExpect(status().isForbidden());
         mvc.perform(post("/admin/change-requests").with(user(USER)).with(csrf()).param("instruction", "x"))
                 .andExpect(status().isForbidden());
-        verify(workflow, never()).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        verify(workflow, never()).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+    }
+
+    @Test
+    @DisplayName("문서 버전 — 둘 이상일 때만 고르는 칸이 보이고, 채팅 링크의 버전이 미리 골라지며, 고른 버전으로 작업이 시작된다")
+    void versionIsChosenOnTheForm() throws Exception {
+        mvc.perform(get("/admin/change-jobs").with(user(ADMIN))).andExpect(content().string(not(containsString("name=\"version\""))));
+
+        com.example.ragagent.service.DocumentVersions versions = org.mockito.Mockito.mock(com.example.ragagent.service.DocumentVersions.class);
+        when(versions.multiple()).thenReturn(true);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        when(versions.defaultName()).thenReturn("9.0");
+        controller.setDocumentVersions(versions);
+        advice.setDocumentVersions(versions);
+        try {
+            mvc.perform(get("/admin/change-jobs").param("version", "10.0").with(user(ADMIN)))
+                    .andExpect(content().string(containsString("<option value=\"10.0\" selected=\"selected\">10.0</option>")));
+            mvc.perform(get("/admin/change-jobs").with(user(ADMIN)))
+                    .andExpect(content().string(containsString("<option value=\"9.0\" selected=\"selected\">9.0</option>")));
+            when(workflow.start(any(), eq("10.0"), any(), eq("A"), eq("B"), org.mockito.ArgumentMatchers.anyBoolean(),
+                    org.mockito.ArgumentMatchers.anyBoolean(), any())).thenReturn(new MaintenanceWorkflow.Started(9, "running"));
+            mvc.perform(post("/admin/change-requests").with(user(ADMIN)).with(csrf()).param("from", "A").param("to", "B").param("version", "10.0"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("/admin/change-jobs/9"));
+        } finally {
+            controller.setDocumentVersions(com.example.ragagent.service.DocumentVersions.latestOnly());
+            advice.setDocumentVersions(null);
+        }
     }
 
     @Test
@@ -142,7 +170,7 @@ class AdminChangeControllerTest {
     @Test
     @DisplayName("요청은 CSRF 토큰이 있어야 하고, 성공하면 작업 화면으로 넘어간다")
     void requestRequiresCsrfAndRedirects() throws Exception {
-        when(workflow.start(eq("root"), eq("PostgreSQL 을 Oracle 로"), eq("PostgreSQL"), eq("Oracle"), eq(false), eq(false), any()))
+        when(workflow.start(eq("root"), any(), eq("PostgreSQL 을 Oracle 로"), eq("PostgreSQL"), eq("Oracle"), eq(false), eq(false), any()))
                 .thenReturn(new MaintenanceWorkflow.Started(5, "running"));
 
         mvc.perform(post("/admin/change-requests").with(user(ADMIN))
@@ -157,11 +185,11 @@ class AdminChangeControllerTest {
     @Test
     @DisplayName("진행 중 요청·잘못된 요청은 오류 코드로 목록에 돌아간다")
     void busyAndInvalidRedirectBack() throws Exception {
-        when(workflow.start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), any())).thenThrow(new IllegalStateException("busy"));
+        when(workflow.start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), any())).thenThrow(new IllegalStateException("busy"));
         mvc.perform(post("/admin/change-requests").with(user(ADMIN)).with(csrf()).param("instruction", "x"))
                 .andExpect(header().string("Location", "/admin/change-jobs?error=busy"));
 
-        org.mockito.Mockito.doThrow(new IllegalArgumentException("bad")).when(workflow).start(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("bad")).when(workflow).start(any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.anyBoolean(), any());
         mvc.perform(post("/admin/change-requests").with(user(ADMIN)).with(csrf()).param("instruction", "x"))
                 .andExpect(header().string("Location", "/admin/change-jobs?error=invalid"));
     }
@@ -290,7 +318,7 @@ class AdminChangeControllerTest {
     @Test
     @DisplayName("의미 변경 체크박스가 켜지면 semantic=true 로 시작한다 — 요청 폼에 체크박스와 안내가 있다")
     void semanticCheckboxIsPassedThrough() throws Exception {
-        when(workflow.start(eq("root"), eq("x"), eq("ABC"), eq("XYZ"), eq(true), eq(false), any()))
+        when(workflow.start(eq("root"), any(), eq("x"), eq("ABC"), eq("XYZ"), eq(true), eq(false), any()))
                 .thenReturn(new MaintenanceWorkflow.Started(9, "running"));
         when(jobs.recentByKind(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
 
@@ -342,7 +370,7 @@ class AdminChangeControllerTest {
     @Test
     @DisplayName("대소문자 변형 체크박스가 켜지면 caseVariants=true 로 시작한다 — 폼에 체크박스와 경고가 있다")
     void caseVariantsCheckboxIsPassedThrough() throws Exception {
-        when(workflow.start(eq("root"), eq("x"), eq("ABC"), eq("XYZ"), eq(false), eq(true), any()))
+        when(workflow.start(eq("root"), any(), eq("x"), eq("ABC"), eq("XYZ"), eq(false), eq(true), any()))
                 .thenReturn(new MaintenanceWorkflow.Started(11, "running"));
         when(jobs.recentByKind(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
 

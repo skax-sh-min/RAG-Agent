@@ -148,7 +148,7 @@ class CuratedPrefillSummaryTest {
         when(repository.insert(anyString(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
 
-        service.submit("u1", "제목", "본문입니다.", List.of(), null, null, "직접 쓴 요약", "");
+        service.submit("u1", "제목", "본문입니다.", List.of(), null, null, "직접 쓴 요약", "", null);
 
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> keywords = ArgumentCaptor.forClass(String.class);
@@ -164,7 +164,7 @@ class CuratedPrefillSummaryTest {
         when(repository.insert(anyString(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(1L);
 
-        service.submit("u1", "제목", "본문입니다.", List.of(), null, null, "요약", "키워드");
+        service.submit("u1", "제목", "본문입니다.", List.of(), null, null, "요약", "키워드", null);
 
         verify(extractor, never()).enrichSingle(any());
     }
@@ -180,7 +180,7 @@ class CuratedPrefillSummaryTest {
         when(repository.insert(anyString(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(7L);
 
-        long id = service.submit("u1", "제목", "본문입니다.", List.of(), null, null, "", "");
+        long id = service.submit("u1", "제목", "본문입니다.", List.of(), null, null, "", "", null);
 
         assertThat(id).isEqualTo(7L);
         ArgumentCaptor<String> keywords = ArgumentCaptor.forClass(String.class);

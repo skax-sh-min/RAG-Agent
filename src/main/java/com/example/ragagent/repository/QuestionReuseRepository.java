@@ -81,7 +81,8 @@ public class QuestionReuseRepository {
             rs.getInt("direct_mode") != 0,
             rs.getString("selected_tags"),
             rs.getString("clarified_question"),
-            rs.getInt("exclude_history") != 0);
+            rs.getInt("exclude_history") != 0,
+            rs.getString("doc_version"));
 
     /**
      * 재사용 후보에서 제외할 응답 모드를 거르는 WHERE 술어 (§6.24 Step 3-b).
@@ -232,9 +233,10 @@ public class QuestionReuseRepository {
      * {@code maxxtokens} 도 맞는다.
      *
      * @param keywords 비어 있으면 빈 목록을 돌려준다(아무 행도 맞히지 않는 술어 대신)
+     * @param version  이 문서 버전으로 답한 턴만 — 다른 버전의 답변은 지금 버전에서 틀릴 수 있다. 현재 대화의 턴은 예외다(재사용이 아니라 이동)
      */
     public List<CandidateTurn> findSuggestionCandidates(List<String> keywords, String userId,
-                                                        String threadId, int limit) {
+                                                        String threadId, String version, int limit) {
         if (keywords == null || keywords.isEmpty()) return List.of();
         String resolvedAnswerExpr = "COALESCE(NULLIF(src.answer, ''), NULLIF(t.answer, ''), '" +
                 DELETED_REFERENCE_TEXT + "') AS answer";
@@ -242,13 +244,13 @@ public class QuestionReuseRepository {
         String questionMatch = keywords.stream()
                 .map(k -> MATCHED_TEXT + " LIKE lower(?) ESCAPE '\\' ")
                 .collect(Collectors.joining("AND "));
-        String sql = "SELECT t.id, t.user_id, t.thread_id, t.question, " + resolvedAnswerExpr + ", t.created_at, " +
+        String sql = "SELECT t.id, t.user_id, t.thread_id, t.question, " + resolvedAnswerExpr + ", t.created_at, t.doc_version, " +
             ANSWER_SHAPE_COLUMNS + ", " + CLARIFIED_COLUMN + " " +
             "FROM conversation_turns t " +
             REUSE_SOURCE_JOIN +
             "WHERE " + questionMatch +
             "AND ( (t.thread_id = ? AND t.user_id = ?) " +
-            "   OR ( (t.feedback IS NULL OR t.feedback <> 'DISLIKE') " +
+            "   OR ( t.doc_version = ? AND (t.feedback IS NULL OR t.feedback <> 'DISLIKE') " +
             "        AND " + REUSABLE_MODE_PREDICATE +
             NOT_DIRECT_PREDICATE +
             HAS_ACTIVE_SOURCE_PREDICATE + ") ) " +
@@ -261,6 +263,7 @@ public class QuestionReuseRepository {
         for (String k : keywords) args.add("%" + escapeLike(k) + "%");
         args.add(currentThread);
         args.add(userId);
+        args.add(version);
         args.add(currentThread);
         args.add(userId);
         args.add(userId);
@@ -277,7 +280,7 @@ public class QuestionReuseRepository {
     public CandidateTurn findTurnForReuse(long turnId) {
         String resolvedAnswerExpr = "COALESCE(NULLIF(src.answer, ''), NULLIF(t.answer, ''), '" +
                 DELETED_REFERENCE_TEXT + "') AS answer";
-        String sql = "SELECT t.id, t.user_id, t.thread_id, t.question, " + resolvedAnswerExpr + ", t.created_at, " +
+        String sql = "SELECT t.id, t.user_id, t.thread_id, t.question, " + resolvedAnswerExpr + ", t.created_at, t.doc_version, " +
             ANSWER_SHAPE_COLUMNS + ", " + CLARIFIED_COLUMN + " " +
             "FROM conversation_turns t " +
             REUSE_SOURCE_JOIN +
@@ -367,7 +370,9 @@ public class QuestionReuseRepository {
                   -- c (as before) made the reload preview differ from the live one whenever c.content
                   -- existed (sqlite-vec mode); c must win, with f only as the Chroma-mode fallback
                   -- (vec_document_chunks does not exist there).
-                  COALESCE(NULLIF(c.content, ''), f.content) AS content
+                  COALESCE(NULLIF(c.content, ''), f.content) AS content,
+                  -- 청크의 지금 버전, 청크가 사라졌으면 이 답변을 만든 버전.
+                  COALESCE(NULLIF(TRIM(k.version), ''), t.doc_version) AS doc_version
                 FROM turn_source_ref r
                                 JOIN conversation_turns t ON t.id = r.turn_id AND t.user_id = r.user_id
                 LEFT JOIN chunk_fts_key k ON k.spring_doc_id = r.chunk_id
@@ -393,7 +398,8 @@ public class QuestionReuseRepository {
                         rs.getString("page"),
                         rs.getString("chapter"),
                         rs.getString("content"),
-                        rs.getString("status")),
+                        rs.getString("status"),
+                        rs.getString("doc_version")),
                 turnId);
     }
 
@@ -517,6 +523,18 @@ public class QuestionReuseRepository {
         return out;
     }
 
+    /** 청크가 지금 들어 있는 버전(큐레이션 청크는 {@code curated}) — 없는 청크는 빠진다. */
+    public Map<String, String> currentChunkVersions(Set<String> chunkIds) {
+        if (chunkIds == null || chunkIds.isEmpty()) return Map.of();
+        String placeholders = chunkIds.stream().map(v -> "?").collect(Collectors.joining(","));
+        Map<String, String> out = new HashMap<>();
+        vectorJdbc.query(
+                "SELECT spring_doc_id, version FROM chunk_fts_key WHERE spring_doc_id IN (" + placeholders + ")",
+                rs -> { out.put(rs.getString("spring_doc_id"), rs.getString("version")); },
+                chunkIds.toArray());
+        return out;
+    }
+
     /**
      * 재사용 스냅샷의 청크 해시를 옛 값에서 새 값으로 — 내용이 그대로인데 검색 텍스트만 바뀐 경우(그림 링크의 위치 조각) 전용이다.
      * 옛 해시와 같았던 스냅샷만 바꾸므로 이미 낡은 스냅샷은 낡은 채로 남는다.
@@ -606,11 +624,17 @@ public class QuestionReuseRepository {
 
     public record SourcePreviewRow(String chunkId, String docId, String filename,
                                    String pageOrSlide, String chapterNo, String content,
-                                   String status) {
+                                   String status, String docVersion) {
 
         public SourcePreviewRow(String chunkId, String docId, String filename,
                                 String pageOrSlide, String chapterNo, String content) {
             this(chunkId, docId, filename, pageOrSlide, chapterNo, content, "active");
+        }
+
+        /** 버전을 모르는 행 — 테스트 편의용. */
+        public SourcePreviewRow(String chunkId, String docId, String filename,
+                                String pageOrSlide, String chapterNo, String content, String status) {
+            this(chunkId, docId, filename, pageOrSlide, chapterNo, content, status, null);
         }
     }
 
@@ -623,7 +647,16 @@ public class QuestionReuseRepository {
     public record CandidateTurn(long turnId, String userId, String threadId,
                                 String question, String answer, String createdAt,
                                 String responseMode, boolean directMode, String selectedTags,
-                                String clarifiedQuestion, boolean excludeHistory) {
+                                String clarifiedQuestion, boolean excludeHistory, String docVersion) {
+        /** 문서 버전(V22) 이전의 모양 — 버전을 모르는 후보. 테스트 편의용. */
+        public CandidateTurn(long turnId, String userId, String threadId,
+                             String question, String answer, String createdAt,
+                             String responseMode, boolean directMode, String selectedTags,
+                             String clarifiedQuestion, boolean excludeHistory) {
+            this(turnId, userId, threadId, question, answer, createdAt, responseMode, directMode, selectedTags,
+                    clarifiedQuestion, excludeHistory, null);
+        }
+
         /** §6.31 이전의 모양 — 이력 제외 없음. */
         public CandidateTurn(long turnId, String userId, String threadId,
                              String question, String answer, String createdAt,

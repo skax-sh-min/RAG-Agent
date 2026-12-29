@@ -82,12 +82,13 @@ public class ChangeProposalService {
     /**
      * 청크 하나의 편집을 제안한다.
      *
+     * @param callerVersion    호출자가 보는 문서 버전 — 다른 버전의 청크는 없는 청크로 답한다
      * @param ops              원문 인용 편집 작업({@link AnchoredEdit}) — {@code newText}·{@code deleteWholeChunk} 와 함께 쓰지 않는다
      * @param newText          바뀐 뒤 본문 전체(사람 편집과 같은 검사만 — 마커·펜스 불변식과 크기)
      * @param deleteWholeChunk 청크를 통째로 지우는 수정안
      * @param jobId            이어 붙일 외부 작업(요청자 본인의 것만), 없으면 새로 만든다
      */
-    public ProposeResult proposeExternal(String userId, String chunkId, String baseHash, List<AnchoredEdit.Operation> ops,
+    public ProposeResult proposeExternal(String userId, String callerVersion, String chunkId, String baseHash, List<AnchoredEdit.Operation> ops,
                                          String newText, boolean deleteWholeChunk, String rationale, Long jobId) {
         List<String> violations = new ArrayList<>();
         long jid = jobId == null ? 0 : jobId;
@@ -110,10 +111,10 @@ public class ChangeProposalService {
             if (dup) return reject(jid, "이 작업에 이 청크의 검토 대기 수정안이 이미 있습니다 — 관리자 화면에서 빼거나 고치세요");
         }
 
-        String collection = adminService.collectionFor(MaintenanceWorkflow.VERSION);
+        String collection = adminService.collectionFor(callerVersion);
         AdminService.ChunkRow row = adminService.getChunk(collection, chunkId);
         String version = row == null ? null : row.metadata().get(MetaKey.VERSION);
-        boolean otherVersion = version != null && !version.isBlank() && !MaintenanceWorkflow.VERSION.equals(version);
+        boolean otherVersion = version != null && !version.isBlank() && !version.equals(callerVersion);
         if (row == null || row.isCurated() || otherVersion) {
             // 없는 청크와 고칠 수 없는 청크(큐레이션·다른 버전)를 같은 말로 — 존재 여부를 흘리지 않는다(getChunkContext 와 같다).
             return reject(jid, "청크를 찾을 수 없습니다: " + chunkId);
@@ -152,9 +153,9 @@ public class ChangeProposalService {
 
         if (jobId == null) {
             jid = jobs.createDone(ChangeJobRepository.KIND_MAINTENANCE, "MCP: " + firstLine(why), userId,
-                    MAPPER.writeValueAsString(Map.of("mode", MODE_EXTERNAL)));
+                    MAPPER.writeValueAsString(Map.of("mode", MODE_EXTERNAL)), callerVersion);
         }
-        proposals.insertAll(List.of(new ChangeProposalRepository.NewProposal(jid, row.docId(), row.filename(), chunkId, kind,
+        proposals.insertAll(List.of(new ChangeProposalRepository.NewProposal(jid, row.docId(), row.docName(), chunkId, kind,
                 before, after, TextHash.sha256(before), null, null, null, null, why, opsJson, null, null, null)));
         long pid = proposals.listByJob(jid).stream().filter(p -> chunkId.equals(p.chunkId()))
                 .mapToLong(ChangeProposalRepository.Proposal::id).max().orElse(0);

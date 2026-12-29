@@ -74,6 +74,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChatControllerHtmxTest {
 
     @Autowired MockMvc mvc;
+    @Autowired ChatController controller;
+    @Autowired GlobalModelAdvice advice;
 
     @MockitoBean AgentService agentService;
     @MockitoBean StreamingAgentService streamingAgentService;
@@ -805,7 +807,7 @@ class ChatControllerHtmxTest {
     @Test
     @DisplayName("POST /api/v1/questions/reuse — 턴을 저장하기 전에 thread_meta 를 먼저 보장한다")
     void reuse_createsThreadMetaBeforeSavingTurn() throws Exception {
-        when(questionReuseService.reuseLookup(eq(42L)))
+        when(questionReuseService.reuseLookup(eq(42L), any()))
                 .thenReturn(new com.example.ragagent.service.QuestionReuseService.ReuseLookup(
                         true, null, 42L, "sqlite 연결 설정 방법", "## 요약\n답변", "t-old", List.of("c1"),
                         "N", false, ""));
@@ -834,9 +836,66 @@ class ChatControllerHtmxTest {
     }
 
     @Test
+    @DisplayName("문서 버전 칸 — 새 대화는 열려 있고(링크가 고른 버전으로 시작), 메시지가 있는 대화는 잠기며 다른 버전으로 새 대화를 연다")
+    void versionSelectLocksAfterTheFirstMessage() throws Exception {
+        AppUserDetails principal = new AppUserDetails("id-1", "user@local", "", "User", "USER", true, false);
+        when(threadMetaService.findById(any(), eq("t9"))).thenReturn(Optional.of(
+                new ThreadMeta("t9", "u", "제목", "9.0", "now", "now", "COST_FIRST", "")));
+        String single = mvc.perform(get("/").with(user(principal))).andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(single).doesNotContain("id=\"version-new-chat\"")
+                .contains("name=\"version\" value=\"latest\"");
+
+        com.example.ragagent.service.DocumentVersions versions = org.mockito.Mockito.mock(com.example.ragagent.service.DocumentVersions.class);
+        when(versions.multiple()).thenReturn(true);
+        when(versions.names()).thenReturn(List.of("9.0", "10.0"));
+        when(versions.defaultName()).thenReturn("9.0");
+        when(versions.resolve(any())).thenAnswer(inv -> inv.getArgument(0) == null ? "9.0" : inv.getArgument(0));
+        controller.setDocumentVersions(versions);
+        advice.setDocumentVersions(versions);
+        try {
+            String fresh = mvc.perform(get("/").with(user(principal)).param("version", "10.0")).andReturn().getResponse().getContentAsString();
+            org.assertj.core.api.Assertions.assertThat(fresh).contains("name=\"version\" value=\"10.0\"")
+                    .doesNotContainPattern("id=\"version-input\"[^>]*disabled")
+                    .containsPattern("class=\"dropdown d-none\" id=\"version-new-chat\"");
+            org.assertj.core.api.Assertions.assertThat(mvc.perform(get("/").with(user(principal)).param("version", "없는 버전")).andReturn().getResponse().getContentAsString())
+                    .contains("name=\"version\" value=\"9.0\"");
+
+            String open = mvc.perform(get("/chat/t9").with(user(principal))).andReturn().getResponse().getContentAsString();
+            org.assertj.core.api.Assertions.assertThat(open).containsPattern("id=\"version-input\"[^>]*disabled")
+                    .containsPattern("class=\"dropdown\" id=\"version-new-chat\"")
+                    .contains("href=\"/?version=10.0\"")
+                    .containsPattern("<li class=\"d-none\">\\s*<a[^>]*data-version=\"9.0\"");
+        } finally {
+            controller.setDocumentVersions(com.example.ragagent.service.DocumentVersions.latestOnly());
+            advice.setDocumentVersions(null);
+        }
+    }
+
+    @Test
+    @DisplayName("대화 하나에 버전 하나 — 폼이 다른 버전을 보내도 저장된 대화의 버전으로 묻고 재사용한다")
+    void conversationVersionBeatsTheForm() throws Exception {
+        when(threadMetaService.findById(any(), eq("t9"))).thenReturn(Optional.of(
+                new ThreadMeta("t9", "u", "제목", "9.0", "now", "now", "COST_FIRST", "")));
+        when(questionReuseService.reuseLookup(eq(42L), any())).thenReturn(
+                new com.example.ragagent.service.QuestionReuseService.ReuseLookup(false, "x", null, "q", null, null, List.of(), null, false, ""));
+
+        mvc.perform(post("/ui/chat").param("question", "포트는?").param("threadId", "t9").param("version", "10.0").with(csrf()));
+        org.mockito.ArgumentCaptor<com.example.ragagent.model.ChatRequest> asked =
+                org.mockito.ArgumentCaptor.forClass(com.example.ragagent.model.ChatRequest.class);
+        verify(agentService).chat(any(), asked.capture());
+        org.assertj.core.api.Assertions.assertThat(asked.getValue().version()).isEqualTo("9.0");
+        verify(threadMetaService).getOrCreate(any(), eq("t9"), eq("9.0"));
+
+        mvc.perform(post("/api/v1/questions/reuse").param("turnId", "42").param("threadId", "t9").param("version", "10.0").with(csrf()));
+        verify(questionReuseService).reuseLookup(42L, "9.0");
+        mvc.perform(get("/api/v1/questions/suggest").param("q", "포트").param("threadId", "새 대화").param("version", "10.0"));
+        verify(questionReuseService).suggest(any(), eq("새 대화"), eq("10.0"), eq("포트"), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
     @DisplayName("§6.31 — 원본이 이력 제외로 답했으면 재사용 턴에도 그 표시를 복사하고 응답에 싣는다")
     void reuse_copiesTheHistoryExclusion() throws Exception {
-        when(questionReuseService.reuseLookup(eq(42L)))
+        when(questionReuseService.reuseLookup(eq(42L), any()))
                 .thenReturn(new com.example.ragagent.service.QuestionReuseService.ReuseLookup(
                         true, null, 42L, "sqlite 연결 설정 방법", "## 요약\n답변", "t-old", List.of("c1"),
                         "N", false, "", true));
@@ -916,7 +975,7 @@ class ChatControllerHtmxTest {
     @Test
     @DisplayName("POST /api/v1/questions/reuse — 원본 턴의 응답 모드·Direct 여부·태그 스코프를 복사해 저장하고 응답에도 싣는다")
     void reuse_copiesTheSourceTurnsAnswerShape() throws Exception {
-        when(questionReuseService.reuseLookup(eq(7L)))
+        when(questionReuseService.reuseLookup(eq(7L), any()))
                 .thenReturn(new com.example.ragagent.service.QuestionReuseService.ReuseLookup(
                         true, null, 7L, "VPN 접속 방법", "학습 지식으로 쓴 답변", "t-old", List.of(),
                         "N", true, "policy,billing"));
@@ -943,7 +1002,7 @@ class ChatControllerHtmxTest {
     @Test
     @DisplayName("POST /api/v1/questions/reuse — 원본의 옛 모드 값은 ResponseMode.parse() 를 거쳐 N 으로 저장된다")
     void reuse_normalizesLegacyModeThroughParse() throws Exception {
-        when(questionReuseService.reuseLookup(eq(8L)))
+        when(questionReuseService.reuseLookup(eq(8L), any()))
                 .thenReturn(new com.example.ragagent.service.QuestionReuseService.ReuseLookup(
                         true, null, 8L, "질문", "답변", "t-old", List.of(), "M", false, ""));
         when(memoryService.addTurn(any(), any(), any(), any(), any(),

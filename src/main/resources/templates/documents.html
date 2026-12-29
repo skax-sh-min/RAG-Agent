@@ -11,6 +11,9 @@
 <div layout:fragment="content">
     <div class="container-fluid py-4" style="max-width: 1500px;">
 
+        <!-- ── 버전 카드 — 실제 관리자에게만(isAdmin 은 정식 인증에서 누구에게나 참이라 403 토스트가 뜬다) ── -->
+        <div th:if="${viewerAdmin}" hx-get="/admin/versions" hx-trigger="load, versions-changed from:body" hx-swap="innerHTML"></div>
+
         <!-- ── Upload card ───────────────────────────────────────────── -->
         <!-- CSS-hidden (not th:if) for non-admins: the drop-zone/file-input JS below assumes
              these elements always exist (document.getElementById(...).addEventListener(...) with
@@ -58,15 +61,16 @@
 
                 <!-- Controls -->
                 <div class="d-flex align-items-center gap-2 flex-wrap">
-                    <div class="input-group input-group-sm" style="width: 180px;">
-                        <span class="input-group-text" th:text="#{doc.version.label}">Version</span>
-                        <input id="version-input" name="version" type="text"
-                               class="form-control"
-                               style="min-width: 100px;" value="latest"
-                               list="version-options"
-                               th:placeholder="#{doc.version.label}"/>
+                    <!-- 목록에서 고른다 — 글자로 치면 오타 하나가 새 버전이 된다. 새 버전은 마지막 항목(값이 빈 것)을 골라 이름을 쓴다 -->
+                    <div class="input-group input-group-sm" style="width: auto;">
+                        <label class="input-group-text" for="version-select" th:text="#{doc.version.label}">Version</label>
+                        <select id="version-select" class="form-select" style="flex: 0 1 auto; width: auto; max-width: 200px;">
+                            <option th:each="v : ${docVersions}" th:value="${v}" th:text="${v}" th:selected="${v == defaultDocVersion}"></option>
+                            <option value="" th:text="#{doc.version.new}">New version</option>
+                        </select>
+                        <input id="version-input" type="text" class="form-control d-none" style="width: 140px;" maxlength="50" autocomplete="off"
+                               th:placeholder="#{doc.version.new.name}" th:aria-label="#{doc.version.new.name}"/>
                     </div>
-                    <datalist id="version-options"></datalist>
 
                     <div class="input-group input-group-sm" style="min-width: 200px; max-width: 400px;">
                         <span class="input-group-text"><i class="bi bi-tags"></i></span>
@@ -95,6 +99,15 @@
                                th:text="#{doc.upload.skip_llm.option}"
                                th:title="#{doc.upload.skip_llm.tooltip}">LLM 교정 건너뛰기</label>
                     </div>
+                    <!-- DOCX · MD 만 — 다른 형식은 서버가 무시하고 전체를 색인한다 -->
+                    <div class="form-check form-check-inline mb-0">
+                        <input class="form-check-input" type="checkbox" id="carry-over-checkbox" checked/>
+                        <label class="form-check-label small" for="carry-over-checkbox"
+                               th:text="#{doc.upload.carry.option}"
+                               th:title="#{doc.upload.carry.tooltip}">이전 판에서 이어받기</label>
+                    </div>
+                    <button id="compare-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled onclick="compareFiles()"
+                            th:text="#{doc.upload.compare}" th:title="#{doc.upload.compare.tooltip}">먼저 견주기</button>
                     <button id="upload-btn" class="btn btn-sm btn-primary" disabled
                             th:data-blocked="${readinessBanner != null and readinessBanner.uploadBlocked()}">
                         <i class="bi bi-upload me-1"></i>
@@ -139,6 +152,10 @@
                     <i class="bi bi-file-earmark-text me-1"></i>
                     <span th:text="#{doc.list.title}">Indexed Documents</span>
                 </span>
+                <!-- 버전이 하나면 숨긴다(renderVersions) -->
+                <select id="version-filter" class="form-select form-select-sm w-auto ms-auto me-2 d-none" th:aria-label="#{doc.version.label}">
+                    <option value="" th:text="#{doc.version.all}">All versions</option>
+                </select>
                 <button class="btn btn-sm btn-outline-secondary"
                         hx-get="/ui/documents/list"
                         hx-target="#doc-table-body"
@@ -149,6 +166,7 @@
                 </button>
             </div>
             <div class="card-body p-0">
+                <div id="name-task"></div>   <!-- 이름 바꾸기가 검색용 글을 고치는 진행 — js/document-names.js -->
                 <div class="table-responsive">
                     <table class="table table-hover mb-0">
                         <thead class="table-light">
@@ -242,10 +260,40 @@
     </div>
   </div>
 </div>
+
+<!-- ── 버전 이름 바꾸기 · 문서 옮기기 — 본문은 GET /admin/versions/dialog 조각, 동작은 js/document-versions.js -->
+<div class="modal fade" id="versionModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0"><i class="bi bi-layers me-1"></i><span th:text="#{version.card.title}">Versions</span></h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" th:attr="aria-label=#{action.close}"></button>
+      </div>
+      <div class="modal-body" id="version-modal-body"></div>
+    </div>
+  </div>
+</div>
 </div>
 
 <th:block layout:fragment="scripts">
 <script th:inline="javascript">
+    const DOC_VERSIONS = /*[[${docVersions}]]*/ [];   // 기본 버전이 맨 앞
+    const NAME_I18N = {
+        working: /*[[#{doc.name.working}]]*/ 'Updating the search text.',
+        lost:    /*[[#{doc.name.lost}]]*/ 'Could not confirm whether it finished.',
+        failed:  /*[[#{doc.name.failed.short}]]*/ 'The search text was not updated.'
+    };
+    const VERSION_I18N = {
+        starting:  /*[[#{version.starting}]]*/ 'Starting',
+        failed:    /*[[#{version.failed.short}]]*/ 'Nothing was changed.',
+        lost:      /*[[#{version.lost}]]*/ 'Could not confirm whether it finished.',
+        signedOut: /*[[#{version.signed-out}]]*/ 'You are signed out.',
+        newName:   /*[[#{version.why.name-empty}]]*/ 'Enter a version name.'
+    };
+    const CARRY_I18N = {
+        comparing: /*[[#{compare.working}]]*/ 'Comparing...',
+        failed:    /*[[#{compare.failed}]]*/ 'Could not compare.'
+    };
     /* Page-level i18n (complements global I18N from base.html) */
     const PAGE_I18N = {
         statusDone:   /*[[#{status.done}]]*/ 'Done',
@@ -271,12 +319,16 @@
     /* 올리는 중이면 그사이 ✕ 로 뺀 행 번호들, 아니면 null. 올리는 동안에는 목록을 다시 그리지 않는다 — 행 번호가 진행 표시의 주소다. */
     let uploadSkips = null;
 
-    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('click', () => {
+        replaceTarget = null;
+        fileInput.click();
+    });
     dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
     dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
     dropZone.addEventListener('drop', e => {
         e.preventDefault();
         dropZone.classList.remove('dragover');
+        replaceTarget = null;
         handleFiles(Array.from(e.dataTransfer.files));
     });
     fileInput.addEventListener('change', () => handleFiles(Array.from(fileInput.files)));
@@ -291,9 +343,16 @@
             showToast(`${f.name}: ${I18N.fileTooBig}`, 'warning'));
         selectedFiles = files.filter(f => f.size <= limit);
         if (selectedFiles.length === 0) return;
+        const target = replaceTarget;       // 문서 행의 [새 판] — 이 선택에만 쓴다
+        replaceTarget = null;
+        if (target) {
+            selectedFiles = selectedFiles.slice(0, 1);
+            versionSelect.value = target.version;
+            versionSelect.dispatchEvent(new Event('change'));
+        }
 
         const existing = existingFilenames();
-        selectedFiles.forEach(f => {
+        if (!target) selectedFiles.forEach(f => {
             const dup = checkDuplicate(f.name, existing);
             if (dup) showToast(dup.message, 'warning');
         });
@@ -305,6 +364,11 @@
         /* 준비 상태 — 임베딩·벡터 저장소가 설정 필요면 켜지 않는다(FIRST_RUN_SETUP_DESIGN §6.5 ③, 서버도 거절한다) */
         const uploadBtn = document.getElementById('upload-btn');
         uploadBtn.disabled = uploadBtn.dataset.blocked === 'true';
+        document.getElementById('compare-btn').disabled = false;
+        if (target) {
+            document.getElementById('file-list').scrollIntoView({ block: 'center' });
+            compareFile(0, target.docId);
+        }
     }
 
     function extOf(filename) {
@@ -365,9 +429,17 @@
         }
     }
 
-    /** Filenames of documents already indexed — scraped from the live doc table, no extra round trip. */
+    /** 고른 버전, 새 버전이면 쓴 이름 — 아직 쓰지 않았으면 빈 문자열이고 올리기가 막는다. */
+    function selectedVersion() {
+        return document.getElementById('version-select').value || document.getElementById('version-input').value.trim();
+    }
+
+    /** Filenames already indexed <b>in the selected version</b> — scraped from the live doc table, no extra round trip.
+     *  버전마다 원본 폴더가 달라 다른 버전의 같은 이름은 겹치지 않는다(서버도 이름을 바꾸지 않는다). */
     function existingFilenames() {
+        const version = selectedVersion();
         return new Set(Array.from(document.querySelectorAll('#doc-table-body .doc-filename'))
+            .filter(el => el.dataset.version === version)
             .map(el => el.textContent.trim())
             .filter(Boolean));
     }
@@ -426,14 +498,18 @@
         return I18N.similarFileName.replace('{name}', existingName);
     }
 
+    /** 올리기 전의 상태 칸 — @param dup 같은 이름의 문서가 있다는 경고, 없거나 그 문서를 바꾸기로 했으면 null */
+    function waitingStatus(dup) {
+        return dup
+            ? `<span class="text-warning"><i class="bi bi-exclamation-triangle-fill"></i> ${escHtml(dup.message)}</span>`
+            : `<span class="text-muted">⏳ ${I18N.statusWaiting}</span>`;
+    }
+
     function renderFileList() {
         const existing = existingFilenames();
         const tbody = document.getElementById('file-list-body');
         tbody.innerHTML = selectedFiles.map((f, i) => {
-            const dup = checkDuplicate(f.name, existing);
-            const status = dup
-                ? `<span class="text-warning"><i class="bi bi-exclamation-triangle-fill"></i> ${escHtml(dup.message)}</span>`
-                : `<span class="text-muted">⏳ ${I18N.statusWaiting}</span>`;
+            const status = waitingStatus(checkDuplicate(f.name, existing));
             return `
             <tr id="file-row-${i}">
                 <td class="text-truncate" style="max-width:260px;">${escHtml(f.name)}</td>
@@ -441,7 +517,8 @@
                 <td id="file-status-${i}" style="min-width:260px;">${status}</td>
                 <td><button class="btn btn-sm btn-link text-danger p-0"
                             onclick="removeFile(${i})">✕</button></td>
-            </tr>`;
+            </tr>
+            <tr class="d-none"><td colspan="4" class="ps-4 bg-body-tertiary"><div id="file-compare-${i}" class="small"></div></td></tr>`;
         }).join('');
         document.getElementById('file-list').classList.remove('d-none');
     }
@@ -457,6 +534,7 @@
         if (selectedFiles.length === 0) {
             document.getElementById('file-list').classList.add('d-none');
             document.getElementById('upload-btn').disabled = true;
+            document.getElementById('compare-btn').disabled = true;
         } else {
             renderFileList();
         }
@@ -468,7 +546,12 @@
     }
 
     document.getElementById('upload-btn').addEventListener('click', () => {
-        const version = (document.getElementById('version-input').value || '').trim() || 'latest';
+        const version = selectedVersion();
+        if (!version) {
+            showToast(VERSION_I18N.newName, 'warning');
+            document.getElementById('version-input').focus();
+            return;
+        }
         const tags = (document.getElementById('tags-input').value || '').trim();
         const options = {
             addImageDescriptions: document.getElementById('add-image-desc-checkbox').checked,
@@ -626,7 +709,7 @@
             if (!skips.has(i)) try {
                 setFileActionButton(i, null);       // 이 행의 ✕ 는 이제 '빼기'가 아니라 '취소'다 — 아래 콜백이 채운다
                 setFileStatus(i, 'uploading');
-                const result = await uploadWithProgress(files[i], version, tags, options,
+                const result = await uploadWithProgress(files[i], version, tags, {...options, carry: carryFields(i)},
                     pct => {                                    // XHR upload progress
                         setUploadBar(i, pct);
                         if (pct === 100) setFileStatus(i, 'queued');
@@ -662,6 +745,7 @@
 
         htmx.ajax('GET', '/ui/documents/list', {target: '#doc-table-body', swap: 'outerHTML'});
         loadTagSuggestions();   // 새 태그가 추가됐을 수 있으니 제안 목록 갱신
+        loadVersions();         // 새 버전이 생겼을 수 있다
     }
 
     async function cancelIndexingTask(taskId) {
@@ -718,6 +802,7 @@
             form.append('addHeadingNumbers', options.addHeadingNumbers ? 'true' : 'false');
             form.append('skipLlmCorrection', options.skipLlmCorrection ? 'true' : 'false');
             if (options.force) form.append('force', 'true');
+            (options.carry || []).forEach(([name, value]) => form.append(name, value));   // 이전 판에서 이어받기 — js/document-carry.js
 
             let currentTaskId = null;
 
@@ -754,6 +839,12 @@
                         err.cancelled = true;
                         reject(err);
                     }
+                } else if (xhr.status === 429 && (options.waits || 0) < 5) {
+                    // 이어받은 문서는 몇 초면 끝나 여러 파일을 올리면 요청 제한에 닿는다 — 서버가 말한 만큼 기다렸다 다시 보낸다
+                    const seconds = Math.min(60, Number(xhr.getResponseHeader('Retry-After')) || 10);
+                    onUploadPct(100);
+                    setTimeout(() => uploadWithProgress(file, version, tags, {...options, waits: (options.waits || 0) + 1},
+                        onUploadPct, onStage, onCancelReady).then(resolve, reject), seconds * 1000);
                 } else if (xhr.status === 503) {
                     reject(new Error(I18N.chromaUnavailable));
                 } else {
@@ -895,7 +986,7 @@
      * navigation. Lets a failed upload show which stage broke, not just the final message. ── */
     const STAGE_LABELS = {
         loading: '문서 로드', structuring: 'Markdown 구조화', describing_images: '이미지 분석',
-        correcting: 'Markdown 교정', chunking: '청크 분할', enriching: '키워드 추출', storing: '벡터 DB 저장'
+        correcting: 'Markdown 교정', chunking: '청크 분할', enriching: '키워드 추출', storing: '벡터 DB 저장', carried: '이어받음'
     };
     const fileEventLogs = {};   // i -> [{stage, message, done, total, time}]
 
@@ -904,7 +995,8 @@
             stage: evt.stage, message: evt.message, done: evt.done, total: evt.total,
             time: nowHms()
         });
-        setIndexingStageById(`file-status-${i}`, evt);
+        if (evt.stage === 'carried') showCarried(i, evt.message);
+        else setIndexingStageById(`file-status-${i}`, evt);
     }
 
     function nowHms() {
@@ -1017,12 +1109,11 @@
     function appendDocRow(doc) {
         const tbody = document.getElementById('doc-table-body');
         if (!tbody) return;
-        const emptyRow = tbody.querySelector('td[colspan]')?.closest('tr');
-        if (emptyRow) emptyRow.remove();
+        tbody.querySelector('.doc-empty')?.remove();
 
         // Be tolerant to both snake_case and camelCase JSON keys.
         const filename = doc?.filename ?? '';
-        const version = doc?.version ?? 'latest';
+        const version = doc?.version ?? '';
         const tags = Array.isArray(doc?.tags) ? doc.tags : [];
         const chunks = doc?.chunks ?? 0;
         const indexedAt = doc?.indexed_at ?? doc?.indexedAt ?? '';
@@ -1036,8 +1127,9 @@
         const deleteConfirm = I18N.deleteConfirmDoc || 'Delete this document?';
 
         const tr = document.createElement('tr');
+        tr.dataset.version = version;
         tr.innerHTML = `
-            <td><i class="bi bi-file-earmark-text me-1 text-secondary"></i><span class="doc-filename">${escHtml(filename)}</span></td>
+            <td><i class="bi bi-file-earmark-text me-1 text-secondary"></i><span class="doc-filename" data-version="${escHtml(version)}">${escHtml(filename)}</span></td>
             <td>${escHtml(version)}</td>
             <td>${tagsHtml}</td>
             <td>${chunks}</td>
@@ -1048,6 +1140,7 @@
                         hx-confirm="${escHtml(deleteConfirm)}">${escHtml(deleteLabel)}</button></td>`;
         tbody.appendChild(tr);
         htmx.process(tr);
+        applyVersionFilter();
     }
 
     function escHtml(s) {
@@ -1154,8 +1247,9 @@
     /* ── 기존 태그 제안 칩 ─────────────────────────────────────────────── */
     const tagsInput = document.getElementById('tags-input');
     const tagSelect = document.getElementById('tag-select');
+    const versionSelect = document.getElementById('version-select');
     const versionInput = document.getElementById('version-input');
-    const versionOptions = document.getElementById('version-options');
+    const versionFilter = document.getElementById('version-filter');
     const tagSelectPlaceholder = (tagSelect?.options?.[0]?.textContent || '태그 선택...').trim();
     let knownTagOptions = [];
 
@@ -1178,26 +1272,45 @@
             el.classList.toggle('btn-outline-secondary', !sel.includes(el.dataset.tag));
         });
     }
-    function loadVersionSuggestions() {
-        const current = (versionInput.value || '').trim() || 'latest';
+    /** 고를 수 있는 버전을 새로 그린다. 방금 만든 새 버전이면 목록의 그 항목을 고른 채로 둔다. */
+    function renderVersions(versions) {
+        const current = selectedVersion(), shown = versionFilter.value;
+        [versionSelect, versionFilter].forEach(select => {
+            Array.from(select.options).filter(o => o.value).forEach(o => o.remove());
+        });
+        const blank = versionSelect.options[0];             // 새 버전 — 맨 뒤에 둔다
+        versions.forEach(v => {
+            versionSelect.add(new Option(v, v, false, v === current), blank);
+            versionFilter.add(new Option(v, v, false, v === shown));
+        });
+        versionFilter.classList.toggle('d-none', versions.length < 2);
+        syncVersionInput();
+        applyVersionFilter();
+    }
+    function syncVersionInput() {
+        const naming = !versionSelect.value;
+        versionInput.classList.toggle('d-none', !naming);
+        if (!naming) versionInput.value = '';
+    }
+    function loadVersions() {
         fetch('/api/v1/versions')
-            .then(r => r.ok ? r.json() : [])
+            .then(r => r.ok ? r.json() : null)
             .then(versions => {
-                const items = Array.isArray(versions) ? versions.filter(Boolean) : [];
-                if (!items.includes('latest')) items.push('latest');
-                if (!items.includes(current)) items.push(current);
-                items.sort();
-                versionOptions.innerHTML = items.map(v => `<option value="${escHtml(v)}"></option>`).join('');
-                versionInput.value = current;
+                if (!Array.isArray(versions) || !versions.length) return;
+                renderVersions(versions);
+                htmx.trigger(document.body, 'versions-changed');      // 카드의 문서 · 청크 수와 잇기 후보도 달라졌다
             })
-            .catch(() => {
-                versionOptions.innerHTML = `<option value="${escHtml(current)}"></option>`;
-                versionInput.value = current;
-            });
+            .catch(() => {});
+    }
+    /** 문서 목록을 고른 버전만 — 새로 고친 목록에도 다시 건다. */
+    function applyVersionFilter() {
+        document.querySelectorAll('#doc-table-body tr[data-version]').forEach(tr => {
+            tr.hidden = !!versionFilter.value && tr.dataset.version !== versionFilter.value;
+        });
     }
 
     function loadTagSuggestions() {
-        const version = (versionInput.value || '').trim();
+        const version = selectedVersion();
         const url = '/api/v1/tags' + (version ? ('?version=' + encodeURIComponent(version)) : '');
         fetch(url)
             .then(r => r.ok ? r.json() : [])
@@ -1241,18 +1354,29 @@
             this.value = '';
         });
     }
-    versionInput.addEventListener('change', function () {
-        const v = (this.value || '').trim() || 'latest';
-        this.value = v;
+    const versionChosen = () => {
+        syncVersionInput();
         loadTagSuggestions();
+        if (selectedFiles.length > 0 && !uploadSkips) renderFileList();   // 같은 이름 경고는 고른 버전의 문서와 견준다
+    };
+    versionSelect.addEventListener('change', () => {
+        versionChosen();
+        if (!versionSelect.value) versionInput.focus();
     });
+    versionInput.addEventListener('change', versionChosen);
+    versionFilter.addEventListener('change', applyVersionFilter);
+    document.body.addEventListener('htmx:afterSettle', applyVersionFilter);
     tagsInput.addEventListener('input', function () {
         syncTagChipStates();
         syncTagSelectOptions();
     });
-    loadVersionSuggestions();
+    renderVersions(DOC_VERSIONS);
     loadTagSuggestions();
 </script>
+<script th:src="@{/js/admin-task.js}"></script>
+<script th:src="@{/js/document-versions.js}"></script>
+<script th:src="@{/js/document-names.js}"></script>
+<script th:src="@{/js/document-carry.js}"></script>
 </th:block>
 
 </body>

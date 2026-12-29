@@ -84,7 +84,7 @@ class CuratedQaChunkingTest {
                 new CuratedQaRepository.CuratedQa(CURATED_ID, TURN_ID, UID, TID, "질문", answer,
                         "active", "v1", "2026-01-01", "2026-01-01", "ok",
                         CuratedQaRepository.ORIGIN_LIKE, 7L, null, existingChunkCount, null, null)));
-        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", answer, null, null, null);
+        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", answer, null, null, null, null);
     }
 
     private List<Document> capturedDocs() {

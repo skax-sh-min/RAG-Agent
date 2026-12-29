@@ -1,13 +1,16 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.exception.DocumentsMovingException;
 import com.example.ragagent.exception.DocumentIndexingException;
+import com.example.ragagent.ingestion.CarryOver;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.ingestion.DocumentIndexer;
 import com.example.ragagent.ingestion.KeywordSearchRepository;
 import com.example.ragagent.ingestion.IndexRequest;
 import com.example.ragagent.ingestion.VectorStoreFacade;
 import com.example.ragagent.model.DocumentInfo;
+import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.model.SyncResult;
 import com.example.ragagent.model.TagUtils;
@@ -67,6 +70,51 @@ public class RagService {
         this.runningWork = runningWork;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /** 옮기는 중인지 보는 잠금 — 세터 주입(없으면 자기만의 잠금이라 아무것도 막지 않는다). */
+    private com.example.ragagent.ingestion.DocumentWriteLocks writeLocks = new com.example.ragagent.ingestion.DocumentWriteLocks();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWriteLocks(com.example.ragagent.ingestion.DocumentWriteLocks writeLocks) {
+        this.writeLocks = writeLocks;
+    }
+
+    /**
+     * 문서 폴더를 쓰는 작업의 시작 — 문서를 다른 버전으로 옮기는 중이면 거절한다. 요청이 들어온 뒤 기본 버전의 이름이 바뀌었으면({@code latest} →
+     * {@code 9.0}) 그것도 거절한다: 그대로 두면 이제 없는 {@code latest} 라는 버전에 문서가 생겨 아무도 닿지 못한다.
+     */
+    private com.example.ragagent.ingestion.DocumentWriteLocks.Lease enterCorpus(String version) {
+        var lease = writeLocks.tryShare();
+        if (lease == null) throw new DocumentsMovingException("문서를 다른 버전으로 옮기는 중입니다. 끝난 뒤 다시 하세요.");
+        if (DocumentVersion.usesRootFolder(version) && !versions.names().contains(version)) {
+            lease.close();
+            throw new DocumentsMovingException("버전의 이름이 방금 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요.");
+        }
+        return lease;
+    }
+
+    /** 이 버전에 문서가 실제로 생겼으면 버전 목록에 더한다 — 색인이 실패해 아무것도 남지 않은 이름(오타)은 버전이 되지 않는다. */
+    private void registerVersion(String version) {
+        if (versions.names().contains(version)) return;
+        try {
+            if (docRegistry.hasDocuments(version)) versions.register(version);
+        } catch (RuntimeException e) {
+            log.warn("[VERSION] 버전 '{}' 을 목록에 더하지 못했다(다음 기동에 다시 한다): {}", version, e.getMessage());
+        }
+    }
+
+    /** 이 버전에 문서가 하나라도 있는가 — 검색 0건의 답변이 "이 버전에는 문서가 없다"를 가려 말한다. */
+    public boolean hasDocuments(String version) {
+        return docRegistry.hasDocuments(version);
+    }
+
     // ── Public API ─────────────────────────────────────────────────────────
 
     public DocumentInfo indexDocument(String userId, Path filePath, String version) throws IOException {
@@ -117,11 +165,15 @@ public class RagService {
                                       boolean addHeadingNumbers,
                                       boolean skipLlmCorrection,
                                       Consumer<IndexingProgressEvent> onProgress) throws IOException {
-        DocumentInfo info = indexer.index(IndexRequest.single(
-                filePath, filename, version, userId, tags,
-                addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress));
-        docRegistry.save();
-        return info;
+        try (var lease = enterCorpus(version)) {
+            DocumentInfo info = indexer.index(IndexRequest.single(
+                    filePath, filename, version, userId, tags,
+                    addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress));
+            docRegistry.save();
+            return info;
+        } finally {
+            registerVersion(version);
+        }
     }
 
     /** Read-only code-fence pre-flight for a {@code .md} upload that skips the LLM correction pass —
@@ -130,23 +182,45 @@ public class RagService {
         return indexer.checkFenceHealth(mdFile);
     }
 
+    /**
+     * @param previous 이전 판에서 이어받기(DOCUMENT_VERSION_DESIGN §7.3)
+     * @param replaces 이 파일이 새 판이라 대신할 같은 버전의 문서, 새 문서면 {@code null}
+     */
     public DocumentInfo indexUpload(String userId, Path staged, Path destination,
                                     String version, List<String> tags, boolean addImageDescriptions,
-                                    boolean addHeadingNumbers, boolean skipLlmCorrection,
+                                    boolean addHeadingNumbers, boolean skipLlmCorrection, CarryOver.Previous previous, String replaces,
                                     Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
         // REST 업로드는 요청 스레드에서 돌아 IndexingProgressService 가 모른다
-        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX)) {
-            return publishUpload(userId, staged, destination, version, tags, addImageDescriptions, addHeadingNumbers,
-                    skipLlmCorrection, onProgress, beginCommit);
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_INDEX); var lease = enterCorpus(version)) {
+            IndexRequest request = IndexRequest.single(staged, destination.getFileName().toString(), version, userId, tags, addImageDescriptions,
+                    addHeadingNumbers, skipLlmCorrection, onProgress).from(previous, replaces);
+            if (replaces == null) return publishUpload(request, staged, destination, null, beginCommit);
+            DocRegistry.DocRegistryEntry old = docRegistry.findByDocId(replaces, DocRegistry.SHARED).filter(e -> version.equals(e.version()))
+                    .orElseThrow(() -> new IllegalArgumentException("바꿀 문서가 이 버전에 없습니다: " + replaces));
+            Path directory = userDocumentsDir(userId, version).toAbsolutePath().normalize();
+            Path source = directory.resolve(DocRegistry.filenameFromDocId(replaces)).normalize();
+            Runnable archive = () -> {
+                if (!isMatchingSource(source, directory, old.sha256())) return;
+                Path root = userDocumentsDir(userId).toAbsolutePath().normalize();
+                try {
+                    if (!sharedInRoot(userId, replaces, old.sha256(), source, root)) archiveSourceFile(source, replaces, root, version);
+                } catch (IOException e) {
+                    log.warn("[UPLOAD] 이전 판의 원본을 옮기지 못했다: {} — {}", source, e.getMessage());
+                }
+            };
+            boolean sameName = source.equals(destination.toAbsolutePath().normalize());
+            DocumentInfo info = publishUpload(request, staged, destination, sameName ? archive : null, beginCommit);
+            // 이름이 다른 이전 판의 원본도 치운다 — 남겨 두면 다음 폴더 동기화가 옛 판을 새 문서로 되살린다
+            if (!sameName && !info.docId().equals(replaces)) archive.run();
+            return info;
+        } finally {
+            registerVersion(version);
         }
     }
 
-    private DocumentInfo publishUpload(String userId, Path staged, Path destination,
-                                       String version, List<String> tags, boolean addImageDescriptions,
-                                       boolean addHeadingNumbers, boolean skipLlmCorrection,
-                                       Consumer<IndexingProgressEvent> onProgress, Runnable beginCommit) throws IOException {
-        return indexer.index(IndexRequest.single(staged, destination.getFileName().toString(),
-                version, userId, tags, addImageDescriptions, addHeadingNumbers, skipLlmCorrection, onProgress),
+    /** @param makeRoom 같은 이름의 이전 원본을 치우는 일, 없으면 {@code null} */
+    private DocumentInfo publishUpload(IndexRequest request, Path staged, Path destination, Runnable makeRoom, Runnable beginCommit) throws IOException {
+        return indexer.index(request,
                 new DocumentIndexer.UploadPublication() {
                     @Override
                     public void beginCommit() {
@@ -155,6 +229,8 @@ public class RagService {
 
                     @Override
                     public void publishSource() throws IOException {
+                        if (makeRoom != null && Files.exists(destination)
+                                && !DocumentIndexer.computeSha256(staged).equals(DocumentIndexer.computeSha256(destination))) makeRoom.run();
                         if (!Files.exists(destination)) {
                             Files.move(staged, destination);
                         } else if (!DocumentIndexer.computeSha256(staged).equals(DocumentIndexer.computeSha256(destination))) {
@@ -171,13 +247,21 @@ public class RagService {
     public SyncResult syncDirectory(String userId, String version,
                                     Consumer<IndexingProgressEvent> onProgress) throws IOException {
         Path documentsDir = userDocumentsDir(userId, version);
-        Files.createDirectories(documentsDir);
-        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_SYNC)) {
+        try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.DOCUMENT_SYNC); var lease = enterCorpus(version)) {
+            Files.createDirectories(documentsDir);
             return indexer.syncDirectory(userId, version, documentsDir, onProgress);
+        } finally {
+            registerVersion(version);
         }
     }
 
     public void deleteDocument(String userId, String docId, String version) throws IOException {
+        try (var lease = enterCorpus(version)) {
+            deleteNow(userId, docId, version);
+        }
+    }
+
+    private void deleteNow(String userId, String docId, String version) throws IOException {
         var entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
                 .filter(row -> version.equals(row.version()))
                 .orElseThrow(() -> new IllegalArgumentException("문서 또는 버전을 찾을 수 없습니다: " + docId));
@@ -194,27 +278,33 @@ public class RagService {
             }
             source = legacySource;
         }
-        boolean keepRootSource = false;
-        if (source.getParent().equals(root)) {
-            for (var other : docRegistry.entries(DocRegistry.SHARED)) {
-                if (other.getKey().equals(docId) || !DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
-                        || !entry.sha256().equals(other.getValue().sha256())) continue;
-                String otherVersion = other.getValue().version();
-                if ("latest".equals(otherVersion)) {
-                    keepRootSource = true;
-                } else if (DocumentIndexer.isLegacyDocumentId(other.getKey(), entry.sha256())) {
-                    // Copy the legacy original out of latest's scan before archiving latest's file.
-                    Path ownSource = userDocumentsDir(userId, otherVersion).resolve(filename);
-                    if (Files.notExists(ownSource)) {
-                        Files.createDirectories(ownSource.getParent());
-                        Files.copy(source, ownSource);
-                    }
-                }
-            }
-        }
+        boolean keepRootSource = sharedInRoot(userId, docId, entry.sha256(), source, root);
         indexer.deleteArtifacts(DocRegistry.SHARED, docId, version);
         docRegistry.save();
         if (!keepRootSource) archiveSourceFile(source, docId, root, version);
+    }
+
+    /** 문서 폴더 맨 위의 이 원본을 다른 문서도 쓰는가 — 옛 방식으로 색인된 다른 버전의 문서에는 사본을 먼저 만들어 준다. */
+    private boolean sharedInRoot(String userId, String docId, String sha256, Path source, Path root) throws IOException {
+        if (!source.getParent().equals(root)) return false;
+        boolean shared = false;
+        String filename = source.getFileName().toString();
+        for (var other : docRegistry.entries(DocRegistry.SHARED)) {
+            if (other.getKey().equals(docId) || !DocRegistry.filenameFromDocId(other.getKey()).equals(filename)
+                    || !sha256.equals(other.getValue().sha256())) continue;
+            String otherVersion = other.getValue().version();
+            if (DocumentVersion.usesRootFolder(otherVersion)) {
+                shared = true;
+            } else if (DocumentIndexer.isLegacyDocumentId(other.getKey(), sha256)) {
+                // Copy the legacy original out of latest's scan before archiving latest's file.
+                Path ownSource = userDocumentsDir(userId, otherVersion).resolve(filename);
+                if (Files.notExists(ownSource)) {
+                    Files.createDirectories(ownSource.getParent());
+                    Files.copy(source, ownSource);
+                }
+            }
+        }
+        return shared;
     }
 
     private static boolean isMatchingSource(Path source, Path directory, String sha256) {
@@ -243,7 +333,7 @@ public class RagService {
             int dot = filename.lastIndexOf('.');
             String base = dot > 0 ? filename.substring(0, dot) : filename;
             String ext  = dot > 0 ? filename.substring(dot) : "";
-            if (!"latest".equals(version)) base += "_" + DocumentIndexer.versionKey(version).substring(0, 16);
+            if (!DocumentVersion.usesRootFolder(version)) base += "_" + DocumentIndexer.versionKey(version).substring(0, 16);
             Path backupDir = root.resolve(DocumentBackupCleaner.BACKUP_DIR_NAME);
             Path dest = backupDir.resolve(base + "_" + BACKUP_TIMESTAMP_FMT.format(Instant.now()) + ext);
             Files.createDirectories(backupDir);
@@ -267,12 +357,13 @@ public class RagService {
         // FTS5 의 UNINDEXED 라 WHERE doc_id IN (...) 이 코퍼스 전체 스캔이었다(본문까지 읽는다).
         // 이 메서드는 문서 목록·관리자 화면·/admin/chunks 페이지 넘김마다 도는 자리다.
         Map<String, List<String>> tagsByDocId = docRegistry.tagsByDocIds(docIds);
+        Map<String, String> editions = docRegistry.editions();
 
         return entries.stream()
                 .map(e -> {
                     DocRegistry.DocRegistryEntry r = e.getValue();
                     String filename = DocRegistry.filenameFromDocId(e.getKey());
-                    return new DocumentInfo(e.getKey(), filename, r.displayName(), r.version(),
+                    return new DocumentInfo(e.getKey(), filename, r.displayName(), editions.get(e.getKey()), r.version(),
                     r.chunks(), r.indexedAt(), r.sha256(),
                     tagsByDocId.getOrDefault(e.getKey(), List.of()),
                     r.errors());
@@ -285,7 +376,7 @@ public class RagService {
     public Optional<DocumentInfo> findDocument(String userId, String docId) {
         return docRegistry.findByDocId(docId, DocRegistry.SHARED).map(r -> {
             List<String> tags = docRegistry.tagsByDocIds(List.of(docId)).getOrDefault(docId, List.of());
-            return new DocumentInfo(docId, DocRegistry.filenameFromDocId(docId), r.displayName(), r.version(),
+            return new DocumentInfo(docId, DocRegistry.filenameFromDocId(docId), r.displayName(), docRegistry.editions().get(docId), r.version(),
                     r.chunks(), r.indexedAt(), r.sha256(), tags, r.errors());
         });
     }
@@ -293,39 +384,6 @@ public class RagService {
     /** Batch display-name lookup for chat citations (§ 표시 이름) — see {@link DocRegistry#findDisplayNames}. */
     public Map<String, String> findDisplayNames(Collection<String> docIds) {
         return docRegistry.findDisplayNames(docIds);
-    }
-
-    private static final int MAX_DISPLAY_NAME_LEN = 200;
-
-    /**
-     * Sets (or clears, when {@code rawDisplayName} is blank) a document's display-name override
-     * — purely cosmetic (see {@link DocRegistry.DocRegistryEntry#displayName}), never touches
-     * docId, vector-store data, or files on disk. Throws {@link IllegalArgumentException} when
-     * the document does not exist or the name exceeds {@link #MAX_DISPLAY_NAME_LEN}.
-     *
-     * <p>Checks the UPDATE's affected-row count rather than assuming success — the pre-fix version
-     * pre-checked existence with a SELECT, then returned the requested name unconditionally without
-     * ever verifying the subsequent UPDATE actually took effect, so a write that silently affected
-     * 0 rows still reported success with the new name, which reverted on the next page load. Mirrors
-     * {@link #updateDocumentTags} verifying its write below.
-     */
-    public DocumentInfo updateDisplayName(String userId, String docId, String rawDisplayName) {
-        String trimmed = rawDisplayName == null ? "" : rawDisplayName.strip();
-        if (trimmed.length() > MAX_DISPLAY_NAME_LEN) {
-            throw new IllegalArgumentException("표시 이름은 " + MAX_DISPLAY_NAME_LEN + "자를 넘을 수 없습니다");
-        }
-        String displayName = trimmed.isEmpty() ? null : trimmed;
-
-        int updated = docRegistry.updateDisplayName(docId, DocRegistry.SHARED, displayName);
-        if (updated == 0) {
-            throw new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId);
-        }
-        DocRegistry.DocRegistryEntry entry = docRegistry.findByDocId(docId, DocRegistry.SHARED)
-                .orElseThrow(() -> new IllegalArgumentException("문서를 찾을 수 없습니다: " + docId));
-
-        List<String> tags = docRegistry.tagsByDocIds(List.of(docId)).getOrDefault(docId, List.of());
-        return new DocumentInfo(docId, DocRegistry.filenameFromDocId(docId), entry.displayName(), entry.version(),
-                entry.chunks(), entry.indexedAt(), entry.sha256(), tags, entry.errors());
     }
 
     /**
@@ -389,15 +447,9 @@ public class RagService {
         return docRegistry.distinctTagsExcludingCommon(version);
     }
 
-    /** Distinct versions in use for version-selector UI. */
+    /** 화면의 버전 선택이 보이는 이름들 — 기본 버전이 맨 앞이다({@link DocumentVersions#names}). */
     public List<String> listVersions() {
-        Set<String> versions = new HashSet<>();
-        for (Map.Entry<String, DocRegistry.DocRegistryEntry> e : docRegistry.entries(DocRegistry.SHARED)) {
-            String version = e.getValue().version();
-            if (version != null && !version.isBlank()) versions.add(version);
-        }
-        versions.add("latest");
-        return versions.stream().sorted().toList();
+        return versions.names();
     }
 
     /** BM25 keyword (FTS5) search axis for hybrid retrieval. */
@@ -428,8 +480,7 @@ public class RagService {
     }
 
     public Path userDocumentsDir(String userId, String version) {
-        Path root = userDocumentsDir(userId);
-        return "latest".equals(version) ? root : root.resolve("versions").resolve(DocumentIndexer.versionKey(version));
+        return DocumentIndexer.sourceFolder(userDocumentsDir(userId), version);
     }
 
     // ── Static utilities (kept here for backward compatibility) ────────────

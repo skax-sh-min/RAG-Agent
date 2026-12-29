@@ -1,6 +1,7 @@
 package com.example.ragagent.controller;
 
 import com.example.ragagent.exception.UnsupportedFileTypeException;
+import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.repository.CuratedSubmissionRepository;
 import com.example.ragagent.security.CurrentUser;
 import com.example.ragagent.service.CuratedImageStore;
@@ -10,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
@@ -97,6 +99,7 @@ public class CuratedSubmissionController {
             model.addAttribute("draftBody", p.body());
             model.addAttribute("draftTags", p.tags());
             model.addAttribute("draftSummary", p.summary());
+            model.addAttribute("draftDocVersions", String.join(DocumentVersion.SCOPE_SEPARATOR, p.docVersions()));
             model.addAttribute("prefill", p);
         });
     }
@@ -114,11 +117,15 @@ public class CuratedSubmissionController {
                          @RequestParam(required = false) String keywords,
                          @RequestParam(required = false) String sourceThreadId,
                          @RequestParam(required = false) Long sourceTurnId,
+                         @RequestParam MultiValueMap<String, String> form,
                          RedirectAttributes flash) {
+        // 목록 파라미터로 바로 받지 않는다 — 값이 하나면 스프링이 쉼표에서 쪼개는데 버전 이름에는 쉼표가 들어갈 수 있다.
+        List<String> docVersions = !form.containsKey("docVersionsShown") ? null
+                : form.getOrDefault("docVersions", List.of());
         try {
             service.submit(currentUser.userId(), title, body,
                     com.example.ragagent.model.TagUtils.parseTagList(tags),
-                    sourceThreadId, sourceTurnId, summary, keywords);
+                    sourceThreadId, sourceTurnId, summary, keywords, docVersions);
             flash.addFlashAttribute("submitSuccess",
                     "제안이 등록되었습니다. 관리자가 검토 후 임베딩을 실행하면 검색에 반영됩니다.");
         } catch (IllegalArgumentException e) {
@@ -129,6 +136,9 @@ public class CuratedSubmissionController {
             flash.addFlashAttribute("draftTags", tags);
             flash.addFlashAttribute("draftSummary", summary);
             flash.addFlashAttribute("draftKeywords", keywords);
+            if (docVersions != null) {
+                flash.addFlashAttribute("draftDocVersions", String.join(DocumentVersion.SCOPE_SEPARATOR, docVersions));
+            }
             // 출처 턴도 함께 되돌린다 — 안 그러면 재제출에서 좋아요 출신이라는 사실이 조용히
             // 사라져 손으로 쓴 제안이 되고, 관리자는 [DN] 표기 없이 검토하게 된다.
             flash.addFlashAttribute("draftSourceThreadId", sourceThreadId);
@@ -190,6 +200,7 @@ public class CuratedSubmissionController {
                         "tags",     s.tags() == null ? "" : s.tags(),
                         "summary",  s.summary()  == null ? "" : s.summary(),
                         "keywords", s.keywords() == null ? "" : s.keywords(),
+                        "docVersions", s.docVersionList(),
                         "status",   s.displayStatus(),
                         // 수정·철회가 가능한 상태인가. 반려·철회된 제안은 읽기 전용이다.
                         "editable", s.isPending()
@@ -214,13 +225,19 @@ public class CuratedSubmissionController {
         String keywords = body.get("keywords") instanceof String s ? s : null;
         try {
             boolean ok = service.updateByAuthor(id, currentUser.userId(), title, text, tags,
-                    summary, keywords);
+                    summary, keywords, stringList(body.get("docVersions")));
             return ok ? ResponseEntity.ok(Map.<String, Object>of("status", "pending"))
                       : ResponseEntity.status(409).body(Map.<String, Object>of(
                             "message", "이미 처리된 제안은 수정할 수 없습니다."));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.<String, Object>of("message", e.getMessage()));
         }
+    }
+
+    /** JSON 의 문자열 목록 — 없거나 목록이 아니면 {@code null}(보내지 않음). 관리자 화면({@code AdminController})도 쓴다. */
+    static List<String> stringList(Object raw) {
+        if (!(raw instanceof List<?> list)) return null;
+        return list.stream().filter(String.class::isInstance).map(String.class::cast).toList();
     }
 
     /**

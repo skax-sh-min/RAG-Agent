@@ -37,7 +37,7 @@ class ToolBoundaryConventionTest {
             "SettingsOverrideRepository", "ProviderCatalog", "SqliteUserDetailsService", "MemoryRepository",
             "JdbcTemplate", "DataSource",
             "indexDocument", "syncDirectory", "deleteDocument", "updateChunk", "reindexChunk", "reindexFromMd", "deleteChunk",
-            "updateDocumentTags", "updateDisplayName", "createFromSubmission", "createFromLikedTurn",
+            "updateDocumentTags", "updateDisplayName", "DocumentRenameService", "createFromSubmission", "createFromLikedTurn",
             // AGENT_MCP_DESIGN §10.9 — 적용·승인은 Tool 이 아니다. Tool 은 제안 서비스(ChangeProposalService)만 부른다.
             "applyChunkEdit", "applyChunkDelete", "approveAndApply", "applyApproved", "transitionDocument", "ChangeApplyService",
             "ChangeProposalRepository");

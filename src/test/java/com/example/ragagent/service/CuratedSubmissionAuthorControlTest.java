@@ -105,7 +105,7 @@ class CuratedSubmissionAuthorControlTest {
         when(repository.findById(7L)).thenReturn(Optional.of(row("approved", 2)));
         when(repository.updateByAuthor(7L, AUTHOR, "새 제목", "새 본문", "인프라", null, null)).thenReturn(true);
 
-        assertThat(service.updateByAuthor(7L, AUTHOR, "새 제목", "새 본문", List.of("인프라"), null, null)).isTrue();
+        assertThat(service.updateByAuthor(7L, AUTHOR, "새 제목", "새 본문", List.of("인프라"), null, null, null)).isTrue();
 
         verify(repository).updateByAuthor(7L, AUTHOR, "새 제목", "새 본문", "인프라", null, null);
         verify(curatedQaService, never()).forceRemoveBySubmission(anyLong());
@@ -120,7 +120,7 @@ class CuratedSubmissionAuthorControlTest {
         when(repository.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
                 .thenReturn(false);
 
-        assertThat(service.updateByAuthor(7L, AUTHOR, "새 제목", "새 본문", List.of(), null, null)).isFalse();
+        assertThat(service.updateByAuthor(7L, AUTHOR, "새 제목", "새 본문", List.of(), null, null, null)).isFalse();
 
         verify(imageStore, never()).releaseImages(anyString());
     }
@@ -128,11 +128,11 @@ class CuratedSubmissionAuthorControlTest {
     @Test
     @DisplayName("수정 — 등록과 같은 검증을 받는다 (제목 길이·빈 본문·이미지 개수)")
     void update_appliesSameValidationAsSubmit() {
-        assertThatThrownBy(() -> service.updateByAuthor(7L, AUTHOR, "가".repeat(300), "본문", List.of(), null, null))
+        assertThatThrownBy(() -> service.updateByAuthor(7L, AUTHOR, "가".repeat(300), "본문", List.of(), null, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("제목이 너무 깁니다");
 
-        assertThatThrownBy(() -> service.updateByAuthor(7L, AUTHOR, "제목", "   ", List.of(), null, null))
+        assertThatThrownBy(() -> service.updateByAuthor(7L, AUTHOR, "제목", "   ", List.of(), null, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("본문을 입력해 주세요");
 
@@ -146,7 +146,7 @@ class CuratedSubmissionAuthorControlTest {
         when(repository.updateByAuthor(anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
                 .thenReturn(true);
 
-        service.updateByAuthor(7L, AUTHOR, "제목", "본문", List.of(), null, null);
+        service.updateByAuthor(7L, AUTHOR, "제목", "본문", List.of(), null, null, null);
 
         verify(repository, never()).countPendingByAuthor(anyString());
     }
@@ -158,15 +158,15 @@ class CuratedSubmissionAuthorControlTest {
     void reapprove_handWritten_replacesPreviousRows() {
         when(repository.findById(7L)).thenReturn(Optional.of(row("pending", 2)));
         when(curatedQaService.splitForEmbedding(anyString())).thenReturn(List.of("조각1"));
-        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any()))
+        when(curatedQaService.createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any()))
                 .thenReturn(List.of(20L));
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        service.approve(7L, "admin", null, null, null);
+        service.approve(7L, "admin", null, null, null, null);
 
         verify(curatedQaService).forceRemoveBySubmission(7L);
-        verify(curatedQaService).createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any());
+        verify(curatedQaService).createFromSubmission(anyLong(), anyString(), anyString(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -176,13 +176,13 @@ class CuratedSubmissionAuthorControlTest {
                 "2026-01-01", "2026-01-01", null, null, "인프라", 42L, "t1", null, null, 1, 1, 1, 0);
         when(repository.findById(7L)).thenReturn(Optional.of(liked));
         when(curatedQaService.createFromLikedTurn(anyLong(), anyLong(), anyString(), anyString(),
-                anyString(), anyString(), any(), any(), any())).thenReturn(30L);
+                anyString(), anyString(), any(), any(), any(), any())).thenReturn(30L);
         when(repository.markApproved(anyLong(), anyString(), anyString(), anyString(), any(), anyLong(), any(), any()))
                 .thenReturn(true);
 
-        service.approve(7L, "admin", null, null, null);
+        service.approve(7L, "admin", null, null, null, null);
 
         verify(curatedQaService, never()).forceRemoveBySubmission(anyLong());
-        verify(curatedQaService).createFromLikedTurn(7L, 42L, AUTHOR, "t1", "제목", "본문", "인프라", null, null);
+        verify(curatedQaService).createFromLikedTurn(7L, 42L, AUTHOR, "t1", "제목", "본문", "인프라", null, null, null);
     }
 }

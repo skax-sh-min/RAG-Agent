@@ -69,6 +69,14 @@ public class CuratedSubmissionService {
         this.runningWork = runningWork;
     }
 
+    /** 적용 버전의 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     public CuratedSubmissionService(CuratedSubmissionRepository repository,
                                     CuratedQaService curatedQaService,
                                     CuratedImageStore imageStore,
@@ -214,7 +222,7 @@ public class CuratedSubmissionService {
      * per-user pending cap still are.
      */
     public long submit(String authorUserId, String title, String body, List<String> tags) {
-        return submit(authorUserId, title, body, tags, null, null, null, null);
+        return submit(authorUserId, title, body, tags, null, null, null, null, null);
     }
 
     /**
@@ -228,19 +236,24 @@ public class CuratedSubmissionService {
      * user from flooding the review queue by typing, and a 좋아요 is one button press with nowhere
      * to render a "20건이 밀려 있습니다" form error. Flooding by 좋아요 is bounded by
      * {@link #findLiveProposalForTurn} instead — one live proposal per turn.
+     *
+     * @param docVersions 이 지식을 쓰는 문서 버전(빈 목록 = 모든 버전). {@code null} 이면 고르지 않은 것이라 출처로 정한다: 채팅 답변에서 온 것은
+     *                    그 답변을 만든 버전, 직접 쓴 것은 모든 버전
      */
     public long submit(String authorUserId, String title, String body, List<String> tags,
                        String sourceThreadId, Long sourceTurnId,
-                       String summary, String keywords) {
+                       String summary, String keywords, List<String> docVersions) {
         boolean fromTurn = sourceTurnId != null && sourceThreadId != null
                 && memoryService.getTurn(authorUserId, sourceThreadId, sourceTurnId).isPresent();
+        String scope = docVersions != null ? versions.toScope(docVersions)
+                : fromTurn ? memoryService.docVersionOf(sourceTurnId) : null;
         return submitInternal(authorUserId, title, body, tags,
-                fromTurn ? sourceTurnId : null, fromTurn ? sourceThreadId : null, summary, keywords);
+                fromTurn ? sourceTurnId : null, fromTurn ? sourceThreadId : null, summary, keywords, scope);
     }
 
     private long submitInternal(String authorUserId, String title, String body, List<String> tags,
                                 Long sourceTurnId, String sourceThreadId,
-                                String summary, String keywords) {
+                                String summary, String keywords, String scope) {
         String cleanTitle = PromptInjectionGuard.validate(title == null ? null : title.trim());
         if (cleanTitle.length() > MAX_TITLE_LEN) {
             throw new IllegalArgumentException(
@@ -266,6 +279,7 @@ public class CuratedSubmissionService {
         Enrichment filled = enrichQuietly(cleanBody, summary, keywords);
         long id = repository.insert(authorUserId, cleanTitle, cleanBody, tagsCsv,
                 sourceTurnId, sourceThreadId, cleanSummary(filled.summary()), cleanKeywords(filled.keywords()));
+        if (scope != null) repository.updateScope(id, scope);
         auditLogger.log("curated.submission.create", "submission:" + id,
                 Map.of("title", cleanTitle, "chars", cleanBody.length(), "tags", tagsCsv,
                         "sourceTurnId", sourceTurnId == null ? "" : String.valueOf(sourceTurnId)));
@@ -304,7 +318,8 @@ public class CuratedSubmissionService {
                     clampSummary(CuratedTextUtils.extractSummarySection(answer)),
                     turn.selectedTags(),
                     CuratedImageStore.markerPaths(body).size(),
-                    turn.responseModeLabel());
+                    turn.responseModeLabel(),
+                    com.example.ragagent.model.DocumentVersion.parseScope(memoryService.docVersionOf(turnId)));
         });
     }
 
@@ -363,9 +378,10 @@ public class CuratedSubmissionService {
      *                   admin will review it under, shown here so the author knows a Direct answer
      *                   is being proposed as shared knowledge
      * @param summary    답변의 {@code ## 요약} 섹션 — 본문({@code body})에서는 빠져 있다. 없으면 빈 문자열
+     * @param docVersions 그 답변을 만든 문서 버전 — 적용 버전 칸의 처음 값
      */
     public record TurnPrefill(long turnId, String threadId, String title, String body,
-                              String summary, String tags, int imageCount, String modeLabel) {}
+                              String summary, String tags, int imageCount, String modeLabel, List<String> docVersions) {}
 
     /**
      * Admin 임베딩 실행: copies the (possibly edited) text into a real curated row and flips the
@@ -375,17 +391,20 @@ public class CuratedSubmissionService {
      *
      * <p>Returns empty when the submission doesn't exist or is no longer pending (already handled,
      * withdrawn, or won by a concurrent approval — {@code markApproved} is a compare-and-set).
+     *
+     * @param editedDocVersions 관리자가 고친 적용 버전(빈 목록 = 모든 버전). {@code null} 이면 제안에 저장된 값
      */
-    public Optional<Long> approve(long submissionId, String reviewerUserId,
-                                  String editedTitle, String editedBody, List<String> editedTags) {
+    public Optional<Long> approve(long submissionId, String reviewerUserId, String editedTitle, String editedBody,
+                                  List<String> editedTags, List<String> editedDocVersions) {
         // 그림마다 Vision 을 부르고 나서야 임베딩이 시작된다 — 그 사이도 통째로 "도는 중"이다
         try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.CURATED_INDEX)) {
-            return approveNow(submissionId, reviewerUserId, editedTitle, editedBody, editedTags);
+            return approveNow(submissionId, reviewerUserId, editedTitle, editedBody, editedTags, editedDocVersions);
         }
     }
 
     private Optional<Long> approveNow(long submissionId, String reviewerUserId,
-                                      String editedTitle, String editedBody, List<String> editedTags) {
+                                      String editedTitle, String editedBody, List<String> editedTags,
+                                      List<String> editedDocVersions) {
         Optional<Submission> rowOpt = repository.findById(submissionId);
         if (rowOpt.isEmpty() || !rowOpt.get().isPending()) return Optional.empty();
         Submission row = rowOpt.get();
@@ -393,6 +412,7 @@ public class CuratedSubmissionService {
         String title = (editedTitle == null || editedTitle.isBlank()) ? row.title() : editedTitle.trim();
         String body  = (editedBody  == null || editedBody.isBlank())  ? row.body()  : editedBody.strip();
         String tagsCsv = (editedTags == null) ? row.tags() : TagUtils.toMetaValue(TagUtils.normalize(editedTags));
+        String scope = editedDocVersions == null ? row.docVersions() : versions.toScope(editedDocVersions);
         imageStore.validateImageCount(body);
         // 승인 화면은 이 둘을 편집하지 않으므로 제안에 저장된 값을 그대로 싣는다. 여기서
         // 자동 생성으로 채우지는 않는다 — 승인 한 번이 청크 수만큼 LLM 을 부르게 되고,
@@ -413,7 +433,7 @@ public class CuratedSubmissionService {
             // 재승인이면 같은 행이 제자리에서 갱신되고 다시 임베딩된다 — 이것이 정책 3의 "교체"다.
             // 여기서 먼저 회수하면 백그라운드 벡터 삭제가 방금 새로 쓴 벡터를 지울 수 있다(같은 id).
             curatedIds = List.of(curatedQaService.createFromLikedTurn(submissionId, row.sourceTurnId(),
-                    row.authorUserId(), row.sourceThreadId(), title, body, tagsCsv, summary, keywords));
+                    row.authorUserId(), row.sourceThreadId(), title, body, tagsCsv, summary, keywords, scope));
         } else {
             // 손으로 쓴 제안은 승인마다 새 id 의 행이 생기므로, 남아 있던 이전 등록본을 먼저 내린다.
             // 수정 중에도 검색에 남아 있던(정책 3) 그 행들이다 — 안 내리면 같은 제안이 두 벌로 검색된다.
@@ -422,7 +442,7 @@ public class CuratedSubmissionService {
                 log.info("[SUBMISSION] 재승인 — 이전 등록본 {}건을 교체한다 id={}", replaced, submissionId);
             }
             curatedIds = curatedQaService.createFromSubmission(
-                    submissionId, row.authorUserId(), title, splitBody(body), tagsCsv, summary, keywords);
+                    submissionId, row.authorUserId(), title, splitBody(body), tagsCsv, summary, keywords, scope);
         }
         long firstCuratedId = curatedIds.get(0);
 
@@ -434,6 +454,7 @@ public class CuratedSubmissionService {
             log.info("[SUBMISSION] 승인 경합으로 취소 id={} 청크 {}건", submissionId, curatedIds.size());
             return Optional.empty();
         }
+        repository.updateScope(submissionId, scope);
 
         auditLogger.log("curated.submission.approve", "submission:" + submissionId,
                 Map.of("curatedIds", curatedIds, "chunks", curatedIds.size(),
@@ -492,11 +513,11 @@ public class CuratedSubmissionService {
      * edit costs nothing while it waits.
      *
      * <p>Same validation as {@link #submit} minus the pending cap — the row already exists, so
-     * editing it cannot add to the queue.
+     * editing it cannot add to the queue. {@code docVersions}: {@code null} = 보내지 않음(그대로), 빈 목록 = 모든 버전.
      */
     public boolean updateByAuthor(long submissionId, String authorUserId,
                                   String title, String body, List<String> tags,
-                                  String summary, String keywords) {
+                                  String summary, String keywords, List<String> docVersions) {
         String cleanTitle = PromptInjectionGuard.validate(title == null ? null : title.trim());
         if (cleanTitle.length() > MAX_TITLE_LEN) {
             throw new IllegalArgumentException(
@@ -508,12 +529,14 @@ public class CuratedSubmissionService {
         String cleanBody = body.strip();
         imageStore.validateImageCount(cleanBody);
         String tagsCsv = TagUtils.toMetaValue(TagUtils.normalize(tags));
+        String scope = versions.toScope(docVersions);   // 저장하기 전에 푼다 — 없는 버전이면 아무것도 바꾸지 않는다
 
         Optional<Submission> before = repository.findById(submissionId);
         if (!repository.updateByAuthor(submissionId, authorUserId, cleanTitle, cleanBody, tagsCsv,
                 cleanSummary(summary), cleanKeywords(keywords))) {
             return false;
         }
+        if (docVersions != null) repository.updateScope(submissionId, scope);   // null = 화면이 칸을 보이지 않았다 → 그대로
         // 수정으로 본문에서 빠진 이미지를 정리한다 — releaseImages 는 살아 있는 다른 본문이
         // 참조하는 파일은 남기므로, 새 본문에 그대로 남은 이미지는 지워지지 않는다.
         before.ifPresent(row -> imageStore.releaseImages(row.body()));

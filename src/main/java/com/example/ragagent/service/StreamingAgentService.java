@@ -283,7 +283,7 @@ public class StreamingAgentService {
 
             if (form.isDirectMode()) {
                 // directMode: classifier 생략, history만 로드
-                String history = resolveHistory(userId, form.threadId(), true,
+                String history = resolveHistory(userId, form.threadId(), form.version(), true,
                         form.responseModeOrDefault(), rm, form.question());
                 initial = AgentState.of(form.question(), form.version(), form.threadId(),
                         userId, history, rm, true, locale);
@@ -295,16 +295,16 @@ public class StreamingAgentService {
                     try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
                         Executor exec = MdcPropagation.propagating(pool);
                         CompletableFuture<String> historyF = CompletableFuture.supplyAsync(
-                                () -> resolveHistory(userId, form.threadId(), false,
+                                () -> resolveHistory(userId, form.threadId(), form.version(), false,
                                         form.responseModeOrDefault(), rm, form.question()), exec);
                         // §6.30 칸 4 — 블로킹 경로(AgentService.chat)와 같다.
                         CompletableFuture<String> digestF = CompletableFuture.supplyAsync(
-                                () -> memoryService.lastDirectAnswerDigest(userId, form.threadId()), exec);
+                                () -> memoryService.lastDirectAnswerDigest(userId, form.threadId(), form.version()), exec);
                         // §10.12 — 블로킹 경로(AgentService.chat)와 같은 규칙이다. 게이트가 닫혀 있으면
                         // 이미 완료된 future 라 분류가 즉시 출발하고, 짧은 후속 질문에서만 분류가
                         // 독립화를 기다린다.
                         CompletableFuture<QuestionCondenser.Condensed> condensedF =
-                                condenseAsync(userId, form.threadId(), form.question(), locale, exec);
+                                condenseAsync(userId, form.threadId(), form.version(), form.question(), locale, exec);
                         CompletableFuture<String> typeF = condensedF.thenApplyAsync(
                                 c -> classifierService.classifyOnly(
                                         c == null ? form.question() : c.searchQuestion(), locale), exec);
@@ -399,6 +399,7 @@ public class StreamingAgentService {
                                 partial + "\n[오류로 중단됨]",
                                 askedAt, 0, 0, 0, null, 0, form.responseModeOrDefault().name(),
                             TagUtils.toMetaValue(form.selectedTags()), form.isDirectMode());
+                        memoryService.saveDocVersion(partialId, form.version());
                         if (form.excludesHistory()) memoryService.markHistoryExcluded(partialId);
                         log.debug("partial answer persisted ({} chars) thread={}",
                                 partial.length(), form.threadId());
@@ -689,13 +690,13 @@ public class StreamingAgentService {
      * ({@code AgentService.condenseAsync} 와 같은 규칙). 값이 {@code null} 이면 재작성 없음이다.
      */
     private CompletableFuture<QuestionCondenser.Condensed> condenseAsync(
-            String userId, String threadId, String question, Locale locale,
+            String userId, String threadId, String version, String question, Locale locale,
             java.util.concurrent.Executor exec) {
         if (questionCondenser == null || !questionCondenser.needsPreparation(question)) {
             return CompletableFuture.completedFuture(null);
         }
         return CompletableFuture.supplyAsync(
-                () -> questionCondenser.prepare(userId, threadId, question, locale).orElse(null), exec);
+                () -> questionCondenser.prepare(userId, threadId, version, question, locale).orElse(null), exec);
     }
 
     /**
@@ -704,12 +705,12 @@ public class StreamingAgentService {
      * <p>§10.13 — {@code AgentService.resolveHistory} 와 같은 규칙이되 {@code streaming=true} 다:
      * 스트리밍은 {@code maxTokens} 를 보내지 않으므로 출력 예약이 작고, 그만큼 이력에 줄 자리가 넓다.
      */
-    private String resolveHistory(String userId, String threadId, boolean askingDirect,
+    private String resolveHistory(String userId, String threadId, String version, boolean askingDirect,
                                   ResponseMode mode, RoutingMode routingMode, String question) {
         int budget = memoryService.maxConversationChars(askingDirect, mode, routingMode, true, question);
-        String precomputed = summarizerService.buildContext(userId, threadId, budget, askingDirect);
+        String precomputed = summarizerService.buildContext(userId, threadId, version, budget, askingDirect);
         return precomputed != null ? precomputed
-                : memoryService.getHistory(userId, threadId, budget, askingDirect);
+                : memoryService.getHistory(userId, threadId, version, budget, askingDirect);
     }
 
     /**

@@ -105,7 +105,7 @@ class ImpactAnalysisWorkflowTest {
                 "{\"impacted\": true, \"reason\": \"호출\", \"quote\": \"문서에 없는 문장\"}",                        // 지어낸 인용
                 "{\"impacted\": false, \"reason\": \"스침\"}");
 
-        ImpactAnalysisWorkflow.Report r = workflow.analyze("ABC API", "삭제 예정", Locale.KOREAN);
+        ImpactAnalysisWorkflow.Report r = workflow.analyze("latest", "ABC API", "삭제 예정", Locale.KOREAN);
 
         assertThat(r.mentions()).isEqualTo(3);
         assertThat(r.judged()).isEqualTo(3);
@@ -132,13 +132,13 @@ class ImpactAnalysisWorkflowTest {
         when(keywords.findMentions(anyString(), anyString(), anyInt())).thenReturn(new KeywordSearchRepository.Mentions(List.of(
                 chunk("c1", "d1", "NOTX 사용"), chunk("c2", "d2", "NOTX 사용 2")), false, false));
         judgements("모르겠습니다");   // 첫 응답은 JSON 이 아니다
-        ImpactAnalysisWorkflow.Report first = workflow.analyze("NOTX", null, Locale.KOREAN);
+        ImpactAnalysisWorkflow.Report first = workflow.analyze("latest", "NOTX", null, Locale.KOREAN);
         assertThat(first.findings()).extracting(ImpactAnalysisWorkflow.Finding::verdict)
                 .containsOnly(ImpactAnalysisWorkflow.VERDICT_ERROR);
 
         when(router.executeGatedWithUsage(any(TaskType.class), any(RoutingMode.class), any()))
                 .thenThrow(new IllegalStateException("down"));
-        ImpactAnalysisWorkflow.Report second = workflow.analyze("NOTX", null, Locale.KOREAN);
+        ImpactAnalysisWorkflow.Report second = workflow.analyze("latest", "NOTX", null, Locale.KOREAN);
         assertThat(second.findings()).hasSize(2).extracting(ImpactAnalysisWorkflow.Finding::verdict)
                 .containsOnly(ImpactAnalysisWorkflow.VERDICT_ERROR);
     }
@@ -153,7 +153,7 @@ class ImpactAnalysisWorkflowTest {
         when(keywords.findMentions(anyString(), anyString(), anyInt())).thenReturn(new KeywordSearchRepository.Mentions(many, true, false));
         judgements("{\"impacted\": false, \"reason\": \"x\"}");
 
-        ImpactAnalysisWorkflow.Report r = workflow.analyze("NOTX", null, Locale.KOREAN);
+        ImpactAnalysisWorkflow.Report r = workflow.analyze("latest", "NOTX", null, Locale.KOREAN);
 
         assertThat(r.judged()).isEqualTo(ImpactAnalysisWorkflow.MAX_JUDGED);
         assertThat(r.mentions()).isEqualTo(ImpactAnalysisWorkflow.MAX_JUDGED + 3);
@@ -166,7 +166,7 @@ class ImpactAnalysisWorkflowTest {
     void tooShortSubjectNeverCallsTheModel() {
         when(keywords.findMentions(anyString(), anyString(), anyInt())).thenReturn(new KeywordSearchRepository.Mentions(List.of(), false, true));
 
-        ImpactAnalysisWorkflow.Report r = workflow.analyze("DB", null, Locale.KOREAN);
+        ImpactAnalysisWorkflow.Report r = workflow.analyze("latest", "DB", null, Locale.KOREAN);
 
         assertThat(r.tooShort()).isTrue();
         assertThat(r.findings()).isEmpty();
@@ -189,9 +189,9 @@ class ImpactAnalysisWorkflowTest {
     @DisplayName("사용자당 동시 1건 · 빈 대상은 거절한다")
     void startGuards() {
         when(jobs.countRunning("u1")).thenReturn(1);
-        assertThatThrownBy(() -> workflow.start("u1", "NOTX", null, Locale.KOREAN)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> workflow.start("u2", "  ", null, Locale.KOREAN)).isInstanceOf(IllegalArgumentException.class);
-        verify(jobs, never()).create(any(), any(), any());
+        assertThatThrownBy(() -> workflow.start("u1", "latest", "NOTX", null, Locale.KOREAN)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> workflow.start("u2", "latest", "  ", null, Locale.KOREAN)).isInstanceOf(IllegalArgumentException.class);
+        verify(jobs, never()).create(any(), any(), any(), any());
     }
 
     @Test
@@ -205,7 +205,7 @@ class ImpactAnalysisWorkflowTest {
             throw new IllegalStateException("boom");
         });
 
-        workflow.start("u1", "ABC API", null, Locale.KOREAN);
+        workflow.start("u1", "latest", "ABC API", null, Locale.KOREAN);
         assertThat(work.describe()).contains("영향도 분석 중 (1개)");
         release.countDown();
         for (int i = 0; i < 200 && work.describe().isPresent(); i++) Thread.sleep(10);

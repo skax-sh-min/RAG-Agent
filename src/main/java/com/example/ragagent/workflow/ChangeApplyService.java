@@ -191,7 +191,7 @@ public class ChangeApplyService {
                 return DocResult.error(docId, "DB 백업에 실패해 적용하지 않았습니다: " + backupError);
             }
 
-            String collection = adminService.collectionFor(MaintenanceWorkflow.VERSION);
+            String collection = adminService.collectionOfDocument(docId);
             // 겹침 짝은 쓰기 전에 해시를 먼저 대조한다 — 한쪽만 적용되면 겹침 구간이 어긋나므로 하나라도 낡았으면 짝 전체를 쓰지 않는다.
             Set<String> staleGroups = staleGroups(collection, todo);
             int applied = 0, stale = 0, failed = 0, appliedOccurrences = 0;
@@ -345,7 +345,7 @@ public class ChangeApplyService {
         if (!ChangeProposalRepository.PENDING.equals(p.status())) return "검토 대기 중인 수정안만 다시 만들 수 있습니다";
         if (ChangeProposalRepository.KIND_DELETE_CHUNK.equals(p.kind())) return "청크 삭제 수정안에는 맥락이 없습니다";
         if (keywordExtractor == null) return "맥락을 다시 만들 수 없습니다(키워드 추출기가 없음)";
-        AdminService.ChunkRow row = adminService.getChunk(adminService.collectionFor(MaintenanceWorkflow.VERSION), p.chunkId());
+        AdminService.ChunkRow row = adminService.getChunk(adminService.collectionOfDocument(p.docId()), p.chunkId());
         if (row == null) return "청크를 찾지 못했습니다 — 수정안이 낡았을 수 있습니다";
         Map<String, Object> meta = new HashMap<>(row.metadata());
         org.springframework.ai.document.Document enriched;
@@ -441,9 +441,9 @@ public class ChangeApplyService {
     }
 
     /** 수정안이 가리키는 청크의 지금 모습 — 검토 화면의 낡음 판정·섹션 제목. 읽지 못하면 {@code null}. */
-    public AdminService.ChunkRow currentChunk(String chunkId) {
+    public AdminService.ChunkRow currentChunk(ChangeProposalRepository.Proposal p) {
         try {
-            return adminService.getChunk(adminService.collectionFor(MaintenanceWorkflow.VERSION), chunkId);
+            return adminService.getChunk(adminService.collectionOfDocument(p.docId()), p.chunkId());
         } catch (Exception e) {
             return null;
         }
@@ -681,7 +681,7 @@ public class ChangeApplyService {
         List<ChangeProposalRepository.Proposal> todo = first.groupKey() == null ? List.of(first)
                 : proposals.listByJobStatus(jobId, ChangeProposalRepository.APPROVED).stream()
                         .filter(p -> first.groupKey().equals(p.groupKey())).toList();
-        String collection = adminService.collectionFor(MaintenanceWorkflow.VERSION);
+        String collection = adminService.collectionOfDocument(first.docId());
 
         // 맥락·키워드 — 잠금 밖(LLM 은 느릴 수 있다).
         Map<Long, String[]> contexts = new HashMap<>();

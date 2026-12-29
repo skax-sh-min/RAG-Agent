@@ -138,8 +138,8 @@ public class QuestionCondenser {
      * @return 재작성된 질문. 재료가 없거나 · 모델이 원문을 그대로 돌려줬거나 · 호출/파싱이
      *         실패하면 {@link Optional#empty()} — 그 경우 호출부는 <b>원문으로</b> 검색한다
      */
-    public Optional<Condensed> condense(String userId, String threadId, String question, Locale locale) {
-        String material = buildMaterial(userId, threadId);
+    public Optional<Condensed> condense(String userId, String threadId, String version, String question, Locale locale) {
+        String material = buildMaterial(userId, threadId, version);
         if (material.isBlank()) {
             // 첫 질문이다 — 기댈 맥락이 없으므로 짧다는 것이 곧 후속 질문이라는 뜻이 아니다.
             return Optional.empty();
@@ -190,9 +190,9 @@ public class QuestionCondenser {
     }
 
     /** 긴 질문이면 {@link #planLong}, 짧은 후속 질문이면 {@link #condense} — 두 호출부가 같은 한 줄로 부른다. */
-    public Optional<Condensed> prepare(String userId, String threadId, String question, Locale locale) {
+    public Optional<Condensed> prepare(String userId, String threadId, String version, String question, Locale locale) {
         if (LongQuestionQuery.isLong(question)) return Optional.of(planLong(threadId, question, locale));
-        return condense(userId, threadId, question, locale);
+        return condense(userId, threadId, version, question, locale);
     }
 
     /**
@@ -329,12 +329,12 @@ public class QuestionCondenser {
      * <p>싫어요 턴을 걸러내지 않는다. 그 필터는 "이 답변을 다음 맥락에 넣지 말라"는 뜻이고
      * ({@code ConversationSummarizerService.dedupeTurns}), 여기서 쓰는 것은 답변이 아니라
      * 사용자가 직접 쓴 질문이다 — 답변이 나빴다는 것이 그 질문에 있던 대명사의 지시 대상까지
-     * 없애지는 않는다.
+     * 없애지는 않는다. 다른 문서 버전으로 물은 턴은 빠진다(이력과 같은 규칙).
      */
-    String buildMaterial(String userId, String threadId) {
+    String buildMaterial(String userId, String threadId, String version) {
         List<MemoryRepository.Turn> turns;
         try {
-            turns = memoryService.getRecentTurns(userId, threadId);
+            turns = memoryService.getRecentTurns(userId, threadId, version);
         } catch (Exception e) {
             log.debug("[CONDENSE] 이전 질문 조회 실패 thread={}: {}", threadId, e.getMessage());
             return "";

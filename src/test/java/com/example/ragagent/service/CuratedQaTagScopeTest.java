@@ -70,7 +70,7 @@ class CuratedQaTagScopeTest {
     void approve_storesSubmissionTags() {
         when(repository.upsertActive(anyLong(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
 
-        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", "설계,api", null, null);
+        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", "설계,api", null, null, null);
 
         verify(repository).upsertActive(TURN_ID, UID, TID, "질문", "답변", "v1", "설계,api", 7L, null, null);
     }
@@ -80,7 +80,7 @@ class CuratedQaTagScopeTest {
     void approve_noTagsStaysEmpty() {
         when(repository.upsertActive(anyLong(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
 
-        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", "", null, null);
+        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", "", null, null, null);
 
         verify(repository).upsertActive(TURN_ID, UID, TID, "질문", "답변", "v1", "", 7L, null, null);
     }
@@ -91,7 +91,7 @@ class CuratedQaTagScopeTest {
         when(repository.upsertActive(anyLong(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
         when(repository.findById(1L)).thenReturn(Optional.of(curated("설계,api")));
 
-        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", "설계,api", null, null);
+        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", "설계,api", null, null, null);
 
         assertThat(capturedDocument().getMetadata().get(MetaKey.TAGS)).isEqualTo("설계,api");
     }
@@ -102,7 +102,7 @@ class CuratedQaTagScopeTest {
         when(repository.upsertActive(anyLong(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(1L);
         when(repository.findById(1L)).thenReturn(Optional.of(curated(null)));
 
-        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", null, null, null);
+        service.createFromLikedTurn(7L, TURN_ID, UID, TID, "질문", "답변", null, null, null, null);
 
         assertThat(capturedDocument().getMetadata()).doesNotContainKey(MetaKey.TAGS);
     }

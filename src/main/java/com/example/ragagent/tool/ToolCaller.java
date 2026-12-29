@@ -14,8 +14,10 @@ import java.util.Map;
  * @param userId  호출자 id(감사 기록용). 비어 있으면 {@code anonymous}
  * @param admin   관리자인가 — {@link ToolAccess#ADMIN} Tool 의 조건
  * @param channel 어디서 불렀는가({@code chat} · {@code mcp}) — 감사 기록용
+ * @param version 어느 버전의 문서를 보는가 — 채팅은 그 대화의 버전, MCP 는 {@code null}(기본 버전). Tool 은 이 값을 그대로 쓰지 않고
+ *                {@link ToolGuard#versionOf} 로 푼다
  */
-public record ToolCaller(String userId, boolean admin, String channel) {
+public record ToolCaller(String userId, boolean admin, String channel, String version) {
 
     /** {@link ToolContext} 안에서 호출자를 담는 키. */
     public static final String CONTEXT_KEY = "toolCaller";
@@ -23,6 +25,11 @@ public record ToolCaller(String userId, boolean admin, String channel) {
     public ToolCaller {
         if (userId == null || userId.isBlank()) userId = "anonymous";
         if (channel == null || channel.isBlank()) channel = "chat";
+    }
+
+    /** 버전을 정하지 않은 호출자 — 기본 버전을 본다. */
+    public ToolCaller(String userId, boolean admin, String channel) {
+        this(userId, admin, channel, null);
     }
 
     /** 권한이 가장 낮은 호출자 — 컨텍스트가 없거나 읽을 수 없을 때 쓴다. */

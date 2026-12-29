@@ -1,12 +1,21 @@
 <tbody th:fragment="body" id="doc-table-body">
-    <tr th:if="${#lists.isEmpty(documents)}">
+    <!-- 옛 이름으로 남은 문서가 여럿이면 한 번에 — 이름을 먼저 붙여 두고 쓰던 배포, 임베딩 서버가 죽은 사이 이름을 바꾼 문서 -->
+    <tr th:if="${isAdmin and staleNames != null and staleNames.size() > 1}">
+        <td colspan="6" class="small bg-warning-subtle">
+            <i class="bi bi-arrow-repeat me-1"></i><span th:text="#{doc.name.stale.all(${staleNames.size()}, ${staleNameChunks})}">옛 이름</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-2" onclick="refreshDocNames()" th:text="#{doc.name.refresh.all}">모두 갱신</button>
+        </td>
+    </tr>
+    <tr th:if="${#lists.isEmpty(documents)}" class="doc-empty">
         <td colspan="6" class="text-center text-muted py-4"
             th:text="#{doc.list.empty}">No documents indexed.</td>
     </tr>
-    <tr th:each="doc : ${documents}"
+    <tr th:each="doc : ${documents}" th:attr="data-version=${doc.version}"
         th:classappend="${doc.errors != null and !#lists.isEmpty(doc.errors)} ? 'table-warning'">
         <td th:replace="~{::nameView}"></td>
-        <td th:text="${doc.version}">버전</td>
+        <td class="text-nowrap"><span th:text="${doc.version}">버전</span>
+            <i th:if="${partners != null and partners.containsKey(doc.docId)}" class="bi bi-link-45deg text-secondary"
+               th:title="#{link.partner(${#strings.listJoin(partners.get(doc.docId), ', ')})}"></i></td>
         <td th:replace="~{::tagsView}"></td>
         <td th:text="${doc.chunks}">청크</td>
         <td class="text-nowrap"><time th:replace="~{fragments/time :: utc(${doc.indexedAt}, 'minute')}">시각</time></td>
@@ -18,6 +27,9 @@
                     hx-target="closest tr"
                     hx-swap="outerHTML swap:0.3s"
                     th:text="#{doc.btn.delete}">Delete</button>
+            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
+                    th:attr="data-doc-id=${doc.docId},data-version=${doc.version}" onclick="pickNewEdition(this)"
+                    th:text="#{doc.btn.new-edition}" th:title="#{doc.btn.new-edition.title}">New edition</button>
             <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
                     th:attr="data-doc-id=${doc.docId},data-version=${doc.version},data-filename=${doc.filename}"
                     onclick="openExportDialog(this)"
@@ -49,16 +61,24 @@
     <div class="text-nowrap">
         <i class="bi bi-file-earmark-text me-1 text-secondary"></i>
         <span th:if="${hasName}" th:text="${doc.displayName}">표시 이름</span>
-        <span th:class="${hasName} ? 'doc-filename d-none' : 'doc-filename'" th:text="${doc.filename}">파일명</span>
+        <span th:class="${hasName} ? 'doc-filename d-none' : 'doc-filename'" th:attr="data-version=${doc.version}" th:text="${doc.filename}">파일명</span>
+        <span th:if="${!#strings.isEmpty(doc.edition)}" class="badge text-bg-light border ms-1" th:title="#{doc.name.edition.title}" th:text="${doc.edition}">v1.7</span>
         <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-link p-0 ms-1 text-muted"
                 th:attr="hx-get=@{/ui/documents/{id}/display-name/edit(id=${doc.docId})}"
                 hx-target="closest td" hx-swap="outerHTML"
-                title="표시 이름 편집" aria-label="표시 이름 편집">
+                th:title="#{doc.name.edit}" th:aria-label="#{doc.name.edit}">
             <i class="bi bi-pencil-square" style="font-size:0.75rem;"></i>
         </button>
     </div>
     <div th:if="${hasName}" class="small text-muted text-truncate" style="max-width:280px;"
          th:title="${doc.filename}" th:text="${doc.filename}">원본 파일명</div>
+    <div th:if="${nameApplying}" class="small text-secondary mt-1" th:text="#{doc.name.applying}">반영하는 중</div>
+    <div th:if="${nameApplying != true and isAdmin and staleNames != null and staleNames.contains(doc.docId)}" class="small text-warning-emphasis mt-1"
+         th:title="#{doc.name.stale.title}">
+        <i class="bi bi-arrow-repeat"></i> <span th:text="#{doc.name.stale}">옛 이름</span>
+        <button type="button" class="btn btn-sm btn-link p-0 ms-1 align-baseline" th:attr="data-doc-id=${doc.docId}"
+                onclick="refreshDocNames(this.dataset.docId)" th:text="#{doc.name.retry}">다시</button>
+    </div>
     <div th:if="${doc.errors != null and !#lists.isEmpty(doc.errors)}"
          class="small text-danger mt-1">
         <th:block th:each="err : ${doc.errors}">
@@ -73,12 +93,14 @@
           th:attr="hx-patch=@{/ui/documents/{id}/display-name(id=${doc.docId})}"
           hx-target="closest td" hx-swap="outerHTML">
         <input type="text" name="displayName" class="form-control form-control-sm"
-               th:value="${doc.displayName}" th:placeholder="${doc.filename}"
-               maxlength="200" style="min-width:160px;">
-        <button type="submit" class="btn btn-sm btn-primary py-0 px-2">저장</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
+               th:value="${doc.displayName}" th:placeholder="#{doc.name.placeholder}" th:aria-label="#{doc.name.placeholder}"
+               th:title="${doc.filename}" maxlength="200" style="min-width:200px;">
+        <input type="text" name="edition" class="form-control form-control-sm" th:value="${doc.edition}" maxlength="30" style="width:110px;"
+               th:placeholder="#{doc.name.edition}" th:aria-label="#{doc.name.edition}" th:title="#{doc.name.edition.title}">
+        <button type="submit" class="btn btn-sm btn-primary py-0 px-2 text-nowrap" th:text="#{doc.name.save}">저장</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 text-nowrap"
                 th:attr="hx-get=@{/ui/documents/{id}/display-name/view(id=${doc.docId})}"
-                hx-target="closest td" hx-swap="outerHTML">취소</button>
+                hx-target="closest td" hx-swap="outerHTML" th:text="#{doc.btn.cancel}">취소</button>
     </form>
 </td>
 

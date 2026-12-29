@@ -4,6 +4,7 @@ import com.example.ragagent.llm.CachingEmbeddingModel;
 import com.example.ragagent.llm.EmbeddingConcurrencyTracker;
 import com.example.ragagent.llm.LoadBalancingEmbeddingModel;
 import com.example.ragagent.llm.LoggingEmbeddingModel;
+import com.example.ragagent.llm.SteadyEmbeddingModel;
 import com.example.ragagent.llm.TrackingEmbeddingModel;
 import com.example.ragagent.repository.LlmUsageRepository;
 import org.slf4j.Logger;
@@ -49,11 +50,11 @@ public class EmbeddingBeanConfig {
 
         EmbeddingModel base;
         if (urls.size() == 1) {
-            base = buildRawModel(urls.get(0), cfg, model);
+            base = new SteadyEmbeddingModel(buildRawModel(urls.get(0), cfg, model), urls.get(0));
             warnIfSingleEndpointOnReplicatedServer(urls.get(0), props.llmSafe().providers());
         } else {
             List<EmbeddingModel> delegates = urls.stream()
-                    .map(u -> buildRawModel(u, cfg, model))
+                    .map(u -> (EmbeddingModel) new SteadyEmbeddingModel(buildRawModel(u, cfg, model), u))
                     .toList();
             // 부하 분산 + 닿지 못한 엔드포인트를 건너뛰는 장애 전환(LoadBalancingEmbeddingModel 클래스 주석).
             base = new LoadBalancingEmbeddingModel(delegates, urls);

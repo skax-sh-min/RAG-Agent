@@ -9,6 +9,8 @@
 | RAG-UP-001  | 422 | `UnsupportedFileTypeException` | 미지원 파일 타입 또는 매직바이트 불일치 |
 | RAG-UP-002  | 413 | `StorageQuotaExceededException` | 배포 저장 상한(`app.upload.max-total-size`) 초과 — 이 파일 하나가 큰 게 아니라 **더 넣을 자리가 없다**는 뜻이라 RAG-UP-003 과 상태 코드는 같고 코드가 다르다. 기다린다고 자리가 나지 않으므로 `Retry-After` 를 주지 않는다(문서를 지워야 한다) |
 | RAG-UP-003  | 413 | (MaxUploadSizeExceededException) | 파일 크기 초과 |
+| RAG-DOC-001 | 503 | `DocumentsMovingException` | 문서를 다른 버전으로 옮기는 중이거나 버전 이름이 방금 바뀌었다 — 업로드 · 동기화 · 삭제는 바로, 새 질문은 30초 기다린 뒤. `Retry-After: 10`. 몇 초면 끝난다(DOCUMENT_VERSION_DESIGN §4.3) |
+| RAG-DOC-002 | 409 | `DocumentBusyException` | 이 문서에 색인 · 재인덱싱 · 편집 저장 · 이름 반영 같은 다른 쓰기 작업이 진행 중이라 이름을 바꾸지 않았다. 끝난 뒤 다시 하면 된다 |
 | RAG-INDEX-001 | 500 | `DocumentIndexingException` | 인덱싱 실패 (SHA-256 연산, 청크 저장 등) |
 | RAG-VEC-001 | 503 | `VectorStoreException` | Vector Store 호출 실패 |
 | RAG-LLM-001 | 503 | `LlmProviderExhaustedException` | 차단 때문이면 **남은 초와 `Retry-After` 헤더가 함께** 나간다(`AI 서버가 일시적으로 응답하지 않아 20초 후 다시 시도할 수 있습니다.`). 같은 프로바이더가 **연속 3회** 실패하면 `AI 서버가 연속 N회 응답하지 않습니다. 서버(모델) 상태를 확인해 주세요.` 로 바뀐다(`consecutiveFailures`, `GET /api/v1/llm/ping?deep=true` 로 확인). 채팅 화면(SSE·HTMX)은 이 메시지 대신 같은 사실로 만든 현지화 문구(`error.llm.exhausted.*`)를 보인다 — 시도했다가 실패해 후보가 없어진 경우엔 시간을 말하지 않는다(기다린다고 풀리지 않는다). 모든 LLM 프로바이더 차단 또는 소진 |

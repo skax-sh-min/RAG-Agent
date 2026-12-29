@@ -93,6 +93,24 @@ public class VectorStoreFacade {
         provider.updateMetadata(orLatest(version), changes);
     }
 
+    /** {@link VectorStoreProvider#moveVersion} */
+    public void moveVersion(String to, List<String> springDocIds) {
+        if (springDocIds == null || springDocIds.isEmpty()) return;
+        requireReady();
+        provider.moveVersion(to, springDocIds);
+    }
+
+    /** {@link VectorStoreProvider#idsInVersion} */
+    public List<String> idsInVersion(String version) {
+        return provider.idsInVersion(version);
+    }
+
+    /** {@link VectorStoreProvider#vectors} */
+    public Map<String, float[]> vectors(String version, List<String> springDocIds) {
+        if (springDocIds == null || springDocIds.isEmpty()) return Map.of();
+        return provider.vectors(orLatest(version), springDocIds);
+    }
+
     public boolean transactional() {
         return provider.transactional();
     }

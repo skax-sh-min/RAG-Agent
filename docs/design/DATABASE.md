@@ -34,7 +34,8 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `change_proposal` | 유지보수 수정안 검토 대기열(§6.33 4b) — 청크별 before/after·해시·맥락/키워드, 상태(`pending`·`approved`·`rejected`·`applied`·`stale`·`failed`). **행을 만드는 것은 코퍼스를 바꾸지 않는다** (묶는 키: 작업(`job_id`)) | 변경 작업 | Flyway V13 / `ChangeProposalRepository` |
 | `agent_tool_call` | 채팅 Tool 선택(계획)·실행의 관측 한 줄(§6.33 5단계) — 분포·성공률·지연만, 질문 본문·인자는 저장하지 않는다 (묶는 키: 없음 — 배포 전체 집계) | 관측 | Flyway V14 / `AgentToolCallRepository` |
 | `change_job` | 영향도 분석 작업(§6.33 4a) — 상태(`running`·`done`·`failed`·`interrupted`)와 리포트 JSON. 코퍼스에는 쓰지 않는다 (묶는 키: 요청자(`requested_by`)) | 변경 작업 | Flyway V12 / `ChangeJobRepository` |
-| `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4 / `DocRegistry` |
+| `doc_registry` | 인덱싱된 문서 하나 | 문서 | Flyway V4·V22·V23·V24 / `DocRegistry` |
+| `doc_version` | 문서 버전 하나와 기본 버전 표시 | 문서 | Flyway V22 / `DocVersionRepository` |
 | `document_edit` | 문서 편집 화면의 저장 한 번 — 이전 청크·MD 줄(마지막 저장 취소의 재료)과 진행 상태. 문서마다 최근 10건, 문서를 지우면 함께 지운다 | 문서 | Flyway V20 / `DocumentEditRepository` |
 | `document_image` | DB 에 둔 문서 그림 하나(`app.image-storage=db`) — 키는 디스크 배치와 같은 (`image_dir`, `file_name`) | 문서 | Flyway V19 / `DocumentImageRepository` |
 | `curated_qa` | 큐레이션 Q&A 한 건 (벡터는 N개) | 큐레이션 | Flyway V4 / `CuratedQaRepository` |
@@ -160,6 +161,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `reused_from_turn_id` | INTEGER | | 재사용 턴이면 원본 턴 id. 재사용 턴은 원본의 모드·`direct_mode`·`selected_tags`·`exclude_history`를 복사해 저장합니다 |
 | `direct_mode` | INTEGER | NOT NULL, 0 | 1 = Direct 턴 (검색 없음) |
 | `exclude_history` | INTEGER | NOT NULL, 0 | (V11) 1 = 이 턴의 답변(RAG·Direct)이 이전 대화를 보지 않았다 — 사용자가 "이력 제외"를 켰다(PLAN §6.31). 요청값이 아니라 그래프 결과(`result.excludeHistory()`)라 Direct 턴·`meta` 로 판정된 턴은 늘 0 입니다. 켠 턴에만 저장 직후 UPDATE 로 적습니다(`markHistoryExcluded`). 질문 버블의 `이력 제외` 표시가 읽고, 재사용 후보는 원본 행의 값을 씁니다. 이 턴도 다음 턴들의 이력에는 평소처럼 실립니다 |
+| `doc_version` | TEXT | NOT NULL, `'latest'` | (V22) 이 답변을 만든 문서 버전 — 요청이 아니라 결과(`result.version()`)를 저장 직후 UPDATE 로 적습니다. 이력·요약·독립화 재료와 답변 재사용이 **같은 버전의 턴만** 고릅니다. V22 이전 턴은 대화의 버전(`thread_meta.version`), 대화 행이 없으면 `latest` 로 채웠습니다 |
 | `history_question` | TEXT | | (V15) 긴 질문(공백 제외 **1,000자 초과**)의 **LLM 검색문**(`QuestionCondenser.distill`, 300자 이하) — `question` 은 사용자가 쓴 그대로 두고, **프롬프트로 가는 조회**(`getHistory`·`getRecentTurns` — 이력·요약·독립화 재료)만 `[긴 질문 요약] ` 머리표와 함께 원문 대신 싣는다. 화면·재사용·재생(`getTurns`/`getTurn`)·이 턴의 답변 프롬프트는 늘 원문. NULL = 대체할 것이 없다(긴 질문이 아님 · LLM 단계가 꺼졌거나 실패 — 결정적 앞뒤 발췌는 요약이 아니라 잘린 원문이라 저장하지 않는다 · 이 기능 이전의 턴). 재사용 턴에는 복사하지 않는다 |
 | `retrieval_metrics` | TEXT | | 출처별 검색 진단 JSON 배열 — `label`, `preview`, `chunk_id`, `doc_id`, `page_or_slide`, `similarity`, `retrieval_share`, `axis_ranks`, `answer_share`, `stale`, `prompt_excluded`. `/admin` 검색 진단 패널이 읽습니다 |
 | `verification` | TEXT | | 답변 검증 스냅샷 JSON — `grounded`, `generative`, `evalReason`, `envNote`, `inventedSymbols`, `budgetNote`, `condensedQuestion`, `empty`. 다시 연 대화의 검증 배지 재료입니다. NULL = 검증 기록 없음(컬럼 이전 턴, meta·Direct·`S` 턴) |
@@ -262,7 +264,10 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `spring_doc_ids` | TEXT | NOT NULL | 이 문서의 청크 id JSON 배열 — 삭제·재인덱싱이 지울 벡터·FTS 행 목록 |
 | `errors` | TEXT | NOT NULL | 인덱싱 경고·오류 JSON 배열 |
 | `chunk_overlap` | INTEGER | | 인덱싱 당시 `app.chunk-overlap` — 문서 내보내기가 청크를 재조립할 때 씁니다. NULL = 컬럼 이전 행 (기동 시 `ChunkOverlapBackfill`이 채움) |
-| `display_name` | TEXT | | 화면용 별칭. NULL = 실제 파일명을 표시 |
+| `display_name` | TEXT | | 관리자가 정한 문서 이름 — **이름의 출처**. NULL = 원본 파일명이 이름. 청크 메타데이터 `doc_name` 이 사본이고, 쓰는 길은 `DocumentRenameService` 와 색인뿐입니다 |
+| `edition` | TEXT | | (V22) 문서의 판(`v1.7`) — `version`(9.0)과 다른 값입니다. 문서 목록에만 보입니다. `put()` 이 건드리지 않고, 내용이 바뀌어 새 id 가 되면 `carryEdition()` 이 잇습니다 |
+| `search_name` | TEXT | | (V23) 지금 색인의 검색용 글(`chunk_context` 의 첫 줄)이 어느 이름으로 만들어졌는가. NULL = 원본 파일명. `display_name` 과 다르면 화면이 "검색용 글이 옛 이름입니다"라고 말합니다 |
+| `family_id` | TEXT | | (V24) 값이 같은 행이 **버전이 다른 같은 문서**입니다. 뜻이 없는 식별자이고 NULL = 잇지 않음. 관리자가 확정한 것만 적습니다(`DocumentFamilyService`). `idx_doc_registry_family` 가 `(version, family_id)` 를 유일하게 합니다 — 한 버전에 같은 문서는 하나 |
 | `tags` | TEXT | | 검색 스코프 태그 CSV — **태그의 권위 있는 출처**(문서 목록·태그 제안 UI가 읽음). NULL = 아직 백필 안 됨, 빈 문자열 = 태그 없음 |
 
 인덱스: PK(`doc_id`, `user_id`), `idx_doc_registry_user_version(user_id, version)`, `idx_doc_registry_sha_version(sha256, version, user_id)`
@@ -270,6 +275,21 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 > **파일명 컬럼은 없습니다** — `doc_id`의 앞부분이 파일명입니다(`DocRegistry.filenameFromDocId`). 이를 모르고 `filename`을 조회한 코드가 대화 열기를 500으로 만든 적이 있습니다(2026-09-28).
 >
 > **`put()`의 UPSERT는 `tags`를 건드리지 않습니다** — 재인덱싱이 태그를 보존하는 근거이고, 그래서 인덱싱 경로가 `updateTags()`를 따로 부릅니다. 태그를 쓰는 경로는 세 곳(`doc_registry.tags` · 벡터 메타데이터 `tags` · `chunk_fts.doc_tags`)을 함께 고쳐야 합니다.
+
+### 5.1a `doc_version` — 문서 버전 하나 (V22)
+
+| 컬럼 | 타입 | 제약·기본값 | 의미 |
+|---|---|---|---|
+| `name` | TEXT | PK | 버전 이름 — `doc_registry.version` 등 다른 표의 버전 칸에 적히는 글자 그대로 |
+| `is_default` | INTEGER | NOT NULL, 0 | 1 = 기본 버전. 하나뿐입니다(부분 UNIQUE 색인) |
+| `note` | TEXT | | 메모(아직 쓰는 코드가 없습니다) |
+| `created_at` | TEXT | NOT NULL, `datetime('now')` | UTC |
+
+인덱스: `idx_doc_version_default` UNIQUE(`is_default`) WHERE `is_default = 1`
+
+> 처음에는 `latest`(기본) 한 행과 이미 있던 문서의 버전들이 들어갑니다. 새 이름으로 문서를 올리거나 동기화해 **문서가 실제로 생기면** 행이 늘고, 문서에만 있는 버전은 기동 때 채웁니다. 읽기는 `DocumentVersions` 의 메모리 사본에서 합니다. 요청의 `latest`(또는 빈 값)는 이름이 아니라 **기본 버전의 별명**입니다(DOCUMENT_VERSION_DESIGN §4.2).
+>
+> **버전 이름이 적힌 칸은 이 표 말고도 많습니다** — `doc_registry` · `chunk_report` · `thread_meta`(제목 앞의 `[버전]` 도) · `conversation_turns` · `change_job` · `curated_qa` · `curated_submission` 과 검색 색인(`vec_embeddings` 의 파티션 · `vec_document_chunks` 와 그 메타데이터 · `chunk_fts` · `chunk_fts_key`). 이름을 바꾸면 `DocumentVersionService` 가 한 트랜잭션에서 모두 바꿉니다. 버전 칸을 새로 만들면 `DocVersionRepositoryTest` 가 알려 줍니다.
 
 ### 5.1b `document_image` — DB 에 둔 문서 그림 하나 (V19)
 
@@ -306,6 +326,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `source_submission_id` | INTEGER | | → `curated_submission.id`. **반드시 채웁니다** — 비면 제안이 현실과 조용히 끊깁니다(청크 0개인 "등록 완료"로 보임) |
 | `tags` | TEXT | | 검색 스코프 태그 CSV — 비어 있으면 어떤 태그 선택에서도 탈락하지 않습니다 |
 | `chunk_count` | INTEGER | NOT NULL, 1 | 이 행이 가진 벡터 수 (긴 답변은 나눠 임베딩) |
+| `doc_versions` | TEXT | | (V22) 이 항목을 쓰는 문서 버전 — **한 줄에 이름 하나**(버전 이름에는 쉼표가 들어갈 수 있습니다). NULL = 모든 버전. 벡터 메타데이터에는 싣지 않고 검색이 이 표를 읽어 거릅니다. V22 이전 행은 `source_doc_version` 으로 채웠습니다 |
 | `summary`, `keywords` | TEXT | | 요약·키워드 — 벡터 메타데이터 `chunk_context`·`excerpt_keywords`의 **단일 출처**(재임베딩할 때마다 여기서 다시 씀). NULL = 필드 이전 행, 빈 문자열 = 저자가 비워 둠 |
 
 인덱스: `idx_curated_qa_turn` UNIQUE(`source_turn_id`) WHERE `source_turn_id IS NOT NULL`, `idx_curated_qa_status(status)`, `idx_curated_qa_submission(source_submission_id)` WHERE `source_submission_id IS NOT NULL`
@@ -327,6 +348,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `tags` | TEXT | | 저자가 고른 태그 CSV |
 | `source_turn_id` | INTEGER | | 좋아요 출신 제안의 원본 턴 (직접 작성은 NULL) |
 | `source_thread_id` | TEXT | | 좋아요 출신 제안의 원본 대화 |
+| `doc_versions` | TEXT | | (V22) 저자가 고른 적용 버전(모양은 `curated_qa.doc_versions` 와 같음) — 승인 시 복사 |
 | `summary`, `keywords` | TEXT | | 저자가 쓰거나 "빈 칸 자동 생성"으로 채운 요약·키워드 — 승인 시 `curated_qa`로 복사 |
 
 인덱스: `idx_curated_sub_turn(source_turn_id)` WHERE `source_turn_id IS NOT NULL`(UNIQUE 아님 — 반려·철회된 제안이 같은 턴에 남는 것이 정상), `idx_curated_sub_status(status, id DESC)`, `idx_curated_sub_author(author_user_id, id DESC)`
@@ -387,6 +409,7 @@ DB 파일은 **하나**입니다 — `{DATA_DIR}/memory.db` (SQLite, WAL, 커넥
 | `error` | TEXT | | 실패 사유 |
 | `intent_json` | TEXT | | (V16) 자연어 지식 수정의 해석된 의도 `{mode, type, subject, content, replacement, from, to}` — `mode` 는 `literal`·`nl`·`external`. 화면이 리포트 모양을 이 값으로 가른다. V16 이전 작업과 직접 연 글자 치환 작업은 NULL |
 | `report_chunk_id` | TEXT | | (V17) 청크 오류 신고에서 시작한 작업의 그 청크(AGENT_MCP_DESIGN §10.12 6d) — 대상이 이 청크 하나로 고정되고, 이 청크의 수정안이 적용되면 그 청크의 열린 `chunk_report` 가 `resolved` 로 닫힌다. 그 밖의 작업은 NULL. FK 가 아니다(청크는 재인덱싱으로 사라질 수 있다) |
+| `doc_version` | TEXT | NOT NULL, `'latest'` | (V22) 이 작업이 본 문서 버전. 승인·적용은 이 값이 아니라 수정안이 가리키는 문서의 **지금** 버전을 읽습니다 |
 | `backup_name` | TEXT | | (V18) 이 작업의 첫 코퍼스 쓰기 직전에 만든 DB 백업 파일 이름(AGENT_MCP_DESIGN §10.15 R2 — 작업당 백업 하나). 같은 작업의 다음 적용(검토 화면의 확인·일괄 적용·문서 단위 승인)은 그 파일이 남아 있으면 다시 만들지 않고, 보존 정리로 지워졌으면 새로 만들어 이 칸을 바꾼다. 아직 쓰지 않은 작업은 NULL |
 | `created_at`, `updated_at` | TEXT | NOT NULL | UTC |
 
@@ -694,6 +717,7 @@ ORDER BY knn.distance
 |---|---|---|---|---|
 | `doc_id` | 문자열 | `{파일명}_{sha8}` | `curated:{id}` | 문서 id — 레지스트리·FTS와 연결 |
 | `filename` | 문자열 | 원본 파일명 | `curated_qa` | 출처 라벨 |
+| `doc_name` | 문자열 | 관리자가 정한 이름(`doc_registry.display_name` 의 사본). 이름이 없으면 키도 없습니다 | — | 답변 프롬프트 · 작업 리포트 · MCP 결과 · `chunk_context` 의 첫 줄. 읽기는 `DocName.of()`(없으면 `filename`) |
 | `version` | 문자열 | 문서 버전 | `curated` | |
 | `doc_type` | 문자열 | 파일명으로 추정 — `guide`(이름에 guide) / `education`(edu·lesson) / `manual` | `curated_qa` | **`curated_qa`가 큐레이션 판정 키**입니다 — 출처 라벨("💬 큐레이션 Q&A")과 태그 필터 면제가 이 값을 봅니다 |
 | `source_type` | 문자열 | `file` / `ocr`(스캔 PDF) | `curated_qa` | |
@@ -708,7 +732,7 @@ ORDER BY knn.distance
 | `image_paths` | 문자열 (CSV) | 청크 본문에 남은 이미지 마커의 경로 — 관리자가 본문을 고치면 **사라진 마커의 경로만 빼고 새 마커를 더해** 맞춘다(`AdminService.mergeEditableMeta`; 마커 없이 이 값만 가진 스캔 PDF 청크는 그대로) | 본문 이미지 마커의 경로 | 답변 말풍선 썸네일 |
 | `tags` | 문자열 (CSV) | 문서 태그 | 제안 태그 | 태그 필터(`filterByTags`). 태그가 없으면 키 자체가 없습니다 |
 | `excerpt_keywords` | 문자열 | LLM이 추출한 키워드 | `curated_qa.keywords` | FTS `keywords` 컬럼. `/admin`에서 편집 가능 |
-| `chunk_context` | 문자열 | 맥락 헤더 — `{파일명} > {heading}` + LLM이 쓴 1~2문장 | `curated_qa.summary` | 임베딩·FTS 입력 앞에 붙습니다. **영속 저장**되며 `/admin`에서 편집 가능 |
+| `chunk_context` | 문자열 | 맥락 헤더 — `{문서 이름} > {heading}` + LLM이 쓴 1~2문장 | `curated_qa.summary` | 임베딩·FTS 입력 앞에 붙습니다. **영속 저장**되며 `/admin`에서 편집 가능 |
 | `edited_at` | 문자열 | 관리자가 `/admin`에서 **변환 MD 에 담기지 않는 것**을 손으로 고친 시각 (ISO-8601 UTC) — 요약·키워드, 청크에만 저장한 본문. MD 와 함께 저장한 본문에는 찍지 않는다 | — | 문서를 재인덱싱하면 MD에서 청크를 다시 만들므로 편집과 함께 사라집니다 — 재인덱싱 사전 확인의 "편집된 청크 N개" 경고 근거 |
 | `curated_origin` | 문자열 | — | `like` / `manual` | 감사·통계용 (검색 분기에는 쓰지 않음) |
 | `owner_id` | 문자열 | 인덱싱 요청의 소유자 | — | 미래 확장용 — 읽는 코드 없음 |

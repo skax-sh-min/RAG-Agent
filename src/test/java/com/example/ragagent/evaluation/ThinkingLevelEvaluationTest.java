@@ -417,7 +417,7 @@ class ThinkingLevelEvaluationTest {
                         10, 10, 100, "local", 1, "N", "");
                 use(ThinkingSite.CONDENSE, level);
                 Timed<Optional<QuestionCondenser.Condensed>> t = timed(ThinkingSite.CONDENSE,
-                        () -> condenser.condense(USER, thread, fu.followUp(), Locale.KOREAN));
+                        () -> condenser.condense(USER, thread, "latest", fu.followUp(), Locale.KOREAN));
                 Map<String, Object> r = row("condense", "f" + i, ThinkingSite.CONDENSE, level);
                 r.put("previous", fu.previous());
                 r.put("followUp", fu.followUp());

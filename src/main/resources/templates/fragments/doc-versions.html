@@ -1,0 +1,133 @@
+<!-- 문서 관리 화면의 「버전」 카드(DocumentVersionController). 동작은 js/document-versions.js. -->
+<div th:fragment="card" id="version-card" class="card mb-4">
+    <div class="card-header">
+        <span class="fw-semibold"><i class="bi bi-layers me-1"></i><span th:text="#{version.card.title}">버전</span></span>
+        <span class="small text-muted ms-2" th:text="#{version.card.hint}">설명</span>
+    </div>
+
+    <form th:if="${firstSplit and supported}" class="px-3 py-3 border-bottom d-flex flex-wrap align-items-center gap-2"
+          th:attr="data-version=${versionRows[0].name()}"
+          onsubmit="event.preventDefault(); openVersionDialog('rename', this.dataset.version, this.elements.to.value);">
+        <label class="fw-semibold mb-0" for="first-version-name" th:text="#{version.first.question}">지금 문서는 어느 버전인가요?</label>
+        <input id="first-version-name" name="to" type="text" class="form-control form-control-sm" style="width:160px;" maxlength="50" required
+               th:placeholder="#{version.first.example}" autocomplete="off"/>
+        <button type="submit" class="btn btn-sm btn-primary" th:text="#{version.btn.preview}">미리보기</button>
+        <span class="small text-muted w-100" th:text="#{version.first.hint}">설명</span>
+    </form>
+
+    <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+            <tr>
+                <th class="ps-3" th:text="#{doc.version.label}">버전</th>
+                <th class="text-end text-nowrap" style="width:1%;" th:text="#{version.col.documents}">문서</th>
+                <th class="text-end text-nowrap" style="width:1%;" th:text="#{doc.col.chunks}">청크</th>
+                <th class="text-end text-nowrap" style="width:1%;" th:text="#{version.col.conversations}">대화</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="v : ${versionRows}">
+                <td class="ps-3">
+                    <span class="text-break" th:text="${v.name()}">9.0</span>
+                    <span th:if="${v.isDefault()}" class="badge text-bg-primary ms-1" th:text="#{version.default}">기본</span>
+                </td>
+                <td class="text-end" th:text="${#numbers.formatInteger(v.documents(), 1, 'COMMA')}">0</td>
+                <td class="text-end" th:text="${#numbers.formatInteger(v.chunks(), 1, 'COMMA')}">0</td>
+                <td class="text-end" th:text="${#numbers.formatInteger(v.conversations(), 1, 'COMMA')}">0</td>
+                <td class="text-end text-nowrap pe-3">
+                    <th:block th:unless="${v.isDefault()}">
+                        <button type="button" class="btn btn-sm btn-outline-primary" th:attr="data-version=${v.name()}"
+                                onclick="openVersionCheck(this.dataset.version)" th:text="#{version.btn.default}">기본으로</button>
+                        <!-- 기본 버전과 견준다. 후보 수는 카드를 그린 뒤에 따로 묻는다 -->
+                        <button th:if="${v.documents() > 0}" type="button" class="btn btn-sm btn-outline-secondary ms-1"
+                                th:attr="data-left=${versionRows[0].name()},data-right=${v.name()}"
+                                onclick="openLinkDialog(this.dataset.left, this.dataset.right)"><span th:text="#{link.btn.open}">문서 잇기</span>
+                            <span class="badge text-bg-warning" th:attr="hx-get=@{/admin/versions/links/count(version=${v.name()})}" hx-trigger="load"></span></button>
+                    </th:block>
+                    <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported}" th:attr="data-version=${v.name()}"
+                            onclick="openVersionDialog('rename', this.dataset.version)" th:text="#{version.btn.rename}">이름 바꾸기</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported or v.documents() == 0}"
+                            th:attr="data-version=${v.name()}"
+                            onclick="openVersionDialog('move', this.dataset.version)" th:text="#{version.btn.move}">문서 옮기기</button>
+                    <form th:if="${v.deletable()}" class="d-inline" hx-post="/admin/versions/delete" hx-swap="none"
+                          th:attr="hx-confirm=#{version.confirm.delete(${v.name()})}">
+                        <input type="hidden" name="name" th:value="${v.name()}"/>
+                        <button type="submit" class="btn btn-sm btn-outline-danger ms-1" th:text="#{version.btn.delete}">지우기</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+    <div th:unless="${supported}" class="card-footer small text-muted" th:text="#{version.why.chroma}">할 수 없습니다</div>
+</div>
+
+<!-- 이름 바꾸기 · 문서 옮기기 — documents.html 의 #version-modal-body 로 들어간다. 고치면 앞의 미리보기는 지운다. -->
+<form th:fragment="dialog" id="version-form" hx-post="/admin/versions/plan" hx-target="#version-plan" hx-swap="innerHTML"
+      oninput="document.getElementById('version-plan').replaceChildren()">
+    <input type="hidden" name="action" th:value="${rename} ? 'rename' : 'move'"/>
+    <input type="hidden" name="from" th:value="${from}"/>
+    <h6 class="mb-3" th:text="${rename} ? #{version.dialog.rename(${from})} : #{version.dialog.move(${from})}">제목</h6>
+
+    <fieldset th:unless="${rename}" class="mb-3">
+        <legend class="form-label small fw-semibold mb-1" th:text="#{version.dialog.choose}">옮길 문서</legend>
+        <div class="form-check">
+            <input type="checkbox" class="form-check-input" id="version-doc-all"
+                   onchange="this.closest('fieldset').querySelectorAll('[name=docIds]').forEach(c => { c.checked = this.checked; })"/>
+            <label class="form-check-label small" for="version-doc-all" th:text="#{version.dialog.all(${#lists.size(documents)})}">모두</label>
+        </div>
+        <div class="border rounded px-2 py-1 overflow-auto" style="max-height:240px;">
+            <div class="form-check" th:each="d, i : ${documents}">
+                <input type="checkbox" class="form-check-input" name="docIds" th:id="'version-doc-' + ${i.index}" th:value="${d.docId()}"/>
+                <label class="form-check-label small text-break" th:for="'version-doc-' + ${i.index}"><th:block th:text="${#strings.isEmpty(d.displayName())} ? ${d.filename()} : ${d.displayName()}">문서</th:block>
+                    <!-- 막는 까닭은 원본 파일명으로 말하므로 여기에도 적는다 -->
+                    <span th:unless="${#strings.isEmpty(d.displayName())}" class="text-muted" th:text="${d.filename()}">원본 파일명</span></label>
+            </div>
+        </div>
+    </fieldset>
+
+    <label class="form-label small fw-semibold mb-1" for="version-to"
+           th:text="${rename} ? #{version.dialog.newname} : #{version.dialog.target}">이름</label>
+    <div class="input-group input-group-sm">
+        <input id="version-to" name="to" type="text" class="form-control" maxlength="50" autocomplete="off" required th:value="${to}"
+               th:attr="list=${rename} ? null : 'version-targets'"/>
+        <button type="submit" class="btn btn-outline-primary" th:text="#{version.btn.preview}">미리보기</button>
+    </div>
+    <datalist id="version-targets" th:unless="${rename}">
+        <option th:each="t : ${targets}" th:value="${t}"></option>
+    </datalist>
+    <div class="form-text" th:text="${rename} ? #{version.dialog.rename.hint} : #{version.dialog.move.hint}">설명</div>
+
+    <div id="version-plan" class="mt-3"><th:block th:if="${plan != null}"><div th:replace="~{fragments/doc-versions :: plan}"></div></th:block></div>
+</form>
+
+<div th:fragment="plan">
+    <div th:unless="${plan.possible()}" class="alert alert-warning small py-2 mb-0">
+        <span class="fw-semibold" th:text="#{version.plan.blocked}">할 수 없습니다</span>
+        <ul class="mb-0 ps-3">
+            <li th:each="w : ${blockers}" class="text-break" th:text="${w}">까닭</li>
+        </ul>
+    </div>
+    <th:block th:if="${plan.possible()}">
+        <div class="fw-semibold mb-1 text-break" th:text="#{version.plan.change(${plan.from()}, ${plan.to()})}">latest → 9.0</div>
+        <ul class="small mb-2 ps-3">
+            <li th:text="#{version.plan.documents(${plan.documents()}, ${plan.chunks()})}">문서</li>
+            <li th:if="${plan.rename()}" th:text="#{version.plan.conversations(${plan.conversations()})}">대화</li>
+            <li th:if="${plan.creates()}" th:text="#{version.plan.creates(${plan.to()})}">새 버전</li>
+            <li th:unless="${plan.rename()}" th:text="#{version.plan.stays(${plan.from()})}">대화는 그대로</li>
+            <li th:text="#{version.plan.same}">내용은 그대로</li>
+            <li th:text="#{version.plan.time(${plan.seconds()})}">시간</li>
+        </ul>
+        <div th:unless="${#lists.isEmpty(plan.missing())}" class="alert alert-warning small py-2">
+            <span th:text="#{version.plan.missing(${#lists.size(plan.missing())})}">원본이 없는 문서</span>
+            <ul class="mb-0 ps-3">
+                <li th:each="f : ${plan.missing()}" class="text-break" th:text="${f}">파일</li>
+            </ul>
+        </div>
+        <div class="text-end">
+            <button type="button" class="btn btn-sm btn-primary" onclick="startVersionTask(this.form)"
+                    th:text="${plan.rename()} ? #{version.btn.rename} : #{version.btn.start.move}">하기</button>
+        </div>
+    </th:block>
+</div>

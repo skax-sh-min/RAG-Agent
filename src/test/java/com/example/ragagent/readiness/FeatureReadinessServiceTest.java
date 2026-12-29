@@ -46,7 +46,7 @@ class FeatureReadinessServiceTest {
 
     private static DocRegistry docs(Set<String> ids) {
         DocRegistry d = mock(DocRegistry.class);
-        when(d.docIds(DocRegistry.SHARED)).thenReturn(ids);
+        when(d.hasDocuments("latest")).thenReturn(!ids.isEmpty());   // 기본 버전만 본다
         return d;
     }
 

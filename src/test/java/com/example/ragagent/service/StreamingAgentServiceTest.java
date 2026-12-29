@@ -96,7 +96,7 @@ class StreamingAgentServiceTest {
                 threadMetaService, new ObjectMapper(), messageSource, summarizerService, props,
                 new ChatImageAnalysisSkipRegistry(), fakeNanos::get);
 
-        when(memoryService.getHistory(any(), any())).thenReturn("");
+        when(memoryService.getHistory(any(), any(), any())).thenReturn("");
         when(classifierService.classifyOnly(any(), any())).thenReturn("usage");
         when(memoryService.addTurn(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyInt(), any(), anyInt(), any(), any(), anyBoolean()))
                 .thenReturn(42L);
@@ -124,7 +124,7 @@ class StreamingAgentServiceTest {
 
         verify(memoryService).addTurn(eq("u1"), eq("t1"), eq("질문"), eq("최종 답변"),
             anyString(), eq(0), eq(0), anyInt(), eq("local"), anyInt(), eq("N"), any(), eq(false));
-        verify(summarizerService).precomputeAfterTurn(eq("u1"), eq("t1"), eq(42L), any());
+        verify(summarizerService).precomputeAfterTurn(eq("u1"), eq("t1"), any(), eq(42L), any());
         verify(emitter).complete();
         verify(emitter, never()).completeWithError(any());
         verify(threadMetaService).generateTitleAsync(eq("u1"), eq("t1"), eq("v1"), eq("질문"));
@@ -266,7 +266,7 @@ class StreamingAgentServiceTest {
 
         verify(memoryService, never())
             .addTurn(any(), any(), any(), any(), any(), anyInt(), anyInt(), anyInt(), any(), anyInt(), any(), any(), anyBoolean());
-        verify(summarizerService, never()).precomputeAfterTurn(any(), any(), any(), any());
+        verify(summarizerService, never()).precomputeAfterTurn(any(), any(), any(), any(), any());
         verify(emitter).complete();
     }
 

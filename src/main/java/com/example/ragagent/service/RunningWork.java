@@ -55,6 +55,11 @@ public class RunningWork {
         return new Token(count);
     }
 
+    /** 지금 돌고 있는 이 종류의 작업 수. */
+    public int count(Kind kind) {
+        return counts.get(kind).get();
+    }
+
     /** 다른 스레드에서 돌 작업 — <b>지금</b> 적고, 그 작업이 끝날 때(예외 포함) 지운다. 스레드가 뜨기 전의 틈도 "도는 중"이다. */
     public Runnable tracked(Kind kind, Runnable work) {
         Token token = begin(kind);

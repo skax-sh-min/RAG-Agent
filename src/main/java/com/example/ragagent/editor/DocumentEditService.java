@@ -27,6 +27,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * 문서 편집 화면(DOCUMENT_EDITOR_DESIGN)의 문서 열기와 저장 계획 — 변환 MD 와 저장된 청크를 읽어 줄로 잇고,
@@ -158,6 +161,43 @@ public class DocumentEditService {
         return p;
     }
 
+    /**
+     * 새 판을 이어받는 계획 — 화면의 수정이 아니라 두 판의 차이({@link EditionDiff})를 얹는다. 어긋난 구간은 손대야 할 때만 MD 내용으로 다시 만들고, 나머지는
+     * 어긋난 채 옮긴다.
+     *
+     * @param rule 제목 번호를 매기는 규칙
+     */
+    Planned planEdition(EditorDocument d, List<EditPlanner.Hunk> hunks, UnaryOperator<String> rule) {
+        EditPlanner.Settings settings = settings(d);
+        SectionSplitter sections = new SectionSplitter(loader, splitter, d.filename(), settings);
+        BlockEdits.Resolved edits = new BlockEdits.Resolved(hunks, List.of());
+        List<DocumentLineMap.Region> regions = d.map().regions();
+        Map<String, String> choices = new HashMap<>();
+        for (int i = 0; i < regions.size(); i++) {
+            DocumentLineMap.Region r = regions.get(i);
+            if (hunks.stream().anyMatch(h -> EditPlanner.touches(h, r))) choices.put(EditPlanner.regionKey(i), EditPlanner.REMAKE);
+        }
+        EditPlanner.Plan plan = EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), hunks, settings, sections, choices);
+        if (plan.problem() != null) return checked(d, edits, choices, plan, 0);
+        SortedMap<Integer, String> wrong = HeadingNumbers.wrong(plan.lines(), rule);
+        Set<String> headings = wrong.keySet().stream().map(plan.lines()::get).collect(Collectors.toSet());
+        boolean more = false;
+        for (int i = 0; i < regions.size(); i++) {
+            if (choices.containsKey(EditPlanner.regionKey(i)) || d.lines().subList(regions.get(i).start(), regions.get(i).end()).stream().noneMatch(headings::contains)) {
+                continue;
+            }
+            choices.put(EditPlanner.regionKey(i), EditPlanner.REMAKE);
+            more = true;
+        }
+        if (more) {
+            plan = EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), hunks, settings, sections, choices);
+            if (plan.problem() != null) return checked(d, edits, choices, plan, 0);
+        }
+        if (wrong.isEmpty()) return checked(d, edits, choices, plan, 0);
+        HeadingNumbers.Fixed f = HeadingNumbers.fix(d, edits, plan, wrong, r -> choices.containsKey(EditPlanner.regionKey(regions.indexOf(r))));
+        return checked(d, f.edits(), choices, EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), f.edits().hunks(), settings, sections, choices, f.numbering()), f.count());
+    }
+
     private static IllegalArgumentException notLinked() {
         return new RefusedException("editor.why.not-linked");
     }
@@ -192,7 +232,7 @@ public class DocumentEditService {
     /** 어긋난 구간 {@code index} 를 맞추기로 한 방향({@link EditPlanner#TO_MD}·{@link EditPlanner#TO_CHUNKS}), 그대로 두면 {@code null}. */
     static String resolution(Map<String, String> choices, int index) {
         String how = choices.get(EditPlanner.regionKey(index));
-        return EditPlanner.TO_MD.equals(how) || EditPlanner.TO_CHUNKS.equals(how) ? how : null;
+        return EditPlanner.TO_MD.equals(how) || EditPlanner.TO_CHUNKS.equals(how) || EditPlanner.REMAKE.equals(how) ? how : null;
     }
 
     /** 그림 파일이 실제로 있는지 — 세터 주입(없으면 새 그림을 받지 않는다). */

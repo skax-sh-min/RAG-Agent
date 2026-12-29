@@ -315,7 +315,7 @@ G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면
 
 ### `ingestion/KeywordExtractor.java`
 
-청크당 키워드 **+ 맥락**을 LLM 한 번에(§10.1 Contextual Retrieval — `MetaKey.CHUNK_CONTEXT` = 구조적 `"{filename} > {heading}"` + LLM 1~2문장). 타임아웃/실패 시 키워드는 TF, 맥락은 구조적 값으로 폴백한다.
+청크당 키워드 **+ 맥락**을 LLM 한 번에(§10.1 Contextual Retrieval — `MetaKey.CHUNK_CONTEXT` = 구조적 `"{문서 이름} > {heading}"` + LLM 1~2문장). 타임아웃/실패 시 키워드는 TF, 맥락은 구조적 값으로 폴백한다.
 
 ### `service/MarkdownCorrectionService.java` / `service/TextToMarkdownService.java` (입력 크기)
 
@@ -508,8 +508,8 @@ Phase 1b([AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §3 · §6.1)의 읽기 
 
 - **막는 곳은 `ToolGuard` 다, 목록이 아니다.** `forCaller()` 가 권한 없는 Tool 을 스키마째 빼는 것은 모델이 못 쓰는 도구로 헛돌지 않게 하는 편의다. 이름을 지어내 `call()` 하거나 Tool 메서드를 직접 불러도 막혀야 하므로 모든 `@Tool` 메서드가 **첫 줄에서** `guard.require()` 를 지나고, `ToolCatalog.call()` 도 실행 전에 같은 판정을 한다. 모르는 이름과 권한 없는 이름은 **같은 `ToolDeniedException`** 이다(존재 여부를 구별해 알려주지 않는다). 감사 기록이 실패해도 판단은 바뀌지 않는다.
 - **접근 등급은 `ToolCatalog.ACCESS` 에 선언한다.** `@Tool` 에는 등급을 실을 자리가 없다. 선언 없는 Tool 은 **기동 실패**(`IllegalStateException`)라 새 Tool 이 조용히 공개될 수 없다 — 새 Tool 을 만들면 이 표와 `ToolBoundaryConventionTest.TOOLS` 에 같이 올린다(안 올리면 `everyToolClassIsCovered` 가 실패한다).
-- **호출자·버전은 모델이 만든 JSON 으로 바꿀 수 없다.** 호출자는 `ToolContext`(스키마에 안 나온다)로, 문서 버전은 `latest` 상수로 서버가 정한다. `ToolCatalogTest.schemasHideServerOwnedInputs` 가 스키마에 `version`·`userId` 가 없음을, `ToolBoundaryConventionTest` 가 모든 `@Tool` 인자가 `@ToolParam`/`ToolContext` 이고 `version`·`user`·`owner`·`collection`·`namespace` 이름이 없음을 고정한다.
-- **큐레이션 네임스페이스(`curated`)에는 이 계층이 직접 닿지 않는다.** 큐레이션 Q&A 는 `HybridSearchService` 의 한 축으로 `searchKnowledge` 결과에 섞여 나올 뿐이다. 함정은 `getChunkContext`: sqlite-vec 의 `AdminService.getChunk(collection, id)` 는 **컬렉션을 보지 않고 id 로만 찾는다**. 그래서 큐레이션 청크(`doc_type=curated_qa`)와 `version` 메타데이터가 `latest` 가 아닌 청크를 `readable()` 로 거절하고, 이웃 창 안에 섞인 큐레이션 청크도 뺀다. 거절 문구는 없는 청크와 같다(존재 여부를 흘리지 않는다).
+- **호출자·버전은 모델이 만든 JSON 으로 바꿀 수 없다.** 호출자는 `ToolContext`(스키마에 안 나온다)로 들어오고, 문서 버전도 그 호출자에 서버가 실은 값이다(`ToolGuard.versionOf` — 채팅은 대화의 버전, MCP 는 기본 버전). `ToolCatalogTest.schemasHideServerOwnedInputs` 가 스키마에 `version`·`userId` 가 없음을, `ToolBoundaryConventionTest` 가 모든 `@Tool` 인자가 `@ToolParam`/`ToolContext` 이고 `version`·`user`·`owner`·`collection`·`namespace` 이름이 없음을 고정한다.
+- **큐레이션 네임스페이스(`curated`)에는 이 계층이 직접 닿지 않는다.** 큐레이션 Q&A 는 `HybridSearchService` 의 한 축으로 `searchKnowledge` 결과에 섞여 나올 뿐이다. 함정은 `getChunkContext`: sqlite-vec 의 `AdminService.getChunk(collection, id)` 는 **컬렉션을 보지 않고 id 로만 찾는다**. 그래서 큐레이션 청크(`doc_type=curated_qa`)와 `version` 메타데이터가 호출자의 버전이 아닌 청크를 `readable()` 로 거절하고, 이웃 창 안에 섞인 큐레이션 청크도 뺀다. 거절 문구는 없는 청크와 같다(존재 여부를 흘리지 않는다).
 - **`queryCatalog` 는 조회 이름이 닫힌 집합이다**(`documents.list` · `documents.recent` · `tags.list` · `reports.open` · `usage.summary`). 이름 하나가 서비스·저장소 메서드 하나로 가고 자유 SQL 은 없다. 관리자 조회는 Tool 권한(PUBLIC) 뒤에 **조회 이름으로 한 번 더** 검사한다 — Tool 자체를 숨길 수 없기 때문이다. "모르는 이름" 오류의 안내 목록은 호출자가 쓸 수 있는 이름만 싣는다. `DocRegistry` 의 태그 일괄 조회(`tagsByDocIds`)는 `listDocuments` 를 통해서만 부르고 `documents.*` 는 50행에서 자른다.
 - **`ToolBoundaryConventionTest` 는 소스를 읽는다.** 주석을 걷은 `tool/**` 와 `CatalogQueryService` 에 `Curated*Service`/`*Repository`, `JdbcTemplate`/`DataSource`, 쓰기 메서드 이름(`indexDocument`·`deleteDocument`·`updateChunk`·`reindexChunk`…), 민감 테이블 이름(`app_secret`·`persistent_logins`·`settings_override`·`llm_provider_override`)이 나오면 실패한다. 금지어를 **설명하는 주석**은 막지 않는다. 이 계층에서 DB 를 직접 읽어야 할 일이 생기면 서비스 메서드를 먼저 만들 것.
 - **`HybridSearchService` 의 `search`·`withStoredText` 와 두 레코드를 `public` 으로 열었다**(다른 패키지의 Tool 이 부른다). 동작은 그대로다. `SearchResult.metrics` 의 타입 `RetrievalService.RrfMetrics` 는 여전히 패키지 전용이라 밖에서는 값을 못 읽는다.
@@ -836,7 +836,7 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 
 ### 큐레이션 청크에는 빵부스러기가 없다 (`/admin` 요약 칸)
 
-문서 청크의 `chunk_context` 는 `{파일명} > {헤딩}` 한 줄 + LLM 문장이고 편집 패널은 **첫 줄을 읽기 전용 위치 표시로** 뗀다(파생 값이라 손으로 고칠 것이 아니다). 큐레이션 청크의 `chunk_context` 는 **작성자가 쓴 요약 그 자체**라 줄바꿈이 없고, 같은 규칙을 적용하면 요약 전체가 breadcrumb(회색 읽기 전용)으로 가고 편집란이 비어 고칠 방법이 없다. 규칙은 서버에 있다 — `/admin/chunks/{id}/detail` 이 `contextBreadcrumb`·`contextSummary`·`enrichmentEditable` 을 갈라 준다(`AdminService.ChunkRow`; `doc_type` 으로 갈리는 규칙의 소비 자리가 둘이라 화면에 두었을 때 한쪽만 고쳐졌고 JS 테스트 하네스도 없다). 화면에는 되붙이는 `joinChunkContext()` 만 남는다.
+문서 청크의 `chunk_context` 는 `{문서 이름} > {헤딩}` 한 줄 + LLM 문장이고 편집 패널은 **첫 줄을 읽기 전용 위치 표시로** 뗀다(파생 값이라 손으로 고칠 것이 아니다). 큐레이션 청크의 `chunk_context` 는 **작성자가 쓴 요약 그 자체**라 줄바꿈이 없고, 같은 규칙을 적용하면 요약 전체가 breadcrumb(회색 읽기 전용)으로 가고 편집란이 비어 고칠 방법이 없다. 규칙은 서버에 있다 — `/admin/chunks/{id}/detail` 이 `contextBreadcrumb`·`contextSummary`·`enrichmentEditable` 을 갈라 준다(`AdminService.ChunkRow`; `doc_type` 으로 갈리는 규칙의 소비 자리가 둘이라 화면에 두었을 때 한쪽만 고쳐졌고 JS 테스트 하네스도 없다). 화면에는 되붙이는 `joinChunkContext()` 만 남는다.
 
 ### 턴 저장은 한 곳이다 (`TurnPersistence`)
 
@@ -1129,11 +1129,76 @@ public class Deep {
 
 - 백엔드는 `app.vectorstore.type=chroma|sqlite-vec` 이고 `VectorStoreProviderConfig` 가 모드마다 `VectorStoreProvider` 빈 하나를 만든다. Chroma 전용 빈(`ChromaConfig`/`ChromaApi`, `VectorStoreRegistry`, `ChromaHealthChecker`, `VectorStoreWarmup`, `chromaVectorStoreProvider`)은 `@ConditionalOnProperty(havingValue="chroma", matchIfMissing=true)` 라 sqlite-vec 모드는 ChromaDB 없이 뜬다. sqlite-vec 은 운영자가 준비한 `vec0` 네이티브 바이너리(`SQLITE_VEC_EXTENSION_PATH`)와 `app.embedding.dimensions` 가 필요하다. `AdminService` 가 `Optional<ChromaApi>` 로 두 백엔드의 `/admin` 을 모두 서빙하며 sqlite-vec 에서 UI 의 "컬렉션"은 version 문자열이다. **백엔드를 바꾸면 전체 재인덱싱이 필요하다**(벡터를 공유하지 않는다).
 - **버전 이름은 어디서나 준 그대로 쓴다.** `VectorStoreFacade` 가 영문·숫자가 아닌 이름을 조용히 `latest` 로 바꾸던 동안, 레지스트리·키워드 색인·폴더는 원래 이름이고 **벡터만 `latest`** 였다 — `개발` 문서가 `latest` 질문의 근거로 나오고 관리 화면의 그 문서는 청크가 0개였다. 검사와 다듬기는 업로드·동기화가 들어오는 자리의 `DocumentVersion.of()` 한 곳에서만 하고(한 곳만 다른 이름을 쓰면 그곳만 섞인다), Chroma 컬렉션 이름처럼 글자를 바꿔야 하면 원래 이름의 해시를 붙여 겹치지 않게 한다. 예전에 잘못 들어간 벡터는 `VersionPartitionRepair` 가 기동 때 옮긴다(sqlite-vec 만 — vec0 의 파티션 키는 UPDATE 할 수 없어 읽어서 다시 넣는다. Chroma 는 재인덱싱해야 한다).
+- **`latest` 는 버전 이름이 아니라 기본 버전의 별명이다 — 코드에 박지 말 것.** 기본 버전의 이름이 `9.0` 이 된 배포에서 고정값 하나가 남으면 **오류가 아니라 빈 결과**가 나온다(검색 0건 · 언급 0건 · 빈 목록). 요청에서 온 값은 들어오는 자리에서 `DocumentVersions.resolve()` 로 풀고, 정해지지 않은 값은 `defaultName()` 을 쓴다. `DocumentVersionConventionTest` 가 Java·템플릿·화면 스크립트에서 막는다. `DocumentVersion.usesRootFolder()` 는 다른 물음이다 — "원본이 문서 폴더 바로 아래에 있고 문서 id 에 버전이 없는가"는 기본 버전인지와 무관하게 이름이 글자 그대로 `latest` 인 버전만 참이다.
+- **`DocumentVersions.names()` 는 `null` 을 물으면 던진다**(`List.copyOf` 의 목록은 `contains(null)` 이 NPE 다). 요청 파라미터를 바로 넘기지 말고 `null` 을 먼저 볼 것 — 유지보수 화면이 그렇게 500 이 될 뻔했다.
 - **Chroma 컬렉션 이름의 규칙은 `VectorStoreRegistry.nameOf()` 하나다.** 색인·검색은 `u_shared_<버전>` 을 쓰는데 관리 쪽(`AdminService.collectionFor()` 와 화면 스크립트)은 옛 이름 `manual_<버전>` 을 만들고 있어, Chroma 배포에서는 문서의 청크 보기·청크 편집·문서 편집·내보내기·신고 처리가 전부 없는 컬렉션을 읽었다(오류가 빈 목록으로 삼켜져 "청크 없음"으로 보였다). 화면은 이름을 만들지 않고 서버가 준 것만 쓴다.
 - **SQLite 파일은 하나다 — 예전의 "분리" 스위치(`SQLITE_VEC_DB_PATH`)는 한 번도 분리하지 않았다.** 벡터/FTS 를 별도 `vector.db` 로 옮겨 락을 나누려던 것인데, `DataSourceConfig` 가 `vectorJdbcTemplate` 빈을 정의하는 순간 Boot 의 `JdbcTemplateAutoConfiguration`(`@ConditionalOnMissingBean(JdbcOperations.class)`)이 **통째로 물러나** 그 빈이 유일한 템플릿이 됐고 `@Qualifier` 없이 받는 저장소 전부(`SqliteMemoryRepository`·`SqliteUserDetailsService`·`ThreadMetaRepository`·`CuratedQaRepository`·`DocRegistry`…)가 벡터 파일에 썼다. 결과는 비용뿐이었다 — 락 격리 0, `memory.db` 는 아무것도 안 쌓이는 파일(초기화 스크립트가 `memory.db` 만 지우는 **반쪽 초기화**), Flyway 이력과 실스키마가 다른 파일, 그리고 코드가 그 우연에 기댔다: **`QuestionReuseRepository.findSourcePreviewRows()` 가 `turn_source_ref`·`conversation_turns`(운영)를 `chunk_fts_key`·`chunk_fts`·`vec_document_chunks`(벡터)와 SQL 하나로 조인한다.** 그래서 "배선만 고치는" 수정은 두 번 깨진다(기존 배포는 재기동 즉시 대화·계정·설정이 사라진 것처럼 보이고, 분리 배포는 과거 대화의 출처 목록이 `no such table` 로 죽는다). 분리를 제대로 하려면 그 조인을 풀고 운영 테이블을 이전해야 하는데 얻는 것은 **측정된 적 없는** 락 분리라 파일을 하나로 합쳤다(I/O 는 이미 한 파일·한 커넥션이었으므로 성능 변화 없음).
 - **옛 스위치 값은 "유일한 DB 파일의 경로"로 읽는다**(sqlite-vec 한정, `DataSourceConfig.resolveDbPath()`) — "재기동 후 여는 파일 = 지금 데이터가 있는 파일"이 되도록 고른 규칙이다. chroma 에서는 무시한다(따르면 남은 설정 한 줄이 빈 파일을 연다). 값이 있으면 기동 시 `[DB]` WARN 두 줄(폐기 안내, 기본 위치 `memory.db` 가 이제 아무도 열지 않는 파일이라는 것). 그 파일을 "빈 파일"이라 **단정하지 않는다**(스위치를 도중에 켠 배포는 켜기 전 데이터가 거기 있다). 파일 이름 정리(`vector.db` → `memory.db`)는 운영자 절차로 남겼다(OPERATOR_MANUAL §6.2.1) — 기동 경로에서 파일을 옮기면 WAL 체크포인트·잠금·권한 실패가 기동 실패가 된다.
 - **Flyway 는 `baseline-version=3`** — 옛 벡터 파일은 (V4 이전) 저장소들의 런타임 DDL 로 만들어져 V1–V3 이 만드는 것이 전부 있고 **Flyway 이력은 없다.** `baseline-on-migrate` 가 baseline 하는데 값이 1 이면 V2 의 `CREATE TABLE users`(`IF NOT EXISTS` 없음)가 `already exists` 로 기동을 멈춘다. `FlywayBaselineTest` 가 application.properties 의 실제 값으로 적용 결과(baseline 한 줄 + V4, 데이터 무손상)를 고정한다. 빈 파일(새 설치)은 V1 부터 돈다.
 - `vectorJdbcTemplate` 은 컨텍스트의 **유일한** `JdbcTemplate` 이고(한정자 없는 주입도 이것을 받는다 — 파일이 하나) sqlite-vec 모드면 vec0 가 커넥션마다 실린다. **`@Qualifier("vectorJdbcTemplate")` 는 "vec/FTS 테이블을 만진다"는 표시로 남았다**(경계를 보장하지는 않는다 — 위 교차 조인). 다시 나누려면(신호: 대량 인덱싱 중 채팅 지연이 **실측**될 때) 그 조인을 ATTACH 나 2단계 조회로 푸는 것이 먼저다. 인덱싱의 벡터 → FTS → 레지스트리 쓰기 순서는 그대로 지킨다(한 파일이어도 세 단계는 별개 트랜잭션이고 chroma 배포는 Chroma 서버 + SQLite 두 저장소다). `/admin` 의 DB 파일 카드는 경로를 설정에서 다시 계산하지 않고 `DataSourceConfig.sqliteFilePath()` 로 **실제로 연 파일**을 읽는다.
+
+### 문서 버전을 섞지 않는다
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §6. 새로 "과거의 무언가"를 프롬프트에 싣거나 청크를 id 로 읽는 코드를 만들면 버전을 함께 넘길 것.
+
+- **대화의 버전은 저장된 값이 이긴다.** 화면 요청(`/ui/chat` · `/ui/chat/stream` · 재사용 · 추천)은 폼의 버전이 아니라 `thread_meta.version` 을 쓴다(`ChatController.conversationVersion`). 도중에 바뀌면 앞 버전의 답변이 이력으로 실려 다음 답변의 근거처럼 읽힌다. REST 는 대화 행이 없어 요청의 버전을 쓰고, 섞이는 것은 조회가 막는다.
+- **과거 턴을 읽는 길은 여섯이고 전부 버전을 받는다**: `getHistory` · `getRecentTurns`(요약 · 독립화 · 재검색어의 재료) · `getLastTurn` · `findQuestionsBefore` · 요약 캐시의 열쇠 · 재사용 후보. `SearchQueryRewriter` 도 `buildMaterial` 로 앞 질문을 읽는다 — 시그니처를 바꾸니 컴파일러가 알려 준 자리였다. 화면 기록(`getTurns`)만 버전을 가리지 않는다.
+- **턴의 버전은 요청이 아니라 `result.version()` 을 저장 직후 UPDATE 로 적는다**(`saveDocVersion`). 턴을 저장하는 자리가 셋(`TurnPersistence` · 스트리밍의 중단된 답변 · 재사용)이라 새 자리를 만들면 함께 부를 것 — 빠지면 `latest` 로 남아 이름을 바꾼 배포에서 이력과 재사용에서 빠진다.
+- **큐레이션의 적용 버전은 벡터 메타데이터에 싣지 않는다.** 검색이 `curated_qa.doc_versions` 를 읽어 받은 뒤에 거른다 — 사본을 두면 관리자가 고친 값과 어긋나고, 고칠 때마다 다시 임베딩해야 한다. 받은 뒤에 거르므로 버전이 둘 이상이면 두 배로 받는다(안 그러면 다른 버전의 항목이 자리를 다 차지한다). 저장 모양은 **한 줄에 이름 하나**다: 버전 이름에는 쉼표가 들어갈 수 있다. 같은 이유로 폼 값을 `@RequestParam List<String>` 으로 받지 않는다(값이 하나면 스프링이 쉼표에서 쪼갠다).
+- **승인과 적용은 작업의 버전이 아니라 문서가 지금 있는 버전을 읽는다**(`AdminService.collectionOfDocument`). 작업의 버전(`change_job.doc_version`)은 "어디서 찾았는가"의 기록이고, 수정안을 만든 뒤 문서가 옮겨지거나 기본 버전이 바뀔 수 있다.
+- **버전 표시는 둘 이상일 때만 붙인다**(`DocumentVersions.labelOf` 가 하나면 `null`). `AnswerPromptGoldenTest` 가 하나일 때 프롬프트가 바이트까지 같음을 지킨다. Tool 결과처럼 문서가 아닌 근거(`doc_id` 가 없다)에는 붙이지 않는다.
+
+### 버전이 다른 같은 문서 찾기
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §7.1. `service/DocumentFamilyService` · `editor/HeadingPaths`.
+
+- **문서 맨 위 제목은 소제목 경로에서 뺀다.** 로컬 문서 23개가 모두 맨 위 제목을 하나씩 갖는데("NEXCORE 9.0 …"), 넣으면 그 한 줄이 바뀐 것만으로 모든 경로가 달라져 개정판 흉내의 겹침이 0% 가 됐다. 빼면 97% 를 찾고, 서로 다른 문서의 최대 겹침도 5% → 0.7% 로 준다.
+- **이름으로 후보를 내지 말 것** — 서로 다른 문서도 이름이 91% 까지 비슷하다. 원본 파일명이 글자까지 같은 것만 예외로 본다(소제목이 없는 문서).
+- **`(version, family_id)` 는 유일하다.** 내용이 바뀌어 새 id 가 된 문서로 묶음을 옮길 때는 앞 문서에서 먼저 놓고 잡는다(`DocRegistry.carryLabels`) — 둘은 잠깐 같은 버전에 함께 있다. 문서를 버전으로 옮기는 코드는 그 버전에 이은 문서가 있는지 먼저 본다.
+- **폼에서 문서 id 를 `@RequestParam List<String>` 으로 받지 말 것.** 값이 하나면 스프링이 쉼표에서 나눈다. 업로드는 파일명의 쉼표를 `_` 로 바꾸지만 폴더에 직접 넣어 동기화한 파일은 그대로다. `MultiValueMap` 으로 받는다.
+
+### 이전 판에서 이어받아 색인하기
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §7.3. `ingestion/CarryOver` ← `editor/CarryOverService` · `EditionDiff` · `EditionImages`. 실제 문서로 도는 확인은 `CarryOverCorpusTest`(`-Deditor.corpus=`).
+
+- **견주는 것은 LLM 교정 전의 글끼리이고, 이전 판도 지금 변환기로 다시 변환한다.** 저장된 `{docId}.md` 는 색인하던 때의 변환기가 만든 것이라, 변환기를 고친 뒤에는 원본이 그대로인 절도 달라 보인다(로컬 DOCX 501절 중 38절). 원본 파일이 없거나 내용이 등록과 다를 때만 저장된 것을 쓴다.
+- **바뀌지 않은 절의 글은 이전 판의 지금 MD 에서 온다.** 그래서 변환기나 교정이 좋아져도 이어받은 절에는 반영되지 않는다. 그것이 목적이면 이어받지 않고 올려야 한다.
+- **교정이 글을 통째로 잃은 절이 실제로 있다.** `RewriteGuard` 가 들어오기(2026-12-23) 전에 색인한 문서는 LLM 답이 중간에 끊긴 채 저장된 것이 있다(로컬 4개 문서의 80여 절). 원본 절과 지금 글의 낱말이 20% 도 겹치지 않으면 "같음"으로 보지 않고 다시 만든다. 첫머리는 예외다 — 교정이 일부러 버리는 `---` 문서 정보가 거기 있다.
+- **"참고" 같은 제목이 수백 번 나온다.** 제목만으로 짝을 지으면 하나를 잃은 자리부터 모두 한 칸씩 밀려 다른 절의 글을 가져온다. 점수에 본문이 닮은 정도를 넣는다.
+- **같은 자리에 잇달아 넣는 절은 수정 하나로 합친다.** `EditPlanner` 에 같은 자리의 넣기를 여럿 주면 줄 순서가 섞인다.
+- **어긋난 구간**(청크와 MD 가 다른 곳)은 손대야 할 때만 MD 내용으로 다시 만든다(`EditPlanner.REMAKE`). 화면의 `TO_MD` 와 달리 그 구간 안의 수정도 받는다.
+- **그림 경로에는 원본 파일의 해시가 들어 있다.** 계획은 이전 판의 경로로 세우고 저장할 글에서만 새 경로로 바꾼다. 그대로 두면 이전 판을 지울 때 새 문서의 그림이 사라진다. 앱에서 내용을 바꾼 그림은 떠 둔 원본(`image-originals/`)끼리 견주고, 바꾼 내용을 새 문서에도 담는다.
+- **벡터는 검색용 글이 글자까지 같을 때만 가져온다.** 이름 · 제목 번호 · 그림 경로가 검색용 글에 들어 있어, 하나라도 바뀌면 다시 임베딩한다(LLM 은 부르지 않는다).
+- **같은 버전의 문서를 바꿀 때는 청크 id 를 잇는다.** 그래서 전부 한 트랜잭션이어야 한다 — 새 행을 먼저 쓰고 옛 행을 나중에 지우는 평소의 순서로는 옛 문서를 지우며 새 청크까지 지운다. 옛 레지스트리 행도 그 트랜잭션에서 지운다(남으면 다음 동기화가 "옛 문서"를 치우며 같은 id 의 청크를 지운다). 트랜잭션이 없는 Chroma 에서는 새 id 를 쓴다.
+- **번호나 그림 경로만 바뀐 청크는 "수정됨"이 아니다.** `QuestionReuseService.carryChunkHash` 로 해시를 옮기고, 내용이 바뀐 것만 `invalidateChunkIfHashChanged` 로 알린다.
+- `CarryOverService` 는 색인 쪽 빈들을 물고 있어 `DocumentIndexer` 는 `ObjectProvider` 로 늦게 찾는다.
+
+### 임베딩 서버가 묶음에 다른 벡터를 줄 때
+
+`llm/SteadyEmbeddingModel`(서버 주소마다 하나, 설계 부록 A.7 · D6). llama.cpp 를 슬롯 여러 개로 띄우면 여러 글을 함께 처리할 때 홀로 보낸 것과 다른 벡터가 온다(유사도 평균 0.93). **오류가 아니라서** 색인과 검색이 조용히 나빠진다. 글 넷 이상을 묶어 보내기 전에 같은 글을 묶어서, 그리고 하나씩 보내 견주고(10분마다 한 번), 다르면 WARN 을 남기고 그 서버에는 한 번에 하나씩 보낸다. 걸리는 시간은 같다. 근본 해결은 서버를 `--parallel 1` 로 띄우는 것이다. 새 임베딩 호출 경로를 `EmbeddingBeanConfig` 의 체인 밖에 만들면 이 보호를 받지 못한다.
+
+### 문서 이름은 어디서 읽는가
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §5. `service/DocumentRenameService` · `model/DocName`.
+
+- **사람이나 모델에게 보일 이름은 `DocName.of(메타데이터)` 로 읽는다.** `MetaKey.FILENAME` 을 직접 읽어 보이면 관리자가 정한 이름이 그 자리에만 안 나온다. 반대로 확장자로 형식을 가르는 자리와 디스크의 파일을 찾는 자리는 원본 파일명이어야 한다 — 이름에는 보통 확장자가 없다.
+- **이름은 바로 바뀌고 검색용 글은 나중에 바뀐다.** 그 사이에는 메타데이터의 이름과 `chunk_context` 의 첫 줄이 다르다. 첫 줄을 다시 쓰는 코드는 지금 이름으로만 견주지 말고 `KeywordExtractor.withStructuralLine()` 을 쓸 것 — 원본 파일명으로 적힌 줄과 제목이 같은 줄도 알아본다. 손으로 고친 첫 줄은 건드리지 않는다.
+- **이름을 바꾸기 전에 만든 수정안**에는 옛 이름의 맥락이 들어 있다. `AdminService.rewritten()` 이 쓰기 직전에 첫 줄을 지금 이름으로 맞춘다.
+- **색인하는 동안에는 이름을 바꿀 수 없다**(문서 잠금). 색인은 시작할 때 읽은 이름을 끝에 `put()` 으로 적으므로, 그사이 바꾼 이름이 조용히 되돌아간다.
+- **임베딩은 한 번에 하나씩 보낸다.** 여러 글을 한꺼번에 받으면 다른 벡터를 주는 서버가 있다(설계 부록 A.7). 묶어도 빨라지지 않았다.
+- 청크를 통째로 다시 쓸 때는 `AdminService.ChunkRow` 가 아니라 `findByIds()` 의 `Document` 로 읽을 것 — `ChunkRow` 의 메타데이터는 전부 문자열이라 `chunk_index` 같은 숫자가 문자열로 바뀌어 저장된다.
+
+### 버전 이름 바꾸기 · 문서 옮기기
+
+설계는 [DOCUMENT_VERSION_DESIGN](design/DOCUMENT_VERSION_DESIGN.md) §4.3. `service/DocumentVersionService` · `ingestion/VersionFolderMover`.
+
+- **문서 id 에는 처음 색인한 버전이 들어 있고, 옮긴 뒤에도 바꾸지 않는다.** 그래서 "이 버전의 이 파일은 id 가 무엇인가"를 계산하면 틀린다 — `DocumentIndexer.documentId()` 는 같은 버전에 이름과 내용이 같은 문서가 있는지를 먼저 본다. 빠뜨리면 다음 동기화가 옮긴 문서를 새로 색인하고 옛것을 지운다. 새 id 를 만들 때는 옮겨 간 문서가 이미 쓰는 id 를 건너뛴다.
+- **vec0 의 파티션 키는 UPDATE 할 수 없다** — 벡터를 읽고 지운 뒤 다시 넣는다. 500개씩 지운다(하나씩이면 두 배 넘게 느리다).
+- **파일은 트랜잭션에 들어가지 않는다.** 새 폴더의 `.moving/` 에 사본과 기록을 먼저 두고, DB 를 커밋한 뒤 제자리로 옮긴다. 멈춘 뒤의 판단은 예외나 기억이 아니라 **DB 에 물어서** 한다(`committed()`) — 커밋한 뒤에 실패했을 수도 있다. `.moving/` 을 손으로 지우지 말 것: 커밋 뒤에 멈춘 것이면 원본이 거기 있다.
+- **대화 한 턴은 처음에 푼 버전 이름을 끝까지 쓴다.** 그사이 이름이 바뀌면 검색이 0건이 되고 턴이 없는 버전에 저장된다. 채팅 진입점 넷은 버전을 풀기 **전에** `DocumentVersions.stay()` 를 잡고 저장까지 쥔다(SSE 는 워커가 닫는다). 새 진입점을 만들면 함께 잡을 것. 세마포어가 공정해야 한다 — 아니면 질문이 이어지는 동안 옮기기가 시작되지 못한다.
+- **문서 폴더를 쓰는 작업은 `RagService.enterCorpus()` 를 지난다**(업로드 · 동기화 · 삭제 — 공유 잠금). 옮기는 중이면 거절하고, 요청이 푼 이름이 그사이 없어진 `latest` 여도 거절한다. 안 그러면 없는 버전에 문서가 생긴다. 청크만 고치는 쓰기는 잠그지 않아도 된다 — 쓰기 직전에 같은 트랜잭션에서 저장된 버전을 다시 읽는다.
+- **버전을 정해 두고 오래 도는 작업은 막는 목록에 넣는다**(`DocumentVersionService.BLOCKING` — 영향도 분석 · 수정안 …). 새 `RunningWork.Kind` 가 버전으로 검색하면 여기에도 더한다.
+- **HTMX 로 넣은 폼을 바로 제출시키지 말 것** — `htmx.ajax().then()` 은 새 조각에 핸들러가 붙기 전에 풀려서 신호가 사라진다(오류도 없다). 다이얼로그를 미리보기까지 열 때는 서버가 함께 그려 준다. 슬라이스 테스트로는 잡히지 않고 브라우저에서만 보였다.
 
 ### 임베딩 모델 교체(sqlite-vec) — 벡터만 새로, 동기화로는 안 된다
 
