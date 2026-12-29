@@ -626,6 +626,14 @@
     min-width: 0;
 }
 
+/* 원문 보기 — 답변이 쓴 절의 제목(chat.html showUsedSections) */
+.used-section {
+    background: var(--bs-warning-bg-subtle);
+    border-left: 4px solid var(--bs-warning);
+    padding-left: .5rem;
+    scroll-margin-top: .5rem;
+}
+
 /* ── Chat source badges + retrieval metrics ───────────────────────────── */
 /* A source is a pair: the `.source-ref` badge and the `.source-metrics` span that
    describes it. The two inline paths (chat-stream.js's SSE render and chat.html's

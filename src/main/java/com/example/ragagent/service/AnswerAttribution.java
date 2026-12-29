@@ -91,9 +91,40 @@ public final class AnswerAttribution {
      *                    Out-of-range values are ignored rather than throwing — it is model output.
      */
     public static Result compute(String answer, List<Document> docs, List<Integer> usedDocIndices) {
-        if (answer == null || answer.isBlank() || docs == null || docs.isEmpty()) {
-            return Result.none();
+        Map<Integer, Double> charsByCandidate = new LinkedHashMap<>();
+        double assignedChars = 0.0;
+        for (Assigned a : assign(answer, docs, usedDocIndices)) {
+            double weight = a.sentence().length();   // longer sentences carry more of the answer
+            charsByCandidate.merge(a.doc(), weight, Double::sum);
+            assignedChars += weight;
         }
+        if (assignedChars <= 0.0) return Result.none();
+
+        Map<String, Double> shares = new LinkedHashMap<>();
+        for (Map.Entry<Integer, Double> e : charsByCandidate.entrySet()) {
+            String id = docs.get(e.getKey()).getId();
+            if (id == null) continue;
+            shares.merge(id, e.getValue() / assignedChars, Double::sum);
+        }
+        if (shares.isEmpty()) return Result.none();
+        return new Result(shares, normalizeCitations(usedDocIndices, docs.size()).isEmpty() ? Method.LEXICAL : Method.CITATION_LEXICAL);
+    }
+
+    /** 청크마다 그 청크에 맡겨진 답변의 문장 — {@link #compute} 가 몫을 세는 그 배정이다. 청크 안의 어느 절인지({@link ChunkSections}) 가릴 때 쓴다. */
+    public static Map<String, List<String>> sentencesByChunk(String answer, List<Document> docs, List<Integer> usedDocIndices) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (Assigned a : assign(answer, docs, usedDocIndices)) {
+            String id = docs.get(a.doc()).getId();
+            if (id != null) out.computeIfAbsent(id, k -> new ArrayList<>()).add(a.sentence());
+        }
+        return out;
+    }
+
+    /** @param doc {@code docs} 의 순번 */
+    private record Assigned(int doc, String sentence) {}
+
+    private static List<Assigned> assign(String answer, List<Document> docs, List<Integer> usedDocIndices) {
+        if (answer == null || answer.isBlank() || docs == null || docs.isEmpty()) return List.of();
         Set<Integer> cited = normalizeCitations(usedDocIndices, docs.size());
         // Candidate restriction is the ONLY thing the citation list does. It never invents a share:
         // if the model cites a document whose text the answer does not resemble, that document
@@ -102,7 +133,7 @@ public final class AnswerAttribution {
         for (int i = 0; i < docs.size(); i++) {
             if (cited.isEmpty() || cited.contains(i + 1)) candidates.add(i);
         }
-        if (candidates.isEmpty()) return Result.none();
+        if (candidates.isEmpty()) return List.of();
 
         List<Set<String>> docGrams = new ArrayList<>(candidates.size());
         for (int idx : candidates) {
@@ -113,8 +144,7 @@ public final class AnswerAttribution {
             for (String g : grams) docFreq.merge(g, 1, Integer::sum);
         }
 
-        Map<Integer, Double> charsByCandidate = new LinkedHashMap<>();
-        double assignedChars = 0.0;
+        List<Assigned> out = new ArrayList<>();
         for (String sentence : splitSentences(answer)) {
             String normalized = normalize(sentence);
             if (normalized.length() < MIN_SENTENCE_CHARS) continue;
@@ -141,21 +171,9 @@ public final class AnswerAttribution {
                 }
             }
             if (best < 0 || matchedGrams / sentenceGrams.size() < MIN_SENTENCE_MATCH) continue;
-
-            double weight = normalized.length();   // longer sentences carry more of the answer
-            charsByCandidate.merge(candidates.get(best), weight, Double::sum);
-            assignedChars += weight;
+            out.add(new Assigned(candidates.get(best), normalized));
         }
-        if (assignedChars <= 0.0) return Result.none();
-
-        Map<String, Double> shares = new LinkedHashMap<>();
-        for (Map.Entry<Integer, Double> e : charsByCandidate.entrySet()) {
-            String id = docs.get(e.getKey()).getId();
-            if (id == null) continue;
-            shares.merge(id, e.getValue() / assignedChars, Double::sum);
-        }
-        if (shares.isEmpty()) return Result.none();
-        return new Result(shares, cited.isEmpty() ? Method.LEXICAL : Method.CITATION_LEXICAL);
+        return out;
     }
 
     /** Applies computed shares onto the turn's sources, matched by {@code chunkId}. */
@@ -166,7 +184,7 @@ public final class AnswerAttribution {
             Double share = s.chunkId() == null ? null : result.sharesByChunkId().get(s.chunkId());
             out.add(new SourceRef(s.label(), s.preview(), s.chunkId(), s.docId(), s.pageOrSlide(),
                     s.similarity(), s.retrievalShare(), s.axisRanks(), share, s.staleStatus(),
-                    s.promptExcluded()));
+                    s.promptExcluded(), s.positionThen(), s.sections()));
         }
         return List.copyOf(out);
     }

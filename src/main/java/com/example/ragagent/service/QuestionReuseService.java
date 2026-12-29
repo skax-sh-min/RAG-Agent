@@ -5,6 +5,7 @@ import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.SourcePage;
 import com.example.ragagent.model.SourceRef;
+import com.example.ragagent.model.UsedSection;
 import com.example.ragagent.model.UtcTime;
 import com.example.ragagent.repository.CuratedQaRepository;
 import com.example.ragagent.repository.QuestionReuseRepository;
@@ -13,6 +14,8 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Ticker;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -28,6 +31,8 @@ import java.util.regex.Pattern;
 
 @Service
 public class QuestionReuseService {
+
+    private static final Logger log = LoggerFactory.getLogger(QuestionReuseService.class);
 
     /**
      * 추천 목록에 띄울 질문의 길이 상한 — 표시되는 문장(다듬은 질문이 있으면 그것) 기준이다. 50자에서 100자로
@@ -370,8 +375,9 @@ public class QuestionReuseService {
                 .filter(id -> id != null && !id.isBlank())
                 .toList();
         Map<String, String> displayNames = docRegistry.findDisplayNames(docIds);
+        Map<String, List<UsedSection>> sections = usedSections(previewTurnId, rows);
         List<SourceRef> refs = rows.stream()
-                .map(row -> toSourceRef(row, displayNames))
+                .map(row -> toSourceRef(row, displayNames, sections.getOrDefault(row.chunkId(), List.of())))
                 .toList();
         if (!refs.isEmpty()) return refs;
         if (sourceTurnId != null && !repository.existsTurn(sourceTurnId)) {
@@ -502,8 +508,38 @@ public class QuestionReuseService {
                 .toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * 청크마다 답변이 쓴 절 — 저장하지 않고 답변과 <b>지금</b> 청크의 글로 다시 가린다. 그래서 문서가 고쳐져 번호가 밀려도 지금 번호가 나온다. 답변에 몫이
+     * 있던 출처만 본다. 진단값이라 실패해도 대화는 열려야 한다.
+     */
+    private Map<String, List<UsedSection>> usedSections(long turnId, List<QuestionReuseRepository.SourcePreviewRow> rows) {
+        List<Document> docs = rows.stream().filter(r -> r.contributed() && !isBlank(r.content())).map(r -> new Document(r.chunkId(), r.content(), Map.of())).toList();
+        if (docs.isEmpty() || rows.stream().noneMatch(r -> r.contributed() && !isBlank(r.chapterNo()))) return Map.of();
+        try {
+            Map<String, List<String>> sentences = AnswerAttribution.sentencesByChunk(repository.findAnswer(turnId), docs, null);
+            Map<String, List<UsedSection>> out = new java.util.HashMap<>();
+            for (QuestionReuseRepository.SourcePreviewRow r : rows) out.put(r.chunkId(), ChunkSections.used(r.content(), r.chapterNo(), sentences.get(r.chunkId())));
+            return out;
+        } catch (RuntimeException e) {
+            log.warn("[SECTIONS] 답변이 쓴 절을 가리지 못했습니다 turnId={}: {}", turnId, e.toString());
+            return Map.of();
+        }
+    }
+
+    /**
+     * 이름에 적은 절들의 답변 당시 번호, 지금과 같거나 알 수 없으면 {@code null}. 저장해 둔 것은 청크의 첫 절의 번호뿐이라 나머지는 같은 만큼 밀린 것으로 센다 —
+     * 청크의 글이 바뀌었으면 그 안에서도 밀렸을 수 있어 첫 절만 말한다.
+     */
+    private static String chapterThen(String now, String then, List<UsedSection> used, boolean unchanged) {
+        if (isBlank(then) || then.equals(now)) return null;
+        List<String> shown = used.isEmpty() ? List.of(now) : used.stream().map(UsedSection::no).toList();
+        if (shown.equals(List.of(now))) return then;
+        List<String> before = shown.stream().map(no -> ChunkSections.before(no, now, then)).toList();
+        return !unchanged || before.contains(null) || before.equals(shown) ? null : String.join(", ", before);
+    }
+
     private SourceRef toSourceRef(QuestionReuseRepository.SourcePreviewRow row,
-                                  Map<String, String> displayNames) {
+                                  Map<String, String> displayNames, List<UsedSection> used) {
         // CuratedQaService.buildDocument() always sets MetaKey.DOC_ID to "curated:<id>", regardless
         // of chunk index — the one stable signal this SQL-sourced row has for "this chunk came from
         // a curated Q&A entry, not a document" (no DOC_TYPE column here, unlike the live Document
@@ -552,12 +588,12 @@ public class QuestionReuseService {
         // 이름에 적은 자리(장 번호, 없으면 쪽)가 답변 당시와 다른가. 청크가 지워졌으면 두 값이 같은 스냅샷이라 말할 것이 없다
         String then = null;
         if (!isBlank(chapter)) {
-            if (!isBlank(row.chapterThen()) && !row.chapterThen().equals(chapter)) then = row.chapterThen();
+            then = chapterThen(chapter, row.chapterThen(), used, stale == null);
         } else if (SourcePage.of(meta) != null && !isBlank(row.pageThen()) && !row.pageThen().equals(SourcePage.of(meta))) {
             then = "p." + row.pageThen();
         }
         return new SourceRef(label, preview, row.chunkId(), row.docId(), SourcePage.raw(meta),
-                null, null, null, null, stale, false, then);
+                null, null, null, null, stale, false, then, null).withSections(used);
     }
 
     private static boolean isBlank(String s) {

@@ -113,6 +113,40 @@ class QuestionReusePositionSnapshotTest {
         assertThat(ref.pageOrSlide()).as("docx 에는 쪽이 없다").isNull();
     }
 
+    private static final String UTIL = "### 26.20 메서드: `toURLs`\n파일 배열을 URL 배열로 변환한다.\n### 26.21 메서드: `copyFileToDirectory`\n원본 파일을 지정한 디렉토리에 복사한다.";
+
+    private SourceRef reopened(String then, String now, String status, double share) {
+        jdbc.update("DELETE FROM turn_source_ref");
+        jdbc.update("DELETE FROM vec_document_chunks");
+        jdbc.update("UPDATE conversation_turns SET answer = ? WHERE id = 7", "원본 파일을 지정한 디렉토리에 복사합니다.");
+        repo.saveTurnSourceRefs(7L, "u1", "t1", List.of(new QuestionReuseRepository.SourceSnapshot("c1", "util.md_ab12cd34", "h1", share, "active", "util.md", "1", then)));
+        if (SourceRef.STALE_MODIFIED.equals(status)) repo.markSourceRefsStaleByChunkIds(List.of("c1"), status);
+        jdbc.update("INSERT INTO vec_document_chunks (spring_doc_id, content, metadata, version, doc_id, created_at) VALUES ('c1', ?, ?, 'latest', 'util.md_ab12cd34', '2026-12-29')", UTIL,
+                "{\"filename\":\"util.md\",\"chapter_no\":\"" + now + "\"}");
+        return new QuestionReuseService(repo, new DocRegistry(jdbc)).sourceRefsForTurn(7L).getFirst();
+    }
+
+    @Test
+    @DisplayName("다시 연 대화도 답변이 쓴 절을 보인다 — 저장한 것이 아니라 지금 글로 가리므로, 앞에 절이 생겨 밀렸으면 지금 번호와 그때 번호가 함께 나온다")
+    void reopenedChat_namesTheSectionUsed() {
+        SourceRef same = reopened("26.20", "26.20", "active", 0.5);
+        assertThat(same.label()).isEqualTo("util.md | ch 26.21");
+        assertThat(same.sectionTitles()).isEqualTo("메서드: copyFileToDirectory");
+        assertThat(same.positionThen()).isNull();
+
+        SourceRef moved = reopened("26.20", "26.22", "active", 0.5);
+        assertThat(moved.label()).isEqualTo("util.md | ch 26.23");
+        assertThat(moved.positionThen()).isEqualTo("26.21");
+
+        SourceRef edited = reopened("26.20", "26.22", "modified", 0.5);
+        assertThat(edited.label()).isEqualTo("util.md | ch 26.23");
+        assertThat(edited.positionThen()).as("글이 바뀐 청크는 그 안에서 얼마나 밀렸는지 모른다").isNull();
+
+        SourceRef unused = reopened("26.20", "26.22", "active", 0);
+        assertThat(unused.label()).as("답변에 쓰이지 않은 출처는 첫 절 그대로").isEqualTo("util.md | ch 26.22");
+        assertThat(unused.positionThen()).isEqualTo("26.20");
+    }
+
     @Test
     @DisplayName("앞에 슬라이드가 생겨 7쪽이 8쪽이 되면 — 이름에는 지금 쪽, 답변 당시의 쪽은 따로")
     void movedSlide_carriesBothPages() {

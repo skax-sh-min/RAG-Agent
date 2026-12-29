@@ -1,5 +1,6 @@
 package com.example.ragagent.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -19,7 +20,7 @@ import java.util.List;
  * {@code RetrievalService} skips RRF entirely.
  *
  * <p>The 5-arg constructor exists for exactly those metric-less paths, and the 8-arg one for
- * retrieval time (the answer share is attached later). Jackson always uses the canonical (12-arg)
+ * retrieval time (the answer share is attached later). Jackson always uses the canonical (13-arg)
  * one, so a record persisted before these fields existed deserializes with nulls/false.
  */
 public record SourceRef(
@@ -73,14 +74,19 @@ public record SourceRef(
          * 답변의 본문이나 그때 받아 둔 문서에는 옛 번호가 남아 있어, 같은 절이라는 것을 알려 준다. {@link #staleStatus} 처럼 대화 기록을 다시 열 때만
          * 계산하고 저장하지 않는다.
          */
-        @JsonProperty("position_then") @JsonInclude(JsonInclude.Include.NON_NULL) String positionThen
+        @JsonProperty("position_then") @JsonInclude(JsonInclude.Include.NON_NULL) String positionThen,
+        /**
+         * 청크 안에서 답변이 쓴 절({@code service.ChunkSections}) — 어림이고, 가리지 못했으면 {@code null} 이다. 있으면 {@link #label} 의 장 번호도 이 절들의
+         * 것이다. 원문 보기가 제목으로 그 자리를 찾는다.
+         */
+        @JsonProperty("sections") @JsonInclude(JsonInclude.Include.NON_EMPTY) List<UsedSection> sections
 ) {
     public static final String STALE_DELETED = "deleted";
     public static final String STALE_MODIFIED = "modified";
 
     public SourceRef(String label, String preview, String chunkId, String docId, Object pageOrSlide, Double similarity, Double retrievalShare,
                      String axisRanks, Double answerShare, String staleStatus, boolean promptExcluded) {
-        this(label, preview, chunkId, docId, pageOrSlide, similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, null);
+        this(label, preview, chunkId, docId, pageOrSlide, similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, null, null);
     }
 
     /** Metric-less sources (DB-reuse, restored history, fallback path). */
@@ -107,12 +113,29 @@ public record SourceRef(
     public SourceRef withPromptExcluded(boolean excluded) {
         if (excluded == promptExcluded) return this;
         return new SourceRef(label, preview, chunkId, docId, pageOrSlide,
-                similarity, retrievalShare, axisRanks, answerShare, staleStatus, excluded, positionThen);
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, excluded, positionThen, sections);
     }
 
     public SourceRef withPositionThen(String position) {
         return new SourceRef(label, preview, chunkId, docId, pageOrSlide,
-                similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, position);
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, position, sections);
+    }
+
+    private static final String CHAPTER = " | ch ";
+
+    /** 이름의 장 번호를 답변이 쓴 절들로 바꾼 사본 — {@code 가이드.docx | ch 26.20, 26.21}. 가리지 못했으면 그대로다. */
+    public SourceRef withSections(List<UsedSection> used) {
+        int at = label == null ? -1 : label.lastIndexOf(CHAPTER);
+        if (used == null || used.isEmpty() || at < 0) return this;
+        String shown = label.substring(0, at) + CHAPTER + used.stream().map(UsedSection::no).collect(java.util.stream.Collectors.joining(", "));
+        return new SourceRef(shown, preview, chunkId, docId, pageOrSlide,
+                similarity, retrievalShare, axisRanks, answerShare, staleStatus, promptExcluded, positionThen, List.copyOf(used));
+    }
+
+    /** 화면의 {@code data-sections} — 원문 보기가 찾을 제목들, 한 줄에 하나. 없으면 {@code null}. */
+    @JsonIgnore
+    public String sectionTitles() {
+        return sections == null || sections.isEmpty() ? null : sections.stream().map(UsedSection::title).collect(java.util.stream.Collectors.joining("\n"));
     }
 
     /**

@@ -1,12 +1,16 @@
 package com.example.ragagent.service;
 
 import com.example.ragagent.agent.AgentState;
+import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.SourceRef;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Last node of the agent graph — turn persistence has been moved to
@@ -40,7 +44,7 @@ public class FinalizeService {
             // 참여도를 붙인 '뒤에' 정렬한다 — 1순위 키가 방금 생겼기 때문.
             return state.toBuilder()
                         .sources(SourceRef.sortedForDisplay(
-                                AnswerAttribution.applyTo(sources, attribution)))
+                                withSections(state, AnswerAttribution.applyTo(sources, attribution))))
                         .build();
         } catch (Exception e) {
             // Attribution is a diagnostic. It must never be the reason a finished answer fails to
@@ -48,5 +52,16 @@ public class FinalizeService {
             log.warn("[ATTRIBUTION] 계산 실패 thread={} — 참여도 없이 진행: {}", state.threadId(), e.toString());
             return state;
         }
+    }
+
+    /** 청크의 장 번호는 첫 절의 것이다 — 답변이 쓴 절을 가릴 수 있으면 이름을 그 절들로 바꾼다({@link ChunkSections}). */
+    private static List<SourceRef> withSections(AgentState state, List<SourceRef> sources) {
+        Map<String, List<String>> sentences = AnswerAttribution.sentencesByChunk(state.answer(), state.retrievedDocs(), state.usedDocIndices());
+        Map<String, Document> docs = new HashMap<>();
+        state.retrievedDocs().forEach(d -> docs.putIfAbsent(d.getId(), d));
+        return sources.stream().map(s -> {
+            Document d = docs.get(s.chunkId());
+            return d == null ? s : s.withSections(ChunkSections.used(d.getText(), d.getMetadata().get(MetaKey.CHAPTER_NO), sentences.get(s.chunkId())));
+        }).toList();
     }
 }
