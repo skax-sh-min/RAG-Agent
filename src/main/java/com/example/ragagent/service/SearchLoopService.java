@@ -191,7 +191,7 @@ public class SearchLoopService {
                 continue;
             }
 
-            Optional<SearchQueryRewriter.Next> next = rewriter.nextQuery(req.userId(), p.threadId(), p.question(),
+            Optional<SearchQueryRewriter.Next> next = rewriter.nextQuery(req.userId(), p.threadId(), req.version(), p.question(),
                     used, ranked.stream().map(CrossEncoderReranker.Ranked::doc).toList(), p.locale());
             if (next.isEmpty()) break;
             rewriteCalls++;

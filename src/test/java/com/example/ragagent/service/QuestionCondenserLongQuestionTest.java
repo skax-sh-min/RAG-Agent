@@ -109,7 +109,7 @@ class QuestionCondenserLongQuestionTest {
         LlmRouter router = mock(LlmRouter.class);
         QuestionCondenser c = condenser(router, true);
 
-        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", longQuestion(600), Locale.KOREAN).orElseThrow();
+        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", "latest", longQuestion(600), Locale.KOREAN).orElseThrow();
 
         verify(router, never()).executeGatedWithUsage(any(TaskType.class), any(RoutingMode.class), any());
         assertThat(plan.searchQuestion()).contains(" … ").startsWith("SessionTimeoutHandler");
@@ -126,7 +126,7 @@ class QuestionCondenserLongQuestionTest {
                 .thenReturn(new LlmRouter.LlmResult("검색문: 세션 타임아웃 설정이 적용되지 않는 이유\n키워드: web.xml, KeepAliveInterval", 900, 40));
         QuestionCondenser c = condenser(router, true);
 
-        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", longQuestion(2400), Locale.KOREAN).orElseThrow();
+        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", "latest", longQuestion(2400), Locale.KOREAN).orElseThrow();
 
         assertThat(plan.searchQuestion()).isEqualTo("세션 타임아웃 설정이 적용되지 않는 이유");
         assertThat(plan.searchKeywords().split(" ")).startsWith("web.xml", "KeepAliveInterval").contains("SessionTimeoutHandler");
@@ -142,7 +142,7 @@ class QuestionCondenserLongQuestionTest {
                 .thenThrow(new RuntimeException("model down"));
         QuestionCondenser c = condenser(router, true);
 
-        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", longQuestion(2400), Locale.KOREAN).orElseThrow();
+        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", "latest", longQuestion(2400), Locale.KOREAN).orElseThrow();
 
         assertThat(plan.searchQuestion()).contains(" … ");
         assertThat(plan.searchKeywords()).contains("SessionTimeoutHandler");
@@ -155,7 +155,7 @@ class QuestionCondenserLongQuestionTest {
         LlmRouter router = mock(LlmRouter.class);
         QuestionCondenser c = condenser(router, false);
 
-        Optional<QuestionCondenser.Condensed> plan = c.prepare("u1", "t1", longQuestion(2400), Locale.KOREAN);
+        Optional<QuestionCondenser.Condensed> plan = c.prepare("u1", "t1", "latest", longQuestion(2400), Locale.KOREAN);
 
         verify(router, never()).executeGatedWithUsage(any(TaskType.class), any(RoutingMode.class), any());
         assertThat(plan).isPresent();
@@ -167,7 +167,7 @@ class QuestionCondenserLongQuestionTest {
     void emptyKeywordsStillMarkTheLongPath() {
         QuestionCondenser c = condenser(mock(LlmRouter.class), true);
 
-        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", "ㅋ ".repeat(300), Locale.KOREAN).orElseThrow();
+        QuestionCondenser.Condensed plan = c.prepare("u1", "t1", "latest", "ㅋ ".repeat(300), Locale.KOREAN).orElseThrow();
 
         assertThat(plan.searchKeywords()).isNotNull().isEmpty();
         assertThat(List.of(plan.searchQuestion())).isNotEmpty();

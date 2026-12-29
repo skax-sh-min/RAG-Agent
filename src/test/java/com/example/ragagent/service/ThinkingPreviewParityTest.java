@@ -133,11 +133,11 @@ class ThinkingPreviewParityTest {
         List<Prompt> sent = new ArrayList<>();
         routeBlockingCallsThrough(h, chain(h, server(sent, "SSE 타임아웃 설정은 어디에 있어?")), "SSE 타임아웃 설정은 어디에 있어?");
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString())).thenReturn(List.of(new MemoryRepository.Turn(
+        when(memory.getRecentTurns(anyString(), anyString(), any())).thenReturn(List.of(new MemoryRepository.Turn(
                 1, "SSE 타임아웃 설정 어떻게 바꿔?", "답변", "2026-09-03 00:00:00", "2026-09-03 00:00:01",
                 10, 10, 100, "local", 1, null, "N", null, false)));
 
-        new QuestionCondenser(h.router, memory, bundle(), h.props).condense("u", "t", "그거 어디야?", Locale.KOREAN);
+        new QuestionCondenser(h.router, memory, bundle(), h.props).condense("u", "t", "latest", "그거 어디야?", Locale.KOREAN);
 
         assertThat(sent).hasSize(1);
         ThinkingPreview.Cell previewed = h.row(ThinkingSite.CONDENSE).cell(ThinkingLevel.LOW);
@@ -154,11 +154,11 @@ class ThinkingPreviewParityTest {
         List<Prompt> sent = new ArrayList<>();
         routeBlockingCallsThrough(h, chain(h, server(sent, "x")), "x");
         MemoryService memory = mock(MemoryService.class);
-        when(memory.getRecentTurns(anyString(), anyString())).thenReturn(List.of(new MemoryRepository.Turn(
+        when(memory.getRecentTurns(anyString(), anyString(), any())).thenReturn(List.of(new MemoryRepository.Turn(
                 1, "SSE 타임아웃 설정 어떻게 바꿔?", "답변", "2026-09-03 00:00:00", "2026-09-03 00:00:01",
                 10, 10, 100, "local", 1, null, "N", null, false)));
 
-        new QuestionCondenser(h.router, memory, bundle(), h.props).condense("u", "t", "그거 어디야?", Locale.KOREAN);
+        new QuestionCondenser(h.router, memory, bundle(), h.props).condense("u", "t", "latest", "그거 어디야?", Locale.KOREAN);
 
         assertThat(maxTokensOf(sent.get(0))).isEqualTo(h.row(ThinkingSite.CONDENSE).savedCell().reservedTokens()).isEqualTo(256);
     }

@@ -72,6 +72,15 @@ class TurnPersistenceTest {
     }
 
     @Test
+    @DisplayName("턴의 문서 버전을 결과에서 읽어 적고, 요약도 그 버전으로 미리 만든다")
+    void save_recordsTheDocumentVersion() {
+        persistence.save(turn(), answered(ResponseMode.N));
+
+        verify(memoryService).saveDocVersion(42L, "v1");
+        verify(summarizer).precomputeAfterTurn("u1", "t1", "v1", 42L, Locale.KOREAN);
+    }
+
+    @Test
     @DisplayName("긴 질문(1,000자 초과)의 LLM 검색문은 이력용으로 저장된다 — 원문(question)은 그대로 기록")
     void save_longQuestion_storesTheLlmSearchSentenceForTheHistory() {
         String longQuestion = "로그를 붙여 넣는다. ".repeat(150);
@@ -122,7 +131,7 @@ class TurnPersistenceTest {
         order.verify(memoryService).saveRetrievalMetrics(eq(42L), any());
         order.verify(memoryService).saveVerification(eq(42L), any());
         order.verify(questionReuse).recordTurnSources(eq(42L), eq("u1"), eq("t1"), any(), any());
-        order.verify(summarizer).precomputeAfterTurn("u1", "t1", 42L, Locale.KOREAN);
+        order.verify(summarizer).precomputeAfterTurn("u1", "t1", "v1", 42L, Locale.KOREAN);
         // 저장된 turn id 와 요청의 질문·Direct 여부·로케일, 그리고 결과 그대로 — 대상 판정은 서비스가 한다.
         order.verify(postAnswer).afterTurn(42L, "u1", "t1", "질문", false, Locale.KOREAN, result);
     }
@@ -168,7 +177,7 @@ class TurnPersistenceTest {
         assertThat(noReuse.save(turn(), answered(ResponseMode.N))).isEqualTo(42L);
 
         verify(memoryService).saveVerification(anyLong(), any());
-        verify(summarizer).precomputeAfterTurn(anyString(), anyString(), anyLong(), any());
+        verify(summarizer).precomputeAfterTurn(anyString(), anyString(), any(), anyLong(), any());
         verify(questionReuse, never()).recordTurnSources(anyLong(), anyString(), anyString(), any(), any());
     }
 }

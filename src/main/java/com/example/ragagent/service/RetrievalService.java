@@ -691,6 +691,14 @@ public class RetrievalService {
      *                     typically has no extension, so it must never decide the citation format.
      */
     static String formatSource(Document doc, Map<String, String> displayNames) {
+        return formatSource(doc, displayNames, null);
+    }
+
+    /**
+     * @param version 이름 뒤에 붙일 문서 버전({@code 이름 (9.0) | ch 2.1.3}) — 버전이 하나뿐인 배포는 {@code null} 이고 표시가 예전과 같다
+     *                ({@link DocumentVersions#labelOf}). 큐레이션 항목에는 붙이지 않는다(문서가 아니다)
+     */
+    static String formatSource(Document doc, Map<String, String> displayNames, String version) {
         Map<String, Object> meta = doc.getMetadata();
         if ("curated_qa".equals(meta.get(MetaKey.DOC_TYPE))) {
             String at = curatedLocator(meta);
@@ -699,6 +707,7 @@ public class RetrievalService {
         String realFilename = String.valueOf(meta.getOrDefault(MetaKey.FILENAME, "unknown"));
         String docId = String.valueOf(meta.getOrDefault(MetaKey.DOC_ID, ""));
         String filename = (displayNames != null) ? displayNames.getOrDefault(docId, realFilename) : realFilename;
+        if (version != null) filename = filename + " (" + version + ")";
         String chapter = normalizeChapterNo(meta.get(MetaKey.CHAPTER_NO));
         if (chapter != null) {
             return "%s | ch %s".formatted(filename, chapter);

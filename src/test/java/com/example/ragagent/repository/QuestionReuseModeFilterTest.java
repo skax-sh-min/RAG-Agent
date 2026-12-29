@@ -67,10 +67,25 @@ class QuestionReuseModeFilterTest {
     }
 
     private List<Long> suggestionIds() {
-        return repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, 50).stream()
+        return repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, "latest", 50).stream()
                 .map(QuestionReuseRepository.CandidateTurn::turnId)
                 .sorted()
                 .toList();
+    }
+
+    @Test
+    @DisplayName("다른 문서 버전으로 답한 턴은 추천하지 않는다 — 지금 대화의 턴은 이동이라 예외다")
+    void otherDocumentVersion_isNotAReuseCandidate() {
+        insertTurn(1L, ResponseMode.N.name());
+        insertTurn(2L, ResponseMode.N.name());
+        jdbc.update("UPDATE conversation_turns SET doc_version = '10.0' WHERE id = 2");
+
+        assertThat(suggestionIds()).containsExactly(1L);
+        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, "10.0", 50))
+                .extracting(QuestionReuseRepository.CandidateTurn::turnId, QuestionReuseRepository.CandidateTurn::docVersion)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(2L, "10.0"));
+        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", "t1", "10.0", 50)).hasSize(2);
+        assertThat(repo.findTurnForReuse(2L).docVersion()).isEqualTo("10.0");
     }
 
     @Test
@@ -146,7 +161,7 @@ class QuestionReuseModeFilterTest {
     }
 
     private List<Long> suggestionIdsInOrder(String userId, String threadId) {
-        return repo.findSuggestionCandidates(List.of("sqlite"), userId, threadId, 50).stream()
+        return repo.findSuggestionCandidates(List.of("sqlite"), userId, threadId, "latest", 50).stream()
                 .map(QuestionReuseRepository.CandidateTurn::turnId)
                 .toList();
     }
@@ -200,7 +215,7 @@ class QuestionReuseModeFilterTest {
         assertThat(forReuse).isNotNull();
         assertThat(forReuse.answer()).isEqualTo("원본 답변");
 
-        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, 50))
+        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, "latest", 50))
                 .extracting(QuestionReuseRepository.CandidateTurn::answer)
                 .containsOnly("원본 답변");
 
@@ -239,7 +254,7 @@ class QuestionReuseModeFilterTest {
         assertThat(plain.selectedTags()).isEqualTo("policy,billing");
 
         // 추천 목록도 같은 열을 싣는다.
-        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, 50))
+        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, "latest", 50))
                 .extracting(QuestionReuseRepository.CandidateTurn::selectedTags)
                 .containsOnly("policy,billing");
     }
@@ -273,7 +288,7 @@ class QuestionReuseModeFilterTest {
         activeSource(3L, "u1", "t-c");
         activeSource(4L, "u1", "t-d");
 
-        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, 50))
+        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", null, "latest", 50))
                 .extracting(QuestionReuseRepository.CandidateTurn::turnId)
                 .containsExactly(4L);
         assertThat(repo.findTurnForReuse(1L)).isNull();
@@ -282,7 +297,7 @@ class QuestionReuseModeFilterTest {
         assertThat(repo.findTurnForReuse(4L)).isNotNull();
 
         // 현재 대화의 Direct 턴은 여전히 목록에 오른다 — 재사용이 아니라 그 자리로의 이동이므로.
-        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", "t-a", 50))
+        assertThat(repo.findSuggestionCandidates(List.of("sqlite"), "u1", "t-a", "latest", 50))
                 .extracting(QuestionReuseRepository.CandidateTurn::turnId)
                 .containsExactly(1L, 4L);
     }
@@ -337,7 +352,7 @@ class QuestionReuseModeFilterTest {
     }
 
     private List<Long> idsFor(List<String> keywords) {
-        return repo.findSuggestionCandidates(keywords, "u1", null, 50).stream()
+        return repo.findSuggestionCandidates(keywords, "u1", null, "latest", 50).stream()
                 .map(QuestionReuseRepository.CandidateTurn::turnId)
                 .sorted()
                 .toList();

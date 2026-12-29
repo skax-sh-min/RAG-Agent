@@ -52,7 +52,7 @@ class AnswerSnapshotTest {
         ClassifierService classifier = mock(ClassifierService.class);
         ConversationSummarizerService summarizer = mock(ConversationSummarizerService.class);
 
-        when(memory.getHistory(any(), any())).thenReturn("");
+        when(memory.getHistory(any(), any(), any())).thenReturn("");
         when(classifier.classifyOnly(any(), any())).thenReturn(c.given().questionType());
         when(agentGraph.run(any())).thenReturn(buildAgentState(c));
 

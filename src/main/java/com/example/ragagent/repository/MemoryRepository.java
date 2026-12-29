@@ -16,12 +16,15 @@ public interface MemoryRepository {
      * ({@code HistoryPolicy.renderAnswer}). 요약 경로
      * ({@code ConversationSummarizerService.buildContext})가 같은 값을 같은 규칙으로 쓰므로,
      * 두 경로가 캐시 유무에 따라 다른 맥락을 만들지 않는다.
+     *
+     * @param version 이 문서 버전으로 답한 턴만 싣는다(DOCUMENT_VERSION_DESIGN §6.1). 화면의 대화는 버전이 하나라 걸러지는 것이 없고, 한
+     *                {@code thread_id} 에 버전을 섞어 보내는 REST 요청에서만 달라진다 — 앞 버전의 답변이 다음 답변에 섞이지 않게 한다
      */
-    String getHistory(String userId, String threadId, int maxChars, boolean askingDirect);
+    String getHistory(String userId, String threadId, String version, int maxChars, boolean askingDirect);
 
     /** RAG 턴 기준 — §10.13 이전과 동작이 같다. */
-    default String getHistory(String userId, String threadId, int maxChars) {
-        return getHistory(userId, threadId, maxChars, false);
+    default String getHistory(String userId, String threadId, String version, int maxChars) {
+        return getHistory(userId, threadId, version, maxChars, false);
     }
 
     /** Returns the generated turn id (conversation_turns.id). {@code responseMode}: the turn's
@@ -91,16 +94,16 @@ public interface MemoryRepository {
      * Same as {@link #getTurns}, but capped to the most recent {@code app.memory.fetch-limit-turns}
      * (the same bound {@link #getHistory} applies) — for callers that feed turns into an LLM call
      * (e.g. summarization) and must not let cost grow unbounded with conversation length. Still
-     * returned in chronological order (oldest first).
+     * returned in chronological order (oldest first). {@code version} — {@link #getHistory} 와 같다.
      */
-    List<Turn> getRecentTurns(String userId, String threadId);
+    List<Turn> getRecentTurns(String userId, String threadId, String version);
 
     /**
      * 이력에 실릴 <b>가장 최근 턴</b> — 싫어요 턴은 건너뛴다({@link #getHistory} 와 같은 제외). §6.30 칸 4 가 직전 턴의 답변을
      * 요약으로 바꿀 때, 이력 문자열에는 없는 원문(Direct 답변은 {@code ## 요약} 을 뗀 본문으로 실린다)을 여기서 읽는다.
      */
-    default Optional<Turn> getLastTurn(String userId, String threadId) {
-        List<Turn> recent = getRecentTurns(userId, threadId);
+    default Optional<Turn> getLastTurn(String userId, String threadId, String version) {
+        List<Turn> recent = getRecentTurns(userId, threadId, version);
         for (int i = recent.size() - 1; i >= 0; i--) {
             if (!"DISLIKE".equals(recent.get(i).feedback())) return Optional.of(recent.get(i));
         }
@@ -110,7 +113,7 @@ public interface MemoryRepository {
     /**
      * 이 턴 <b>앞의</b> 질문들 — 같은 대화에서 {@code turnId} 보다 먼저 저장된 것 가운데 최근 {@code limit} 개,
      * 오래된 것부터. 답변 뒤 질문 다듬기의 재료다: 방금 끝난 턴이면 "직전 질문들"이다 — {@link #getRecentTurns} 는 대화의 <em>마지막</em>
-     * 턴들이라, 대화 중간의 턴 기준으로 읽으려면 이 조회가 필요하다.
+     * 턴들이라, 대화 중간의 턴 기준으로 읽으려면 이 조회가 필요하다. 이 턴과 문서 버전이 같은 턴만 본다.
      */
     List<String> findQuestionsBefore(String userId, String threadId, long turnId, int limit);
 
@@ -218,6 +221,9 @@ public interface MemoryRepository {
      * UPDATE 다: 값은 저장 시점에 알지만 켠 턴에만 필요해, 오버로드가 넷인 {@code addTurn} 의 시그니처를 다시 넓히지 않는다.
      */
     void markHistoryExcluded(long turnId);
+
+    /** 이 턴의 답변을 만든 문서 버전을 적는다(V22 {@code doc_version}) — 이력·요약·답변 재사용이 이 값으로 턴을 고른다. */
+    void saveDocVersion(long turnId, String version);
 
     /**
      * 답변 아래 추가 질문을 저장한다(V8 {@code thread_follow_up}) — 대화마다 <b>마지막 답변의 것 한 벌</b>만 둔다.

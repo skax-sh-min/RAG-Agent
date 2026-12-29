@@ -68,7 +68,7 @@ class SearchQueryRewriterTest {
 
     private SearchQueryRewriter rewriter(LlmRouter router, String history) {
         QuestionCondenser condenser = mock(QuestionCondenser.class);
-        when(condenser.buildMaterial(any(), any())).thenReturn(history);
+        when(condenser.buildMaterial(any(), any(), any())).thenReturn(history);
         return new SearchQueryRewriter(router, condenser, realBundle(), props());
     }
 
@@ -78,7 +78,7 @@ class SearchQueryRewriterTest {
         ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
         SearchQueryRewriter r = rewriter(routerReturning("{\"nextQuery\": \"IBatchContext 처리일자 PROC_DATE\"}", prompt), "");
 
-        Optional<SearchQueryRewriter.Next> next = r.nextQuery("u", "t", "처리일자는 어떻게 꺼내?",
+        Optional<SearchQueryRewriter.Next> next = r.nextQuery("u", "t", "latest", "처리일자는 어떻게 꺼내?",
                 List.of("처리일자는 어떻게 꺼내?"), List.of(new Document("무관한 문서")), Locale.KOREAN);
 
         assertThat(next).isPresent();
@@ -94,7 +94,7 @@ class SearchQueryRewriterTest {
             ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
             SearchQueryRewriter r = rewriter(routerReturning("{\"nextQuery\": \"x y\"}", prompt), "- 앞 질문입니다");
             String longDoc = "가".repeat(400);
-            r.nextQuery("u", "t", "메타 로더는?", List.of("메타 로더는?", "이미 쓴 두 번째"),
+            r.nextQuery("u", "t", "latest", "메타 로더는?", List.of("메타 로더는?", "이미 쓴 두 번째"),
                     List.of(new Document(longDoc), new Document("두번째 문서"), new Document("세번째"), new Document("넷째는 안 들어간다")),
                     locale);
 
@@ -117,7 +117,7 @@ class SearchQueryRewriterTest {
         LlmRouter router = routerReturning("{\"nextQuery\": \"새 검색어\"}", prompt);
         SearchQueryRewriter r = rewriter(router, "");
 
-        r.nextQuery("u", "t", "질문", List.of("질문"), List.of(), Locale.KOREAN);
+        r.nextQuery("u", "t", "latest", "질문", List.of("질문"), List.of(), Locale.KOREAN);
 
         assertThat(ThinkingControl.siteOf(prompt.getValue())).isEqualTo(ThinkingSite.CONDENSE);
         org.mockito.Mockito.verify(router).executeGatedWithUsage(
@@ -131,7 +131,7 @@ class SearchQueryRewriterTest {
         SearchQueryRewriter r = rewriter(routerReturning("{\"nextQuery\": \"Meta  Loader\"}",
                 ArgumentCaptor.forClass(Prompt.class)), "");
 
-        assertThat(r.nextQuery("u", "t", "q", List.of("q", "meta loader"), List.of(), Locale.KOREAN)).isEmpty();
+        assertThat(r.nextQuery("u", "t", "latest", "q", List.of("q", "meta loader"), List.of(), Locale.KOREAN)).isEmpty();
     }
 
     @Test
@@ -141,7 +141,7 @@ class SearchQueryRewriterTest {
         when(router.executeGatedWithUsage(any(TaskType.class), any(RoutingMode.class), any()))
                 .thenThrow(new IllegalStateException("All providers exhausted"));
 
-        assertThat(rewriter(router, "").nextQuery("u", "t", "q", List.of("q"), List.of(), Locale.KOREAN)).isEmpty();
+        assertThat(rewriter(router, "").nextQuery("u", "t", "latest", "q", List.of("q"), List.of(), Locale.KOREAN)).isEmpty();
     }
 
     @Test

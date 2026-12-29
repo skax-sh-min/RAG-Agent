@@ -5,6 +5,7 @@ import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.model.MetaKey;
 import com.example.ragagent.model.SourceRef;
 import com.example.ragagent.model.UtcTime;
+import com.example.ragagent.repository.CuratedQaRepository;
 import com.example.ragagent.repository.QuestionReuseRepository;
 import com.example.ragagent.security.GuestIdentityResolver;
 import com.fasterxml.jackson.annotation.JsonValue;
@@ -92,6 +93,22 @@ public class QuestionReuseService {
                 .maximumSize(INVALID_TURN_CACHE_MAX)
                 .ticker(ticker)
                 .build();
+    }
+
+    /** 큐레이션 항목의 적용 버전 — 세터 주입(생성자를 테스트가 직접 부른다). 없으면 모든 버전에 쓰는 것으로 본다. */
+    private CuratedQaRepository curatedRepository;
+
+    @Autowired(required = false)
+    public void setCuratedRepository(CuratedQaRepository curatedRepository) {
+        this.curatedRepository = curatedRepository;
+    }
+
+    /** 버전이 둘 이상인 배포에서만 출처 이름에 버전을 붙인다 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
     }
 
     /** 최근 검증에 떨어져 다음 추천에서 검증 없이 건너뛰는 턴인가 (테스트 관찰용). */
@@ -244,8 +261,9 @@ public class QuestionReuseService {
      *
      * @param threadId 지금 열려 있는 대화. {@code null}/공백이면 어떤 항목도 현재 대화로 분류되지
      *                 않는다(REST 호출)
+     * @param version  지금 대화의 문서 버전 — 같은 버전으로 답한 턴만 재사용 후보가 된다
      */
-    public List<Suggestion> suggest(String userId, String threadId, String q, int limit) {
+    public List<Suggestion> suggest(String userId, String threadId, String version, String q, int limit) {
         String query = q == null ? "" : q.strip();
         if (query.length() > SUGGEST_MAX_QUERY_CHARS) query = query.substring(0, SUGGEST_MAX_QUERY_CHARS).strip();
         if (query.length() < 2) return List.of();
@@ -257,7 +275,7 @@ public class QuestionReuseService {
 
         int fetch = Math.max(limit * 4, 20);
         List<QuestionReuseRepository.CandidateTurn> candidates =
-                repository.findSuggestionCandidates(keywords, userId, threadId, fetch);
+                repository.findSuggestionCandidates(keywords, userId, threadId, version, fetch);
 
         List<Suggestion> out = new ArrayList<>();
         Set<String> seenQuestions = new LinkedHashSet<>();
@@ -270,7 +288,7 @@ public class QuestionReuseService {
             Origin origin = originOf(c, userId, threadId);
             if (origin != Origin.THREAD) {
                 if (isRecentlyInvalid(c.turnId())) continue;
-                ValidationResult valid = validateTurn(c.turnId());
+                ValidationResult valid = validateTurn(c.turnId(), version);
                 if (!valid.reusable()) {
                     recentlyInvalidTurns.put(c.turnId(), Boolean.TRUE);
                     continue;
@@ -302,8 +320,12 @@ public class QuestionReuseService {
         return sameUser ? Origin.MINE : Origin.OTHERS;
     }
 
-    /** 추천 항목 하나를 재사용할 수 있는가 — 범위는 {@link #suggest} 와 같이 언제나 공유다(누구의 턴이든). */
-    public ReuseLookup reuseLookup(long turnId) {
+    /**
+     * 추천 항목 하나를 재사용할 수 있는가 — 범위는 {@link #suggest} 와 같이 언제나 공유다(누구의 턴이든).
+     *
+     * @param version 재사용하려는 대화의 문서 버전 — 목록을 본 뒤 버전이 바뀌었을 수 있어 누를 때 한 번 더 본다
+     */
+    public ReuseLookup reuseLookup(long turnId, String version) {
         QuestionReuseRepository.CandidateTurn turn = repository.findTurnForReuse(turnId);
         if (turn == null) {
             return ReuseLookup.notReusable("선택한 항목을 찾을 수 없거나 접근 권한이 없습니다.", null);
@@ -312,7 +334,10 @@ public class QuestionReuseService {
         // 설정해?"가 새 대화에 그대로 박혀 그 대화의 기록이 의미를 잃는다 — 다른 대화에서는 지시 대상이 없다.
         // 재사용이 안 돼 일반 질의로 떨어질 때도 같은 문장을 보낸다(사용자가 고른 것이 그 문장이다).
         String question = turn.displayQuestion();
-        ValidationResult valid = validateTurn(turn.turnId());
+        if (turn.docVersion() != null && !turn.docVersion().equals(version)) {
+            return ReuseLookup.notReusable(OTHER_VERSION, question);
+        }
+        ValidationResult valid = validateTurn(turn.turnId(), version);
         if (!valid.reusable()) {
             recentlyInvalidTurns.put(turn.turnId(), Boolean.TRUE);
             return ReuseLookup.notReusable(valid.reason(), question);
@@ -387,8 +412,11 @@ public class QuestionReuseService {
      * <p>참여도를 아는 행이 하나도 없으면(컬럼 추가 이전 기록, 귀속이 {@code Method.NONE}으로
      * 끝난 턴) 예전처럼 전체 출처를 검증한다 — 모르는 상태에서 좁히면 조용히 느슨해지므로,
      * 폴백은 항상 엄격한 쪽이어야 한다.
+     *
+     * <p>근거 청크가 지금 {@code version} 의 검색 범위에 없어도(문서를 다른 버전으로 옮겼거나 큐레이션 항목의 적용 버전을 바꿨을 때)
+     * 재사용하지 않는다 — 같은 질문을 지금 다시 하면 그 근거를 쓰지 않는다.
      */
-    public ValidationResult validateTurn(long turnId) {
+    public ValidationResult validateTurn(long turnId, String version) {
         List<QuestionReuseRepository.SourceSnapshot> all = repository.findAllSourceRefs(turnId);
         if (all.isEmpty()) {
             return ValidationResult.invalid("출처 청크가 없어 재사용할 수 없습니다.");
@@ -421,7 +449,27 @@ public class QuestionReuseService {
                 return ValidationResult.invalid("청크 내용이 변경되어 기존 답변을 재사용할 수 없습니다.");
             }
         }
-        return ValidationResult.ok();
+        return outsideVersion(scope, ids, version) ? ValidationResult.invalid(OTHER_VERSION) : ValidationResult.ok();
+    }
+
+    private static final String OTHER_VERSION = "다른 버전의 문서로 만든 답변이라 재사용할 수 없습니다.";
+
+    /** 근거 가운데 지금 {@code version} 의 검색에 나오지 않는 청크가 있는가. */
+    private boolean outsideVersion(List<QuestionReuseRepository.SourceSnapshot> scope, Set<String> chunkIds, String version) {
+        Map<String, String> byChunk = repository.currentChunkVersions(chunkIds);
+        Set<Long> curatedRows = new LinkedHashSet<>();
+        for (QuestionReuseRepository.SourceSnapshot ref : scope) {
+            String at = byChunk.get(ref.chunkId());
+            if (at == null || at.isBlank()) continue;   // 위치를 모른다 — 해시가 맞았으므로 여기서 막지 않는다
+            if (CuratedQaService.CURATED_VERSION.equals(at)) {
+                CuratedQaService.rowIdOf(ref.docId()).ifPresent(curatedRows::add);
+            } else if (!at.equals(version)) {
+                return true;
+            }
+        }
+        if (curatedRows.isEmpty() || curatedRepository == null) return false;
+        return curatedRepository.scopesOf(curatedRows).values().stream()
+                .anyMatch(stored -> !DocumentVersions.scopeCovers(stored, version));
     }
 
     static boolean isDirectiveOnlyQuestion(String q) {
@@ -483,7 +531,7 @@ public class QuestionReuseService {
         if (chapter != null && !chapter.isBlank() && !"null".equalsIgnoreCase(chapter)) {
             meta.put(MetaKey.CHAPTER_NO, chapter);
         }
-        String label = RetrievalService.formatSource(new Document("", meta), displayNames);
+        String label = RetrievalService.formatSource(new Document("", meta), displayNames, versions.labelOf(row.docVersion()));
         // Same 요약/참고 stripping as the live-session preview (RetrievalService.previewSource) —
         // otherwise a curated hit's preview flips a "## 요약" section in and out depending only on
         // whether that answer was short enough to embed as a single vector.

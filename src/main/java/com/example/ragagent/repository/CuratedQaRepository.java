@@ -281,6 +281,18 @@ public class CuratedQaRepository {
                 ROW_MAPPER, limit, offset);
     }
 
+    /**
+     * 적용 버전이 정해진 항목만 — id → 저장된 값({@code DocumentVersions.parseScope}). 여기 없는 항목은 모든 버전에 쓴다.
+     */
+    public java.util.Map<Long, String> scopesOf(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return java.util.Map.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        java.util.Map<Long, String> out = new java.util.HashMap<>();
+        jdbc.query("SELECT id, doc_versions FROM curated_qa WHERE doc_versions IS NOT NULL AND id IN (" + placeholders + ")",
+                rs -> { out.put(rs.getLong("id"), rs.getString("doc_versions")); }, ids.toArray());
+        return out;
+    }
+
     /** §10.10 embedding-fallback — marks a row's last embed attempt as failed (both the full-text
      *  and core-sections-only attempts errored out). Surfaced as a badge in chat.html (owner) and
      *  the /admin curated panel. */

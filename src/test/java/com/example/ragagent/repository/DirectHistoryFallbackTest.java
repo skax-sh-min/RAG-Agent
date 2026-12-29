@@ -73,7 +73,7 @@ class DirectHistoryFallbackTest {
     void askingDirect_keepsADirectAnswerWhole() {
         addDirectTurn("첫 질문", DN_ANSWER, "N");
 
-        assertThat(repo.getHistory(UID, TID, 100_000, true)).contains(DN_ANSWER);
+        assertThat(repo.getHistory(UID, TID, "latest", 100_000, true)).contains(DN_ANSWER);
     }
 
     @Test
@@ -81,7 +81,7 @@ class DirectHistoryFallbackTest {
     void askingDirect_stripsSummaryAndReferences() {
         addTurn("첫 질문", RAG_ANSWER, "N");
 
-        assertThat(repo.getHistory(UID, TID, 100_000, true))
+        assertThat(repo.getHistory(UID, TID, "latest", 100_000, true))
                 .contains("자세한 본문입니다.")
                 .doesNotContain("## 요약", "한 줄 요약", "## 참고", "파일.docx");
     }
@@ -91,7 +91,7 @@ class DirectHistoryFallbackTest {
     void askingDirect_summaryOnlyTurn() {
         addTurn("첫 질문", "## 요약\n짧은 요약.", "S");
 
-        assertThat(repo.getHistory(UID, TID, 100_000, true))
+        assertThat(repo.getHistory(UID, TID, "latest", 100_000, true))
                 .contains("짧은 요약.").doesNotContain("## 요약");
     }
 
@@ -101,7 +101,7 @@ class DirectHistoryFallbackTest {
         addTurn("첫 질문", RAG_ANSWER, "N");
 
         // 예전과 같이 '## 요약' 만 들어간다(폴백 경로도 이제 그 규칙을 읽는다).
-        String rendered = repo.getHistory(UID, TID, 100_000, false);
+        String rendered = repo.getHistory(UID, TID, "latest", 100_000, false);
         assertThat(rendered).contains("한 줄 요약.").doesNotContain("자세한 본문입니다.");
     }
 
@@ -117,7 +117,7 @@ class DirectHistoryFallbackTest {
             addTurn("첫 질문", RAG_ANSWER, "N", previousWasDirect);
 
             for (boolean askingDirect : new boolean[]{true, false}) {
-                assertThat(repo.getHistory(UID, TID, 100_000, askingDirect))
+                assertThat(repo.getHistory(UID, TID, "latest", 100_000, askingDirect))
                         .as("askingDirect=%s previousWasDirect=%s", askingDirect, previousWasDirect)
                         .isEqualTo("Q: 첫 질문\nA: " + HistoryPolicy.renderAnswer(
                                 RAG_ANSWER, "N", askingDirect, previousWasDirect));
@@ -130,7 +130,7 @@ class DirectHistoryFallbackTest {
     void askingRag_previousDirectTurn_keepsTheBody() {
         addDirectTurn("첫 질문", DN_ANSWER, "N");
 
-        assertThat(repo.getHistory(UID, TID, 100_000, false)).contains(DN_ANSWER);
+        assertThat(repo.getHistory(UID, TID, "latest", 100_000, false)).contains(DN_ANSWER);
     }
 
     @Test
@@ -141,7 +141,7 @@ class DirectHistoryFallbackTest {
         SqliteMemoryRepository capped = new SqliteMemoryRepository(jdbc, props);
         for (int i = 1; i <= 8; i++) addTurn("질문" + i, "## 요약\n답변" + i, "N");
 
-        String history = capped.getHistory(UID, TID, 100_000, false);
+        String history = capped.getHistory(UID, TID, "latest", 100_000, false);
 
         assertThat(history).contains("질문4", "질문5", "질문6", "질문7", "질문8")
                 .doesNotContain("질문1", "질문2", "질문3");
@@ -152,7 +152,7 @@ class DirectHistoryFallbackTest {
     void defaultOverloadStaysOnTheRagRule() {
         addTurn("첫 질문", RAG_ANSWER, "N");
 
-        assertThat(repo.getHistory(UID, TID, 100_000))
-                .isEqualTo(repo.getHistory(UID, TID, 100_000, false));
+        assertThat(repo.getHistory(UID, TID, "latest", 100_000))
+                .isEqualTo(repo.getHistory(UID, TID, "latest", 100_000, false));
     }
 }

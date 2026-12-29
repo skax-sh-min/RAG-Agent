@@ -104,7 +104,7 @@ class RetrievalServiceSearchLoopTest {
 
     private void rewritesTo(String... queries) {
         org.mockito.stubbing.OngoingStubbing<Optional<SearchQueryRewriter.Next>> chain = null;
-        var stub = when(rewriter.nextQuery(anyString(), anyString(), anyString(), anyList(), anyList(), any()));
+        var stub = when(rewriter.nextQuery(anyString(), anyString(), any(), anyString(), anyList(), anyList(), any()));
         for (String q : queries) {
             Optional<SearchQueryRewriter.Next> next = Optional.of(new SearchQueryRewriter.Next(q, 200, 20));
             chain = (chain == null) ? stub.thenReturn(next) : chain.thenReturn(next);
@@ -166,7 +166,7 @@ class RetrievalServiceSearchLoopTest {
         AgentState out = svc.execute(state(1));
 
         verify(ragService, times(1)).searchBatch(anyString(), any(), anyString(), anyInt());
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
         assertThat(out.retrievalWarnings()).doesNotContain(RetrievalService.LOW_RELEVANCE_WARNING);
         // 재시도 증가분(+1)은 그대로 최종 컷 위에 더해진다
         assertThat(out.retrievedDocs()).hasSize(CUT + 1);
@@ -180,7 +180,7 @@ class RetrievalServiceSearchLoopTest {
 
         AgentState out = svc.execute(state(0));
 
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
         assertThat(out.retrievalWarnings()).contains(RetrievalService.LOW_RELEVANCE_WARNING);
     }
 
@@ -192,7 +192,7 @@ class RetrievalServiceSearchLoopTest {
 
         AgentState out = svc.execute(state(0));
 
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
         verify(ragService, times(1)).searchBatch(anyString(), any(), anyString(), anyInt());
         assertThat(out.retrievalWarnings()).doesNotContain(RetrievalService.LOW_RELEVANCE_WARNING);
         assertThat(out.retrievedDocs()).hasSize(10);
@@ -204,10 +204,10 @@ class RetrievalServiceSearchLoopTest {
         topScores(Map.of("질문", 0.5, "다른 표현", 4.0));
         rewritesTo("다른 표현");
         svc.execute(state(0));
-        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any());
+        verify(rewriter, never()).nextQuery(any(), any(), any(), any(), any(), any(), any());
 
         when(props.searchRerankMinScoreSafe()).thenReturn(1.0);
         svc.execute(state(0));
-        verify(rewriter, times(1)).nextQuery(any(), eq("t1"), eq("질문"), anyList(), anyList(), any());
+        verify(rewriter, times(1)).nextQuery(any(), eq("t1"), any(), eq("질문"), anyList(), anyList(), any());
     }
 }

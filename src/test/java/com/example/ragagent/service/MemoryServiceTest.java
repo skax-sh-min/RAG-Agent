@@ -41,9 +41,9 @@ class MemoryServiceTest {
     void budget_derivedAsHalfOfMaxTokens() {
         MemoryService service = new MemoryService(repository, propsWithMaxTokens(8000));
 
-        service.getHistory("u1", "t1");
+        service.getHistory("u1", "t1", "latest");
 
-        verify(repository).getHistory("u1", "t1", 4000);
+        verify(repository).getHistory("u1", "t1", "latest", 4000);
     }
 
     @Test
@@ -51,9 +51,9 @@ class MemoryServiceTest {
     void budget_hasFloorOf1000Chars() {
         MemoryService service = new MemoryService(repository, propsWithMaxTokens(100));
 
-        service.getHistory("u1", "t1");
+        service.getHistory("u1", "t1", "latest");
 
-        verify(repository).getHistory(eq("u1"), eq("t1"), eq(1000));
+        verify(repository).getHistory("u1", "t1", "latest", 1000);
     }
 
     // ── §10.13 이 턴의 예산 ──────────────────────────────────────────────────

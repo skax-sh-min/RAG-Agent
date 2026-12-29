@@ -45,7 +45,7 @@ public record ChatForm(
      * 파생되기 때문</b>이다 — 설정 조회가 필요 없으므로 레코드가 스스로 답할 수 있고, HTMX 폼과
      * SSE 가 이 값 객체를 공유하므로 한 번만 적으면 된다. (설정에 의존하는 가드는 레코드가 답할 수
      * 없어 컨트롤러에 있다 — {@code SettingsService.effectiveResponseMode()} 를 부르는
-     * {@code normalizeResponseMode()}/{@code withAvailableResponseMode()}.)
+     * {@code normalize()} 둘.)
      * {@code AgentGraph} 에도 같은 성질을 묻는 가드가 있지만
      * 그쪽은 그래프 자신의 정합성 보장(널 프롬프트 키 방어)이고, 이쪽은 저장되는 값까지 N으로
      * 맞춘다 — 안 그러면 화면·DB의 {@code response_mode} 는 C인데 실제로는 N으로 답한 턴이 된다.

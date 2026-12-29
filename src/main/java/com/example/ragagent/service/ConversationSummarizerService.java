@@ -82,8 +82,9 @@ public class ConversationSummarizerService {
     // Bounded to the most recently used threads — access-order LinkedHashMap; cacheSummary() evicts the
     // least-recently-used entries beyond the current max-cached-threads.
     // 키에 사용자가 든다 — 대화 id 만으로는 유일하지 않다: thread_id 를 보내지 않은 REST 요청은 전부 "default" 라, 사용자를 빼면
-    // 한 사람의 요약이 다른 사람의 프롬프트에 실린다.
-    private record Key(String userId, String threadId) {}
+    // 한 사람의 요약이 다른 사람의 프롬프트에 실린다. 문서 버전도 든다 — 한 대화 id 에 버전을 섞어 보내는 REST 요청에서 앞 버전의 요약이
+    // 다른 버전의 답변에 실리지 않게.
+    private record Key(String userId, String threadId, String version) {}
     private final Map<Key, CachedSummary> summaryCache;
     // 같은 스레드의 precompute 를 TTL 동안 한 번으로 줄이는 표시. 항목은 TTL 이 지나면 쓸모가 없으므로 그때 사라진다 —
     // 예전의 ConcurrentHashMap 은 대화마다 마지막 항목이 영원히 남았고, 그 키는 게스트에게 열린
@@ -141,9 +142,9 @@ public class ConversationSummarizerService {
      * cold-start safety net (e.g. reopening an old thread whose cache was never warmed) now that
      * {@link #precomputeAfterTurn} is the primary trigger — see there.
      */
-    public void precompute(String userId, String threadId, Locale locale) {
+    public void precompute(String userId, String threadId, String version, Locale locale) {
         try (RunningWork.Token ignored = runningWork.begin(RunningWork.Kind.AFTER_ANSWER)) {
-            precompute(userId, threadId, null, locale);
+            precompute(userId, threadId, version, null, locale);
         }
     }
 
@@ -162,18 +163,19 @@ public class ConversationSummarizerService {
      * user marks this exact turn DISLIKE while the LLM summarization call is still in flight —
      * see the dislike check there.
      */
-    public void precomputeAfterTurn(String userId, String threadId, Long turnId, Locale locale) {
-        invalidate(userId, threadId);
+    public void precomputeAfterTurn(String userId, String threadId, String version, Long turnId, Locale locale) {
+        invalidate(userId, threadId, version);
         Thread.ofVirtual().start(MdcPropagation.wrap(
-                runningWork.tracked(RunningWork.Kind.AFTER_ANSWER, () -> precompute(userId, threadId, turnId, locale))));
+                runningWork.tracked(RunningWork.Kind.AFTER_ANSWER, () -> precompute(userId, threadId, version, turnId, locale))));
     }
 
     /** Package-private for unit testing (bypasses the {@link #precomputeAfterTurn} background thread). */
-    void precompute(String userId, String threadId, Long turnId, Locale locale) {
+    void precompute(String userId, String threadId, String version, Long turnId, Locale locale) {
+        Key key = new Key(userId, threadId, version);
         // 확인과 기록을 한 번에 — 두 요청이 동시에 와도 하나만 지나간다(TTL 이 지난 항목은 캐시가 없는 것으로 본다).
-        if (lastPrecomputeAt.asMap().putIfAbsent(new Key(userId, threadId), System.currentTimeMillis()) != null) return;
+        if (lastPrecomputeAt.asMap().putIfAbsent(key, System.currentTimeMillis()) != null) return;
 
-        List<MemoryRepository.Turn> turns = dedupeTurns(memoryService.getRecentTurns(userId, threadId));
+        List<MemoryRepository.Turn> turns = dedupeTurns(memoryService.getRecentTurns(userId, threadId, version));
         if (turns.isEmpty()) return;
 
         // 요약과 [Recent] 는 서로 겹치지 않게 나눈다: 뒤쪽 recentRawTurns 개는 buildContext() 가
@@ -212,7 +214,7 @@ public class ConversationSummarizerService {
                 return;
             }
 
-            cacheSummary(new Key(userId, threadId), new CachedSummary(truncate(summary), rawTurns));
+            cacheSummary(key, new CachedSummary(truncate(summary), rawTurns));
             log.debug("[SUMMARY] precomputed thread={} summaryChars={}", threadId, summary.length());
         } catch (Exception e) {
             // LOCAL provider missing/unavailable/timed out — leave no cache entry, caller falls back.
@@ -349,8 +351,8 @@ public class ConversationSummarizerService {
      * strategy {@code MemoryRepository.getHistory()} uses), so the summary path can never send a
      * larger context to the LLM than the fallback path.
      */
-    public String buildContext(String userId, String threadId) {
-        return buildContext(userId, threadId, memoryService.maxConversationChars(), false);
+    public String buildContext(String userId, String threadId, String version) {
+        return buildContext(userId, threadId, version, memoryService.maxConversationChars(), false);
     }
 
     /**
@@ -361,8 +363,8 @@ public class ConversationSummarizerService {
      * {@link HistoryPolicy#renderAnswer} 참고. 폴백 경로({@code MemoryRepository.getHistory})가
      * 같은 두 값을 같은 규칙으로 쓴다.
      */
-    public String buildContext(String userId, String threadId, int budgetChars, boolean askingDirect) {
-        CachedSummary cached = summaryCache.get(new Key(userId, threadId));
+    public String buildContext(String userId, String threadId, String version, int budgetChars, boolean askingDirect) {
+        CachedSummary cached = summaryCache.get(new Key(userId, threadId, version));
         if (cached == null) return null;
         String summary = cached.text();
 
@@ -371,7 +373,7 @@ public class ConversationSummarizerService {
         // 들어간다. UI 가 "다음 대화 컨텍스트에서 제외"라고 약속한 것의 정반대이고, 원본 폴백
         // 경로(getHistory() 의 WHERE feedback <> 'DISLIKE')와도 어긋난다. 게다가 RAG 답변은
         // 2~3천 자라 그 한 건이 아래 문자 예산을 통째로 먹고 정상 턴을 밀어낸다.
-        List<MemoryRepository.Turn> turns = dedupeTurns(memoryService.getRecentTurns(userId, threadId));
+        List<MemoryRepository.Turn> turns = dedupeTurns(memoryService.getRecentTurns(userId, threadId, version));
         if (turns.isEmpty()) return null;
 
         int budget = budgetChars;
@@ -430,9 +432,10 @@ public class ConversationSummarizerService {
     }
 
     /** Call after a new turn is persisted so the next precompute regenerates a fresh summary. */
-    public void invalidate(String userId, String threadId) {
-        summaryCache.remove(new Key(userId, threadId));
-        lastPrecomputeAt.invalidate(new Key(userId, threadId));
+    public void invalidate(String userId, String threadId, String version) {
+        Key key = new Key(userId, threadId, version);
+        summaryCache.remove(key);
+        lastPrecomputeAt.invalidate(key);
     }
 
     // Normalizes + keeps only the latest occurrence of each distinct question (drops repeated/

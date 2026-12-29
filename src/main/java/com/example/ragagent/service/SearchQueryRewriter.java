@@ -73,10 +73,10 @@ public class SearchQueryRewriter {
      * @param found       직전 검색에서 리랭커가 고른 문서(점수순) — 앞 {@value #FOUND_EXCERPTS}개의 앞부분만 싣는다
      * @return 새 검색어. 호출·파싱이 실패했거나 비었거나 이미 쓴 검색어와 같으면 비어 있다
      */
-    public Optional<Next> nextQuery(String userId, String threadId, String question, List<String> usedQueries,
-                                    List<Document> found, Locale locale) {
+    public Optional<Next> nextQuery(String userId, String threadId, String version, String question,
+                                    List<String> usedQueries, List<Document> found, Locale locale) {
         try {
-            String history = condenser.buildMaterial(userId, threadId);
+            String history = condenser.buildMaterial(userId, threadId, version);
             String systemPrompt = messageSource.getMessage("prompt.retrieval.rewrite", null, locale)
                     .replace("{history}", history.isBlank() ? "-" : history)
                     .replace("{used}", usedBlock(usedQueries))

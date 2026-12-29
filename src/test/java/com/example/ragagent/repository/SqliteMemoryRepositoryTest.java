@@ -61,7 +61,26 @@ class SqliteMemoryRepositoryTest {
     @Test
     @DisplayName("신규 thread → getHistory 빈 문자열")
     void emptyHistoryForNewThread() {
-        assertThat(repo.getHistory(UID, "brand-new", 4000)).isEmpty();
+        assertThat(repo.getHistory(UID, "brand-new", "latest", 4000)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("한 대화에 버전이 섞이면 이력·최근 턴·직전 턴·앞 질문은 같은 버전의 턴만, 화면 기록은 전부")
+    void historyKeepsToOneDocumentVersion() {
+        long nine = repo.addTurn(UID, "t1", "9.0 질문", "9.0 답변", null, 0, 0, 0, null, 0, "N", null);
+        repo.saveDocVersion(nine, "9.0");
+        long ten = repo.addTurn(UID, "t1", "10.0 질문", "10.0 답변", null, 0, 0, 0, null, 0, "N", null);
+        repo.saveDocVersion(ten, "10.0");
+        long nineAgain = repo.addTurn(UID, "t1", "9.0 후속", "9.0 둘째", null, 0, 0, 0, null, 0, "N", null);
+        repo.saveDocVersion(nineAgain, "9.0");
+
+        assertThat(repo.getHistory(UID, "t1", "9.0", 4000)).contains("9.0 답변", "9.0 둘째").doesNotContain("10.0");
+        assertThat(repo.getHistory(UID, "t1", "10.0", 4000)).contains("10.0 답변").doesNotContain("9.0");
+        assertThat(repo.getRecentTurns(UID, "t1", "9.0")).extracting(t -> t.question()).containsExactly("9.0 질문", "9.0 후속");
+        assertThat(repo.getLastTurn(UID, "t1", "10.0").orElseThrow().question()).isEqualTo("10.0 질문");
+        assertThat(repo.findQuestionsBefore(UID, "t1", nineAgain, 5)).containsExactly("9.0 질문");
+        assertThat(repo.getHistory(UID, "t1", "없는 버전", 4000)).isEmpty();
+        assertThat(repo.getTurns(UID, "t1")).hasSize(3);
     }
 
     @Test
@@ -118,12 +137,12 @@ class SqliteMemoryRepositoryTest {
         repo.saveHistoryQuestion(long1, "  MCI 타임아웃 오류 원인  ");
         repo.saveHistoryQuestion(plain, "  ");   // 빈 값은 저장하지 않는다
 
-        List<MemoryRepository.Turn> recent = repo.getRecentTurns(UID, "t1");
+        List<MemoryRepository.Turn> recent = repo.getRecentTurns(UID, "t1", "latest");
         assertThat(recent.get(0).question())
                 .isEqualTo(SqliteMemoryRepository.LONG_QUESTION_DIGEST_PREFIX + "MCI 타임아웃 오류 원인");
         assertThat(recent.get(1).question()).isEqualTo("짧은 질문");
 
-        String history = repo.getHistory(UID, "t1", 100_000, false);
+        String history = repo.getHistory(UID, "t1", "latest", 100_000, false);
         assertThat(history).contains("Q: " + SqliteMemoryRepository.LONG_QUESTION_DIGEST_PREFIX + "MCI 타임아웃 오류 원인")
                 .doesNotContain("붙여 넣은 로그입니다.");
 
@@ -159,7 +178,7 @@ class SqliteMemoryRepositoryTest {
         long id = repo.addTurn(UID, "t1", "Q", "A", null, 0, 0, 0, null, 0, "L", null);
 
         assertThat(repo.getTurns(UID, "t1").get(0).responseMode()).isEqualTo("L");
-        assertThat(repo.getRecentTurns(UID, "t1").get(0).responseMode()).isEqualTo("L");
+        assertThat(repo.getRecentTurns(UID, "t1", "latest").get(0).responseMode()).isEqualTo("L");
         assertThat(repo.getTurn(UID, "t1", id)).isPresent()
                 .get().extracting(MemoryRepository.Turn::responseMode).isEqualTo("L");
     }
@@ -170,7 +189,7 @@ class SqliteMemoryRepositoryTest {
         for (int i = 0; i < 60; i++) {
             repo.addTurn(UID, "t1", "Q" + i, "A" + i, null, 0, 0, 0, null, 0, "M", null);
         }
-        String history = repo.getHistory(UID, "t1", 1_000_000);
+        String history = repo.getHistory(UID, "t1", "latest", 1_000_000);
         // 가장 오래된 Q0~Q9 (10개) 는 잘려나가야 함
         assertThat(history).doesNotContain("Q: Q0\n");
         assertThat(history).contains("Q: Q59");
@@ -183,7 +202,7 @@ class SqliteMemoryRepositoryTest {
             repo.addTurn(UID, "t1", "Q" + i, "A" + i, null, 0, 0, 0, null, 0, "M", null);
         }
 
-        var turns = repo.getRecentTurns(UID, "t1");
+        var turns = repo.getRecentTurns(UID, "t1", "latest");
 
         assertThat(turns).hasSize(50);
         assertThat(turns.get(0).question()).isEqualTo("Q10"); // 가장 오래된 Q0~Q9는 잘려나감
@@ -196,7 +215,7 @@ class SqliteMemoryRepositoryTest {
         repo.addTurn(UID, "t1", "Q1", "A1", null, 0, 0, 0, null, 0, "M", null);
         repo.addTurn(UID, "t1", "Q2", "A2", null, 0, 0, 0, null, 0, "M", null);
 
-        assertThat(repo.getRecentTurns(UID, "t1")).isEqualTo(repo.getTurns(UID, "t1"));
+        assertThat(repo.getRecentTurns(UID, "t1", "latest")).isEqualTo(repo.getTurns(UID, "t1"));
     }
 
     @Test
@@ -213,7 +232,7 @@ class SqliteMemoryRepositoryTest {
         String huge = "x".repeat(10_000);
         repo.addTurn(UID, "t1", huge, huge, null, 0, 0, 0, null, 0, "M", null);
         // 현재 구현: 첫 entry 가 budget 초과 → 즉시 break → 빈 문자열
-        String result = repo.getHistory(UID, "t1", 1_000);
+        String result = repo.getHistory(UID, "t1", "latest", 1_000);
         assertThat(result)
                 .as("단일 거대 turn 이라도 잘라서라도 일부 컨텍스트 제공이 바람직")
                 .isNotEmpty();
@@ -239,7 +258,7 @@ class SqliteMemoryRepositoryTest {
         assertThat(turns.get(1).id()).isEqualTo(reusedId);
         assertThat(turns.get(1).answer()).isEqualTo("원본 답변");
 
-        assertThat(repo.getHistory(UID, "t1", 10_000)).contains("A: 원본 답변");
+        assertThat(repo.getHistory(UID, "t1", "latest", 10_000)).contains("A: 원본 답변");
     }
 
     @Test
@@ -255,10 +274,10 @@ class SqliteMemoryRepositoryTest {
         assertThat(turns).hasSize(1);
         assertThat(turns.get(0).id()).isEqualTo(reusedId);
         assertThat(turns.get(0).answer()).isEqualTo("원본 답변");
-        assertThat(repo.getRecentTurns(UID, "t1")).singleElement()
+        assertThat(repo.getRecentTurns(UID, "t1", "latest")).singleElement()
                 .extracting(MemoryRepository.Turn::answer).isEqualTo("원본 답변");
         assertThat(repo.getTurn(UID, "t1", reusedId)).map(MemoryRepository.Turn::answer).contains("원본 답변");
-        assertThat(repo.getHistory(UID, "t1", 10_000)).contains("A: 원본 답변");
+        assertThat(repo.getHistory(UID, "t1", "latest", 10_000)).contains("A: 원본 답변");
 
         // 격리는 바깥 행에 걸린다 — 원본 사용자 쪽에서 남의 재사용 턴이 보이지는 않는다.
         assertThat(repo.getTurns("other-user", "t1")).isEmpty();
@@ -274,7 +293,7 @@ class SqliteMemoryRepositoryTest {
         assertThat(repo.deleteTurn("other-user", "t-other", sourceId)).isTrue();
 
         assertThat(repo.getTurn(UID, "t1", reusedId)).map(MemoryRepository.Turn::answer).contains("참조 원문 삭제됨");
-        assertThat(repo.getHistory(UID, "t1", 10_000)).contains("A: 참조 원문 삭제됨");
+        assertThat(repo.getHistory(UID, "t1", "latest", 10_000)).contains("A: 참조 원문 삭제됨");
     }
 
     @Test
@@ -284,7 +303,7 @@ class SqliteMemoryRepositoryTest {
         long drop = repo.addTurn(UID, "t1", "drop-question", "drop-answer", null, 0, 0, 0, null, 0, "M", null);
         repo.updateFeedback(UID, "t1", drop, "DISLIKE");
 
-        String history = repo.getHistory(UID, "t1", 1_000_000);
+        String history = repo.getHistory(UID, "t1", "latest", 1_000_000);
 
         assertThat(history).contains("keep-question");
         assertThat(history).doesNotContain("drop-question");
@@ -297,7 +316,7 @@ class SqliteMemoryRepositoryTest {
         long id = repo.addTurn(UID, "t1", "liked-question", "liked-answer", null, 0, 0, 0, null, 0, "M", null);
         repo.updateFeedback(UID, "t1", id, "LIKE");
 
-        assertThat(repo.getHistory(UID, "t1", 1_000_000)).contains("liked-question");
+        assertThat(repo.getHistory(UID, "t1", "latest", 1_000_000)).contains("liked-question");
     }
 
     @Test
@@ -497,7 +516,7 @@ class SqliteMemoryRepositoryTest {
 
         repo.deleteTurn(UID, "t1", first);
 
-        String history = repo.getHistory(UID, "t1", 4000);
+        String history = repo.getHistory(UID, "t1", "latest", 4000);
         assertThat(history).contains("남길 질문").doesNotContain("지울 질문");
     }
 

@@ -81,7 +81,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
     }
 
     @Override
-    public String getHistory(String userId, String threadId, int maxChars, boolean askingDirect) {
+    public String getHistory(String userId, String threadId, String version, int maxChars, boolean askingDirect) {
         // fetch last fetchLimit turns newest-first, then reverse for chronological order.
         // DISLIKE-tagged turns are excluded from context (hard exclusion, §6.9).
         //
@@ -98,7 +98,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
             "COALESCE(NULLIF(src.answer, ''), NULLIF(t.answer, ''), '" + DELETED_REFERENCE_TEXT + "') AS answer " +
             "FROM conversation_turns t " +
             REUSE_SOURCE_JOIN +
-            "WHERE t.user_id = ? AND t.thread_id = ? AND (t.feedback IS NULL OR t.feedback <> 'DISLIKE') " +
+            "WHERE t.user_id = ? AND t.thread_id = ? AND t.doc_version = ? AND (t.feedback IS NULL OR t.feedback <> 'DISLIKE') " +
             "ORDER BY t.id DESC LIMIT ?",
             (rs, n) -> "Q: %s\nA: %s".formatted(rs.getString("question"),
                     HistoryPolicy.renderAnswer(rs.getString("answer"),
@@ -106,7 +106,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
                             // 재사용 턴이면 답변은 원본(src)에서 오지만 모드는 이 턴의 것이다
                             // (response_mode 도 같은 규칙) — 지금 이력에 실리는 것은 이 턴이다.
                             rs.getInt("direct_mode") == 1)),
-                userId, threadId, HistoryPolicy.promptTurnCap(fetchLimit()));
+                userId, threadId, version, HistoryPolicy.promptTurnCap(fetchLimit()));
 
         if (rows.isEmpty()) return "";
 
@@ -251,7 +251,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
     }
 
     @Override
-    public List<Turn> getRecentTurns(String userId, String threadId) {
+    public List<Turn> getRecentTurns(String userId, String threadId, String version) {
         // fetch last fetchLimit turns newest-first (same bound as getHistory()), then reverse for
         // chronological order — bounds LLM-facing callers (summarization) to a constant-size input
         // regardless of how long the conversation has grown.
@@ -261,24 +261,24 @@ public class SqliteMemoryRepository implements MemoryRepository {
             "COALESCE(t.direct_mode, 0) AS direct_mode, COALESCE(t.exclude_history, 0) AS exclude_history " +
             "FROM conversation_turns t " +
             REUSE_SOURCE_JOIN +
-            "WHERE t.user_id = ? AND t.thread_id = ? ORDER BY t.id DESC LIMIT ?",
+            "WHERE t.user_id = ? AND t.thread_id = ? AND t.doc_version = ? ORDER BY t.id DESC LIMIT ?",
                 TURN_ROW_MAPPER,
-                userId, threadId, fetchLimit());
+                userId, threadId, version, fetchLimit());
         return rows.reversed();
     }
 
     @Override
-    public Optional<Turn> getLastTurn(String userId, String threadId) {
+    public Optional<Turn> getLastTurn(String userId, String threadId, String version) {
         List<Turn> rows = jdbc.query(
             "SELECT t.id, t.question, COALESCE(NULLIF(src.answer, ''), NULLIF(t.answer, ''), '" + DELETED_REFERENCE_TEXT + "') AS answer, t.asked_at, t.created_at, " +
             "t.input_tokens, t.output_tokens, t.elapsed_ms, t.provider, t.llm_calls, t.feedback, t.response_mode, t.selected_tags, " +
             "COALESCE(t.direct_mode, 0) AS direct_mode, COALESCE(t.exclude_history, 0) AS exclude_history " +
             "FROM conversation_turns t " +
             REUSE_SOURCE_JOIN +
-            "WHERE t.user_id = ? AND t.thread_id = ? AND (t.feedback IS NULL OR t.feedback <> 'DISLIKE') " +
+            "WHERE t.user_id = ? AND t.thread_id = ? AND t.doc_version = ? AND (t.feedback IS NULL OR t.feedback <> 'DISLIKE') " +
             "ORDER BY t.id DESC LIMIT 1",
                 TURN_ROW_MAPPER,
-                userId, threadId);
+                userId, threadId, version);
         return rows.stream().findFirst();
     }
 
@@ -286,8 +286,10 @@ public class SqliteMemoryRepository implements MemoryRepository {
     public List<String> findQuestionsBefore(String userId, String threadId, long turnId, int limit) {
         List<String> newestFirst = jdbc.queryForList(
                 "SELECT question FROM conversation_turns " +
-                "WHERE user_id = ? AND thread_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
-                String.class, userId, threadId, turnId, Math.max(0, limit));
+                "WHERE user_id = ? AND thread_id = ? AND id < ? " +
+                "AND doc_version = COALESCE((SELECT doc_version FROM conversation_turns WHERE id = ?), doc_version) " +
+                "ORDER BY id DESC LIMIT ?",
+                String.class, userId, threadId, turnId, turnId, Math.max(0, limit));
         return newestFirst.reversed();
     }
 
@@ -394,6 +396,12 @@ public class SqliteMemoryRepository implements MemoryRepository {
     @Override
     public void markHistoryExcluded(long turnId) {
         jdbc.update("UPDATE conversation_turns SET exclude_history = 1 WHERE id = ?", turnId);
+    }
+
+    @Override
+    public void saveDocVersion(long turnId, String version) {
+        if (version == null || version.isBlank()) return;
+        jdbc.update("UPDATE conversation_turns SET doc_version = ? WHERE id = ?", version, turnId);
     }
 
     @Override
