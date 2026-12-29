@@ -2,6 +2,7 @@ package com.example.ragagent.export;
 
 import com.example.ragagent.editor.Escapes;
 import org.apache.poi.util.Units;
+import org.apache.poi.wp.usermodel.HeaderFooterType;
 import org.apache.poi.xwpf.usermodel.Document;
 import org.apache.poi.xwpf.usermodel.ParagraphAlignment;
 import org.apache.poi.xwpf.usermodel.UnderlinePatterns;
@@ -11,6 +12,7 @@ import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
 import org.apache.poi.xwpf.usermodel.XWPFTableCell;
 import org.apache.poi.xwpf.usermodel.XWPFTableRow;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSdtBlock;
 import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTblGrid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -98,8 +100,17 @@ public final class DocxRenderer {
     }
 
     public static byte[] render(String markdown, String title) throws Exception {
+        return render(markdown, title, false);
+    }
+
+    /**
+     * @param toc 제목 아래에 Word 의 자동 목차를 넣는다. 쪽 번호는 글꼴과 용지에 따라 Word 가 정하는 것이라 앱은 적지 않는다 — 목차와 바닥글에는
+     *            필드만 넣고, 파일을 열 때 Word 가 채운다
+     */
+    public static byte[] render(String markdown, String title, boolean toc) throws Exception {
         try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             addHeadingStyles(doc);
+            setUpPages(doc);
             if (title != null && !title.isBlank()) {
                 XWPFParagraph p = doc.createParagraph();
                 p.setAlignment(ParagraphAlignment.CENTER);
@@ -110,6 +121,8 @@ public final class DocxRenderer {
             }
 
             List<String> lines = List.of(Escapes.shield(markdown).split("\n", -1));
+            if (toc) writeToc(doc, lines);
+            int headings = 0;
             for (int i = 0; i < lines.size(); i++) {
                 String line = lines.get(i);
                 String t = line.strip();
@@ -132,7 +145,7 @@ public final class DocxRenderer {
 
                 Matcher h = HEADING.matcher(t);
                 if (h.matches()) {
-                    writeHeading(doc, h.group(1).length(), h.group(2));
+                    writeHeading(doc, h.group(1).length(), h.group(2), toc ? ++headings : 0);
                     continue;
                 }
                 if (t.equals("---") || t.equals("***")) {
@@ -153,10 +166,86 @@ public final class DocxRenderer {
      * the run directly instead would override the style, so editing "제목 1" in Word wouldn't touch
      * these headings.
      */
-    private static void writeHeading(XWPFDocument doc, int level, String text) {
+    private static void writeHeading(XWPFDocument doc, int level, String text, int order) {
         XWPFParagraph p = doc.createParagraph();
         p.setStyle(headingStyleId(level));
+        if (order > 0) {
+            var start = p.getCTP().addNewBookmarkStart();
+            start.setId(BigInteger.valueOf(order));
+            start.setName(bookmark(order));
+        }
         p.createRun().setText(Escapes.reveal(text));
+        if (order > 0) p.getCTP().addNewBookmarkEnd().setId(BigInteger.valueOf(order));
+    }
+
+    private static String bookmark(int order) {
+        return "_Toc%09d".formatted(order);
+    }
+
+    /** A4 · 여백 1인치(그림과 표의 너비를 이 크기로 잰다)와, 가운데에 {@code 쪽 / 전체 쪽} 을 적는 바닥글. */
+    private static void setUpPages(XWPFDocument doc) {
+        var body = doc.getDocument().getBody();
+        var section = body.isSetSectPr() ? body.getSectPr() : body.addNewSectPr();
+        var size = section.addNewPgSz();
+        size.setW(BigInteger.valueOf(11906));
+        size.setH(BigInteger.valueOf(16838));
+        var margin = section.addNewPgMar();
+        BigInteger inch = BigInteger.valueOf(1440), half = BigInteger.valueOf(720);
+        margin.setTop(inch);
+        margin.setBottom(inch);
+        margin.setLeft(inch);
+        margin.setRight(inch);
+        margin.setHeader(half);
+        margin.setFooter(half);
+        margin.setGutter(BigInteger.ZERO);
+        XWPFParagraph p = doc.createFooter(HeaderFooterType.DEFAULT).createParagraph();
+        p.setAlignment(ParagraphAlignment.CENTER);
+        field(p, "PAGE");
+        p.createRun().setText(" / ");
+        field(p, "NUMPAGES");
+    }
+
+    private static void field(XWPFParagraph p, String instruction) {
+        var field = p.getCTP().addNewFldSimple();
+        field.setInstr(" " + instruction + " ");
+        field.addNewR().addNewT().setStringValue("1");
+    }
+
+    /**
+     * Word 의 자동 목차(H2–H6). 필드에 '고쳐야 함'(dirty)을 표시해 두면 Word 가 파일을 열 때 쪽 번호까지 채운다. 필드 안에는 제목의 목록을 미리 적어
+     * 둔다 — 필드를 갱신하지 않는 뷰어에서도 쪽 번호만 없는 목차로 보인다. 목차용 콘텐츠 컨트롤에 넣는 것은 Word 의 [목차 업데이트]가 붙고, 이 파일을 다시
+     * 올렸을 때 {@code DocxToMarkdownConverter} 가 본문으로 읽지 않게 하려는 것이다.
+     */
+    private static void writeToc(XWPFDocument doc, List<String> lines) throws Exception {
+        StringBuilder entries = new StringBuilder();
+        boolean fence = false;
+        int order = 0;
+        for (String line : lines) {
+            if (line.strip().startsWith("```")) fence = !fence;
+            Matcher h = fence ? null : HEADING.matcher(line.strip());
+            if (h == null || !h.matches()) continue;
+            order++;                                    // 본문의 writeHeading 과 같은 순서로 센다 — H1 도 책갈피를 갖는다
+            int level = h.group(1).length();
+            if (level < 2) continue;
+            boolean first = entries.isEmpty();
+            entries.append(first ? "" : "</w:p>").append("<w:p><w:pPr><w:pStyle w:val=\"TOC").append(level).append("\"/></w:pPr>").append(first ? TOC_BEGIN : "")
+                   .append("<w:hyperlink w:anchor=\"").append(bookmark(order)).append("\" w:history=\"1\"><w:r><w:t xml:space=\"preserve\">")
+                   .append(xml(Escapes.reveal(h.group(2)))).append("</w:t></w:r></w:hyperlink>");
+        }
+        if (entries.isEmpty()) return;
+        String control = "<xml-fragment xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                + "<w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>"
+                + "<w:p><w:pPr><w:spacing w:before=\"200\" w:after=\"120\"/></w:pPr><w:r><w:rPr><w:b/><w:bCs/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>"
+                + "<w:t>목차</w:t></w:r></w:p>" + entries + TOC_END + "</w:p></w:sdtContent></xml-fragment>";
+        doc.getDocument().getBody().addNewSdt().set(CTSdtBlock.Factory.parse(control));
+    }
+
+    private static final String TOC_BEGIN = "<w:r><w:fldChar w:fldCharType=\"begin\" w:dirty=\"true\"/></w:r>"
+            + "<w:r><w:instrText xml:space=\"preserve\"> TOC \\o \"2-6\" \\h \\z \\u </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>";
+    private static final String TOC_END = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+
+    private static String xml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     static String headingStyleId(int level) {
@@ -190,6 +279,11 @@ public final class DocxRenderer {
                .append("<w:rPr><w:b/><w:bCs/><w:sz w:val=\"").append(halfPoints).append("\"/>")
                .append("<w:szCs w:val=\"").append(halfPoints).append("\"/></w:rPr>")
                .append("</w:style>");
+        }
+        for (int level = 2; level <= 6; level++) {          // 목차의 줄 — 쪽 번호는 오른쪽 끝에 점선으로
+            xml.append("<w:style w:type=\"paragraph\" w:styleId=\"TOC").append(level).append("\"><w:name w:val=\"toc ").append(level).append("\"/>")
+               .append("<w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:uiPriority w:val=\"39\"/><w:pPr><w:tabs><w:tab w:val=\"right\" w:leader=\"dot\" w:pos=\"")
+               .append(TEXT_WIDTH_TWIPS).append("\"/></w:tabs><w:spacing w:after=\"40\"/><w:ind w:left=\"").append((level - 2) * 240).append("\"/></w:pPr></w:style>");
         }
         xml.append("</w:styles>");
         org.openxmlformats.schemas.wordprocessingml.x2006.main.CTStyles styles =

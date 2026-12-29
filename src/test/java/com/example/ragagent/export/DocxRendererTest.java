@@ -58,6 +58,48 @@ class DocxRendererTest {
     }
 
     @Nested
+    @DisplayName("목차와 쪽 번호")
+    class TocAndPages {
+
+        private static final String MD = "# 가이드\n머리말\n\n## 1 설치 & 설정\n본문\n\n```sh\n# 주석\n```\n\n### 1.1 List<String> 받기\n본문\n\n## 2 운영\n본문";
+
+        private static String bodyXml(byte[] docx) throws Exception {
+            try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(docx))) {
+                return doc.getDocument().xmlText();
+            }
+        }
+
+        @Test
+        @DisplayName("Word 의 자동 목차 필드를 넣는다 — 열 때 갱신하라고 표시하고, 안에는 제목 목록을 미리 적어 둔다")
+        void writesATocField() throws Exception {
+            String xml = bodyXml(DocxRenderer.render(MD, "제목", true));
+
+            assertThat(xml).containsOnlyOnce("TOC \\o \"2-6\"").contains("w:dirty=\"true\"").contains("Table of Contents");
+            assertThat(xml.split("<w:hyperlink ", -1)).as("H1 과 코드 블록의 # 은 목차에 없다").hasSize(3 + 1);
+            assertThat(xml).contains("1 설치 &amp; 설정").contains("1.1 List&lt;String> 받기");
+            java.util.regex.Matcher link = java.util.regex.Pattern.compile("w:anchor=\"(_Toc\\d+)\"").matcher(xml);
+            while (link.find()) assertThat(xml).as("목차의 줄이 가리키는 제목").containsOnlyOnce("w:name=\"" + link.group(1) + "\"");
+        }
+
+        @Test
+        @DisplayName("쪽 번호는 필드로만 — 바닥글에 PAGE / NUMPAGES. 목차를 끄면 목차도 책갈피도 없다")
+        void footerHasPageFields() throws Exception {
+            byte[] docx = DocxRenderer.render(MD, "제목");
+            try (XWPFDocument doc = new XWPFDocument(new ByteArrayInputStream(docx))) {
+                assertThat(doc.getFooterList()).singleElement().satisfies(f ->
+                        assertThat(f._getHdrFtr().xmlText()).contains(" PAGE ").contains(" NUMPAGES "));
+            }
+            assertThat(bodyXml(docx)).doesNotContain("TOC \\o").doesNotContain("bookmarkStart");
+        }
+
+        @Test
+        @DisplayName("제목이 하나도 없으면 목차를 넣지 않는다")
+        void noHeadingsNoToc() throws Exception {
+            assertThat(bodyXml(DocxRenderer.render("본문뿐", "제목", true))).doesNotContain("<w:sdt");
+        }
+    }
+
+    @Nested
     @DisplayName("이미지 삽입")
     class Images {
 

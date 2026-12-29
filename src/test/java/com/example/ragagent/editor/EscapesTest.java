@@ -6,8 +6,8 @@ import com.example.ragagent.editor.MarkdownBlocks.Type;
 import com.example.ragagent.export.DocxRenderer;
 import com.example.ragagent.export.PlainTextRenderer;
 import com.example.ragagent.ingestion.MarkdownNoiseNormalizer;
-import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,8 +38,8 @@ class EscapesTest {
         assertThat(InlineText.plain(again.spans())).isEqualTo(typed);
         assertThat(MarkdownNoiseNormalizer.normalize(md)).isEqualTo(typed);
         assertThat(PlainTextRenderer.render(md)).isEqualTo(typed);
-        try (XWPFWordExtractor x = new XWPFWordExtractor(new XWPFDocument(new ByteArrayInputStream(DocxRenderer.render(md, null))))) {
-            assertThat(x.getText().strip()).isEqualTo(typed);
+        try (XWPFDocument docx = new XWPFDocument(new ByteArrayInputStream(DocxRenderer.render(md, null)))) {     // 본문만 — 바닥글에는 쪽 번호가 있다
+            assertThat(docx.getParagraphs().stream().map(XWPFParagraph::getText).collect(Collectors.joining("\n")).strip()).isEqualTo(typed);
         }
     }
 
