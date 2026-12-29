@@ -261,15 +261,18 @@ class DocumentRenameServiceTest {
     }
 
     @Test
-    @DisplayName("임베딩하는 사이 고친 청크를 옛 글로 덮지 않는다 — 그 청크만 새 글로 다시 한다")
+    @DisplayName("임베딩하는 사이 고친 청크를 옛 글로 덮지 않는다 — 그 청크만 새 글로 다시 한다. 그사이 지운 청크는 되살아나지 않는다")
     void keepsAConcurrentEdit() throws Exception {
         rename("개발 가이드", null);
         onEmbed.set(() -> {
-            if (embedded.size() == 2) admin.updateChunk("latest", DOC + "-0", "그사이 고친 본문", Map.of());
+            if (embedded.size() != 2) return;
+            admin.updateChunk("latest", DOC + "-0", "그사이 고친 본문", Map.of());
+            admin.deleteChunk("latest", DOC + "-2");
         });
         assertThat(finish(service.refresh(List.of(DOC), Locale.KOREAN)).stage()).isEqualTo("done");
         assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = ?", String.class, DOC + "-0")).isEqualTo("그사이 고친 본문");
         assertThat(jdbc.queryForObject("SELECT content FROM chunk_fts WHERE spring_doc_id = ?", String.class, DOC + "-0")).isEqualTo("개발 가이드\n요약 0\n\n그사이 고친 본문");
+        assertThat(contexts(DOC)).containsExactly("개발 가이드\n요약 0", "개발 가이드 > 절 1\n요약 1");
         assertThat(service.outdated()).isEmpty();
     }
 

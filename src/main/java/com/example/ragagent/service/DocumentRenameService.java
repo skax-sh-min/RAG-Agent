@@ -185,10 +185,10 @@ public class DocumentRenameService {
                 }
                 queue.remove(docId);
             }
-            String label = registry.findByDocId(docId).map(DocRegistry.DocRegistryEntry::displayName).filter(n -> !n.isBlank())
-                    .orElse(DocRegistry.filenameFromDocId(docId));
+            String label = DocRegistry.filenameFromDocId(docId);
             try {
-                chunks += rebuild(docId, (done, total) -> progress.publish(taskId, IndexingProgressEvent.of("renaming", done, total, label, null)));
+                String shown = registry.findByDocId(docId).map(DocRegistry.DocRegistryEntry::displayName).filter(n -> !n.isBlank()).orElse(label);
+                chunks += rebuild(docId, (done, total) -> progress.publish(taskId, IndexingProgressEvent.of("renaming", done, total, shown, null)));
                 documents++;
             } catch (DocumentProblem e) {
                 failed.add(label + " — " + e.getMessage());
@@ -210,17 +210,19 @@ public class DocumentRenameService {
     private int rebuild(String docId, BiConsumer<Integer, Integer> onProgress) {
         long t0 = System.nanoTime();
         try (DocumentWriteLocks.Lease lease = await(docId)) {
-            DocRegistry.DocRegistryEntry entry = registry.findByDocId(docId).orElse(null);
-            if (entry == null) return 0;                                       // 그사이 지웠다
-            String name = entry.displayName(), indexedAs = registry.searchName(docId);
+            String name = null, indexedAs = registry.searchName(docId);
             int written = 0;
             for (int attempt = 1; ; attempt++) {
+                // 청크 화면의 삭제는 문서 잠금을 잡지 않는다 — 다시 할 때마다 지금의 청크 목록으로
+                DocRegistry.DocRegistryEntry entry = registry.findByDocId(docId).orElse(null);
+                if (entry == null) return written;                             // 그사이 문서를 지웠다
+                String current = name = entry.displayName();
                 List<Document> stored = vectors.findByIds(DocRegistry.SHARED, entry.version(), entry.springDocIds());
                 if (stored.size() < entry.springDocIds().size()) {
                     // 넘어가면 고치지 않은 청크를 두고 "고쳤다"고 적는다
                     throw new DocumentProblem("청크를 다 읽지 못했습니다(" + stored.size() + "/" + entry.springDocIds().size() + "개)");
                 }
-                List<Document> todo = stored.stream().filter(d -> !renamed(d, name, indexedAs).equals(context(d))).toList();
+                List<Document> todo = stored.stream().filter(d -> !renamed(d, current, indexedAs).equals(context(d))).toList();
                 List<float[]> embeddings = new ArrayList<>(todo.size());
                 onProgress.accept(0, todo.size());
                 for (Document d : todo) {
