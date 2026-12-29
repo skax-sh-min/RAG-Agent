@@ -51,10 +51,15 @@ public class ChunkScreenService {
      * @param link    이 청크와 변환 MD 의 관계
      * @param chunks  저장한 뒤 이 문서의 청크 수, 모르면 {@code null}
      * @param summary MD 와 함께 저장할 때 바뀌는 청크 수, 청크만 바꾸면 {@code null}
+     * @param numbering 지울 때 함께 다시 매길 수 있거나({@code CONFIRM}) 다시 매긴 제목 번호, 없으면 {@code null}
      */
-    public record Result(Done done, Link link, String taskId, String docId, Integer chunks, DocumentSaveService.Summary summary) {
+    public record Result(Done done, Link link, String taskId, String docId, Integer chunks, DocumentSaveService.Summary summary, DocumentSaveService.Numbering numbering) {
+        public Result(Done done, Link link, String taskId, String docId, Integer chunks, DocumentSaveService.Summary summary) {
+            this(done, link, taskId, docId, chunks, summary, null);
+        }
+
         private static Result of(DocumentSaveService.Started s, String docId) {
-            return new Result(s.confirm() ? Done.CONFIRM : Done.MD, Link.MD, s.taskId(), docId, s.chunks(), s.summary());
+            return new Result(s.confirm() ? Done.CONFIRM : Done.MD, Link.MD, s.taskId(), docId, s.chunks(), s.summary(), s.numbering());
         }
     }
 
@@ -134,12 +139,13 @@ public class ChunkScreenService {
 
     /**
      * @param confirmed 거짓이면 지우지 않고 무엇이 바뀌는지만 돌려준다({@link Done#CONFIRM})
+     * @param renumber  어긋나는 제목 번호도 다시 매긴다 — MD 와 함께 지울 때만
      * @throws IllegalArgumentException MD 에서 지울 수 없는 청크 — 아무것도 지우지 않았다
      */
-    public Result delete(String collection, String chunkId, boolean chunkOnly, boolean confirmed, String editor) {
+    public Result delete(String collection, String chunkId, boolean chunkOnly, boolean confirmed, boolean renumber, String editor) {
         AdminService.ChunkRow row = chunk(collection, chunkId);
         Link link = link(row);
-        if (link == Link.MD && !chunkOnly) return Result.of(saves.deleteChunk(row.docId(), chunkId, confirmed, editor), row.docId());
+        if (link == Link.MD && !chunkOnly) return Result.of(saves.deleteChunk(row.docId(), chunkId, confirmed, renumber, editor), row.docId());
         if (!confirmed) return new Result(Done.CONFIRM, link, null, row.docId(), null, null);
         AdminService.DeleteResult r = admin.deleteChunk(collection, chunkId);
         audit("chunk.delete", chunkId, row.docId(), Done.CHUNK);

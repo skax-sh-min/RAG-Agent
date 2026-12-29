@@ -165,7 +165,12 @@ public final class EditPlanner {
 
     /** 청크 화면의 계획 — {@code hunks} 는 {@link ChunkTextEdit} 이 만든, 이 청크의 자리 안의 수정이다. */
     public static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter, Focus focus) {
-        return new EditPlanner(md, map, chunks, settings, splitter, null, focus, Set.of()).run(hunks);
+        return plan(md, map, chunks, hunks, settings, splitter, focus, Set.of());
+    }
+
+    /** @param numbering {@code hunks} 가운데 제목 번호만 고치는 것 — 이 청크의 자리 밖이어도 된다 */
+    static Plan plan(List<String> md, DocumentLineMap map, List<String> chunks, List<Hunk> hunks, Settings settings, Splitter splitter, Focus focus, Set<Hunk> numbering) {
+        return new EditPlanner(md, map, chunks, settings, splitter, null, focus, numbering).run(hunks);
     }
 
     private boolean numbers(Hunk h) {

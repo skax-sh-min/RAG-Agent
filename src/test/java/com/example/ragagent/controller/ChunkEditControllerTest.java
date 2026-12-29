@@ -85,12 +85,18 @@ class ChunkEditControllerTest {
     @Test
     @DisplayName("삭제 — 확인 표시가 없으면 무엇이 바뀌는지만 묻는 요청으로 넘긴다")
     void deletes() throws Exception {
-        when(service.delete(any(), any(), anyBoolean(), anyBoolean(), any())).thenReturn(
+        when(service.delete(any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any())).thenReturn(
                 new ChunkScreenService.Result(ChunkScreenService.Done.CONFIRM, ChunkScreenService.Link.NO_MD, null, "d1", null, null));
         mvc.perform(delete("/admin/chunks/c1").param("collection", "latest").with(user(ADMIN)).with(csrf())).andExpect(status().isOk()).andExpect(jsonPath("$.link").value("NO_MD"));
-        verify(service).delete(eq("latest"), eq("c1"), eq(false), eq(false), any());
+        verify(service).delete(eq("latest"), eq("c1"), eq(false), eq(false), eq(false), any());
         mvc.perform(delete("/admin/chunks/c1").param("collection", "latest").param("chunkOnly", "true").param("confirmed", "true").with(user(ADMIN)).with(csrf())).andExpect(status().isOk());
-        verify(service).delete(eq("latest"), eq("c1"), eq(true), eq(true), any());
+        verify(service).delete(eq("latest"), eq("c1"), eq(true), eq(true), eq(false), any());
+
+        when(service.delete(any(), any(), anyBoolean(), anyBoolean(), anyBoolean(), any())).thenReturn(new ChunkScreenService.Result(ChunkScreenService.Done.CONFIRM,
+                ChunkScreenService.Link.MD, null, "d1", 5, new DocumentSaveService.Summary(0, 0, 1, 0), new DocumentSaveService.Numbering(2, 2, "1.2.3 월간", "1.2.2 월간")));
+        mvc.perform(delete("/admin/chunks/c1").param("collection", "latest").param("renumber", "true").with(user(ADMIN)).with(csrf())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.numbering.headings").value(2)).andExpect(jsonPath("$.numbering.to").value("1.2.2 월간"));
+        verify(service).delete(eq("latest"), eq("c1"), eq(false), eq(false), eq(true), any());
     }
 
     @Test

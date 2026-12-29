@@ -200,8 +200,19 @@ public class DocumentSaveService {
      * @param taskId  시작했으면 작업 번호, 아니면 {@code null}
      * @param confirm 시작하지 않은 까닭 — 참이면 먼저 확인받아야 하고, 거짓이면 MD 로 옮길 본문 변화가 없다(빈 줄·끝 공백만 다르다)
      * @param chunks  저장한 뒤 이 문서의 청크 수
+     * @param numbering 지울 때만 — 시작했으면 함께 다시 매긴 번호, 확인받아야 하면 다시 매길 수 있는 번호. 없으면 {@code null}
      */
-    public record Started(String taskId, boolean confirm, int chunks, Summary summary) {}
+    public record Started(String taskId, boolean confirm, int chunks, Summary summary, Numbering numbering) {}
+
+    /**
+     * 청크를 지워 어긋나는 제목 번호.
+     *
+     * @param headings 번호가 바뀌는 제목 수
+     * @param chunks   그래서 더 다시 임베딩하는 청크 수
+     * @param from     그 첫 제목({@code 1.2.3 월간})
+     * @param to       다시 매긴 그 제목({@code 1.2.2 월간})
+     */
+    public record Numbering(int headings, int chunks, String from, String to) {}
 
     /** 청크 화면에서 함께 고친 맥락·키워드 — 이 청크에만 쓰고, MD 에는 담을 자리가 없으므로 손으로 고친 표식을 남긴다. */
     private record Hand(int chunk, Map<String, String> meta) {}
@@ -218,9 +229,25 @@ public class DocumentSaveService {
         return chunkWork(docId, chunkId, base, hand, editor, (d, at) -> edits.planChunk(d, at, text), s -> confirmed || s.added() == 0 && s.followed() == 0);
     }
 
-    /** 청크 화면에서 지운 청크를 변환 MD 에서도 지운다 — 확인받기 전에는 무엇이 바뀌는지만 돌려준다. */
-    public Started deleteChunk(String docId, String chunkId, boolean confirmed, String editor) {
-        return chunkWork(docId, chunkId, null, Map.of(), editor, edits::planRemoval, s -> confirmed);
+    /**
+     * 청크 화면에서 지운 청크를 변환 MD 에서도 지운다 — 확인받기 전에는 무엇이 바뀌는지만 돌려준다.
+     *
+     * @param renumber 이 삭제로 번호가 어긋나는 제목이 생기면 번호도 다시 매긴다. 매기지 않으면 글의 번호는 그대로인데 장 번호만 당겨진다
+     */
+    public Started deleteChunk(String docId, String chunkId, boolean confirmed, boolean renumber, String editor) {
+        Numbering[] numbering = new Numbering[1];
+        Started s = chunkWork(docId, chunkId, null, Map.of(), editor, (d, at) -> {
+            DocumentEditService.Planned removal = edits.planRemoval(d, at);
+            DocumentEditService.Renumbered r = confirmed && !renumber ? null : edits.planRenumbering(removal, at);
+            if (r == null) return removal;
+            numbering[0] = new Numbering(r.planned().renumbered(), rewritten(r.planned()) - rewritten(removal), r.from(), r.to());
+            return confirmed ? r.planned() : removal;
+        }, x -> confirmed);
+        return new Started(s.taskId(), s.confirm(), s.chunks(), s.summary(), numbering[0]);
+    }
+
+    private static int rewritten(DocumentEditService.Planned p) {
+        return (int) p.plan().items().stream().filter(i -> i.kind() != EditPlanner.Kind.SAME && i.kind() != EditPlanner.Kind.GONE).count();
     }
 
     private interface ChunkPlan {
@@ -242,7 +269,7 @@ public class DocumentSaveService {
             if (confirm[0]) return null;
             return taskId -> run(taskId, d, made[0], new Hand(at, hand), false, who);
         });
-        return new Started(task, confirm[0], (int) (made[0].plan().items().size() - made[0].plan().count(EditPlanner.Kind.GONE)), summary(made[0].plan()));
+        return new Started(task, confirm[0], (int) (made[0].plan().items().size() - made[0].plan().count(EditPlanner.Kind.GONE)), summary(made[0].plan()), null);
     }
 
     private static Summary summary(EditPlanner.Plan plan) {
@@ -459,8 +486,14 @@ public class DocumentSaveService {
                 .orElseThrow(() -> new FailedException("editor.fail.deleted"));
         docRegistry.put(d.docId(), DocRegistry.SHARED, new DocRegistry.DocRegistryEntry(e.sha256(), e.version(), e.indexedAt(), c.order().size(), c.order(),
                 e.errors(), e.chunkOverlap(), e.displayName()));
-        // 고친 청크를 근거로 한 옛 답변이 그대로 재사용되지 않게 알린다
-        for (Document x : docs) reuse.invalidateChunkIfHashChanged(x.getId(), hashes.get(x.getId()));
+        // 고친 청크를 근거로 한 옛 답변이 그대로 재사용되지 않게 알린다. 제목의 번호만 바뀐 청크는 내용이 그대로라 해시만 옮긴다
+        Map<String, String> was = new HashMap<>();
+        d.chunks().forEach(r -> was.put(r.id(), r.fullText()));
+        for (Document x : docs) {
+            String old = was.get(x.getId());
+            if (old != null && ChunkMatch.renumbered(old, x.getText())) reuse.carryChunkHash(x.getId(), hashes.get(x.getId()), reuse.currentChunkHash(x.getId()));
+            else reuse.invalidateChunkIfHashChanged(x.getId(), hashes.get(x.getId()));
+        }
         reuse.markChunksDeleted(c.removed());
     }
 

@@ -430,6 +430,8 @@ class DocumentSaveServiceTest {
         assertThat(jdbc.queryForObject("SELECT content FROM vec_document_chunks WHERE spring_doc_id = 'chunk-2'", String.class)).isEqualTo("## 1. 점검\n### 1.2 주간\n\n주간 정리를 합니다.");
         assertThat(firstOf("chunk-2")).isEqualTo(9f);
         assertThat(firstOf("chunk-0")).as("번호가 없는 청크는 그대로").isEqualTo(1f);
+        verify(reuse, never()).invalidateChunkIfHashChanged(any(), any());
+        verify(reuse).carryChunkHash(eq("chunk-2"), any(), any());
         verify(keywords, never()).enrichParallel(anyList(), any(), any(), any());
         EditorDocument now = edits.open(DOC);
         assertThat(now.map().regions()).isEmpty();
@@ -560,9 +562,9 @@ class DocumentSaveServiceTest {
 
         screen.save("latest", "chunk-1", new ChunkScreenService.Request(null, Map.of(MetaKey.EXCERPT_KEYWORDS, "손으로"), null, false, false), "root");
         verify(audit).log("chunk.edit", "chunk-1", Map.of("doc", DOC, "changed", "context"));
-        screen.delete("latest", "chunk-2", true, false, "root");
+        screen.delete("latest", "chunk-2", true, false, false, "root");
         verify(audit, never()).log(eq("chunk.delete"), any(), any());        // 아직 묻는 중이다
-        screen.delete("latest", "chunk-2", true, true, "root");
+        screen.delete("latest", "chunk-2", true, true, false, "root");
         verify(audit).log("chunk.delete", "chunk-2", Map.of("doc", DOC, "changed", "text"));
     }
 
@@ -700,12 +702,12 @@ class DocumentSaveServiceTest {
     @DisplayName("청크 화면에서 지우면 MD 에서도 지우고, 뒤 청크가 쓰는 제목은 그 청크로 옮긴다")
     void chunkScreenDeletes() throws Exception {
         List<String> before = snapshot();
-        ChunkScreenService.Result ask = screen.delete("latest", "chunk-1", false, false, "root");
+        ChunkScreenService.Result ask = screen.delete("latest", "chunk-1", false, false, false, "root");
         assertThat(ask.done()).isEqualTo(ChunkScreenService.Done.CONFIRM);
         assertThat(ask.summary()).isEqualTo(new DocumentSaveService.Summary(1, 0, 1, 0));
         assertThat(snapshot()).isEqualTo(before);
 
-        ChunkScreenService.Result r = screen.delete("latest", "chunk-1", false, true, "root");
+        ChunkScreenService.Result r = screen.delete("latest", "chunk-1", false, true, false, "root");
         assertThat(r.chunks()).isEqualTo(2);
         assertThat(finish(r.taskId()).stage()).isEqualTo("done");
         assertThat(Files.readString(md())).isEqualTo("# 안내서\n\n첫 문단입니다.\n\n## 점검\n\n### 주간\n\n주간 정리를 합니다.\n");
@@ -727,8 +729,8 @@ class DocumentSaveServiceTest {
 
         assertThat(screen.link("latest", "chunk-1")).isEqualTo(ChunkScreenService.Link.DIVERGED);
         assertThat(screen.save("latest", "chunk-1", text("또 고침"), "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
-        assertThat(screen.delete("latest", "chunk-1", false, false, "root").link()).isEqualTo(ChunkScreenService.Link.DIVERGED);
-        assertThat(screen.delete("latest", "chunk-1", false, true, "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
+        assertThat(screen.delete("latest", "chunk-1", false, false, false, "root").link()).isEqualTo(ChunkScreenService.Link.DIVERGED);
+        assertThat(screen.delete("latest", "chunk-1", false, true, false, "root").done()).isEqualTo(ChunkScreenService.Done.CHUNK);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vec_document_chunks", Integer.class)).isEqualTo(2);
         assertThat(Files.readString(md())).isEqualTo(md);
         assertThat(history.lastBackupName()).isNull();
@@ -766,9 +768,9 @@ class DocumentSaveServiceTest {
         assertThat(locks.isLocked(DOC)).isFalse();
 
         Files.writeString(md(), "# 안내서\n\n첫 문단입니다.\n");
-        screen.delete("latest", "chunk-1", true, true, "root");
-        screen.delete("latest", "chunk-2", true, true, "root");
-        assertThatThrownBy(() -> screen.delete("latest", "chunk-0", false, false, "root")).hasMessageContaining("하나뿐인 청크");
+        screen.delete("latest", "chunk-1", true, true, false, "root");
+        screen.delete("latest", "chunk-2", true, true, false, "root");
+        assertThatThrownBy(() -> screen.delete("latest", "chunk-0", false, false, false, "root")).hasMessageContaining("하나뿐인 청크");
     }
 
     @Test

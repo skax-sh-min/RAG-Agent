@@ -84,6 +84,27 @@ class HeadingNumbersTest {
     }
 
     @Test
+    @DisplayName("청크를 지우며 — 다음 청크로 옮긴 제목도 새 번호를 받고, 전부터 어긋나 있던 문서에는 이 삭제로 어긋나는 것이 있을 때만 권한다")
+    void renumbersARemovedChunk() throws Exception {
+        String md = "# 안내서\n\n머리말입니다.\n\n## 1. 점검\n\n### 1.1 매일\n\n매일 확인합니다.\n\n### 1.2 `주간`\n\n주간 정리를 합니다.\n\n주간 보고서를 씁니다.\n\n### 1.3 월간\n\n월간 점검입니다.\n";
+        List<String> chunks = List.of("# 안내서\n\n머리말입니다.", "## 1. 점검\n\n### 1.1 매일\n\n매일 확인합니다.\n\n### 1.2 `주간`\n\n주간 정리를 합니다.", "### 1.2 `주간` (1)\n\n주간 보고서를 씁니다.",
+                "## 1. 점검\n### 1.3 월간\n\n월간 점검입니다.");
+        DocumentEditService s = service(md, chunks);
+        EditorDocument d = s.open(EditorFixture.DOC);
+        assertThat(d.map().regions()).isEmpty();
+        DocumentEditService.Renumbered r = s.planRenumbering(s.planRemoval(d, 1), 1);
+        assertThat(String.join("\n", r.planned().plan().lines())).contains("### 1.1 `주간`\n\n주간 보고서를 씁니다.\n\n### 1.2 월간").doesNotContain("매일");
+        assertThat(List.of(r.from(), r.to())).as("꾸밈 글자 없이").containsExactly("1.2 주간", "1.1 주간");
+        assertThat(r.planned().renumbered()).isEqualTo(2);
+        assertThat(s.planRenumbering(s.planRemoval(d, 3), 3)).as("맨 뒤 절").isNull();
+        assertThat(s.planRenumbering(s.planRemoval(d, 2), 2)).as("절의 일부").isNull();
+
+        DocumentEditService plain = service(md.replaceAll("(?m)^(#+) [\\d.]+ ", "$1 "), chunks.stream().map(c -> c.replaceAll("(?m)^(#+) [\\d.]+ ", "$1 ")).toList());
+        EditorDocument p = plain.open(EditorFixture.DOC);
+        assertThat(plain.planRenumbering(plain.planRemoval(p, 1), 1)).as("번호를 쓰지 않는 문서").isNull();
+    }
+
+    @Test
     @DisplayName("새로 넣은 제목에도 번호가 붙고, 이어 쓰는 상위 제목도 새 번호를 따라간다")
     void numbersNewHeading() throws Exception {
         DocumentEditService s = service(MD, CHUNKS);

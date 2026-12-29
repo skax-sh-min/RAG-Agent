@@ -226,6 +226,64 @@ class EditorCorpusTest {
     }
 
     @Test
+    @DisplayName("청크 하나를 지우며 번호 다시 매기기 — 지우기만 한 계획과 번호 말고는 같고, 어긋난 제목이 남지 않는다")
+    void removesAndRenumbers() throws Exception {
+        int per = Math.max(3, Integer.getInteger("editor.corpus.per", 20) / 2);
+        List<String> bad = Collections.synchronizedList(new ArrayList<>());
+        List<int[]> seen = Collections.synchronizedList(new ArrayList<>());
+        List<Long> slow = Collections.synchronizedList(new ArrayList<>());
+        java.util.concurrent.atomic.AtomicInteger none = new java.util.concurrent.atomic.AtomicInteger();
+        DocumentEditService s = EditorFixture.service(Files.createTempDirectory("editor-corpus"), null, List.of(), 1500, 500);
+        s.setNumbering(HeadingNumbersTest.rule());
+        load().parallelStream().filter(d -> !d.map.mostlyDiverged() && d.settings.chapters() && d.chunks.size() > 1).forEach(d -> {
+            Random r = new Random(d.id.hashCode());
+            EditorDocument doc = new EditorDocument(d.id, DocRegistry.filenameFromDocId(d.id), null, "latest", null, false, d.md, MarkdownBlocks.parse(d.md), EditorFixture.rows(d.chunks), d.map, "t",
+                    EditorDocument.State.OK);
+            for (int k = 0; k < per; k++) {
+                int c = r.nextInt(d.chunks.size());
+                if (!d.map.entries().get(c).aligned()) continue;
+                String at = "지우기 " + d.id.substring(0, Math.min(14, d.id.length())) + "#" + c;
+                try {
+                    DocumentEditService.Planned as;
+                    try {
+                        as = s.planRemoval(doc, c);
+                    } catch (IllegalArgumentException e) {
+                        continue;
+                    }
+                    long t0 = System.nanoTime();
+                    DocumentEditService.Renumbered fixed = s.planRenumbering(as, c);
+                    slow.add((System.nanoTime() - t0) / 1_000_000);
+                    int wrong = s.misnumbered(doc, as.plan().lines());
+                    if (fixed == null) {
+                        none.incrementAndGet();
+                        if (wrong > s.misnumbered(doc, d.md)) bad.add(at + " 어긋난 제목 " + wrong + " 을 매기지 못한다");
+                        continue;
+                    }
+                    EditPlanner.Plan p = fixed.planned().plan();
+                    int left = s.misnumbered(doc, p.lines());
+                    if (left > 0 && d.map.regions().isEmpty()) bad.add(at + " 아직 어긋난 제목 " + left);
+                    if (!bare(String.join("\n", as.plan().lines())).equals(bare(String.join("\n", p.lines())))) bad.add(at + " 번호 말고도 MD 가 바뀐다");
+                    if (p.items().size() != as.plan().items().size()) { bad.add(at + " 청크 수가 다르다"); continue; }
+                    for (int i = 0; i < p.items().size(); i++) {
+                        EditPlanner.Item u = as.plan().items().get(i), v = p.items().get(i);
+                        if (u.from() != v.from() || u.kind() != v.kind() && !(u.kind() == EditPlanner.Kind.SAME && v.kind() == EditPlanner.Kind.FOLLOW)) { bad.add(at + " 청크 " + u.from() + " " + u.kind() + "→" + v.kind()); break; }
+                        // 코드 블록의 짝이 안 맞는 청크는 제목인지 코드인지 가릴 수 없어 번호만 바뀐 것으로 보지 않는다
+                        boolean paired = MdLines.split(v.text()).stream().filter(MdLines::fence).count() % 2 == 0;
+                        if (paired && u.kind() == EditPlanner.Kind.SAME && v.kind() == EditPlanner.Kind.FOLLOW && !ChunkMatch.renumbered(d.chunks.get(u.from()), v.text())) { bad.add(at + " 청크 " + u.from() + " 는 번호만 바뀐 것이 아니다"); break; }
+                    }
+                    seen.add(new int[] {fixed.planned().renumbered(), (int) p.count(EditPlanner.Kind.FOLLOW)});
+                } catch (RuntimeException e) {
+                    bad.add(at + " 예외 " + e + " " + e.getStackTrace()[0]);
+                }
+            }
+        });
+        System.out.println("지우며 번호 매기기 n=" + seen.size() + " · 어긋나지 않음 " + none + " | 고친 제목 " + pct(seen, 0) + " | 따라 바뀐 청크 " + pct(seen, 1) + " | 가장 오래 걸린 계획 "
+                + slow.stream().mapToLong(Long::longValue).max().orElse(0) + "ms · 실패 " + bad.size());
+        bad.stream().limit(12).forEach(System.out::println);
+        assertThat(bad).isEmpty();
+    }
+
+    @Test
     @DisplayName("제목 번호 다시 매기기 — 제목을 넣고 지우고 옮겨도, 고친 계획에 번호만 바뀐 청크가 더해질 뿐이다")
     void renumbers() throws Exception {
         int per = Math.max(3, Integer.getInteger("editor.corpus.per", 20) / 4);

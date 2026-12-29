@@ -149,16 +149,56 @@ public class DocumentEditService {
         if (d.chunks().size() == 1) throw new RefusedException("editor.why.only-chunk");
         EditPlanner.Hunk h = ChunkTextEdit.remove(d.lines(), d.map(), chunk, settings(d).chapters());
         Planned p = focused(d, List.of(h), new EditPlanner.Focus(chunk, true));
-        if (p.plan().items().stream().noneMatch(i -> i.from() == chunk && i.kind() == EditPlanner.Kind.GONE)) throw notLinked();
+        if (!gone(p, chunk)) throw notLinked();
         return p;
     }
 
+    private static boolean gone(Planned p, int chunk) {
+        return p.plan().problem() == null && p.plan().items().stream().anyMatch(i -> i.from() == chunk && i.kind() == EditPlanner.Kind.GONE);
+    }
+
+    /**
+     * 지우면서 번호까지 다시 매기는 계획.
+     *
+     * @param from 이 삭제로 번호가 어긋나는 첫 제목({@code 1.2.3 월간})
+     * @param to   다시 매긴 그 제목({@code 1.2.2 월간})
+     */
+    public record Renumbered(Planned planned, String from, String to) {}
+
+    /**
+     * {@link #planRemoval} 에 번호 다시 매기기를 얹는다. 규칙은 {@link #NUMBERS} 와 같아서, 전부터 어긋나 있던 제목도 함께 바로잡는다.
+     *
+     * @return 이 삭제로 새로 어긋나는 제목이 없으면(번호를 쓰지 않는 문서도 그렇다) {@code null}
+     */
+    public Renumbered planRenumbering(Planned removal, int chunk) {
+        EditorDocument d = removal.doc();
+        if (!numbered(d)) return null;
+        List<String> lines = removal.plan().lines();
+        SortedMap<Integer, String> wrong = HeadingNumbers.wrong(lines, numbering::reapplyHeadingNumbers);
+        Set<String> before = HeadingNumbers.wrong(d.lines(), numbering::reapplyHeadingNumbers).keySet().stream().map(d.lines()::get).collect(Collectors.toSet());
+        Integer first = wrong.keySet().stream().filter(i -> !before.contains(lines.get(i))).findFirst().orElse(null);
+        if (first == null) return null;
+        HeadingNumbers.Fixed f = HeadingNumbers.fix(d, removal.edits(), removal.plan(), wrong, r -> false);
+        if (f.count() == 0) return null;
+        Planned p = focused(d, f.edits(), new EditPlanner.Focus(chunk, true), f.numbering(), f.count());
+        return gone(p, chunk) ? new Renumbered(p, title(lines.get(first)), title(wrong.get(first))) : null;
+    }
+
+    /** 화면에 글로 보일 제목 — 꾸밈 글자를 뺀다. */
+    private static String title(String heading) {
+        return heading.strip().substring(MdLines.headingLevel(heading)).replaceAll("[*`\\\\]", "").strip();
+    }
+
     private Planned focused(EditorDocument d, List<EditPlanner.Hunk> hunks, EditPlanner.Focus focus) {
-        EditPlanner.Settings settings = settings(d);
-        Planned p = checked(d, new BlockEdits.Resolved(hunks, List.of()), Map.of(), EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), hunks, settings,
-                new SectionSplitter(loader, splitter, d.filename(), settings), focus), 0);
+        Planned p = focused(d, new BlockEdits.Resolved(hunks, List.of()), focus, Set.of(), 0);
         if (p.plan().problem() != null) throw notLinked();
         return p;
+    }
+
+    private Planned focused(EditorDocument d, BlockEdits.Resolved edits, EditPlanner.Focus focus, Set<EditPlanner.Hunk> numbering, int renumbered) {
+        EditPlanner.Settings settings = settings(d);
+        return checked(d, edits, Map.of(), EditPlanner.plan(d.lines(), d.map(), d.chunkTexts(), edits.hunks(), settings,
+                new SectionSplitter(loader, splitter, d.filename(), settings), focus, numbering), renumbered);
     }
 
     /**

@@ -46,12 +46,14 @@ public class ChunkEditController extends EditorErrors {
     /**
      * @param chunkOnly 변환 MD 는 두고 청크만 지운다
      * @param confirmed 없으면 지우지 않고, 무엇이 바뀌는지만 돌려준다
+     * @param renumber  이 삭제로 어긋나는 제목 번호도 다시 매긴다
      */
     @DeleteMapping("/admin/chunks/{chunkId}")
     public ResponseEntity<ChunkScreenService.Result> delete(@PathVariable String chunkId, @RequestParam String collection,
                                                             @RequestParam(defaultValue = "false") boolean chunkOnly,
-                                                            @RequestParam(defaultValue = "false") boolean confirmed) {
-        return answer(service.delete(collection, chunkId, chunkOnly, confirmed, currentUser.userId()));
+                                                            @RequestParam(defaultValue = "false") boolean confirmed,
+                                                            @RequestParam(defaultValue = "false") boolean renumber) {
+        return answer(service.delete(collection, chunkId, chunkOnly, confirmed, renumber, currentUser.userId()));
     }
 
     private static ResponseEntity<ChunkScreenService.Result> answer(ChunkScreenService.Result r) {

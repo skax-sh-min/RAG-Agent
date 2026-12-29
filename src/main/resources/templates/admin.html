@@ -686,6 +686,33 @@
     </div>
 </div>
 
+<!-- 청크 삭제 — 지우면 뒤 제목의 번호가 어긋날 때만 이 창으로 묻는다(askDeleteWithNumbers). 그 밖에는 브라우저의 확인 창이다. -->
+<div class="modal fade" id="deleteChunkModal" tabindex="-1" aria-labelledby="delete-chunk-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0" id="delete-chunk-title"><i class="bi bi-trash me-1"></i>청크 삭제</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+      </div>
+      <div class="modal-body small">
+        <div id="delete-chunk-text" class="mb-3" style="white-space:pre-line;"></div>
+        <div class="border rounded p-2">
+          <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" id="delete-chunk-renumber" checked>
+            <label class="form-check-label fw-semibold" for="delete-chunk-renumber">소제목 번호도 다시 매기기</label>
+          </div>
+          <div id="delete-chunk-numbers" class="text-break"></div>
+          <div class="form-text small">다시 매기지 않으면 소제목에는 옛 번호가 남고 출처에는 당겨진 번호가 나옵니다. 다음에 재인덱싱할 때 맞춰집니다.</div>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">취소</button>
+        <button type="button" class="btn btn-sm btn-danger" id="delete-chunk-ok">삭제</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- 청크 편집 「붙여넣기로 내용 바꾸기」 — 문서 그림의 파일 이름은 두고 내용만 클립보드 그림으로(DocumentImageOverwriteService).
      행의 ↔ 교체(새 파일 + 마커 변경)와 다른 동작이고, 누르는 순간 저장된다. 모달은 편집 오프캔버스 위에 뜬다. -->
 <div class="modal fade" id="imageOverwriteModal" tabindex="-1" aria-hidden="true">
@@ -1480,7 +1507,7 @@ function followChunkTask(taskId, onStage) {
 
 /**
  * 저장·삭제의 공통 흐름 — MD 로 옮길 수 없는 수정(422)이면 사유를 보이고 청크만 바꿀지 묻고, 서버가 확인을 청하면(CONFIRM) 무엇이 바뀌는지 보인다.
- * 사람이 그만두면 null.
+ * 사람이 그만두면 null. ask.confirm 은 물어볼 말이거나, 스스로 묻고 함께 보낼 것({@code {renumber: true}})을 주는 Promise 다(그만두면 null).
  */
 async function runChunkAction(send, ask) {
     let opts = {};
@@ -1494,8 +1521,10 @@ async function runChunkAction(send, ask) {
         if (!r.ok || sessionEnded(r)) throw new Error(await chunkErrorText(r));
         const result = await r.json();
         if (result.done === 'CONFIRM') {
-            if (!confirm(ask.confirm(result))) return null;
-            opts = Object.assign({}, opts, { confirmed: true });
+            const question = ask.confirm(result);
+            const chosen = typeof question === 'string' ? (confirm(question) ? {} : null) : await question;
+            if (!chosen) return null;
+            opts = Object.assign({}, opts, chosen, { confirmed: true });
             continue;
         }
         if (result.taskId) result.message = await followChunkTask(result.taskId, ask.onStage);
@@ -1611,6 +1640,25 @@ function reindexChunkInline(chunkId, collection) {
     .finally(() => { btn.disabled = false; btn.innerHTML = originalHtml; });
 }
 
+/** 지우면 번호가 어긋나는 제목이 있다 — 번호도 다시 매길지 함께 묻는다. 그만두면 null. */
+function askDeleteWithNumbers(text, n) {
+    const el = document.getElementById('deleteChunkModal');
+    const box = document.getElementById('delete-chunk-renumber');
+    document.getElementById('delete-chunk-text').textContent = text;
+    document.getElementById('delete-chunk-numbers').textContent = '소제목 ' + n.headings + '개의 번호가 바뀝니다(예: ' + n.from + ' → ' + n.to + '). '
+        + (n.chunks ? '청크 ' + n.chunks + '개를 다시 임베딩하고, LLM 은 쓰지 않습니다.' : '');
+    box.checked = true;
+    return new Promise(resolve => {
+        let answer = null;
+        document.getElementById('delete-chunk-ok').onclick = () => {
+            answer = box.checked ? { renumber: true } : {};
+            bootstrap.Modal.getInstance(el).hide();
+        };
+        el.addEventListener('hidden.bs.modal', () => resolve(answer), { once: true });
+        bootstrap.Modal.getOrCreateInstance(el).show();
+    });
+}
+
 async function deleteChunkInline(chunkId, collection, btn) {
     const kept = {
         DIVERGED: '\n\n이 청크는 변환 MD 와 달라서 MD 는 그대로 둡니다. MD 에 같은 내용이 있으면 재인덱싱할 때 다시 생깁니다.',
@@ -1625,14 +1673,18 @@ async function deleteChunkInline(chunkId, collection, btn) {
             }),
             {
                 chunkOnly: '변환 MD 는 그대로 두고 청크만 지울까요?\n그러면 이 문서를 재인덱싱할 때 다시 생깁니다.',
-                confirm: r => r.link !== 'MD' ? '이 청크를 삭제할까요?' + (kept[r.link] || '')
-                    : '이 청크를 삭제할까요?\n\n· 변환 MD 에서도 같은 내용을 지웁니다.'
-                      + (r.summary.edited ? '\n· 뒤에 남는 내용이 쓰는 제목이나 표 머리글은 다음 청크로 옮깁니다.' : '')
-                      + otherChunksText(r.summary) + '\n\n문서 편집 화면의 [마지막 저장 취소]로 되돌릴 수 있습니다.',
+                confirm: r => {
+                    if (r.link !== 'MD') return '이 청크를 삭제할까요?' + (kept[r.link] || '');
+                    const text = '이 청크를 삭제할까요?\n\n· 변환 MD 에서도 같은 내용을 지웁니다.'
+                        + (r.summary.edited ? '\n· 뒤에 남는 내용이 쓰는 제목이나 표 머리글은 다음 청크로 옮깁니다.' : '')
+                        + otherChunksText(r.summary) + '\n\n문서 편집 화면의 [마지막 저장 취소]로 되돌릴 수 있습니다.';
+                    return r.numbering ? askDeleteWithNumbers(text, r.numbering) : text;
+                },
                 onStage: () => {}
             });
         if (!result) return;
-        showToast(result.message || (result.done === 'MD' ? '청크를 삭제했습니다. 변환 MD 에서도 지웠습니다.' : '청크를 삭제했습니다.'), result.message ? 'warning' : 'success');
+        showToast(result.message || (result.done !== 'MD' ? '청크를 삭제했습니다.'
+            : '청크를 삭제했습니다. 변환 MD 에서도 지웠습니다.' + (result.numbering ? ' 소제목 번호도 다시 매겼습니다.' : '')), result.message ? 'warning' : 'success');
         reloadChunkList();
     } catch (e) {
         showToast(e.message, 'danger');
