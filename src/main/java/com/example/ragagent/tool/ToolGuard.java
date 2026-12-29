@@ -23,6 +23,22 @@ public class ToolGuard {
         this.audit = audit;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /**
+     * 이 호출자가 보는 문서 버전의 실제 이름 — Tool 인자로는 받지 않는다(모델이 만든 값이 예약 네임스페이스 {@code curated} 나 다른 버전에 닿지
+     * 않게). 정해지지 않았으면 기본 버전이다.
+     */
+    public String versionOf(ToolCaller caller) {
+        return versions.resolve(caller == null ? null : caller.version());
+    }
+
     /** 허용 여부만 본다 — 감사 기록도 예외도 없다(목록 거르기용). */
     public static boolean allows(ToolCaller caller, ToolAccess access) {
         return switch (access) {

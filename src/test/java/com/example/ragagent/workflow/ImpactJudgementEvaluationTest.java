@@ -116,7 +116,7 @@ class ImpactJudgementEvaluationTest {
                 ImpactAnalysisWorkflow wf = new ImpactAnalysisWorkflow(keywords, hybrid, router,
                         mock(ChangeJobRepository.class), bundle, props,
                         java.time.Duration.ofMillis(1), java.time.Duration.ofMillis(1));
-                ImpactAnalysisWorkflow.Finding f = wf.analyze(c.subject(), c.note(), Locale.KOREAN).findings().get(0);
+                ImpactAnalysisWorkflow.Finding f = wf.analyze("latest", c.subject(), c.note(), Locale.KOREAN).findings().get(0);
                 String v = f.verdict();
                 if (ImpactAnalysisWorkflow.VERDICT_ERROR.equals(v)) errors++;
                 if (c.impacted()) {

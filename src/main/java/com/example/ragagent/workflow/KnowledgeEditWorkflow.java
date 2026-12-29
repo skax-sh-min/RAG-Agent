@@ -60,7 +60,6 @@ public class KnowledgeEditWorkflow {
     private static final Logger log = LoggerFactory.getLogger(KnowledgeEditWorkflow.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    static final String VERSION = "latest";
     static final String MODE_NL = "nl";
     static final String ROLE_DESCRIBES = "describes";
     static final String ROLE_MENTIONS = "mentions";
@@ -134,6 +133,19 @@ public class KnowledgeEditWorkflow {
         this.runningWork = runningWork;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /** 이 작업이 보는 문서 버전 — 만들 때 정해 저장한 값. */
+    private String versionOf(long jobId) {
+        return versions.resolve(jobs.docVersion(jobId));
+    }
+
     @Autowired
     public KnowledgeEditWorkflow(KeywordSearchRepository keywords, HybridSearchService hybrid, Optional<CrossEncoderReranker> reranker,
                                  AdminService adminService, LlmRouter llmRouter, ChangeJobRepository jobs,
@@ -173,11 +185,12 @@ public class KnowledgeEditWorkflow {
     /**
      * 작업을 만들고 가상 스레드에서 돌린다.
      *
+     * @param version 고칠 문서의 버전 — 작업에 저장되고, 다른 버전의 문서에는 수정안을 만들지 않는다
      * @param intent 사람이 직접 고른 의도(폼·MCP·채팅에서 확인한 해석) — {@code null} 이면 지시문을 LLM 으로 해석한다
      * @throws IllegalStateException    이 사용자의 작업이 이미 돌고 있을 때
      * @throws IllegalArgumentException 지시문도 의도도 없거나, 준 의도의 모양이 틀렸을 때
      */
-    public Started start(String userId, String instruction, EditIntent intent, Locale locale) {
+    public Started start(String userId, String version, String instruction, EditIntent intent, Locale locale) {
         String text = instruction == null ? "" : instruction.strip();
         if (text.isEmpty() && intent == null) throw new IllegalArgumentException("지시문이 필요합니다");
         if (intent != null) {
@@ -186,7 +199,7 @@ public class KnowledgeEditWorkflow {
             if (text.isEmpty()) text = describe(intent);
         }
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 작업이 있습니다");
-        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, text, userId);
+        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, text, userId, versions.resolve(version));
         String finalText = text;
         Thread.ofVirtual().name("knowledge-edit-" + id).start(MdcPropagation.wrap(
                 runningWork.tracked(RunningWork.Kind.CHANGE_DRAFT, () -> run(id, finalText, intent, locale))));
@@ -211,11 +224,14 @@ public class KnowledgeEditWorkflow {
             if (problem != null) throw new IllegalArgumentException(problem);
             if (text.isEmpty()) text = describe(intent);
         }
-        AdminService.ChunkRow row = adminService.getChunk(adminService.collectionFor(VERSION), chunkId);
+        String at = keywords.versionOf(chunkId);   // 신고는 어느 버전의 청크에서든 온다 — 기본 버전이 아니라 그 청크가 있는 버전을 고친다
+        if ("curated".equals(at)) throw new IllegalArgumentException("큐레이션 Q&A 청크는 지식 제안 편집에서 고칩니다");
+        String version = versions.resolve(at);
+        AdminService.ChunkRow row = adminService.getChunk(adminService.collectionFor(version), chunkId);
         if (row == null) throw new IllegalArgumentException("신고된 청크가 지금 문서에 없습니다(삭제·재인덱싱): " + chunkId);
         if (row.isCurated()) throw new IllegalArgumentException("큐레이션 Q&A 청크는 지식 제안 편집에서 고칩니다");
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 작업이 있습니다");
-        long id = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, text, userId, chunkId);
+        long id = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, text, userId, chunkId, version);
         String finalText = text;
         Thread.ofVirtual().name("knowledge-edit-report-" + id)
                 .start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.CHANGE_DRAFT,
@@ -247,7 +263,7 @@ public class KnowledgeEditWorkflow {
      * 판정은 0 이다.
      */
     Report proposeForReportedChunk(long jobId, String instruction, EditIntent intent, String chunkId, Locale locale) {
-        String collection = adminService.collectionFor(VERSION);
+        String collection = adminService.collectionFor(versionOf(jobId));
         AdminService.ChunkRow row = adminService.getChunk(collection, chunkId);
         if (row == null || row.isCurated()) throw new IllegalArgumentException("신고된 청크를 읽지 못했습니다: " + chunkId);
         Built b = build(jobId, instruction, intent, collection, new Judged(chunkId, row.docId(), row.filename(), ROLE_DESCRIBES, "", null), locale);
@@ -314,7 +330,7 @@ public class KnowledgeEditWorkflow {
     Report propose(long jobId, String instruction, EditIntent intent, Locale locale) {
         String subject = intent.subject();
         int manual = keywords.findMentions("curated", subject, MENTION_LIMIT).hits().size();
-        KeywordSearchRepository.Mentions mentions = keywords.findMentions(VERSION, subject, MENTION_LIMIT);
+        KeywordSearchRepository.Mentions mentions = keywords.findMentions(versionOf(jobId), subject, MENTION_LIMIT);
 
         // ③ 후보 — 전수 조회(글자 그대로) ∪ 하이브리드 검색(뜻). 저장 원문으로 되돌린다(판정·인용 검증이 사용자가 보는 본문 기준이어야 한다).
         Map<String, Document> pool = new LinkedHashMap<>();
@@ -322,7 +338,7 @@ public class KnowledgeEditWorkflow {
         try {
             int k = props.effectiveRerankCandidates();
             HybridSearchService.SearchResult found = hybrid.search(new HybridSearchService.SearchRequest(
-                    "knowledge-edit", VERSION, instruction, instruction, subject, List.of(), Set.of(), Optional.empty(), k, false));
+                    "knowledge-edit", versionOf(jobId), instruction, instruction, subject, List.of(), Set.of(), Optional.empty(), k, false));
             for (Document d : hybrid.withStoredText(found.candidates())) {
                 if (!isCurated(d)) pool.putIfAbsent(d.getId(), d);
             }
@@ -371,7 +387,7 @@ public class KnowledgeEditWorkflow {
         // ⑥~⑩ 편집 작업 · 가드 · 맥락 · 저장
         List<ChangeProposalRepository.NewProposal> out = new ArrayList<>();
         int fallbacks = 0;
-        String collection = adminService.collectionFor(VERSION);
+        String collection = adminService.collectionFor(versionOf(jobId));
         for (Judged t : targets) {
             Built b = build(jobId, instruction, intent, collection, t, locale);
             if (b.proposal() != null) out.add(b.proposal());
@@ -402,7 +418,7 @@ public class KnowledgeEditWorkflow {
         }
         Set<String> already = new java.util.HashSet<>();
         for (ChangeProposalRepository.Proposal p : proposals.listByJob(jobId)) already.add(p.chunkId());
-        String collection = adminService.collectionFor(VERSION);
+        String collection = adminService.collectionFor(versionOf(jobId));
         List<ChangeProposalRepository.NewProposal> out = new ArrayList<>();
         for (String id : chunkIds == null ? List.<String>of() : chunkIds) {
             if (id == null || already.contains(id)) continue;

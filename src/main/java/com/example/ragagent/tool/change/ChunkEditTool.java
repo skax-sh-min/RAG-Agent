@@ -36,7 +36,6 @@ import java.util.Set;
 @Component
 public class ChunkEditTool {
 
-    static final String VERSION = "latest";
     static final int MAX_DIFF_CHARS = 1_500;
 
     public record ChunkHit(String chunkId, String docId, String file, String heading, String snippet, String contentHash) {}
@@ -79,22 +78,24 @@ public class ChunkEditTool {
             @ToolParam(required = false, description = "mentions (default) or search") String mode,
             @ToolParam(required = false, description = "Maximum chunks (default 20, at most 50)") Integer limit,
             ToolContext context) {
-        guard.require(ToolCaller.from(context), ToolAccess.ADMIN, "findChunks");
+        ToolCaller caller = ToolCaller.from(context);
+        guard.require(caller, ToolAccess.ADMIN, "findChunks");
+        String version = guard.versionOf(caller);
         String s = ToolResultFormatter.requireText(subject, "subject");
         int max = ToolResultFormatter.clamp(limit, 1, ToolResultFormatter.MAX_ROWS, 20);
         String m = mode == null || mode.isBlank() ? "mentions" : mode.strip().toLowerCase(Locale.ROOT);
-        String collection = adminService.collectionFor(VERSION);
+        String collection = adminService.collectionFor(version);
         if ("search".equals(m)) {
             KnowledgeSearchTool.SearchOutput found = knowledge.searchKnowledge(s, null, null, max, context);
             Set<String> ids = new LinkedHashSet<>();
             for (KnowledgeSearchTool.Hit h : found.hits()) ids.add(h.chunkId());
-            return new FindOutput("search", hits(collection, ids, s, max), false, false);
+            return new FindOutput("search", hits(collection, version, ids, s, max), false, false);
         }
         if (!"mentions".equals(m)) throw new IllegalArgumentException("mode 는 mentions 또는 search 입니다");
-        KeywordSearchRepository.Mentions mentions = keywords.findMentions(VERSION, s, max);
+        KeywordSearchRepository.Mentions mentions = keywords.findMentions(version, s, max);
         Set<String> ids = new LinkedHashSet<>();
         for (Document d : mentions.hits()) ids.add(d.getId());
-        return new FindOutput("mentions", hits(collection, ids, s, max), mentions.truncated(), mentions.tooShort());
+        return new FindOutput("mentions", hits(collection, version, ids, s, max), mentions.truncated(), mentions.tooShort());
     }
 
     @Tool(name = "proposeChunkEdit",
@@ -120,7 +121,7 @@ public class ChunkEditTool {
         if (ops != null) {
             for (EditOp o : ops) operations.add(toOperation(o));
         }
-        return proposals.proposeExternal(caller.userId(), chunkId, baseHash, operations, newText,
+        return proposals.proposeExternal(caller.userId(), guard.versionOf(caller), chunkId, baseHash, operations, newText,
                 Boolean.TRUE.equals(deleteWholeChunk), rationale, jobId);
     }
 
@@ -149,12 +150,12 @@ public class ChunkEditTool {
         return new AnchoredEdit.Operation(kind, o.anchor(), o.endAnchor(), o.text());
     }
 
-    private List<ChunkHit> hits(String collection, Set<String> ids, String subject, int max) {
+    private List<ChunkHit> hits(String collection, String version, Set<String> ids, String subject, int max) {
         List<ChunkHit> out = new ArrayList<>();
         for (String id : ids) {
             if (out.size() >= max) break;
             AdminService.ChunkRow row = adminService.getChunk(collection, id);
-            if (row == null || !DocumentLookupTool.readable(row)) continue;
+            if (row == null || !DocumentLookupTool.readable(row, version)) continue;
             out.add(new ChunkHit(row.id(), row.docId(), row.filename(), row.metadata().get(MetaKey.HEADING),
                     snippetAround(row.fullText(), subject), DocumentLookupTool.hash(row)));
         }

@@ -70,13 +70,24 @@ public class AdminChangeController {
         this.knowledgeEdit = knowledgeEdit;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
     @GetMapping("/admin/change-jobs")
     public String list(@RequestParam(required = false) String error,
                        @RequestParam(required = false) String from,
                        @RequestParam(required = false) String to,
                        @RequestParam(required = false) String type,
                        @RequestParam(required = false) String subject,
-                       @RequestParam(required = false) String content, Model model) {
+                       @RequestParam(required = false) String content,
+                       @RequestParam(required = false) String version, Model model) {
+        model.addAttribute("docVersions", versions.names());
+        model.addAttribute("prefillVersion", version != null && versions.names().contains(version) ? version : versions.defaultName());
         model.addAttribute("jobs", jobs.recentByKind(ChangeJobRepository.KIND_MAINTENANCE, 30));
         model.addAttribute("error", error);
         // 채팅이 되물으며 건넨 링크 — 바꿀 말·새 말을 폼에 미리 채운다(옵션은 여기서 직접 켠다). 값은 템플릿이 이스케이프한다.
@@ -106,22 +117,23 @@ public class AdminChangeController {
                           @RequestParam(required = false, defaultValue = "") String type,
                           @RequestParam(required = false) String subject,
                           @RequestParam(required = false) String content,
-                          @RequestParam(required = false) String replacement) {
+                          @RequestParam(required = false) String replacement,
+                          @RequestParam(required = false) String version) {
         try {
             String t = type.strip();
             boolean literal = from != null && !from.isBlank() && to != null && !to.isBlank();
             long jobId;
             if (literal && (t.isEmpty() || EditIntent.REPLACE.equals(t))) {
-                jobId = workflow.start(currentUser.userId(), instruction, from, to, semantic, caseVariants,
+                jobId = workflow.start(currentUser.userId(), version, instruction, from, to, semantic, caseVariants,
                         LocaleContextHolder.getLocale()).jobId();
             } else if (EditIntent.REPLACE.equals(t)) {
                 return "redirect:/admin/change-jobs?error=invalid";   // 글자 바꾸기를 골랐는데 바꿀 말·새 말이 없다
             } else if (knowledgeEdit == null) {
-                jobId = workflow.start(currentUser.userId(), instruction, from, to, semantic, caseVariants,
+                jobId = workflow.start(currentUser.userId(), version, instruction, from, to, semantic, caseVariants,
                         LocaleContextHolder.getLocale()).jobId();
             } else {
                 EditIntent intent = t.isEmpty() ? null : new EditIntent(t, subject, content, replacement, null, null);
-                jobId = knowledgeEdit.start(currentUser.userId(), instruction, intent, LocaleContextHolder.getLocale()).jobId();
+                jobId = knowledgeEdit.start(currentUser.userId(), version, instruction, intent, LocaleContextHolder.getLocale()).jobId();
             }
             return "redirect:/admin/change-jobs/" + jobId;
         } catch (IllegalStateException busy) {

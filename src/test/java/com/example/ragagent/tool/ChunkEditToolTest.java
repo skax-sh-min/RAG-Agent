@@ -63,7 +63,7 @@ class ChunkEditToolTest {
         assertThat(catalog.forCaller(ADMIN)).extracting(cb -> cb.getToolDefinition().name())
                 .containsExactlyInAnyOrder("findChunks", "proposeChunkEdit", "getChangeJob");
         assertThatThrownBy(() -> catalog.call("proposeChunkEdit", "{}", READER)).isInstanceOf(ToolDeniedException.class);
-        verify(proposals, never()).proposeExternal(any(), any(), any(), any(), any(), anyBoolean(), any(), any());
+        verify(proposals, never()).proposeExternal(any(), any(), any(), any(), any(), any(), anyBoolean(), any(), any());
     }
 
     @Test
@@ -84,7 +84,7 @@ class ChunkEditToolTest {
     @Test
     @DisplayName("proposeChunkEdit — 모델이 만든 편집 배열이 그대로 제안 서비스로 간다(호출자는 인자가 아니라 문맥에서)")
     void proposeDelegatesTheParsedOps() {
-        when(proposals.proposeExternal(eq("mcp-admin"), eq("c1"), eq("h"), any(), isNull(), eq(false), eq("안내"), isNull()))
+        when(proposals.proposeExternal(eq("mcp-admin"), any(), eq("c1"), eq("h"), any(), isNull(), eq(false), eq("안내"), isNull()))
                 .thenReturn(new ChangeProposalService.ProposeResult(true, 7, 11, List.of(), "/admin/change-jobs/7"));
 
         String out = catalog.call("proposeChunkEdit", """
@@ -95,7 +95,7 @@ class ChunkEditToolTest {
         assertThat(out).contains("\"accepted\":true").contains("/admin/change-jobs/7");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<AnchoredEdit.Operation>> ops = ArgumentCaptor.forClass(List.class);
-        verify(proposals).proposeExternal(eq("mcp-admin"), eq("c1"), eq("h"), ops.capture(), isNull(), eq(false), eq("안내"), isNull());
+        verify(proposals).proposeExternal(eq("mcp-admin"), any(), eq("c1"), eq("h"), ops.capture(), isNull(), eq(false), eq("안내"), isNull());
         assertThat(ops.getValue()).containsExactly(
                 AnchoredEdit.Operation.insertAfter("30초 동안 기다린다.", "> 주의"),
                 AnchoredEdit.Operation.delete("설정 키는", "이다."));

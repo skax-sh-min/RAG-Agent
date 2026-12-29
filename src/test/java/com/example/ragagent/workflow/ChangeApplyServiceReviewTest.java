@@ -61,7 +61,7 @@ class ChangeApplyServiceReviewTest {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmp.toString());
         converted = Files.createDirectories(tmp.resolve("converted"));
-        when(admin.collectionFor(anyString())).thenReturn("latest");
+        when(admin.collectionOfDocument(any())).thenReturn("latest");
         when(admin.applyChunkEdit(eq("latest"), anyString(), anyString(), any(), anyString())).thenReturn(AdminService.ApplyOutcome.APPLIED);
         when(backups.run(anyString())).thenAnswer(inv -> {
             Files.writeString(tmp.resolve("b.db"), "x");
@@ -77,7 +77,7 @@ class ChangeApplyServiceReviewTest {
 
     /** 자연어 수정 작업(유형 {@code type}). */
     private long nlJob(String type) {
-        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "callBatchNow 사용 중단", "root");
+        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "callBatchNow 사용 중단", "root", "latest");
         jobs.setIntent(id, "{\"mode\":\"nl\",\"type\":\"" + type + "\",\"subject\":\"callBatchNow\"}");
         jobs.finish(id, ChangeJobRepository.DONE, "{}", null);
         return id;
@@ -85,7 +85,7 @@ class ChangeApplyServiceReviewTest {
 
     /** 글자 치환 작업. */
     private long literalJob() {
-        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "PostgreSQL → Oracle", "root");
+        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "PostgreSQL → Oracle", "root", "latest");
         jobs.finish(id, ChangeJobRepository.DONE,
                 "{\"instruction\":\"x\",\"from\":\"PostgreSQL\",\"to\":\"Oracle\",\"mentions\":1,\"truncated\":false,\"tooShort\":false,"
                         + "\"proposals\":1,\"unchanged\":0,\"manualCurated\":0,\"discarded\":[]}", null);

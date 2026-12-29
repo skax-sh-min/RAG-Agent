@@ -45,6 +45,6 @@ public class CatalogQueryTool {
         if (query.adminOnly()) {
             guard.require(caller, ToolAccess.ADMIN, "queryCatalog:" + query.wireName());
         }
-        return service.query(query, param);
+        return service.query(query, param, guard.versionOf(caller));
     }
 }

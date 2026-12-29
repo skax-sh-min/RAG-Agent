@@ -312,7 +312,7 @@ public class AdminChangeReviewController {
         }
         ChangeProposalRepository.Proposal p = requireProposal(job.id(), pid);
         // 읽지 못하면 위치만 빠지고, 낡음 판정은 "없음"으로 본다.
-        AdminService.ChunkRow chunk = applyService.currentChunk(p.chunkId());
+        AdminService.ChunkRow chunk = applyService.currentChunk(p);
         boolean open = ChangeProposalRepository.PENDING.equals(p.status());
         boolean stale = open && (chunk == null || !TextHash.sha256(chunk.fullText()).equals(p.beforeHash()));
         String heading = chunk == null ? null : chunk.metadata().get(MetaKey.HEADING);

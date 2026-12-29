@@ -71,10 +71,10 @@ public class ChangeRequestTool {
                 // 내용 삭제·설명 수정은 이 Tool 로 받지 않는다(EditIntent.FORM_ONLY — 6c 사전 평가). 외부 에이전트는 6b 의 정확한 편집 제안을 쓴다.
                 // 지시문만 준 요청이 그 둘로 해석되면 워크플로가 같은 사유로 작업을 실패시킨다(interpretForRequest).
                 if (intent != null && intent.formOnly()) throw new IllegalArgumentException(EditIntent.formOnlyReason(intent.type()));
-                KnowledgeEditWorkflow.Started s = knowledgeEdit.start(caller.userId(), instruction, intent, Locale.KOREAN);
+                KnowledgeEditWorkflow.Started s = knowledgeEdit.start(caller.userId(), guard.versionOf(caller), instruction, intent, Locale.KOREAN);
                 return new Started(s.jobId(), s.status());
             }
-            MaintenanceWorkflow.Started s = workflow.start(caller.userId(), instruction, from, to, Boolean.TRUE.equals(semantic), Boolean.TRUE.equals(caseVariants), Locale.KOREAN);
+            MaintenanceWorkflow.Started s = workflow.start(caller.userId(), guard.versionOf(caller), instruction, from, to, Boolean.TRUE.equals(semantic), Boolean.TRUE.equals(caseVariants), Locale.KOREAN);
             return new Started(s.jobId(), s.status());
         } catch (IllegalStateException busy) {
             return new Started(0, STATUS_BUSY);

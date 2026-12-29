@@ -92,6 +92,20 @@ class MaintenanceWorkflowTest {
     }
 
     @Test
+    @DisplayName("작업에 저장된 문서 버전만 찾는다")
+    void looksOnlyIntoTheVersionOfTheJob() {
+        when(jobs.docVersion(7L)).thenReturn("10.0");
+        when(admin.collectionFor("10.0")).thenReturn("col-10");
+        when(keywords.findMentions(eq("10.0"), anyString(), anyInt()))
+                .thenReturn(new KeywordSearchRepository.Mentions(List.of(hit("c1")), false, false));
+        when(admin.getChunk("col-10", "c1")).thenReturn(new AdminService.ChunkRow("c1", "PostgreSQL", "PostgreSQL",
+                Map.of(MetaKey.DOC_ID, "d10", MetaKey.FILENAME, "g.md")));
+
+        assertThat(workflow.propose(7L, "x", "PostgreSQL", "Oracle", Locale.KOREAN).proposals()).isEqualTo(1);
+        verify(keywords, never()).findMentions(eq("latest"), anyString(), anyInt());
+    }
+
+    @Test
     @DisplayName("본문·맥락·키워드에 같은 치환이 걸리고, 되돌릴 해시와 pending 수정안이 남는다")
     void literalReplacementCoversBodyContextAndKeywords() {
         mentions("c1");
@@ -211,8 +225,8 @@ class MaintenanceWorkflowTest {
         verify(jobs).finish(eq(8L), eq(ChangeJobRepository.FAILED), eq(null), any());
 
         when(jobs.countRunning("admin")).thenReturn(1);
-        assertThatThrownBy(() -> workflow.start("admin", "x", "ABC", "XYZ", Locale.KOREAN)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> workflow.start("admin2", " ", null, null, Locale.KOREAN)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> workflow.start("admin", "latest", "x", "ABC", "XYZ", Locale.KOREAN)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> workflow.start("admin2", "latest", " ", null, null, Locale.KOREAN)).isInstanceOf(IllegalArgumentException.class);
     }
 
     // ── 의미 변경 수정안(§6.33 4b) ─────────────────────────────────────────

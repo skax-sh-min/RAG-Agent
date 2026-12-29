@@ -83,7 +83,7 @@ class KnowledgeEditWorkflowTest {
         when(props.llmSafe()).thenReturn(llm);
         workflow = new KnowledgeEditWorkflow(keywords, hybrid, Optional.empty(), admin, router, jobs, proposals, maintenance,
                 bundle, props, Duration.ofMillis(1), Duration.ofMillis(1));
-        jobId = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "지시", "root");
+        jobId = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "지시", "root", "latest");
     }
 
     private void chunk(String id, String text, String heading, int index) {
@@ -420,13 +420,13 @@ class KnowledgeEditWorkflowTest {
         assertThat(stored()).isEmpty();
         verify(keywords, never()).findMentions(eq("latest"), anyString(), anyInt());
 
-        long reviseJob = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "지시", "root");
+        long reviseJob = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, "지시", "root", "latest");
         llm("{\"type\":\"revise\",\"subject\":\"A 기능\",\"content\":\"60초 동안 기다린다\"}");
         workflow.run(reviseJob, "A 기능은 60초 동안 기다린다로 설명을 고쳐", null, Locale.KOREAN);
         assertThat(jobs.find(reviseJob).orElseThrow().error()).contains("설명 수정");
 
         // 신고 폼의 "자동"도 지시문 해석이다
-        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "B 기능 삭제", "root", "c1");
+        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "B 기능 삭제", "root", "c1", "latest");
         llm("{\"type\":\"remove\",\"subject\":\"B 기능\"}");
         workflow.runForReport(reportJob, "B 기능에 대한 내용을 삭제해", null, "c1", Locale.KOREAN);
         assertThat(jobs.find(reportJob).orElseThrow().status()).isEqualTo(ChangeJobRepository.FAILED);
@@ -483,7 +483,7 @@ class KnowledgeEditWorkflowTest {
         mentions("c1", A_CHUNK, "c2", "# A 기능 예시\n\nA 기능을 쓰는 예.");
         chunk("c1", A_CHUNK, "A 기능", 0);
         llm("글: A 기능은 더 이상 사용되지 않습니다.");   // 판정 호출이 없으므로 첫 응답이 곧 문장 다듬기다
-        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "A 기능은 더 이상 사용되지 않습니다", "root", "c1");
+        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "A 기능은 더 이상 사용되지 않습니다", "root", "c1", "latest");
 
         workflow.runForReport(reportJob, "A 기능은 더 이상 사용되지 않습니다",
                 new EditIntent("deprecate", "A 기능", null, null, null, null), "c1", Locale.KOREAN);
@@ -503,13 +503,32 @@ class KnowledgeEditWorkflowTest {
     @Test
     @DisplayName("6d — 신고 작업이 글자 바꾸기로 해석되면 그 청크에만 글자 치환을 한다")
     void reportedReplaceStaysOnTheChunk() {
-        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "8080 을 9090 으로", "root", "c1");
+        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "8080 을 9090 으로", "root", "c1", "latest");
 
         workflow.runForReport(reportJob, "8080 을 9090 으로", new EditIntent("replace", null, null, null, "8080", "9090"), "c1", Locale.KOREAN);
 
         verify(maintenance).proposeAndStoreForChunk(reportJob, "8080 을 9090 으로", "8080", "9090", "c1");
         verify(maintenance, never()).proposeAndStore(any(Long.class), anyString(), anyString(), anyString(), any(Locale.class));
         assertThat(jobs.find(reportJob).orElseThrow().intentJson()).contains("\"literal\"");
+    }
+
+    @Test
+    @DisplayName("6d — 신고된 청크가 있는 버전에서 고친다(기본 버전이 아니라)")
+    void reportUsesTheVersionOfTheReportedChunk() {
+        when(keywords.versionOf("c10")).thenReturn("10.0");
+        when(admin.collectionFor("10.0")).thenReturn("col-10");
+        when(admin.getChunk("col-10", "c10")).thenReturn(new AdminService.ChunkRow("c10", "A 기능 설명", "A 기능 설명",
+                new HashMap<>(Map.of(MetaKey.DOC_ID, "d10", MetaKey.FILENAME, "g.md"))));
+
+        long id = workflow.startFromReport("root-10", "c10", "A 기능 중단", new EditIntent("deprecate", "A 기능", null, null, null, null),
+                Locale.KOREAN).jobId();
+
+        // 작업은 가상 스레드에서 돈다 — 끝나야 이 테스트의 DB 파일을 지울 수 있다
+        for (int i = 0; i < 300 && ChangeJobRepository.RUNNING.equals(jobs.find(id).orElseThrow().status()); i++) {
+            try { Thread.sleep(10); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+        }
+        assertThat(jobs.docVersion(id)).isEqualTo("10.0");
+        assertThat(jobs.find(id).orElseThrow().docVersion()).isEqualTo("10.0");
     }
 
     @Test
@@ -523,7 +542,7 @@ class KnowledgeEditWorkflowTest {
         assertThatThrownBy(() -> workflow.startFromReport("root", "q1", "A 기능 중단", intent, Locale.KOREAN))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "x", "root", "c1");
+        long reportJob = jobs.createForReport(ChangeJobRepository.KIND_MAINTENANCE, "x", "root", "c1", "latest");
         jobs.setIntent(reportJob, intent.toJson("nl"));
         assertThatThrownBy(() -> workflow.proposeForChunks(reportJob, List.of("c2"), Locale.KOREAN))
                 .isInstanceOf(IllegalArgumentException.class);

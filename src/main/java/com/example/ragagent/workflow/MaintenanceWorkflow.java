@@ -68,7 +68,6 @@ public class MaintenanceWorkflow {
 
     /** 전수 조회가 읽는 청크의 상한 — 넘으면 리포트가 잘렸다고 밝힌다(일부만 고치면 일관성이 깨지므로 운영자가 알아야 한다). */
     static final int MENTION_LIMIT = 200;
-    static final String VERSION = "latest";
     /** 바꿀 말 추출 호출의 출력 예약 — JSON 두 필드. */
     static final int MAX_OUTPUT_TOKENS = 256;
     /** 바꿀 말의 길이 상한 — 이보다 길면 식별자가 아니라 문장이라 리터럴 치환 대상이 아니다. */
@@ -132,6 +131,19 @@ public class MaintenanceWorkflow {
         this.runningWork = runningWork;
     }
 
+    /** 버전 이름을 푸는 곳 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private com.example.ragagent.service.DocumentVersions versions = com.example.ragagent.service.DocumentVersions.latestOnly();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDocumentVersions(com.example.ragagent.service.DocumentVersions versions) {
+        this.versions = versions;
+    }
+
+    /** 이 작업이 보는 문서 버전 — 만들 때 정해 저장한 값. */
+    private String versionOf(long jobId) {
+        return versions.resolve(jobs.docVersion(jobId));
+    }
+
     @Autowired
     public MaintenanceWorkflow(KeywordSearchRepository keywords, AdminService adminService, LlmRouter llmRouter,
                                ChangeJobRepository jobs, ChangeProposalRepository proposals,
@@ -164,27 +176,29 @@ public class MaintenanceWorkflow {
      * @throws IllegalStateException    이 사용자의 유지보수 작업이 이미 돌고 있을 때
      * @throws IllegalArgumentException 지시문이 비었고 {@code from}/{@code to} 도 없을 때
      */
-    public Started start(String userId, String instruction, String from, String to, Locale locale) {
-        return start(userId, instruction, from, to, false, locale);
+    public Started start(String userId, String version, String instruction, String from, String to, Locale locale) {
+        return start(userId, version, instruction, from, to, false, locale);
     }
 
     /** @param semantic 글자 치환이 끝난 청크를 LLM 이 한 번 더 보고 함께 바뀌어야 할 내용을 고치게 한다(선택 — 호출이 청크 수만큼 늘고 결과는 "검토 필요") */
-    public Started start(String userId, String instruction, String from, String to, boolean semantic, Locale locale) {
-        return start(userId, instruction, from, to, semantic, false, locale);
+    public Started start(String userId, String version, String instruction, String from, String to, boolean semantic, Locale locale) {
+        return start(userId, version, instruction, from, to, semantic, false, locale);
     }
 
     /**
      * @param caseVariants {@code from} 과 대소문자만 다른 표기(예: {@code ORACLE}·{@code oracle})도 그 모양에 맞춰 바꾼다. 꺼져 있으면 글자 그대로만
      *                     바꾸고, 변형이 남은 청크 수를 리포트가 밝힌다
+     * @param version      고칠 문서의 버전 — 작업에 저장되고, 다른 버전의 문서에는 수정안을 만들지 않는다
      */
-    public Started start(String userId, String instruction, String from, String to, boolean semantic, boolean caseVariants, Locale locale) {
+    public Started start(String userId, String version, String instruction, String from, String to, boolean semantic, boolean caseVariants,
+                         Locale locale) {
         boolean literal = from != null && !from.isBlank() && to != null;
         if (!literal && (instruction == null || instruction.isBlank())) {
             throw new IllegalArgumentException("instruction 이(가) 필요합니다");
         }
         if (jobs.countRunning(userId) > 0) throw new IllegalStateException("이미 진행 중인 작업이 있습니다");
         String text = instruction == null || instruction.isBlank() ? from.strip() + " → " + to.strip() : instruction.strip();
-        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, text, userId);
+        long id = jobs.create(ChangeJobRepository.KIND_MAINTENANCE, text, userId, versions.resolve(version));
         Thread.ofVirtual().name("maintenance-" + id).start(MdcPropagation.wrap(runningWork.tracked(RunningWork.Kind.CHANGE_DRAFT,
                 () -> proposeAndStore(id, text, from, to, semantic, caseVariants, locale))));
         return new Started(id, ChangeJobRepository.RUNNING);
@@ -236,12 +250,12 @@ public class MaintenanceWorkflow {
         if (from.equals(to)) throw new IllegalArgumentException("바꿀 말과 새 말이 같습니다");
 
         int manual = keywords.findMentions("curated", from, MENTION_LIMIT).hits().size();
-        KeywordSearchRepository.Mentions mentions = keywords.findMentions(VERSION, from, MENTION_LIMIT);
+        KeywordSearchRepository.Mentions mentions = keywords.findMentions(versionOf(jobId), from, MENTION_LIMIT);
         if (mentions.tooShort()) {
             return new Report(instruction, from, to, 0, false, true, 0, 0, manual, List.of(), semantic, 0, 0, List.of(), caseVariants, 0);
         }
         TermReplacement rule = new TermReplacement(from, to, caseVariants);
-        String collection = adminService.collectionFor(VERSION);
+        String collection = adminService.collectionFor(versionOf(jobId));
         List<ChangeProposalRepository.NewProposal> out = new ArrayList<>();
         List<Discarded> discarded = new ArrayList<>();
         List<Discarded> semanticSkipped = new ArrayList<>();
@@ -321,7 +335,7 @@ public class MaintenanceWorkflow {
             throw new IllegalArgumentException("바꿀 말이 너무 깁니다(" + MAX_TERM_CHARS + "자 이하의 식별자·용어만 치환할 수 있습니다)");
         }
         if (from.equals(to)) throw new IllegalArgumentException("바꿀 말과 새 말이 같습니다");
-        String collection = adminService.collectionFor(VERSION);
+        String collection = adminService.collectionFor(versionOf(jobId));
         AdminService.ChunkRow row = adminService.getChunk(collection, chunkId);
         if (row == null || row.isCurated()) throw new IllegalArgumentException("신고된 청크를 읽지 못했습니다: " + chunkId);
         TermReplacement rule = new TermReplacement(from, to, false);

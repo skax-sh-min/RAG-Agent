@@ -430,6 +430,18 @@ public class KeywordSearchRepository {
         }
     }
 
+    /** 이 청크가 들어 있는 버전(큐레이션 청크는 {@code curated}) — 색인에 없거나 FTS5 를 쓸 수 없으면 {@code null}. */
+    public String versionOf(String springDocId) {
+        if (!isAvailable() || springDocId == null) return null;
+        try {
+            return jdbc.queryForList("SELECT version FROM chunk_fts_key WHERE spring_doc_id = ?", String.class, springDocId)
+                    .stream().findFirst().orElse(null);
+        } catch (Exception e) {
+            log.debug("[KEYWORD] versionOf failed: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /**
      * Removes specific rows by their {@code spring_doc_id} (chunk identity), not by {@code doc_id}
      * (document identity) — needed when new and old chunk rows momentarily share the same

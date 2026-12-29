@@ -449,6 +449,16 @@ public class AdminService {
         return isSqliteVec() ? v : VectorStoreRegistry.nameOf(DocRegistry.SHARED, v);
     }
 
+    /**
+     * 이 문서의 청크가 <b>지금</b> 들어 있는 곳 — 수정안을 만든 뒤 문서가 다른 버전으로 옮겨졌거나 기본 버전이 바뀌어도 맞는 청크를 읽고 쓴다.
+     * 등록되지 않은 문서면 기본 버전.
+     */
+    public String collectionOfDocument(String docId) {
+        String version = docRegistry == null || docId == null ? null
+                : docRegistry.findByDocId(docId, DocRegistry.SHARED).map(DocRegistry.DocRegistryEntry::version).orElse(null);
+        return collectionFor(version);
+    }
+
     public ChunkRow getChunk(String collectionName, String chunkId) {
         if (isSqliteVec()) return sqliteVecChunk(chunkId);
         if (chromaApi == null) return null;

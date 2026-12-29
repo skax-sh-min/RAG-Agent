@@ -30,10 +30,17 @@ public class ChangeJobRepository {
      * @param intentJson    자연어 지식 수정의 해석된 의도(V16) — 글자 치환 작업·옛 작업은 {@code null}
      * @param reportChunkId 청크 오류 신고에서 시작한 작업의 그 청크(V17, AGENT_MCP_DESIGN §10.12 6d) — 대상이 이 청크 하나로 고정되고, 이 청크의 수정안이
      *                      적용되면 열린 신고가 해결로 닫힌다. 그 밖의 작업은 {@code null}
+     * @param docVersion    이 작업이 본 문서 버전(V22)
      */
     public record Job(long id, String kind, String requestText, String requestedBy, String status,
                       String summaryJson, String error, String createdAt, String updatedAt, String intentJson,
-                      String reportChunkId) {
+                      String reportChunkId, String docVersion) {
+        /** V22 이전의 모양 — 테스트·옛 호출부용. */
+        public Job(long id, String kind, String requestText, String requestedBy, String status,
+                   String summaryJson, String error, String createdAt, String updatedAt, String intentJson, String reportChunkId) {
+            this(id, kind, requestText, requestedBy, status, summaryJson, error, createdAt, updatedAt, intentJson, reportChunkId, null);
+        }
+
         /** V17 이전의 모양 — 테스트·옛 호출부용. */
         public Job(long id, String kind, String requestText, String requestedBy, String status,
                    String summaryJson, String error, String createdAt, String updatedAt, String intentJson) {
@@ -56,7 +63,7 @@ public class ChangeJobRepository {
             rs.getLong("id"), rs.getString("kind"), rs.getString("request_text"), rs.getString("requested_by"),
             rs.getString("status"), rs.getString("summary_json"), rs.getString("error"),
             rs.getString("created_at"), rs.getString("updated_at"), rs.getString("intent_json"),
-            rs.getString("report_chunk_id"));
+            rs.getString("report_chunk_id"), rs.getString("doc_version"));
 
     private final JdbcTemplate jdbc;
 
@@ -64,14 +71,18 @@ public class ChangeJobRepository {
         this.jdbc = jdbc;
     }
 
-    /** 새 작업을 {@code running} 으로 만든다. */
-    public long create(String kind, String requestText, String requestedBy) {
+    /**
+     * 새 작업을 {@code running} 으로 만든다.
+     *
+     * @param docVersion 이 작업이 볼 문서 버전의 실제 이름
+     */
+    public long create(String kind, String requestText, String requestedBy, String docVersion) {
         String now = DbTimestamp.now();
         KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("""
-                    INSERT INTO change_job (kind, request_text, requested_by, status, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO change_job (kind, request_text, requested_by, status, created_at, updated_at, doc_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, kind);
             ps.setString(2, requestText);
@@ -79,6 +90,7 @@ public class ChangeJobRepository {
             ps.setString(4, RUNNING);
             ps.setString(5, now);
             ps.setString(6, now);
+            ps.setString(7, docVersion);
             return ps;
         }, keys);
         Number id = keys.getKey();
@@ -89,8 +101,8 @@ public class ChangeJobRepository {
     /**
      * 끝난 상태({@code done})로 바로 만든다 — 수정안을 밖(MCP 외부 에이전트)에서 하나씩 받는 작업처럼 백그라운드 단계가 없는 작업용. 의도를 함께 남긴다.
      */
-    public long createDone(String kind, String requestText, String requestedBy, String intentJson) {
-        long id = create(kind, requestText, requestedBy);
+    public long createDone(String kind, String requestText, String requestedBy, String intentJson, String docVersion) {
+        long id = create(kind, requestText, requestedBy, docVersion);
         jdbc.update("UPDATE change_job SET status = ?, intent_json = ?, updated_at = ? WHERE id = ?",
                 DONE, intentJson, DbTimestamp.now(), id);
         return id;
@@ -99,8 +111,8 @@ public class ChangeJobRepository {
     /**
      * 신고에서 시작한 작업을 만든다(V17, 6d) — {@link #create} 와 같고 그 청크를 함께 남긴다.
      */
-    public long createForReport(String kind, String requestText, String requestedBy, String reportChunkId) {
-        long id = create(kind, requestText, requestedBy);
+    public long createForReport(String kind, String requestText, String requestedBy, String reportChunkId, String docVersion) {
+        long id = create(kind, requestText, requestedBy, docVersion);
         jdbc.update("UPDATE change_job SET report_chunk_id = ? WHERE id = ?", reportChunkId, id);
         return id;
     }
@@ -152,6 +164,11 @@ public class ChangeJobRepository {
     public String backupName(long id) {
         List<String> rows = jdbc.query("SELECT backup_name FROM change_job WHERE id = ?", (rs, n) -> rs.getString(1), id);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 이 작업이 보는 문서 버전 — 없는 작업이면 {@code null}. */
+    public String docVersion(long id) {
+        return jdbc.queryForList("SELECT doc_version FROM change_job WHERE id = ?", String.class, id).stream().findFirst().orElse(null);
     }
 
     public void setBackupName(long id, String name) {
