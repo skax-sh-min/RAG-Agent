@@ -193,7 +193,9 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `SQLITE_VEC_EXTENSION_PATH` | — | — | sqlite-vec only, optional — path to your own `vec0` loadable extension (always wins). Blank = the extension bundled in the jar (version = `sqlite-vec.version` in `pom.xml`; the build downloads and checksum-verifies it). Required for Docker/Alpine, unsupported platforms, or a jar built with `-Dsqlite-vec.skip=true` |
 | `CHROMA_HOST` | — | `http://localhost` | Chroma server host (chroma backend) |
 | `CHROMA_PORT` | — | `8001` | Chroma server port (chroma backend) |
-| `DATA_DIR` | — | `./data` | Storage path for documents, registry, and SQLite DB |
+| `RAG_AGENT_HOME` | — | `~/.rag-agent` | Home folder of the app, split by purpose: `data/` (what must not be lost - back this up), `backup/`, `logs/`, `cache/`. Set an absolute path for a service account. Data still in `./data` keeps being opened from there until you run `java -jar rag-agent.jar --move-home` - see [APP_HOME_DESIGN.md](docs/design/APP_HOME_DESIGN.md) |
+| `DATA_DIR` | — | `{home}/data` | Documents, registry and SQLite DB. Set alone, backups and logs stay inside it (the old layout). One folder can be used by one running app only |
+| `BACKUP_DIR` / `LOG_DIR` | — | `{home}/backup` / `{home}/logs` | DB backups and originals of deleted documents / application log (`rag-agent.log`, off with `LOG_FILE_ENABLED=false`) and audit log |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | The server's clock for people: log timestamps (with date and offset), the audit log's daily split, the DB backup schedule and backup file names. Stored and API times are UTC regardless, and the JVM/container time zone (`TZ`) is never read |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (unlimited) | Deployment-wide storage cap; accepts `20GB`/`500MB`, a bare number is bytes. Measures `documents` + `converted` + `images` under `DATA_DIR` — indexing's converted Markdown and extracted images, not just the uploaded originals. Over it, an upload is refused with 413 `RAG-UP-002`. Excludes `documents/backup/` (see below), so deleting a document really does free space — see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md#업로드-크기-제한) |
 | `BACKUP_RETENTION_DAYS` | — | `30` | Retention for `documents/backup/`, where deleting a document archives its original. `0` = no age limit |
@@ -214,10 +216,10 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | Folder-sync requests per minute |
 | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` requests per minute |
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | Default for every other path |
-| `AUDIT_ENABLED` | `true` | Write audit events to `data/audit/audit.log` (`app.audit.*`) |
+| `AUDIT_ENABLED` | `true` | Write audit events to `{home}/logs/audit/audit.log` (`app.audit.*`) |
 | `AUDIT_MAX_FILE_SIZE` | `10MB` | Rolling size threshold — also the Logback `AUDIT_FILE` appender's rollover trigger |
 | `AUDIT_MAX_HISTORY_DAYS` | `7` | Retention for compressed audit files |
-| `AUDIT_TOTAL_SIZE_CAP` | `100MB` | Total size cap for `data/audit/` |
+| `AUDIT_TOTAL_SIZE_CAP` | `100MB` | Total size cap for the audit log folder |
 
 ### RAG Tuning
 

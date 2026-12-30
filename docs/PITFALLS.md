@@ -288,6 +288,17 @@ TaskType × RoutingMode 로 프로바이더를 고른다. `executeWithTracking()
 - **`LOCAL_LLM_URL_2` 에서 엔드포인트를 자동으로 만들지 않는다.** 두 채팅 서버가 같은 임베딩 모델·차원이라는 보장이 없고 섞이면 인덱스가 조용히 깨진다(벡터가 비교 불가). 경고만 한다.
 - `LoadBalancingEmbeddingWireTest` 는 진짜 `OpenAiEmbeddingModel` 로 연결 거부가 실제로 `LlmRouter.isConnectionFailure` 에 걸리는 예외 모양(SDK 의 `OpenAIIoException` ← `ConnectException`)으로 오는지, 5xx 는 넘기지 않는지를 본다 — 클라이언트가 연결 실패를 다른 예외로 감싸기 시작하면 전환이 조용히 꺼지므로 목만으로는 못 지킨다.
 
+### 앱 홈 폴더 — 자동으로 옮기지 않는다
+
+`AppPathsEnvironmentPostProcessor` · `HomeMover` · `DataDirLock`. 설계는 [APP_HOME_DESIGN](design/APP_HOME_DESIGN.md).
+
+- **기본 위치를 바꾸면서 쓰던 데이터를 자동으로 옮기지 않는다.** app-launcher 가 업데이트하다 되돌리면 옛 버전은 `./data` 를 연다 — 새 버전이 이미 옮겼으면 거기에는 아무것도 없다. 그래서 쓰던 폴더를 계속 열고, 옮기는 것은 사람이 명령으로 한다.
+- **옮긴 뒤 옛 폴더를 다시 여는 설정이 남기 쉽다**(`.env` 의 `DATA_DIR=./data`). 그대로 뜨면 빈 DB 가 새로 생겨 데이터가 사라진 것처럼 보이고 첫 실행 마법사가 나온다. `MOVED-TO.txt` 가 있고 `memory.db` 가 없으면 기동을 멈춘다. 데이터를 되돌려 놓으면(`memory.db` 가 있으면) 표지는 무시한다.
+- **사용자 폴더가 기본이면 작업 폴더가 달라도 같은 DB 를 연다.** 예전에는 폴더가 다르면 데이터도 달라 개발 실행과 설치한 앱이 저절로 갈렸다. `DataDirLock` 이 동시에 뜨는 것을 막고, `run_by_mvn` 은 `.rag-agent-dev` 를 쓴다. `./mvnw spring-boot:run` 을 직접 부르면 그 보호가 없으므로 개발 브랜치의 새 마이그레이션이 설치한 앱의 DB 에 적용될 수 있다.
+- **잠그는 자리는 파일 끝 너머의 한 바이트다.** Windows 의 파일 잠금은 강제라 앞을 잠그면 프로세스 번호를 읽지도, 떠 있는 동안 폴더를 복사하지도 못한다.
+- **`HomeMover` 는 `journal_mode=DELETE` 로 바꿔 본다.** WAL 을 합쳐 파일 하나만 복사하면 되고, 다른 프로세스가 DB 를 열고 있으면 SQLite 가 거절하므로 `.lock` 을 모르는 옛 버전의 앱이 떠 있는 것도 드러난다.
+- **Docker 이미지는 `DATA_DIR=/app/data` 를 갖는다.** 없으면 데이터가 컨테이너의 사용자 폴더에 쌓여 컨테이너를 지울 때 함께 사라진다.
+
 ### `config/LlmConfig.java` — 기동 검증의 복제본 예외
 
 G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면 앱을 세웠다. 두 대를 두는 이유가 한 대가 없어도 돌아가게 하려는 것인데 기동 시점에 한 대가 꺼져 있으면 아무것도 뜨지 않았다.
@@ -1298,7 +1309,7 @@ public class Deep {
 - **0.2.0 부터 `java -jar` 로 뜬 앱은 런처에 스스로 등록한다**(`POST /register`, 5번 · 약 15분). "런처 없이 뜨면 아무 요청도 하지 않는다"는 이제 IDE·`mvn`·Docker 에만 맞는 말이다. 여기서 걸리는 것 넷:
   - **앱 id**: 라이브러리는 `app-launcher.app-id` 를 `APP_LAUNCHER_APP_ID` 보다 먼저 읽는다. 이 앱은 그 속성을 늘 채우므로(`rag-agent`) 그대로 두면 문서에 적힌 환경변수가 조용히 무시된다 → `${LAUNCHER_APP_ID:${APP_LAUNCHER_APP_ID:rag-agent}}`(`LauncherRegistrationPropertiesTest`).
   - **`register.env` 는 `SERVER_PORT,DATA_DIR` 이고 API 키를 넣지 않는다**: 값이 런처의 `apps/<id>.properties` 에 평문으로 남는다(JVM 옵션·실행 인자는 이 목록과 무관하게 **전부** 간다 — 명령줄에 비밀 값을 적지 말 것). 앱은 `.env` 를 스스로 읽지 않으므로 나머지는 런처 설정의 `env-file=${home}/.env` 로 준다 — **승인 전에** 더해야 한다(빠지면 런처가 다시 띄운 앱에 LLM 주소가 없다). `SERVER_PORT` 를 싣는 이유는 `run_by_jar` 가 `.env` 와 다른 포트로 띄우기 때문이다(런처 우선순위는 `env.*` 가 `env-file` 을 이긴다).
-  - **`register.github-repo` 의 기본값을 넣지 않았다**: 넣으면 런처가 실행 중인 jar 를 `versions/` 로 복사하고, 다음에 원래 jar(`data/rag-agent.jar`)로 띄우는 순간 `409 jar-mismatch` 로 거절된다. `run_by_jar` 를 계속 쓰는 사람이 이유 없이 감시에서 빠진다.
+  - **`register.github-repo` 의 기본값을 넣지 않았다**: 넣으면 런처가 실행 중인 jar 를 `versions/` 로 복사하고, 다음에 원래 jar(`run/rag-agent.jar`)로 띄우는 순간 `409 jar-mismatch` 로 거절된다. `run_by_jar` 를 계속 쓰는 사람이 이유 없이 감시에서 빠진다.
   - **그래서 등록만 된 앱은 `LauncherClient` 가 계속 `UNMANAGED` 다**: 런처는 `update.source` 나 `app-api.allow-restart` 가 있는 앱에만 앱용 API 주소를 준다. `mode` 만 보면 "런처로 실행되지 않음"이라 말하게 되므로, `/settings` 카드는 `LauncherConnection` 의 상태를 함께 읽어 "감시하지만 앱용 API 는 열려 있지 않다"고 따로 말한다.
 - **런처가 강제 종료돼도 앱은 남는다 — 옛 `LauncherWatchdog` 는 일부러 없앴다**: app-launcher 의 기본이 `on-shutdown=leave-running` 이고 다음 런처가 pid(+ 시작 시각)로 다시 입양한다.
 - **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 이미지도 `java -jar` 로 뜨므로 그대로 두면 컨테이너 자신의 `127.0.0.1` 에 다섯 번 헛되이 등록을 시도한다 → `Dockerfile` 이 `APP_LAUNCHER_REGISTER=false` 를 넣는다.
@@ -1327,7 +1338,7 @@ public class Deep {
 - **출력은 `<resources>` 가 아니라 `target/classes` 에 바로 쓴다** — 자식이 `<resources>` 를 다시 선언하면 부모의 application*.properties 필터링이 조용히 꺼진다. 대가: IDE 가 pom 없이 빌드하면 번들이 없다(`mvn generate-resources` 또는 경로 지정).
 - **`mvn` 의 모든 빌드가 처음 한 번 GitHub 에 접속한다**(캐시 `~/.m2/sqlite-vec/<버전>/`). 네트워크 없이는 `-Dsqlite-vec.skip=true`(그때는 경로 필수, 확장 테스트는 `isBundled()` 로 건너뛴다). **Ant `<get>` 은 Maven 프록시 설정을 쓰지 않는다** — `MAVEN_OPTS=-Dhttps.proxyHost=…`.
 - **플랫폼 다섯**(Windows x64 · macOS arm64/x64 · Linux x64/arm64). 32비트 OS/JVM 은 미지원으로 멈춘다. `os.contains("win")` 은 `darwin` 도 참이라 `!darwin` 을 함께 본다.
-- **꺼내는 곳은 버전 폴더**(`{DATA_DIR}/native/sqlite-vec-<버전>/`) — 롤백한 옛 앱과 새 앱이 서로의 DLL 을 덮지 않는다(Windows 는 로드 중인 DLL 을 못 바꾼다). 이미 있으면 **내용까지 같을 때만** 건너뛴다. 경로에 작은따옴표가 있으면 `load_extension` SQL 이 깨지므로 같은 가드를 지난다.
+- **꺼내는 곳은 버전 폴더**(`{앱 홈}/cache/native/sqlite-vec-<버전>/`) — 롤백한 옛 앱과 새 앱이 서로의 DLL 을 덮지 않는다(Windows 는 로드 중인 DLL 을 못 바꾼다). 이미 있으면 **내용까지 같을 때만** 건너뛴다. 경로에 작은따옴표가 있으면 `load_extension` SQL 이 깨지므로 같은 가드를 지난다.
 - **라이선스**(MIT/Apache-2.0)는 저장소의 원문을 바이너리 옆에 싣는다(릴리즈 tar.gz 에 없다). 법무 검토를 거친 것은 아니다.
 - **돌려 보지 못한 것**: Windows 외 플랫폼의 실제 로드(해시만 확인) · 실제 Alpine · 프록시 환경의 다운로드.
 

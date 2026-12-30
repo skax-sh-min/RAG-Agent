@@ -32,6 +32,9 @@ replay_pid*
 target/
 
 data/
+data.moved-*/
+run/
+.rag-agent-dev/
 chroma/
 ref/
 refactoring/

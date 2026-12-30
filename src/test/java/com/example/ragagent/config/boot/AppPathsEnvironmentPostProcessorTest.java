@@ -1,7 +1,9 @@
 package com.example.ragagent.config.boot;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.io.IOException;
@@ -15,9 +17,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** APP_HOME_DESIGN §3 — 앱이 쓰는 폴더는 기동할 때 절대 경로로 정한다. */
 class AppPathsEnvironmentPostProcessorTest {
 
+    private static final Path WORK = Path.of("").toAbsolutePath();
+
+    @TempDir Path tmp;
+    private Path workDir;
+
+    @BeforeEach
+    void folders() throws IOException {
+        workDir = Files.createDirectories(tmp.resolve("work"));
+    }
+
+    private static AppPathsEnvironmentPostProcessor processor(Path workDir) {
+        return new AppPathsEnvironmentPostProcessor(org.apache.commons.logging.LogFactory.getLog("test"), workDir);
+    }
+
+    private static void db(Path dataDir) throws IOException {
+        Files.writeString(Files.createDirectories(dataDir).resolve("memory.db"), "x");
+    }
+
     private static String dataDir(String value) {
-        MockEnvironment env = new MockEnvironment().withProperty("app.data-dir", value);
-        new AppPathsEnvironmentPostProcessor().postProcessEnvironment(env, null);
+        MockEnvironment env = new MockEnvironment().withProperty("app.home-dir", "target/h").withProperty("app.data-dir", value);
+        processor(WORK).postProcessEnvironment(env, null);
         return env.getProperty("app.data-dir");
     }
 
@@ -31,15 +51,16 @@ class AppPathsEnvironmentPostProcessorTest {
     }
 
     /** 실제 {@code application.properties} 의 줄을 이 환경변수들로 풀어 본다. */
-    private static org.springframework.core.env.ConfigurableEnvironment paths(String... env) throws IOException {
+    private org.springframework.core.env.ConfigurableEnvironment paths(String... env) throws IOException {
         var e = new org.springframework.core.env.StandardEnvironment();
         e.getPropertySources().remove("systemEnvironment");
         java.util.Map<String, Object> vars = new java.util.HashMap<>();
+        vars.put("user.home", tmp.resolve("me").toString());
         for (int i = 0; i < env.length; i += 2) vars.put(env[i], env[i + 1]);
         e.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("vars", vars));
         e.getPropertySources().addLast(new org.springframework.core.env.PropertiesPropertySource("app",
                 org.springframework.core.io.support.PropertiesLoaderUtils.loadProperties(new org.springframework.core.io.FileSystemResource("src/main/resources/application.properties"))));
-        new AppPathsEnvironmentPostProcessor().postProcessEnvironment(e, null);
+        processor(workDir).postProcessEnvironment(e, null);
         return e;
     }
 
@@ -81,14 +102,54 @@ class AppPathsEnvironmentPostProcessorTest {
         assertPath(e, "app.backup.dir", Path.of("target/db"));
         assertPath(e, "app.paths.document-backups", Path.of("target/b/documents"));
         assertPath(e, "app.paths.audit", Path.of("target/l/audit"));
-        assertPath(paths("DATA_DIR", ""), "app.data-dir", Path.of(paths().getProperty("app.data-dir")));
-        assertPath(paths("RAG_AGENT_HOME", ""), "app.data-dir", Path.of(paths().getProperty("app.data-dir")));
+        assertPath(paths("DATA_DIR", ""), "app.data-dir", tmp.resolve("me/.rag-agent/data"));
+        assertPath(paths("RAG_AGENT_HOME", ""), "app.data-dir", tmp.resolve("me/.rag-agent/data"));
+    }
+
+    @Test
+    @DisplayName("아무것도 정하지 않은 새 설치는 사용자 폴더의 .rag-agent 를 쓴다")
+    void newInstallUsesTheUserHome() throws IOException {
+        Files.createDirectories(workDir.resolve("data"));   // 실행용 jar 만 들어 있던 폴더
+        var e = paths();
+        assertPath(e, "app.data-dir", tmp.resolve("me/.rag-agent/data"));
+        assertPath(e, "app.backup.dir", tmp.resolve("me/.rag-agent/backup/db"));
+        assertPath(e, "app.paths.home", tmp.resolve("me/.rag-agent"));
+    }
+
+    @Test
+    @DisplayName("쓰던 ./data 가 있으면 옮기기 전까지 그것을 계속 연다 — 새 자리에 데이터가 생기면 새 자리를 연다")
+    void keepsTheOldFolderUntilMoved() throws IOException {
+        db(workDir.resolve("data"));
+        var e = paths();
+        assertPath(e, "app.data-dir", workDir.resolve("data"));
+        assertPath(e, "app.backup.dir", workDir.resolve("data/db-backups"));
+        assertThat(e.getProperty("app.paths.home")).isNull();
+
+        db(tmp.resolve("me/.rag-agent/data"));
+        assertPath(paths(), "app.data-dir", tmp.resolve("me/.rag-agent/data"));
+    }
+
+    @Test
+    @DisplayName("기본이 아닌 자리로 옮기고 RAG_AGENT_HOME 을 정하지 않았으면, 옛 폴더의 표지를 따라간다")
+    void followsTheMarkerLeftByTheMove() throws IOException {
+        Path to = tmp.resolve("elsewhere");
+        Files.writeString(Files.createDirectories(workDir.resolve("data")).resolve("MOVED-TO.txt"), to.toString());
+        var e = paths();
+        assertPath(e, "app.data-dir", to.resolve("data"));
+        assertPath(e, "app.backup.dir", to.resolve("backup/db"));
+    }
+
+    @Test
+    @DisplayName("RAG_AGENT_HOME 을 정했으면 ./data 에 데이터가 있어도 그쪽이 이긴다")
+    void chosenHomeBeatsTheOldFolder() throws IOException {
+        db(workDir.resolve("data"));
+        assertPath(paths("RAG_AGENT_HOME", tmp.resolve("h").toString()), "app.data-dir", tmp.resolve("h/data"));
     }
 
     @Test
     @DisplayName("데이터 폴더의 DB 를 여는 기동 설정보다 먼저 돈다")
     void runsBeforeTheBootConfig() {
-        assertThat(new AppPathsEnvironmentPostProcessor().getOrder())
+        assertThat(processor(WORK).getOrder())
                 .isLessThan(new BootConfigEnvironmentPostProcessor(java.util.function.Supplier::get).getOrder());
     }
 

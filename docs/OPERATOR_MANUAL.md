@@ -40,6 +40,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
       - 6.2.2 [DB 백업과 복구](#622-db-백업과-복구)
       - 6.2.3 [새 버전과 업데이트 (app-launcher)](#623-새-버전과-업데이트-app-launcher)
       - 6.2.4 [릴리즈 만들기 (로컬 스크립트)](#624-릴리즈-만들기-로컬-스크립트)
+      - 6.2.5 [쓰던 데이터를 앱 홈으로 옮기기](#625-쓰던-데이터를-앱-홈으로-옮기기)
    - 6.3 [성능](#63-성능)
    - 6.4 [검색 품질 평가 하네스 (개발자용)](#64-검색-품질-평가-하네스-개발자용)
    - 6.5 [청크 분할 전략 (크기 기준 병합 / 소제목 최대 분할)](#65-청크-분할-전략-크기-기준-병합--소제목-최대-분할)
@@ -105,7 +106,7 @@ rag_java/
 │   ├── install-hooks.sh        # 클론 후 1회 실행: sh scripts/install-hooks.sh
 │   └── hooks/
 │       └── pre-commit          # .env 우발 커밋 방지
-├── data/                       # 런타임 생성 (DATA_DIR)
+├── data/                       # 예전 배치의 데이터 폴더 — 새 설치는 {사용자 폴더}/.rag-agent (§3.1 RAG_AGENT_HOME)
 │   ├── documents/              # 업로드된 문서 원본 (Sync 대상, 공유). versions/ = latest 가 아닌 버전(폴더 이름 = 버전 이름의 SHA-256), 그 안의 .moving/ = 옮기는 중인 사본(손으로 지우지 말 것), backup/ = 지운 원본의 보관
 │   ├── images/                 # 추출된 이미지 ({imageId}/ 하위 — 문서 SHA-256 기반 해시 키, docId와 별개, 공유)
 │   ├── image-originals/        # 「붙여넣기로 내용 바꾸기」 전의 원본 그림
@@ -188,7 +189,7 @@ rag_java/
 
 - **검증 수준**: GitHub Actions 를 쓰지 않아 OS 별 자동 검증은 없습니다. 테스트(`mvn test -Pall-tests`)와 런처·릴리즈 스크립트의 실제 실행은 **Windows** 에서 확인했습니다. macOS·Linux 는 위 스크립트와 §4 의 절차가 있지만, 번들한 sqlite-vec 의 Windows 외 플랫폼 파일은 SHA-256 만 확인했고 실제 로드는 확인하지 못했습니다(기동 로그의 `vec_version()` 으로 확인하세요).
 - **OCR(Tesseract)**: 스캔 PDF OCR(`IMAGE_OCR_ENABLED`, 기본 켜짐)은 **네이티브 Tesseract + `kor`/`eng` 언어 데이터**가 호스트에 있어야 합니다 — Docker 이미지에는 들어 있고, 로컬(비 Docker) 실행은 OS 별로 설치하거나 `IMAGE_OCR_ENABLED=false` 로 끕니다.
-- **파일 경로·권한**: sqlite-vec 번들은 `{DATA_DIR}/native/` 로 꺼내 로드하므로 그 경로가 쓰기 가능하고 `noexec` 가 아니어야 합니다. DB 파일을 네트워크 공유(NFS/SMB)에 두는 배포는 `mmap_size` 때문에 조건이 붙습니다([§3.3](#33-applicationproperties-전용-설정)의 SQLite 세션 PRAGMA 행).
+- **파일 경로·권한**: sqlite-vec 번들은 `{앱 홈}/cache/native/` 로 꺼내 로드하므로 그 경로가 쓰기 가능하고 `noexec` 가 아니어야 합니다. DB 파일을 네트워크 공유(NFS/SMB)에 두는 배포는 `mmap_size` 때문에 조건이 붙습니다([§3.3](#33-applicationproperties-전용-설정)의 SQLite 세션 PRAGMA 행).
 
 Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw package`, `-cb`/`--clean-build`로 `mvnw clean package`를 실행한 뒤 생성된 앱 jar를 시작합니다. 두 빌드 모두 기본으로 테스트를 실행하며, 실패하면 앱을 시작하지 않습니다. jar 스크립트(`run_by_jar.cmd`·`run_by_jar.sh`)는 `-st`/`--skip-test`(`--skip-tests` 도 됩니다)를 함께 주면 빌드에 `-DskipTests`를 더해 테스트를 건너뜁니다(예: `-cb -st`). `-b`·`-cb` 없이 `-st`만 주면 오류입니다. 이 빌드의 테스트는 **평소 묶음**입니다 — 오래 걸리는 테스트(`@Tag("long-running")`: 릴리즈 스크립트·런처 시나리오, 합쳐 10분이 넘는다)는 빠지고 릴리즈 빌드(§6.2.4)에서만 돕니다. 직접 돌릴 때: `mvn test`(평소) · `mvn test -Pall-tests`(전부) · `mvn test -Plong-running-tests`(오래 걸리는 것만). `-h`/`--help`로 옵션을 볼 수 있습니다. 옵션이 없으면 기존처럼 jar 스크립트는 이미 빌드된 jar를, Maven 스크립트는 `mvnw spring-boot:run`을 실행합니다. 스크립트의 빌드·실행은 전부 프로젝트의 **Maven Wrapper**(`mvnw`·`mvnw.cmd`)로 합니다 — Maven 버전이 `.mvn/wrapper/maven-wrapper.properties` 에 고정돼 PC 마다 같고, Maven 을 따로 설치하지 않아도 됩니다(처음 한 번 그 버전을 내려받습니다). Java 21 은 여전히 필요합니다.
 
@@ -205,7 +206,7 @@ Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw 
 
 **sqlite-vec 모드 추가 준비** — `vec0` 네이티브 확장은 **jar 에 들어 있습니다**(아래 「jar 에 든 sqlite-vec」). 따로 준비하는 것은 **직접 지정이 필요한 경우**뿐입니다:
 
-1. **jar 에 든 확장을 쓰는 경우**(Windows x64 · macOS arm64/x64 · Linux x64/arm64 **glibc**): `SQLITE_VEC_EXTENSION_PATH` 를 비워 두면 됩니다. 앱이 이 플랫폼용 파일을 `{DATA_DIR}/native/sqlite-vec-<버전>/` 로 꺼내 로드합니다 — 쓰기 가능하고 `noexec` 가 아닌 경로여야 합니다.
+1. **jar 에 든 확장을 쓰는 경우**(Windows x64 · macOS arm64/x64 · Linux x64/arm64 **glibc**): `SQLITE_VEC_EXTENSION_PATH` 를 비워 두면 됩니다. 앱이 이 플랫폼용 파일을 `{앱 홈}/cache/native/sqlite-vec-<버전>/` 로 꺼내 로드합니다 — 쓰기 가능하고 `noexec` 가 아닌 경로여야 합니다.
 2. **직접 지정이 필요한 경우**: **Docker 이미지**(Alpine = musl 이라 jar 의 Linux 파일은 로드되지 않습니다 — 비워 두면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그와 설정 화면의 「준비 상태」가 그 이유를 말합니다) · 위 목록에 없는 플랫폼(32비트 OS/JVM, Windows ARM 등) · `-Dsqlite-vec.skip=true` 로 빌드한 jar · 직접 검증한 바이너리를 쓰고 싶을 때. [sqlite-vec 릴리스](https://github.com/asg017/sqlite-vec/releases)에서 받아(컨테이너는 `...-loadable-linux-{x86_64|aarch64}`, musl 용은 직접 빌드) Docker 는 `docker-compose.yml`의 `app.volumes`에서 마운트 주석을 해제하고 `SQLITE_VEC_EXTENSION_PATH=/opt/sqlite-vec/vec0`(suffix 생략)로, 로컬 실행은 호스트 절대경로로 지정합니다. **경로를 주면 언제나 그 파일이 이깁니다.**
 3. `EMBED_*` 임베딩 모델의 **벡터 차원수**를 `app.embedding.dimensions`(`EMBED_DIMENSIONS`, 기본 1024 = `bge-m3`)에 맞춥니다 — 다른 모델을 쓰면 그 모델의 차원으로 바꿔야 합니다. 다르면 앱은 뜨지만 색인과 검색이 실패합니다.
 
@@ -263,15 +264,15 @@ copy .env.example .env
 | `EMBED_DIMENSIONS` | 다른 모델을 쓰면 ✅ | `1024` | **sqlite-vec 전용** — 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). vec0 테이블이 `FLOAT[dim]`이라 DDL에 고정 → 모델 실제 차원과 **정확히 일치**해야 함 (nomic-embed-text=768, bge-m3=1024, text-embedding-3-small=1536). chroma 모드에선 무시(빈값→null). 기본값은 기본 모델 `bge-m3` 의 차원이라 `EMBED_MODEL` 을 바꾸면 **함께 바꿔야** 합니다. **이미 만들어진 `vec_embeddings` 의 차원과 다르면** 기동 로그에 ERROR 가 남고(앱은 뜹니다) 벡터 색인·검색이 실패합니다 — 모델을 바꿨다면 `/admin` 의 「임베딩 재생성」 카드로 다시 만드세요([§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec)) |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — 단일 문서 인덱싱 시 서브배치 병렬 임베딩 수(1=직렬, 기본 → 회귀 0). 대략 (엔드포인트 수 × 엔드포인트별 병렬)로 설정.<br>Chroma는 임베딩만 병렬(버퍼 후 1회 upsert), sqlite-vec는 병렬 임베딩 후 직렬 삽입(pool=1, §10.9.3 스트리밍 메모리 상한을 속도와 맞바꿈). 여러 파일 대량 인덱싱은 `INDEXING_MAX_FILES`로 이미 분산 |
 | `VECTORSTORE_TYPE` | — | `sqlite-vec` | 벡터 스토어 백엔드 — `sqlite-vec`(앱에 내장) 또는 `chroma`(별도 서버). 2026-12-30 전에 정하지 않고 Chroma 를 쓰던 DB 는 계속 `chroma` 로 시작한다 (§3.1 "벡터 스토어 백엔드 선택" 참조) |
-| `SQLITE_VEC_EXTENSION_PATH` | — | — | **sqlite-vec 전용, 선택** — 직접 준 `vec0` 로더블 확장 절대경로 (suffix 생략 가능). **주면 언제나 그 파일이 이깁니다.** **비우면 jar 에 든 확장**(빌드가 `pom.xml` 의 `sqlite-vec.version` 으로 받아 넣은 것)을 `{DATA_DIR}/native/` 로 꺼내 씁니다 — Docker(Alpine/musl)·번들하지 않는 플랫폼·`-Dsqlite-vec.skip=true` 빌드에서는 직접 지정해야 합니다(비우면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그의 `[SQLITE-VEC]` ERROR 와 「준비 상태」가 이유를 말합니다) |
+| `SQLITE_VEC_EXTENSION_PATH` | — | — | **sqlite-vec 전용, 선택** — 직접 준 `vec0` 로더블 확장 절대경로 (suffix 생략 가능). **주면 언제나 그 파일이 이깁니다.** **비우면 jar 에 든 확장**(빌드가 `pom.xml` 의 `sqlite-vec.version` 으로 받아 넣은 것)을 `{앱 홈}/cache/native/` 로 꺼내 씁니다 — Docker(Alpine/musl)·번들하지 않는 플랫폼·`-Dsqlite-vec.skip=true` 빌드에서는 직접 지정해야 합니다(비우면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그의 `[SQLITE-VEC]` ERROR 와 「준비 상태」가 이유를 말합니다) |
 | `SQLITE_VEC_ENTRYPOINT` | — | — | sqlite-vec 전용(선택) — `load_extension` 엔트리포인트 강제. 보통 불필요 |
 | `CHROMA_HOST` | — | `http://localhost` | **chroma 전용** — Chroma 서버 호스트 (프로토콜 포함). Docker Compose 환경에서는 서비스명 `chroma`로 자동 지정됨 |
 | `CHROMA_PORT` | — | `8001` | **chroma 전용** — Chroma 서버 포트. Docker Compose 환경에서는 `8000`으로 자동 지정됨 |
-| `RAG_AGENT_HOME` | — | — | **앱 홈 폴더**. 정하면 폴더가 용도별로 갈라집니다 — `data/`(잃으면 안 되는 것, 백업할 폴더) · `backup/`(`db/` DB 백업, `documents/` 지운 문서의 원본) · `logs/`(`rag-agent.log`, `audit/`) · `cache/`(지워도 다시 생김). 정하지 않으면 백업과 로그가 예전처럼 `DATA_DIR` 안에 있습니다. 구조와 까닭은 [APP_HOME_DESIGN](design/APP_HOME_DESIGN.md) |
+| `RAG_AGENT_HOME` | — | `{사용자 폴더}/.rag-agent` | **앱 홈 폴더**. 용도별로 갈라져 있습니다 — `data/`(잃으면 안 되는 것, 백업할 폴더) · `backup/`(`db/` DB 백업, `documents/` 지운 문서의 원본) · `logs/`(`rag-agent.log`, `audit/`) · `cache/`(지워도 다시 생김). **서비스 계정으로 띄우면 꼭 절대 경로로 정하세요** — 계정이 바뀌면 사용자 폴더도 바뀌어 빈 앱이 뜹니다. 쓰던 `./data` 를 옮기는 방법은 [§6.2.5](#625-쓰던-데이터를-앱-홈으로-옮기기), 구조와 까닭은 [APP_HOME_DESIGN](design/APP_HOME_DESIGN.md) |
 | `BACKUP_DIR` | — | `{앱 홈}/backup` | DB 백업과 지운 문서 원본의 자리. `RAG_AGENT_HOME` 없이 이것만 정해도 됩니다(다른 디스크를 권합니다). `DB_BACKUP_DIR` 이 있으면 DB 백업은 그쪽이 이깁니다 |
-| `LOG_DIR` | — | `{앱 홈}/logs` | 앱 로그와 감사 로그의 자리. `RAG_AGENT_HOME` 도 없으면 앱 로그는 `DATA_DIR/logs/`, 감사 로그는 `DATA_DIR/audit/` 입니다 |
+| `LOG_DIR` | — | `{앱 홈}/logs` | 앱 로그와 감사 로그(`audit/`)의 자리. 예전 배치에서는 앱 로그가 `DATA_DIR/logs/`, 감사 로그가 `DATA_DIR/audit/` 입니다 |
 | `LOG_FILE_ENABLED` | — | `true` | 앱 로그를 `rag-agent.log` 파일로도 남길지. 날짜와 10MB 로 나누고 14일 · 합계 200MB 까지 둡니다. 콘솔 출력은 그대로입니다. `DEBUG` 이하에서는 질문과 문서 본문이 파일에 남습니다 |
-| `DATA_DIR` | — | `./data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. 상대 경로는 작업 폴더 기준으로, 맨 앞의 `~/` 는 사용자 폴더로 풀어 기동할 때 절대 경로로 정합니다. **한 폴더는 앱 하나만 씁니다** — 이미 쓰는 앱이 있으면 두 번째 앱은 그 프로세스 번호를 알리고 뜨지 않습니다(`.lock`). Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
+| `DATA_DIR` | — | `{앱 홈}/data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. **이것만 정하면 예전 배치**입니다 — 백업과 로그도 이 안에 있습니다. 아무것도 정하지 않았는데 작업 폴더의 `./data` 에 쓰던 데이터가 있으면, 옮기기 전까지 그 폴더를 예전 배치로 엽니다. 상대 경로는 작업 폴더 기준으로, 맨 앞의 `~/` 는 사용자 폴더로 풀어 기동할 때 절대 경로로 정합니다. **한 폴더는 앱 하나만 씁니다** — 이미 쓰는 앱이 있으면 두 번째 앱은 그 프로세스 번호를 알리고 뜨지 않습니다(`.lock`). Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함, 예: `2026-10-14 13:52:03.905+09:00`)·감사 로그 파일 회전·정기 백업 시각(`DB_BACKUP_CRON`)·백업 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 입니다. `TZ`/`-Duser.timezone`(JVM 시간대)과도 무관해서, TZ 설정 없는 컨테이너(UTC)에서도 이 시계로 찍고 돕니다. 틀린 값이면 기동이 멈춥니다. 재기동 필요 |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있음 — 상세는 아래 "업로드 크기 제한" |
 | `AUTH_ENABLED` | — | `false` | `true` 면 모든 화면에 로그인이 필요합니다. 기본값 `false` 는 `AUTH_MANAGEMENT_ONLY` 의 기본값 `true` 와 함께 **관리 전용 인증**(채팅·조회는 게스트, 관리 화면과 문서 쓰기는 로그인)이 됩니다. 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
@@ -782,12 +783,12 @@ LOCAL_LLM_URL_2=
 
 화면에서 넣은 기동 설정은 `memory.db` 의 `boot_config` 에 **환경변수 이름 그대로** 있다. 우선순위는 `명령줄 · 시스템 속성 > 환경변수(.env) > 화면 > 기본값` 이라 `.env` 로 운영하던 배포는 바뀌지 않는다. 화면 값으로 꼬였으면 같은 이름의 환경변수로 덮어 띄우고 화면에서 고친다. 표를 통째로 비우려면 앱을 멈추고 `sqlite3 data/memory.db "DELETE FROM boot_config;"`.
 
-**systemd 예시** — 작업 폴더가 `/` 라 기본 `./data` 가 `/data` 가 되므로 `WorkingDirectory` 나 `DATA_DIR` 를 정한다(못 쓰는 폴더면 앱이 그 사실을 한 줄로 말하고 멈춘다). `Restart=on-failure` 는 종료 코드 3 도 다시 띄우므로 설정 화면의 [다시 시작]이 그대로 된다.
+**systemd 예시** — 서비스 계정의 사용자 폴더는 없거나 엉뚱한 곳일 수 있으므로 `RAG_AGENT_HOME` 을 정한다(못 쓰는 폴더면 앱이 그 사실을 한 줄로 말하고 멈춘다). `Restart=on-failure` 는 종료 코드 3 도 다시 띄우므로 설정 화면의 [다시 시작]이 그대로 된다.
 
 ```ini
 [Service]
 WorkingDirectory=/opt/rag-agent
-Environment=DATA_DIR=/opt/rag-agent/data
+Environment=RAG_AGENT_HOME=/opt/rag-agent/home
 Environment=RAG_AGENT_SUPERVISED=1
 ExecStart=/usr/bin/java -jar /opt/rag-agent/rag-agent.jar
 Restart=on-failure
@@ -2054,8 +2055,8 @@ app.llm.providers[3].concurrency=4
 
 | 데이터 | 저장 위치 | 비고 |
 |--------|----------|------|
-| 문서 원본 | `DATA_DIR/documents/` | Sync 대상 |
-| 삭제된 문서 원본 | `DATA_DIR/documents/backup/` | 문서 삭제 시 원본이 여기로 이동(즉시 삭제 아님). 저장 상한 집계에서 **제외**되며 보존 정책 3규칙으로 정리됨 — §"업로드 크기 제한" 참조. `syncDirectory()` 의 비재귀 스캔 아래라 새 파일로 재검출되지 않음 |
+| 문서 원본 | `DATA_DIR/documents/` | Sync 대상. 아래의 `DATA_DIR` 은 기본 `{앱 홈}/data` |
+| 삭제된 문서 원본 | `{앱 홈}/backup/documents/`(예전 배치: `DATA_DIR/documents/backup/`) | 문서 삭제 시 원본이 여기로 이동(즉시 삭제 아님). 저장 상한 집계에서 **제외**되며 보존 정책 3규칙으로 정리됨 — §"업로드 크기 제한" 참조. `syncDirectory()` 의 비재귀 스캔 아래라 새 파일로 재검출되지 않음 |
 | 추출된 이미지 | `DATA_DIR/images/{imageId}/` | `imageId`는 문서 SHA-256 앞 16자(문서명이 아닌 내용 기반 키) — 문서 삭제 시 함께 삭제되나, 내용이 동일한 다른 문서가 남아 있으면 보존 |
 | 지식 제안 본문 이미지 | `DATA_DIR/images/submissions/` | 사용자가 업로드한 제안 본문 이미지(관리자 매뉴얼 §6.1). 파일명은 내용 SHA-256 앞 16자 + 확장자라 같은 그림은 한 벌만 저장되고 **여러 제안이 공유**할 수 있습니다 — 그래서 삭제는 참조 세기 방식입니다(반려·철회 시 + 기동 시 24시간 지난 미참조 파일 스윕). 디렉터리 이름이 문자열 `submissions`이므로 16자리 hex인 `{imageId}`와 절대 충돌하지 않습니다 |
 | 변환 MD (원본) | `DATA_DIR/converted/{docId}.md` | DOCX·TXT·PPTX·PDF(비스캔)·MD 인덱싱 시 자동 생성(MD는 업로드한 파일 그대로, 스캔 PDF는 없음); 문서 삭제 시 함께 삭제 |
@@ -2066,8 +2067,9 @@ app.llm.providers[3].concurrency=4
 | 벡터 임베딩 | chroma: Chroma 서버(로컬 `data/chroma/`, Docker Compose `chroma_data` 볼륨) / sqlite-vec: 같은 SQLite 파일 `DATA_DIR/memory.db` | 백엔드 전환 시 벡터 공유 안 됨(§3.1) |
 | 대화 이력 + LLM 사용량 | 같은 SQLite 파일 `DATA_DIR/memory.db` | WAL 모드; 메시지 메타데이터(토큰·시간·프로바이더) 포함. 파일별 테이블 구성은 아래 [§6.2.1](#621-sqlite-파일별-테이블-구성) |
 | 비밀 값의 암호화 키 | `DATA_DIR/secret.key` | `/settings` 의 기동 설정에서 넣은 API 키(`boot_config`)를 푸는 키. **DB 백업에 들어가지 않습니다** — 다른 서버로 옮기거나 복원할 때 이 파일이 없으면 화면에서 키를 다시 넣어야 합니다 |
-| 감사 로그 | `DATA_DIR/audit/audit.log` | JSON Lines; 롤링 압축본 `audit.YYYY-MM-DD.N.log.gz` 포함(날짜는 `APP_TIME_ZONE` 기준, 각 줄의 `ts` 는 UTC) |
-| DB 백업 | `DATA_DIR/db-backups/memory-yyyyMMdd-HHmmss.db` (`DB_BACKUP_DIR` 로 변경) | `memory.db` 의 검사를 통과한 사본, 매일 03:30(`APP_TIME_ZONE`)·최근 7개 + 최근 7일은 하루에 하나씩 — [§6.2.2](#622-db-백업과-복구) |
+| 앱 로그 | `{앱 홈}/logs/rag-agent.log`(예전 배치: `DATA_DIR/logs/`) | 콘솔과 같은 줄. 날짜와 10MB 로 나누고 14일 · 합계 200MB |
+| 감사 로그 | `{앱 홈}/logs/audit/audit.log`(예전 배치: `DATA_DIR/audit/`) | JSON Lines; 롤링 압축본 `audit.YYYY-MM-DD.N.log.gz` 포함(날짜는 `APP_TIME_ZONE` 기준, 각 줄의 `ts` 는 UTC) |
+| DB 백업 | `{앱 홈}/backup/db/memory-yyyyMMdd-HHmmss.db`(예전 배치: `DATA_DIR/db-backups/`, `DB_BACKUP_DIR` 로 변경) | `memory.db` 의 검사를 통과한 사본, 매일 03:30(`APP_TIME_ZONE`)·최근 7개 + 최근 7일은 하루에 하나씩 — [§6.2.2](#622-db-백업과-복구) |
 
 > Docker Compose 사용 시 `./data` 디렉터리를 컨테이너에 바인드 마운트합니다.  
 > 데이터 백업 시 `data/` 디렉터리와 Chroma 볼륨을 함께 보존하세요.
@@ -2157,7 +2159,7 @@ Rename-Item data/vector.db memory.db
 
 #### 6.2.2 DB 백업과 복구
 
-앱이 `memory.db` 의 사본을 **매일 03:30**(`app.time-zone`, 기본 KST) 에 떠서 `DATA_DIR/db-backups/` 에 **최근 7개**를 남깁니다. 문서 편집과 유지보수도 고치기 직전에 사본을 뜨므로, 그런 날이 이어져도 되돌아갈 수 있는 기간이 줄지 않게 **최근 7일은 하루에 하나씩**(그날의 마지막 사본) 더 남깁니다. 그래서 사본은 많아야 14개입니다. `/admin` 의 **"DB 백업"** 카드에서 설정·마지막 실행 결과·남아 있는 사본을 보고, **[지금 백업]** 으로 바로 뜰 수 있습니다(감사 로그 `admin.db-backup.run`).
+앱이 `memory.db` 의 사본을 **매일 03:30**(`app.time-zone`, 기본 KST) 에 떠서 `{앱 홈}/backup/db/`(예전 배치는 `DATA_DIR/db-backups/`) 에 **최근 7개**를 남깁니다. 문서 편집과 유지보수도 고치기 직전에 사본을 뜨므로, 그런 날이 이어져도 되돌아갈 수 있는 기간이 줄지 않게 **최근 7일은 하루에 하나씩**(그날의 마지막 사본) 더 남깁니다. 그래서 사본은 많아야 14개입니다. `/admin` 의 **"DB 백업"** 카드에서 설정·마지막 실행 결과·남아 있는 사본을 보고, **[지금 백업]** 으로 바로 뜰 수 있습니다(감사 로그 `admin.db-backup.run`).
 
 **바뀐 것이 없는 날은 정기 백업이 사본을 남기지 않습니다.** 뜬 사본이 가장 최근 사본과 바이트 단위로 같으면 지우고, 카드에 "변화 없음 — 건너뜀"(로그 `[DB-BACKUP] scheduled 건너뜀`)으로 보입니다. 보관이 **개수**라 쓰지 않는 날마다 같은 사본을 쌓으면 오래된 시점이 그만큼 일찍 지워지기 때문입니다 — 그래서 "최근 7개"는 "최근 7일"이 아니라 **"내용이 다른 최근 7개 시점"** 입니다. [지금 백업]·유지보수 적용 직전·업데이트 직전 사본은 바뀐 것이 없어도 늘 남깁니다(같은 7개 안에서 셉니다).
 
@@ -2166,7 +2168,7 @@ Rename-Item data/vector.db memory.db
 | `app.backup.enabled` | `DB_BACKUP_ENABLED` | `true` | 정기 백업. `false` 여도 `/admin` 의 수동 백업은 됩니다 |
 | `app.backup.cron` | `DB_BACKUP_CRON` | `0 30 3 * * *` | Spring cron(초 분 시 일 월 요일). **`app.time-zone`(`APP_TIME_ZONE`, 기본 `Asia/Seoul`)의 시각**이고, 백업 파일 이름의 시각도 같은 시계입니다 — JVM·컨테이너의 시간대와 무관합니다. `/admin` 카드가 cron 옆에 시간대를 함께 보여 줍니다 |
 | `app.backup.keep` | `DB_BACKUP_KEEP` | `7` | 남길 최근 사본 수(최소 1). 이 수만큼의 최근 날짜는 하루에 하나씩 더 남깁니다(많아야 두 배). 디스크는 DB 크기 × 두 배 수로 잡으세요 |
-| `app.backup.dir` | `DB_BACKUP_DIR` | (빈 값 = `DATA_DIR/db-backups`) | 사본 위치 |
+| `app.backup.dir` | `DB_BACKUP_DIR` | (빈 값 = `{앱 홈}/backup/db`, 예전 배치는 `DATA_DIR/db-backups`) | 사본 위치 |
 
 `app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron 은 `/settings` 의 기동 설정에서 넣을 수 있고(재기동 뒤 반영, 틀린 식은 저장되지 않습니다), 폴더는 환경변수로만 정합니다.
 
@@ -2396,6 +2398,33 @@ app-launcher 가 알리고 업데이트하는 대상([§6.2.3](#623-새-버전�
 **중간에 멈췄을 때**: 사전 점검·빌드·검증 실패는 아무 흔적도 남기지 않습니다(pom 복원). 커밋 뒤에 실패하면 스크립트가 **어디까지 됐고 다음에 무엇을 칠지** 출력합니다 — 푸시 실패는 같은 푸시를, 초안 생성 실패는 출력된 `gh release create …` 를 다시, 게시 실패는 GitHub 의 Releases › Draft 에서 게시하면 됩니다. 산출물은 `target/release/` 에 남아 있습니다.
 
 **한계**: 서명은 하지 않습니다(체크섬은 같은 릴리즈의 파일이라 손상·변조는 막지만 계정 탈취는 못 막습니다 — [§6.2.3](#623-새-버전과-업데이트-app-launcher)). 이미 게시한 릴리즈의 태그를 옮기거나 파일을 바꾸지 마세요 — 고친 새 버전을 게시합니다.
+
+#### 6.2.5 쓰던 데이터를 앱 홈으로 옮기기
+
+예전에는 데이터 · 백업 · 로그가 작업 폴더의 `./data` 한곳에 있었습니다. 지금 버전도 옮기기 전까지는 그 폴더를 그대로 엽니다. 옮기면 백업할 폴더(`data/`)에서 백업 사본과 로그가 빠집니다.
+
+1. **앱을 끕니다.** 떠 있으면 명령이 거절합니다.
+2. 앱을 띄우던 폴더에서 실행합니다. 다른 곳으로 옮기려면 `--move-home=D:\rag-agent` 처럼 적습니다.
+
+```powershell
+java -jar run\rag-agent.jar --move-home
+```
+
+3. 명령이 끝에 알려 주는 것을 합니다 — 보통 `.env` 의 `DATA_DIR` 줄을 지우는 것입니다. 런처로 띄운다면 [§6.2.3](#623-새-버전과-업데이트-app-launcher) 의 권장 설정대로 `env.DATA_DIR` 과 `backup.paths` 도 고칩니다.
+4. 앱을 띄우고 설정 → 정보의 폴더 표에서 새 위치를 확인합니다.
+
+| 예전 자리 | 새 자리 |
+|---|---|
+| `data/`(DB · 문서 · 변환본 · 그림 · 이력 · 비밀 키) | `data/` |
+| `data/db-backups/` | `backup/db/` |
+| `data/documents/backup/` | `backup/documents/` |
+| `data/audit/` · `data/logs/` | `logs/audit/` · `logs/` |
+
+모든 파일을 복사하고 원본과 같은지 견준 뒤에 옮깁니다. **옛 파일은 지우지 않고** `data.moved-<날짜>` 폴더에 둡니다 — 며칠 써 보고 직접 지우세요. 중간에 멈추면 옛 폴더는 그대로입니다. 같은 크기의 빈 공간이 필요합니다.
+
+**되돌리기**: 앱을 끄고 `data.moved-<날짜>` 안의 것을 `data/` 로 도로 옮긴 뒤 `DATA_DIR=./data` 를 정합니다. 옮긴 뒤에 쌓인 대화와 문서는 새 자리에만 있습니다.
+
+`DATA_DIR` 이 여전히 옛 폴더를 가리키면 앱은 빈 DB 를 만드는 대신 `이 폴더의 데이터는 옮겨졌습니다` 를 알리고 멈춥니다.
 
 ### 6.3 성능
 

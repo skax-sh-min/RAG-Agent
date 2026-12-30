@@ -82,7 +82,10 @@ public class SettingsController {
         // 「앱 관리」 카드(업데이트 확인 · 재시작) — 실제 관리자에게만 그린다. 엔드포인트(/admin/update/**)는 서버가 따로 막는다
         model.addAttribute("viewerAdmin", admin);
         if (aboutService != null) model.addAttribute("about", aboutService.info());
-        if (appPaths != null) model.addAttribute("appPaths", folders(appPaths));
+        if (appPaths != null) {
+            model.addAttribute("appPaths", folders(appPaths));
+            model.addAttribute("oldLayout", appPaths.oldLayout());
+        }
         return "settings";
     }
 

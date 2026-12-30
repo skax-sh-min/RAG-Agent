@@ -45,7 +45,7 @@ public final class DataDirLock implements AutoCloseable {
         this.file = file;
     }
 
-    /** 잠근다. 다른 프로세스가 쓰고 있으면 {@link DataDirInUseException}. 잠금을 지원하지 않는 파일 시스템이면 경고하고 그냥 진행한다. */
+    /** 잠근다. 다른 프로세스가 쓰고 있으면 {@link DataDirException}. 잠금을 지원하지 않는 파일 시스템이면 경고하고 그냥 진행한다. */
     public static DataDirLock acquire(Path dataDir) {
         return acquire(dataDir, WAIT);
     }
@@ -75,7 +75,8 @@ public final class DataDirLock implements AutoCloseable {
                 if (System.nanoTime() >= deadline) {
                     String owner = read(channel);
                     channel.close();
-                    throw new DataDirInUseException(file.getParent(), owner);
+                    throw new DataDirException("데이터 폴더를 다른 RAG Agent 가 쓰고 있습니다: " + file.getParent()
+                            + (owner.isEmpty() ? "" : " (프로세스 " + owner + ")"), "먼저 띄운 앱을 끄거나, 따로 쓰려면 환경변수 RAG_AGENT_HOME 으로 다른 폴더를 정하세요.");
                 }
                 Thread.sleep(200);
             }

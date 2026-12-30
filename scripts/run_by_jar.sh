@@ -69,7 +69,7 @@ if [ -f "$ENV_FILE" ]; then
   # 인용 없는 `FOO=a b` 는 b 를 명령으로 실행하려 해 실패한다.
   set -a; . "./$ENV_FILE"; set +a
 else
-  # .env 없이도 뜬다 — 첫 실행이면 브라우저의 첫 실행 마법사(/setup)가 필요한 것만 묻고, 설정은 data/memory.db 에 남는다
+  # .env 없이도 뜬다 — 첫 실행이면 브라우저의 첫 실행 마법사(/setup)가 필요한 것만 묻고, 설정은 앱의 DB 에 남는다
   # (FIRST_RUN_SETUP_DESIGN). 확인 코드와 열 주소는 아래 앱 로그의 배너에 나온다.
   echo "알림: $ENV_FILE 파일이 없습니다 — 환경변수 없이 띄웁니다. 첫 실행이면 브라우저로 /setup 을 여세요."
   NO_ENV_FILE=1
@@ -115,8 +115,8 @@ else
   JAR_PATH=$(ls -t target/rag-agent-*.jar 2>/dev/null | grep -v -- '-launcher\.jar$' | head -1 || true)
 fi
 
-# .cmd 와 같은 자리(data/rag-agent.jar)를 쓴다 — 아래 복사 대상이자 실행 대상.
-RUN_DIR="data"
+# .cmd 와 같은 자리(run/rag-agent.jar)를 쓴다 — 아래 복사 대상이자 실행 대상.
+RUN_DIR="run"
 RUN_JAR="$RUN_DIR/rag-agent.jar"
 SKIP_COPY=""
 
@@ -155,11 +155,11 @@ case "${VECTORSTORE_TYPE:-sqlite-vec}" in
     ;;
 esac
 
-# .cmd 와 동일하게 버전 없는 고정 경로(data/rag-agent.jar)로 복사한 뒤 그것을 실행한다.
+# .cmd 와 동일하게 버전 없는 고정 경로(run/rag-agent.jar)로 복사한 뒤 그것을 실행한다.
 # 이유 두 가지: (1) 실행 중에도 target/ 을 지우고 다시 빌드할 수 있다 — 실행 파일과 빌드
 # 산출물이 분리되므로 mvn clean 이 돌아가는 앱을 건드리지 않는다. (2) 버전이 올라가도
 # 실행 명령·서비스 등록·로그 경로가 그대로다.
-# 참고: data/ 는 .gitignore 대상이고 DATA_DIR 과는 무관하다 — 여기서는 단순히 JAR 을 두는 자리다.
+# 참고: run/ 은 .gitignore 대상이고 데이터와 무관하다 — 실행할 JAR 만 둔다(예전에는 data/ 에 두어 데이터를 백업하면 함께 딸려 갔다).
 # RUN_DIR/RUN_JAR 는 위에서(빌드 산출물 탐색 직후) 이미 정해 뒀다 — 폴백이 그 값을 봐야 하기 때문.
 if [ -z "$SKIP_COPY" ]; then
   mkdir -p "$RUN_DIR"

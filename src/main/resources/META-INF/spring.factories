@@ -3,4 +3,4 @@ com.example.ragagent.config.boot.AppPathsEnvironmentPostProcessor,\
 com.example.ragagent.config.boot.BootConfigEnvironmentPostProcessor
 
 org.springframework.boot.diagnostics.FailureAnalyzer=\
-com.example.ragagent.config.DataDirInUseException$Analyzer
+com.example.ragagent.config.DataDirException$Analyzer

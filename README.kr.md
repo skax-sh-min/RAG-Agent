@@ -198,7 +198,9 @@ container system stop
 | `SQLITE_VEC_EXTENSION_PATH` | — | — | sqlite-vec 전용, 선택 — 직접 준 `vec0` 로더블 확장 경로(주면 언제나 그 파일이 이깁니다). 비우면 jar 에 든 확장을 씁니다(버전은 `pom.xml` 의 `sqlite-vec.version`, 빌드가 받아 체크섬을 확인해 넣습니다). Docker/Alpine · 번들하지 않는 플랫폼 · `-Dsqlite-vec.skip=true` 로 빌드한 jar 는 직접 지정이 필요합니다 |
 | `CHROMA_HOST` | — | `http://localhost` | Chroma 서버 호스트 (chroma 백엔드) |
 | `CHROMA_PORT` | — | `8001` | Chroma 서버 포트 (chroma 백엔드) |
-| `DATA_DIR` | — | `./data` | 문서·레지스트리·SQLite DB 저장 경로 |
+| `RAG_AGENT_HOME` | — | `~/.rag-agent` | 앱 홈 폴더. 용도별로 갈라진다: `data/`(잃으면 안 되는 것 — 백업할 폴더) · `backup/` · `logs/` · `cache/`. 서비스 계정으로 띄우면 절대 경로로 정한다. 쓰던 `./data` 는 `java -jar rag-agent.jar --move-home` 으로 옮기기 전까지 그대로 열린다 — [APP_HOME_DESIGN.md](docs/design/APP_HOME_DESIGN.md) |
+| `DATA_DIR` | — | `{앱 홈}/data` | 문서·레지스트리·SQLite DB. 이것만 정하면 백업과 로그도 이 안에 둔다(예전 배치). 한 폴더는 떠 있는 앱 하나만 쓴다 |
+| `BACKUP_DIR` / `LOG_DIR` | — | `{앱 홈}/backup` / `{앱 홈}/logs` | DB 백업과 지운 문서의 원본 / 앱 로그(`rag-agent.log`, `LOG_FILE_ENABLED=false` 로 끔)와 감사 로그 |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함)·감사 로그 파일 회전·DB 백업 시각과 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 이고, JVM·컨테이너의 시간대(`TZ`)는 읽지 않는다 |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0`(무제한) | 배포 전체 저장 상한. `20GB`/`500MB`처럼 단위를 붙일 수 있고 접미사가 없으면 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images`를 센다 — 업로드 원본만이 아니라 인덱싱이 만드는 변환 MD·추출 이미지까지. 초과 시 업로드는 413 `RAG-UP-002`로 거부된다. `documents/backup/`은 제외라(아래) 문서를 지우면 실제로 자리가 난다 — [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md#업로드-크기-제한) 참고 |
 | `BACKUP_RETENTION_DAYS` | — | `30` | 문서 삭제 시 원본이 보관되는 `documents/backup/`의 보관 일수. `0` = 기간 제한 없음 |
@@ -219,10 +221,10 @@ container system stop
 | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | 폴더 동기화 분당 요청 수 |
 | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` 분당 요청 수 |
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | 그 외 경로 기본값 |
-| `AUDIT_ENABLED` | `true` | 감사 이벤트를 `data/audit/audit.log`에 기록 (`app.audit.*`) |
+| `AUDIT_ENABLED` | `true` | 감사 이벤트를 `{앱 홈}/logs/audit/audit.log`에 기록 (`app.audit.*`) |
 | `AUDIT_MAX_FILE_SIZE` | `10MB` | 롤링 크기 기준 — Logback `AUDIT_FILE` appender의 롤오버 기준이기도 함 |
 | `AUDIT_MAX_HISTORY_DAYS` | `7` | 압축된 감사 파일 보관 일수 |
-| `AUDIT_TOTAL_SIZE_CAP` | `100MB` | `data/audit/` 전체 크기 상한 |
+| `AUDIT_TOTAL_SIZE_CAP` | `100MB` | 감사 로그 폴더의 전체 크기 상한 |
 
 ### RAG 튜닝
 

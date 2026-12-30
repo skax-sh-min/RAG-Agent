@@ -23,6 +23,12 @@ else
   echo "알림: $ENV_FILE 파일이 없습니다 — 환경변수 없이 띄웁니다. 첫 실행이면 브라우저로 /setup 을 여세요."
 fi
 
+# 개발 실행 — 설치해서 쓰는 앱의 데이터와 섞이지 않게 한다(정하지 않으면 둘 다 ~/.rag-agent 를 연다). 쓰던 ./data 가 있으면 그것을 쓴다.
+if [ -z "$RAG_AGENT_HOME" ] && [ -z "$DATA_DIR" ] && [ ! -f data/memory.db ]; then
+  RAG_AGENT_HOME="$(pwd)/.rag-agent-dev"
+  export RAG_AGENT_HOME
+fi
+
 # .cmd 와 동일하게 .env 값을 덮어써서 8081 로 띄운다(다른 포트를 쓰려면 이 줄을 수정).
 SERVER_PORT=8081
 export SERVER_PORT

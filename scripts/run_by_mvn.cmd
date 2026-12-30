@@ -39,6 +39,10 @@ echo Loading...
 for /f "usebackq tokens=1,* delims==" %%A in (`findstr /v "^#" .env`) do SET %%A=%%B
 :env_done
 
+REM Development run: keep it away from the data of an installed app. Without this
+REM both would open %USERPROFILE%\.rag-agent. A ./data folder in use still wins.
+if not defined RAG_AGENT_HOME if not defined DATA_DIR if not exist "%CD%\data\memory.db" set "RAG_AGENT_HOME=%CD%\.rag-agent-dev"
+
 REM overrides the .env value - change this line to use another port
 set "SERVER_PORT=8081"
 

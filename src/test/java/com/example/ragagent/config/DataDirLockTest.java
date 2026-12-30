@@ -25,7 +25,7 @@ class DataDirLockTest {
         try {
             assertThat(other.inputReader().readLine()).isEqualTo("locked");
             assertThatThrownBy(() -> DataDirLock.acquire(dir, Duration.ofMillis(300)))
-                    .isInstanceOf(DataDirInUseException.class)
+                    .isInstanceOf(DataDirException.class)
                     .hasMessageContaining(dir.toString()).hasMessageContaining("프로세스 " + other.pid());
         } finally {
             other.destroyForcibly().waitFor();

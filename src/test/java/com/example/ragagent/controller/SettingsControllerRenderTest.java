@@ -639,6 +639,33 @@ class SettingsControllerRenderTest {
         assertThat(forGuest).doesNotContain("21.0.5", "4.1.2", ">실행 환경<");
     }
 
+    @Autowired SettingsController controller;
+
+    @Test
+    @DisplayName("GET /settings — 정보 카드의 폴더 표는 실제 관리자에게만, 예전 배치면 나누는 방법도 함께")
+    void foldersAreShownToAdminsOnly() throws Exception {
+        stubMinimalView();
+        when(aboutService.info()).thenReturn(new com.example.ragagent.model.AboutInfo("RAG Agent", "1", null, "L", "https://l", "C", "21", "4"));
+        java.nio.file.Path root = java.nio.file.Path.of("srv-root");
+        controller.setAppPaths(new com.example.ragagent.config.AppPaths(null, root.resolve("data"), root.resolve("backup-db"),
+                root.resolve("backup-documents"), root.resolve("logs")));
+        try {
+            foldersFor();
+        } finally {
+            controller.setAppPaths(null);   // 컨텍스트는 다른 테스트와 나눠 쓴다
+        }
+    }
+
+    private void foldersFor() throws Exception {
+        String forAdmin = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(forAdmin).contains("id=\"app-paths\"", "backup-db", "backup-documents", "지운 문서의 원본", "--move-home");
+
+        String forUser = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(new AppUserDetails("id-2", "user@local", "", "User", "USER", true, false))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(forUser).doesNotContain("srv-root", "--move-home");
+    }
+
     @Test
     @DisplayName("GET /settings — 빌드 정보 없이 뜬 개발 실행은 버전 칸이 비는 대신 '개발 빌드'라고 말한다")
     void aboutCardSaysDevelopmentBuildWithoutBuildInfo() throws Exception {

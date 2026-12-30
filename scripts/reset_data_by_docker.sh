@@ -84,7 +84,7 @@ for f in data/memory.db data/memory.db-wal data/memory.db-shm \
 done
 
 # db-backups: 지우지 않으면 초기화한 DB 의 사본(대화·계정)이 그대로 남는다. updates: 내려받은 jar 캐시.
-for dir in data/documents data/images data/image-originals data/converted data/db-backups data/updates; do
+for dir in data/documents data/images data/image-originals data/converted data/db-backups data/updates data/logs data/history; do
   if [ -d "$dir" ]; then
     rm -rf "$dir"
     echo "  ✓ $dir 삭제 완료"

@@ -358,6 +358,7 @@
                             <td class="font-monospace text-break" th:text="${e.value}">/home/me/.rag-agent/data</td>
                         </tr>
                     </table>
+                    <div th:if="${oldLayout}" class="text-secondary" th:text="#{settings.paths.old-layout}">Backups and logs are inside the data folder.</div>
                 </div>
             </div>
         </div>
