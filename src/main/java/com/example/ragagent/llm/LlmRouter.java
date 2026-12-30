@@ -576,6 +576,14 @@ public class LlmRouter {
      * the whole indicator vanish instead of showing e.g. a fully-saturated {@code 3/3}.)
      */
     public Optional<ConcurrencySnapshot> localTier1Concurrency() {
+        return localTier1Concurrency(name -> false);
+    }
+
+    /**
+     * 위와 같되 {@code down} 인 프로바이더는 용량에서도 뺀다 — 꺼진 서버의 자리는 쓸 수 있는 자리가 아니다. 서킷 브레이커의 차단과 다르다:
+     * 차단은 잠깐 뒤 다시 쓰일 자리라 "사용 중"으로 남긴다. 전부 닿지 않으면 용량 0 이다(계층은 있으므로 빈 값이 아니다).
+     */
+    public Optional<ConcurrencySnapshot> localTier1Concurrency(java.util.function.Predicate<String> down) {
         List<LlmProvider> matches = localTier1Providers();
         if (matches.isEmpty()) {
             return Optional.empty();
@@ -584,6 +592,7 @@ public class LlmRouter {
         int inUse = 0;
         int blockedSeconds = 0;
         for (LlmProvider p : matches) {
+            if (down.test(p.name())) continue;
             int cap = providerCapacity.getOrDefault(p.name(), defaultProviderConcurrency);
             capacity += cap;
             int blocked = circuitBreaker.secondsUntilUnblocked(p.name());

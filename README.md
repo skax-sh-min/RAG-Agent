@@ -558,5 +558,5 @@ User question
 | `GET` | `/ui/threads/{threadId}/turns/{turnId}/extras` | Waits (`?waitMs`, up to 25 s) for a turn's post-answer extras - the clarified question when it differs, and follow-up questions; 204 when there are none or the turn is not yours |
 | `GET` | `/api/v1/llm/usage` | Per-provider token usage + Circuit Breaker status |
 | `GET` | `/api/v1/llm/usage/history` | Daily token history (`?days=7\|30\|90`) |
-| `GET` | `/api/v1/llm/concurrency` | Live LOCAL-tier concurrency for the header indicator (`{"available","inUse","capacity","blockedSeconds"}`) |
+| `GET` | `/api/v1/llm/concurrency` | Live LOCAL-tier concurrency for the header indicator (`{"available","inUse","capacity","blockedSeconds","llm","embedding"}`) |
 | `GET` | `/api/v1/llm/ping` | Is the local LLM alive? Three answers per LOCAL tier-1 provider — reachable (`/models`), model loaded (LM Studio `state` / llama.cpp `/health`), and with `?deep=true` an actual 1-token completion. 200 when every check passed, 503 otherwise (`curl -f` friendly) |

@@ -136,7 +136,8 @@
                  S/N/C response-mode buttons in chat.html — see that file's tooltip init comment. -->
             <span id="llm-concurrency" class="small text-secondary d-none"
                   data-bs-toggle="tooltip" th:title="#{nav.llm.tooltip}">
-                <span th:text="#{nav.llm.label}">LLM</span>: <span id="llm-concurrency-value">0/0</span>
+                <!--/* 점 — 초록: 로컬 LLM 과 임베딩을 모두 쓸 수 있음 · 노랑: 임베딩을 못 씀 · 빨강: 로컬 LLM 에 닿지 않음 · 회색: 아직 모름 */-->
+                <span id="llm-dot" class="status-dot dot-unknown"></span><span th:text="#{nav.llm.label}">LLM</span>: <span id="llm-concurrency-value">0/0</span>
             </span>
 
             <!-- 언어 전환(KO | EN)은 상단 메뉴가 아니라 /settings 의 "화면 표시" 카드에 있다. -->
@@ -276,6 +277,12 @@ const I18N = {
     llmStatusNormal:     /*[[#{llm.status.normal}]]*/ 'Normal',
     llmStatusBlocked:    /*[[#{llm.status.blocked}]]*/ 'Blocked',
     llmTooltip:          /*[[#{nav.llm.tooltip}]]*/ 'Local LLM concurrency only (external API providers not included)',
+    llmDown:             /*[[#{nav.llm.down}]]*/ 'not reachable',
+    llmStates: {
+        llm:       { OK: /*[[#{nav.llm.state.llm.ok}]]*/ 'Local LLM: OK', DOWN: /*[[#{nav.llm.state.llm.down}]]*/ 'Local LLM: not reachable' },
+        embedding: { OK: /*[[#{nav.llm.state.embedding.ok}]]*/ 'Embedding: OK', DOWN: /*[[#{nav.llm.state.embedding.down}]]*/ 'Embedding: not available',
+                     NOT_CONFIGURED: /*[[#{nav.llm.state.embedding.none}]]*/ 'Embedding: not configured' }
+    },
     llmBlockedTooltip:   /*[[#{nav.llm.tooltip.blocked}]]*/ 'Local LLM failed to respond - retrying in {0}s. Check GET /api/v1/llm/ping',
     llmTableTotal:       /*[[#{llm.table.total}]]*/ 'Total',
     llmNoProviders:      /*[[#{llm.no.providers}]]*/ 'No providers configured.',
@@ -465,12 +472,20 @@ const I18N = {
        inUse already folds in embedding activity + fully-counts circuit-broken providers and is
        clamped to capacity server-side (OperationsController.getLlmConcurrency), so inUse ===
        capacity here reliably means "fully saturated" — styled bold red as a busy/backpressure cue.
+       A server known to be unreachable is not part of capacity at all; capacity 0 = none is reachable.
        blockedSeconds > 0 means the circuit breaker is holding the provider after a failure: shown
        as "차단 중 4s" instead of "3/3", because "busy" and "the server just failed, waiting to
        retry" call for different reactions (the tooltip then points at GET /api/v1/llm/ping). */
     (function () {
         const wrap  = document.getElementById('llm-concurrency');
         const value = document.getElementById('llm-concurrency-value');
+        const dot   = document.getElementById('llm-dot');
+        /* 서버가 닿지 않는 것(DOWN)만 색으로 말한다 — 모르는 동안(UNKNOWN)은 회색이다. */
+        function dotClass(llm, embedding) {
+            if (llm === 'DOWN') return 'dot-error';
+            if (llm !== 'OK' || embedding === 'UNKNOWN') return 'dot-unknown';
+            return embedding === 'OK' ? 'dot-ok' : 'dot-warn';
+        }
         let tooltipText = null;
         function setTooltip(text) {
             if (text === tooltipText) return;
@@ -487,13 +502,15 @@ const I18N = {
                         const blocked = blockedSeconds > 0;
                         value.textContent = blocked
                             ? I18N.llmStatusBlocked + ' ' + blockedSeconds + 's'
-                            : d.inUse + '/' + d.capacity;
+                            : d.capacity > 0 ? d.inUse + '/' + d.capacity : I18N.llmDown;
+                        dot.className = 'status-dot ' + dotClass(d.llm, d.embedding);
                         const alert = blocked || d.inUse >= d.capacity;
                         value.classList.toggle('text-danger', alert);
                         value.classList.toggle('fw-bold', alert);
-                        setTooltip(blocked
+                        const states = [I18N.llmStates.llm[d.llm], I18N.llmStates.embedding[d.embedding]].filter(Boolean);
+                        setTooltip(states.concat(blocked
                             ? I18N.llmBlockedTooltip.replace('{0}', blockedSeconds)
-                            : I18N.llmTooltip);
+                            : I18N.llmTooltip).join(' · '));
                         wrap.classList.remove('d-none');
                     } else {
                         wrap.classList.add('d-none');

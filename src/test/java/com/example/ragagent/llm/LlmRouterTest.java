@@ -1005,6 +1005,19 @@ class LlmRouterTest {
     }
 
     @Test
+    @DisplayName("localTier1Concurrency — 닿지 않는 서버의 자리는 용량에서 빠지고, 모두 닿지 않으면 용량 0 이다")
+    void localTier1Concurrency_leavesOutUnreachableServers() {
+        var r = new LlmRouter(List.of(p("local", ProviderRole.LOCAL, TaskType.BOTH, 1), p("local-2", ProviderRole.LOCAL, TaskType.BOTH, 1)),
+                null, breaker, RoutingMode.COST_FIRST, 180, Map.of("local", 3, "local-2", 3), 3, 20);
+        breaker.block("local-2", "30");
+
+        var snap = r.localTier1Concurrency("local-2"::equals).orElseThrow();
+        assertThat(snap).isEqualTo(new LlmRouter.ConcurrencySnapshot(0, 3, 0));   // 꺼진 서버의 차단 초도 보이지 않는다
+
+        assertThat(r.localTier1Concurrency(n -> true).orElseThrow().capacity()).isZero();
+    }
+
+    @Test
     @DisplayName("localTier1Concurrency — 획득한 permit 만큼 inUse 가 증가하고, 반환하면 다시 줄어든다")
     void localTier1Concurrency_reflectsAcquiredPermits() {
         var local = p("local", ProviderRole.LOCAL, TaskType.BOTH, 1);

@@ -262,6 +262,8 @@ TaskType × RoutingMode 로 프로바이더를 고른다. `executeWithTracking()
 
 `localTier1Concurrency()` 는 `role=LOCAL, priority=1`(런타임에 `/settings` 로 끄지 않은) 프로바이더의 사용 중/용량 합이다 — `priority=0` 소형 offload 모델은 제외. 서킷이 열린 프로바이더는 용량에 그대로 들어가되 **전부 사용 중**으로 센다(제외하면 하나뿐인 LOCAL 이 막혔을 때 표시기가 사라진다). 헤더 표시기(`GET /api/v1/llm/concurrency`)는 여기에 `EmbeddingConcurrencyTracker.get()` 을 더하고(임베딩은 이 게이트를 안 탄다) 합을 `capacity` 로 클램프한다(임베딩 동시성은 별도 한도라 예산을 공유하지 않는다).
 
+표시기는 `localTier1Concurrency(down)` 으로 **쓸 수 없는 것으로 확인된 서버를 용량에서 뺀다**(`ModelServerWatch`) — 등록만 보고 더하던 동안 꺼진 서버의 자리까지 세어 `0/6` 으로 보였다. 차단과 다르게 다루는 까닭: 차단은 곧 다시 쓰일 자리라 "사용 중", 꺼진 서버는 자리가 아니다. 결과는 `ProviderConnectivity` 의 것이지만 그쪽은 설정 화면을 열 때만 물으므로, 폴링이 올 때 낡았으면 **뒤에서** 다시 묻는다 — 요청 스레드에서 물으면 죽은 서버의 연결 타임아웃이 3초 폴링마다 쌓인다. 아직 모르는 서버는 빼지 않는다. 한가해지기를 기다리는 작업(영향도 분석 등)은 인자 없는 쪽을 그대로 쓴다.
+
 ### `llm/StreamFailover.java` / `llm/RoutedChatModel.java`
 
 로컬 서버 두 대(`LOCAL_LLM_URL`·`LOCAL_LLM_URL_2`) 중 한 대가 응답이 없어도 다른 한 대로 자동 전환되지 않던 문제의 수리다. 원인은 **전환이 구현된 길이 블로킹 호출 하나뿐**이었다는 것이다:

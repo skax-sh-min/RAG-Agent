@@ -553,5 +553,5 @@ rag_java/
 | `GET` | `/ui/threads/{threadId}/turns/{turnId}/extras` | 그 턴의 답변 뒤 보강(원문과 다를 때의 다듬은 질문 · 추가 질문)을 `?waitMs`(최대 25초)만큼 기다렸다 반환. 없거나 남의 턴이면 204 |
 | `GET` | `/api/v1/llm/usage` | 프로바이더별 토큰 사용량 + Circuit Breaker 상태 |
 | `GET` | `/api/v1/llm/usage/history` | 일별 토큰 히스토리 (`?days=7\|30\|90`) |
-| `GET` | `/api/v1/llm/concurrency` | 헤더 표시기가 읽는 LOCAL 계층 실시간 동시성 (`{"available","inUse","capacity","blockedSeconds"}`) |
+| `GET` | `/api/v1/llm/concurrency` | 헤더 표시기가 읽는 LOCAL 계층 실시간 동시성 (`{"available","inUse","capacity","blockedSeconds","llm","embedding"}`) |
 | `GET` | `/api/v1/llm/ping` | 로컬 LLM 이 살아 있는가 — LOCAL 1계층 프로바이더마다 세 답: 닿는가(`/models`), 모델이 로드됐는가(LM Studio `state` / llama.cpp `/health`), 그리고 `?deep=true` 면 실제 1토큰 완성까지. 모두 통과하면 200, 아니면 503 (`curl -f` 로 쓸 수 있다) |

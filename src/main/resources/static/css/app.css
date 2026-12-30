@@ -413,6 +413,7 @@
     vertical-align: middle;
 }
 .dot-ok      { background: #198754; }
+.dot-warn    { background: #ffc107; }
 .dot-error   { background: #dc3545; }
 .dot-unknown { background: #6c757d; }
 

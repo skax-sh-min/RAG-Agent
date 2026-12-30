@@ -67,6 +67,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OperationsControllerUsageTest {
 
     @Autowired MockMvc mvc;
+    @Autowired OperationsController controller;
 
     @MockitoBean ThreadMetaService threadMetaService;
     @MockitoBean MemoryService memoryService;
@@ -135,6 +136,26 @@ class OperationsControllerUsageTest {
                 .andExpect(jsonPath("$.inUse").value(2))
                 .andExpect(jsonPath("$.capacity").value(6))
                 .andExpect(jsonPath("$.blockedSeconds").value(0));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/llm/concurrency — 닿는 서버만 세고, LLM·임베딩 상태를 함께 낸다")
+    void concurrency_countsReachableServersAndCarriesStates() throws Exception {
+        var watch = org.mockito.Mockito.mock(com.example.ragagent.llm.ModelServerWatch.class);
+        when(watch.localLlm()).thenReturn(com.example.ragagent.llm.ModelServerWatch.State.OK);
+        when(watch.embedding()).thenReturn(com.example.ragagent.llm.ModelServerWatch.State.DOWN);
+        when(llmRouter.localTier1Concurrency(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(Optional.of(new LlmRouter.ConcurrencySnapshot(0, 3)));
+        controller.setServerWatch(watch);
+        try {
+            mvc.perform(get("/api/v1/llm/concurrency"))
+                    .andExpect(jsonPath("$.capacity").value(3))
+                    .andExpect(jsonPath("$.llm").value("OK"))
+                    .andExpect(jsonPath("$.embedding").value("DOWN"));
+            org.mockito.Mockito.verify(watch).refreshIfStale();
+        } finally {
+            controller.setServerWatch(null);
+        }
     }
 
     @Test

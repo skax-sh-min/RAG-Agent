@@ -10,6 +10,7 @@ import com.example.ragagent.llm.EmbeddingConcurrencyTracker;
 import com.example.ragagent.llm.LlmPing;
 import com.example.ragagent.llm.LlmProvider;
 import com.example.ragagent.llm.LlmRouter;
+import com.example.ragagent.llm.ModelServerWatch;
 import com.example.ragagent.llm.TrackingEmbeddingModel;
 import com.example.ragagent.model.LlmProviderReport;
 import com.example.ragagent.repository.LlmUsageRepository;
@@ -88,6 +89,14 @@ public class OperationsController {
         this.backgroundConcurrencyTracker = backgroundConcurrencyTracker;
         this.questionReuseService = questionReuseService.getIfAvailable();
         this.postAnswerService = postAnswerService.getIfAvailable();
+    }
+
+    /** 서버에 닿는가 — 세터 주입(이 빈이 없는 슬라이스 테스트에서는 등록된 용량만 센다). */
+    private ModelServerWatch serverWatch;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setServerWatch(ModelServerWatch serverWatch) {
+        this.serverWatch = serverWatch;
     }
 
     // ── Page ──────────────────────────────────────────────────────────
@@ -332,11 +341,15 @@ public class OperationsController {
      * concurrency (`EMBED_MAX_CONCURRENT_BATCHES`, possibly a different endpoint entirely) nor
      * background LLM concurrency (`app.indexing.max-concurrent-llm-calls`) shares the chat tier's
      * budget, so a raw sum could otherwise exceed it.
+     *
+     * <p>닿지 않는 것으로 확인된 서버는 용량에서 뺀다({@link ModelServerWatch} — 결과가 낡았으면 뒤에서 다시 묻는다). {@code llm}·
+     * {@code embedding} 은 상태 점이 읽는 {@link ModelServerWatch.State} 이름이다.
      */
     @GetMapping("/api/v1/llm/concurrency")
     @ResponseBody
     public Map<String, Object> getLlmConcurrency() {
-        return llmRouter.localTier1Concurrency()
+        if (serverWatch != null) serverWatch.refreshIfStale();
+        return (serverWatch == null ? llmRouter.localTier1Concurrency() : llmRouter.localTier1Concurrency(serverWatch::isDown))
                 .<Map<String, Object>>map(s -> {
                     int inUse = Math.min(s.capacity(),
                             s.inUse() + embeddingConcurrencyTracker.get() + backgroundConcurrencyTracker.get());
@@ -344,7 +357,9 @@ public class OperationsController {
                             "available", true,
                             "inUse", inUse,
                             "capacity", s.capacity(),
-                            "blockedSeconds", s.blockedSeconds());
+                            "blockedSeconds", s.blockedSeconds(),
+                            "llm", (serverWatch == null ? ModelServerWatch.State.UNKNOWN : serverWatch.localLlm()).name(),
+                            "embedding", (serverWatch == null ? ModelServerWatch.State.UNKNOWN : serverWatch.embedding()).name());
                 })
                 .orElseGet(() -> Map.of("available", false));
     }

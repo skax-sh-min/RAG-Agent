@@ -62,8 +62,9 @@ class RunningWorkTest {
             "IndexingProgressService.java", 1,      // activeWorkerCount() 를 정지 확인이 따로 읽는다
             "EmbeddingRebuildService.java", 1,      // status() 를 정지 확인이 따로 읽는다
             "DocumentIndexer.java", 1,              // 동기화 안의 파일 풀 — RagService 가 동기화 전체를 적는다
-            "ProbingContextWindowRefresher.java", 1,    // 아래 넷은 상태 확인 · SSE 하트비트
+            "ProbingContextWindowRefresher.java", 1,    // 아래 다섯은 상태 확인 · SSE 하트비트
             "ModelServersStartupCheck.java", 1,
+            "ModelServerWatch.java", 1,
             "ServerModelResolver.java", 1,
             "FeatureReadinessService.java", 1,
             "SseHeartbeat.java", 1);
