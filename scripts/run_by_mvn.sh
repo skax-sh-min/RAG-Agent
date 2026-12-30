@@ -28,10 +28,10 @@ SERVER_PORT=8081
 export SERVER_PORT
 
 # Docker 를 쓰지 않는 스크립트이므로 chroma 백엔드면 Chroma 서버가 이미 떠 있어야 한다.
-case "${VECTORSTORE_TYPE:-chroma}" in
+case "${VECTORSTORE_TYPE:-sqlite-vec}" in
   sqlite-vec) ;;
   *)
-    echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-chroma} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
+    echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-sqlite-vec} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
     echo "      ${CHROMA_HOST:-http://localhost}:${CHROMA_PORT:-8001} 에 Chroma 가 이미 실행 중이어야 합니다."
     echo "      외부 의존 없이 돌리려면 .env 에 VECTORSTORE_TYPE=sqlite-vec 를 설정하세요."
     ;;

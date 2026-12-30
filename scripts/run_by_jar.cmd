@@ -140,9 +140,9 @@ if not defined JAR_NAME (
 )
 
 REM this script starts no Chroma server: with the chroma backend it must already run.
-REM Without .env the vector store is chosen in the setup wizard or settings (default sqlite-vec).
+REM When it is not set, the vector store is chosen in the setup wizard or settings (default sqlite-vec).
 set "VS_CHECK=%VECTORSTORE_TYPE%"
-if defined NO_ENV_FILE if not defined VECTORSTORE_TYPE set "VS_CHECK=sqlite-vec"
+if not defined VECTORSTORE_TYPE set "VS_CHECK=sqlite-vec"
 if /i not "%VS_CHECK%"=="sqlite-vec" (
     echo WARNING: VECTORSTORE_TYPE=%VECTORSTORE_TYPE% - this script does not start Chroma.
     echo          Chroma must already be running, or set VECTORSTORE_TYPE=sqlite-vec in .env.

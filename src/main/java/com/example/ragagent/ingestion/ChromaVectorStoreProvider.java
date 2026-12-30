@@ -44,7 +44,7 @@ import java.util.function.BiConsumer;
  * Chroma collection.
  *
  * <p>Registered as a {@code VectorStoreProvider} bean by {@code VectorStoreProviderConfig} only when
- * {@code app.vectorstore.type=chroma} (default); the sqlite-vec backend selects the other provider.
+ * {@code app.vectorstore.type=chroma}; the sqlite-vec backend (default) selects the other provider.
  */
 public class ChromaVectorStoreProvider implements VectorStoreProvider {
 

@@ -55,8 +55,9 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication application) {
+        keepChromaOfOldDeployment(env);
         Path db = DataSourceConfig.resolveDbPath(env.getProperty("app.data-dir", "./data"),
-                env.getProperty("app.vectorstore.type", "chroma"), env.getProperty("app.vectorstore.sqlite-vec.db-path", ""));
+                env.getProperty("app.vectorstore.type", "sqlite-vec"), env.getProperty("app.vectorstore.sqlite-vec.db-path", ""));
         Result r = read(db, Path.of(env.getProperty("app.data-dir", "./data")));
         r.problems().forEach(p -> log.warn("[BOOT CONFIG] " + p));
         if (r.values().isEmpty()) return;
@@ -69,6 +70,42 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
         }
         log.info("[BOOT CONFIG] 화면에서 저장한 기동 설정 " + r.values().size() + "개를 읽었다(환경변수가 있으면 환경변수가 이긴다): "
                 + r.values().keySet());
+    }
+
+    /** Chroma 를 이어 쓰게 하는 출처 이름 — 맨 뒤에 넣어 환경변수와 화면 값이 모두 이긴다. */
+    static final String OLD_CHROMA_SOURCE = "oldChromaDeployment";
+
+    /**
+     * 기본값이 {@code chroma} 이던 때(2026-12-30 전)에 정하지 않고 쓰던 배포 — 그대로 두면 빈 sqlite-vec 로 떠서 검색이 0건이 된다. 저장소를 정하지 않았고
+     * 이 DB 에 색인한 문서가 있는데 sqlite-vec 의 청크가 하나도 없으면 계속 chroma 로 띄운다.
+     */
+    private void keepChromaOfOldDeployment(ConfigurableEnvironment env) {
+        if (env.containsProperty("VECTORSTORE_TYPE")) return;
+        if (!indexedIntoChroma(DataSourceConfig.resolveDbPath(env.getProperty("app.data-dir", "./data"), "chroma", ""))) return;
+        env.getPropertySources().addLast(new MapPropertySource(OLD_CHROMA_SOURCE, Map.of("VECTORSTORE_TYPE", "chroma")));
+        log.warn("[BOOT CONFIG] VECTORSTORE_TYPE 이 없는데 이 DB 의 문서는 Chroma 에 색인되어 있어 계속 chroma 로 시작합니다. 기본값은 이제 sqlite-vec 입니다 — "
+                + "계속 Chroma 를 쓰려면 설정 화면의 「벡터 DB」나 환경변수로 chroma 를 정해 두세요.");
+    }
+
+    /** 색인한 문서는 있는데 sqlite-vec 의 청크가 없는가. 읽지 못하면 거짓이다(기동을 막지 않는다). */
+    static boolean indexedIntoChroma(Path dbFile) {
+        if (dbFile == null || !Files.isRegularFile(dbFile)) return false;
+        org.sqlite.SQLiteConfig cfg = new org.sqlite.SQLiteConfig();
+        cfg.setReadOnly(true);
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbFile, cfg.toProperties()); Statement st = c.createStatement()) {
+            return exists(st, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='doc_registry'")
+                    && exists(st, "SELECT 1 FROM doc_registry WHERE chunks > 0 LIMIT 1")
+                    && !(exists(st, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='vec_document_chunks'")
+                            && exists(st, "SELECT 1 FROM vec_document_chunks LIMIT 1"));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean exists(Statement st, String sql) throws java.sql.SQLException {
+        try (ResultSet rs = st.executeQuery(sql)) {
+            return rs.next();
+        }
     }
 
     /** 읽은 값과 버린 사유. */
