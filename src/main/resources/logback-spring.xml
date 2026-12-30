@@ -3,7 +3,9 @@
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
 
     <!-- app.properties 값 주입 -->
-    <springProperty name="dataDir"           source="app.data-dir"                defaultValue="./data"/>
+    <springProperty name="auditDir"          source="app.paths.audit"             defaultValue="${java.io.tmpdir}/rag-agent/audit"/>
+    <springProperty name="logDir"            source="app.paths.logs"              defaultValue="${java.io.tmpdir}/rag-agent/logs"/>
+    <springProperty name="logFileEnabled"    source="app.log-file.enabled"        defaultValue="false"/>
     <springProperty name="auditMaxFileSize"  source="app.audit.max-file-size"     defaultValue="10MB"/>
     <springProperty name="auditMaxHistory"   source="app.audit.max-history-days"  defaultValue="7"/>
     <springProperty name="auditTotalSizeCap" source="app.audit.total-size-cap"    defaultValue="100MB"/>
@@ -21,6 +23,22 @@
         </encoder>
     </appender>
 
+    <!-- 앱 로그 파일 — 콘솔과 같은 줄을 남긴다. 날짜와 10MB 로 나누고 14일 · 합계 200MB 까지(APP_HOME_DESIGN §5) -->
+    <appender name="APP_FILE" class="com.example.ragagent.config.SwitchableFileAppender">
+        <enabled>${logFileEnabled}</enabled>
+        <file>${logDir}/rag-agent.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${logDir}/rag-agent.%d{yyyy-MM-dd, ${timeZone}}.%i.log.gz</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>200MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSSXXX, ${timeZone}} [%X{traceId:--}] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
     <!--
         AUDIT 전용 롤링 파일 appender.
         - 하루 단위 로테이션(app.time-zone 의 자정) + 10 MB 초과 시 추가 분할 (.0, .1, ...)
@@ -30,9 +48,9 @@
         - 포맷: JSON 한 줄 (NDJSON) — grep / jq 로 분석 가능
     -->
     <appender name="AUDIT_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${dataDir}/audit/audit.log</file>
+        <file>${auditDir}/audit.log</file>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${dataDir}/audit/audit.%d{yyyy-MM-dd, ${timeZone}}.%i.log.gz</fileNamePattern>
+            <fileNamePattern>${auditDir}/audit.%d{yyyy-MM-dd, ${timeZone}}.%i.log.gz</fileNamePattern>
             <maxFileSize>${auditMaxFileSize}</maxFileSize>
             <maxHistory>${auditMaxHistory}</maxHistory>
             <totalSizeCap>${auditTotalSizeCap}</totalSizeCap>
@@ -50,6 +68,7 @@
 
     <root level="WARN">
         <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="APP_FILE"/>
     </root>
 
     <logger name="com.example.ragagent" level="INFO"/>

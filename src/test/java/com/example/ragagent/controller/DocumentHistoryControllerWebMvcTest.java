@@ -99,7 +99,7 @@ class DocumentHistoryControllerWebMvcTest {
     void panel() throws Exception {
         String html = html(get("/admin/documents/{id}/history", DOC));
 
-        assertThat(html).contains("안내 &lt;서&gt;", "검수본", "메모 &lt;i&gt;", "새 판으로 바꾸기 전", "재인덱싱 전", "지금과 같음", "자동", "청크 12개", "v1.7", "datetime=\"2026-12-29T01:02:03Z\"");
+        assertThat(html).contains("안내 &lt;서&gt;", "검수본", "메모 &lt;i&gt;", "파일 교체 전", "재인덱싱 전", "지금과 같음", "자동", "청크 12개", "v1.7", "datetime=\"2026-12-29T01:02:03Z\"");
         assertThat(html.split("disabled=\"disabled\"", -1)).as("지금과 같은 것 · 원본이 없는 것").hasSize(3);
         assertThat(html).contains("원본 파일이 남아 있지 않아 비교만").contains("left=doc:other");
     }
@@ -128,7 +128,7 @@ class DocumentHistoryControllerWebMvcTest {
         String html = html(get("/admin/documents/diff").param("left", "snap:7").param("right", "doc:" + DOC));
 
         assertThat(html).contains("그대로 5", "바뀜 1", "생김 3", "없어짐 1", "옮김 1", "설정 &lt;b&gt;", "원본은 같음", "+2", "(첫 제목 앞)", "rv-l rv-del", "rv-l rv-add", "9090", "8080", "옛 머리말",
-                "새 판으로 바꾸기 전 #7", "9.0 · 안내서 9");
+                "파일 교체 전 #7", "9.0 · 안내서 9");
         assertThat(html).doesNotContain("이다 <script>");
     }
 

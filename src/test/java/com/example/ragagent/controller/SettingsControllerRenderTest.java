@@ -178,7 +178,10 @@ class SettingsControllerRenderTest {
                 new ProviderRow("local", "LOCAL", 7, "qwen", "http://localhost:1234/v1", true, false, null, true, "-",
                         null, null, edited),
                 new ProviderRow("local-3", "LOCAL", 2, "m3", "http://b:1/v1", false, false, null, false, "-",
-                        null, SettingsView.ProviderConnection.notConfigured(), added)));
+                        null, SettingsView.ProviderConnection.notConfigured(), added),
+                new ProviderRow("local-2", "LOCAL", 1, "m2", "http://c:1/v1", false, false, null, false, "-",
+                        null, SettingsView.ProviderConnection.notConfigured(), new SettingsView.ProviderEdit(
+                                SettingsView.ProviderEdit.Origin.EDITED, SettingsView.ProviderEdit.Pending.REMOVED, List.of(), null, null))));
         AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
 
         String html = mvc.perform(post("/admin/settings/provider/toggle").locale(Locale.KOREAN)
@@ -194,7 +197,11 @@ class SettingsControllerRenderTest {
         assertThat(html).contains("화면에서 고침", "재기동 후 적용", "모델", "접속 주소", "기동 검증 실패",
                 "화면에서 추가", "재기동 후 추가");
         // 아직 돌지 않는 행에는 상태 칸이 없다 — 같은 요소의 th:replace 가 th:unless 보다 먼저 돌아 "미설정" 이 그려지던 자리
-        assertThat(html).contains("id=\"prov-status-0\"").doesNotContain("id=\"prov-status-1\"");
+        assertThat(html).contains("id=\"prov-status-0\"").doesNotContain("id=\"prov-status-1\"", "id=\"prov-status-2\"");
+        // 화면에서 삭제한 로컬 LLM — 줄은 남고, 할 수 있는 것은 되돌리기뿐이다
+        String removed = html.substring(html.indexOf("provider-removed"));
+        assertThat(removed).contains("local-2", ">삭제됨<", "/admin/settings/provider/revert", "#prov-edit-2")
+                .doesNotContain("provider/editor", "화면에서 고침");
     }
 
     @Test
@@ -261,13 +268,10 @@ class SettingsControllerRenderTest {
     void settingsPageRenders() throws Exception {
         SettingItem hot = new SettingItem(SettingsKeys.SEARCH_RRF_K, "settings.item.rrf-k", "60",
                 "number", true, false, null, 1.0, 1000.0, 1.0);
-        SettingItem fixed = new SettingItem(null, "settings.item.top-k", "7",
-                "text", false, false, null, null, null, null);
         SettingsView view = new SettingsView(
                 List.of(new ProviderRow("local", "LOCAL", 0, "qwen", "http://localhost:1234/v1", true, false, null, true, "-")),
                 "COST_FIRST", "0.0", "6000", "bge-m3", "http://localhost:1234/v1", "1024", "chroma",
-                List.of(new SettingGroup("search_hot", "settings.group.search_hot", List.of(hot)),
-                        new SettingGroup("search_fixed", "settings.group.search_fixed", List.of(fixed))));
+                List.of(new SettingGroup("search_hot", "settings.group.search_hot", List.of(hot))));
         when(settingsService.buildView()).thenReturn(view);
 
         // A real AppUserDetails principal (base.html reads principal.displayName).
@@ -276,7 +280,7 @@ class SettingsControllerRenderTest {
 
         mvc.perform(get("/settings").with(user(principal)))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("COST_FIRST")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("section=providers")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("app.search-rrf-k")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("local")));
     }
@@ -359,7 +363,8 @@ class SettingsControllerRenderTest {
         // 관리자 안내("관리자만 값을 변경할 수 있습니다")는 서버 설정에만 해당한다 — 화면 표시 카드보다 앞에 오면
         // 누구나 바꿀 수 있는 글자 크기까지 막힌 것처럼 읽힌다.
         assertThat(html).contains("alert alert-secondary");
-        assertThat(html.indexOf("id=\"display-settings\"")).isLessThan(html.indexOf("alert alert-secondary"));
+        String screen = html.substring(html.indexOf("id=\"pane-screen\""));
+        assertThat(screen.indexOf("id=\"display-settings\"")).isPositive().isLessThan(screen.indexOf("alert alert-secondary"));
     }
 
     @Test
@@ -535,7 +540,6 @@ class SettingsControllerRenderTest {
     @Test
     @DisplayName("GET /settings — 인덱싱/청킹 · 문서 변환 · 운영 · 보안·접속은 관리자에게만 (정식 인증의 일반 사용자 · 관리 전용 모드의 게스트는 HTML 에도 없다)")
     void adminOnlyGroupsAreHiddenFromNonAdmins() throws Exception {
-        SettingItem ro = new SettingItem(null, "settings.item.rerank-enabled", "false", "text", false, false, null, null, null, null);
         SettingItem hot = new SettingItem(SettingsKeys.SEARCH_RRF_K, "settings.item.rrf-k", "60",
                 "number", true, false, null, 1.0, 1000.0, 1.0);
         when(settingsService.buildView()).thenReturn(new SettingsView(
@@ -544,37 +548,56 @@ class SettingsControllerRenderTest {
                 List.of(new SettingGroup("search_hot", "settings.group.search_hot", List.of(hot)),
                         new SettingGroup("indexing", "settings.group.indexing", List.of(hot)),
                         new SettingGroup("conversion", "settings.group.conversion", List.of(hot)),
-                        new SettingGroup("operations", "settings.group.operations", List.of(hot)),
-                        new SettingGroup("security", "settings.group.security", List.of(ro)),
-                        new SettingGroup("search_fixed", "settings.group.search_fixed", List.of(ro)))));
+                        new SettingGroup("rerank", "settings.group.rerank", List.of(hot)),
+                        new SettingGroup("backup", "settings.group.backup", List.of(hot)),
+                        new SettingGroup("logging", "settings.group.logging", List.of(hot)),
+                        new SettingGroup("launcher", "settings.group.launcher", List.of(hot)),
+                        new SettingGroup("security", "settings.group.security", List.of()),
+                        new SettingGroup("rate_limit", "settings.group.rate_limit", List.of(hot)))));
         // 그룹 제목 전문으로 본다 — 템플릿 주석에 "인덱싱/청킹" 같은 낱말이 있다
         List<String> adminOnly = List.of("인덱싱/청킹 (다음 인덱싱부터 적용)", "문서 변환 (다음 업로드부터 적용)",
-                "운영 (로그·백업·저장 공간)", "보안·접속 (요청 제한은 다음 요청부터, 나머지는 조회 전용)");
+                ">백업<", ">로그<", "app-launcher 연동 (조회 전용)", ">보안·접속<", "요청 제한 (핫 수정 — 다음 요청부터)");
 
         AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
         String forAdmin = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(forAdmin).contains(adminOnly).contains("검색 튜닝", "검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
+        assertThat(forAdmin).contains(adminOnly).contains("검색 튜닝", "id=\"vector-db-card\"", "id=\"boot-restart\"");
+        for (String section : List.of("providers", "embedding", "vectorstore", "search", "rerank", "conversion", "backup", "logging", "security")) {
+            assertThat(forAdmin).as(section).containsOnlyOnce("/admin/boot-settings?section=" + section + "\"");
+        }
+        assertThat(forAdmin.indexOf(">보안·접속<")).as("요청 제한은 보안·접속 아래").isLessThan(forAdmin.indexOf("요청 제한 (핫 수정"));
+        assertThat(forAdmin.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ")).as("임베딩 줄의 기타 칸 — 관리자에게도").contains("임베딩 차원: 1024");
+        assertThat(menusOf(forAdmin)).startsWith("status", "llm", "vector", "search", "documents", "security", "operations", "screen");
+        assertThat(forAdmin).contains("data-first=\"status\"");
         assertThat(forAdmin).as("프로바이더 표의 API 키 칸은 관리자에게 보인다").contains(">API 키<");
 
         // 정식 인증(기본 스텁) 의 일반 사용자 — isAdmin 모델 값은 참이지만 실제 역할이 없다
         AppUserDetails user = new AppUserDetails("id-2", "user@local", "", "User", "USER", true, false);
         String forUser = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(forUser).doesNotContain(adminOnly.toArray(String[]::new)).contains("검색 튜닝", "검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
+        assertThat(forUser).doesNotContain(adminOnly.toArray(String[]::new)).doesNotContain("/admin/boot-settings", "vector-db-card").contains("검색 튜닝");
+        assertThat(menusOf(forUser)).as("볼 것이 없는 메뉴는 나오지 않는다").startsWith("llm", "search", "screen").doesNotContain("status");
+        assertThat(forUser).contains("data-first=\"llm\"");
         assertThat(forUser).as("키에 관한 칸은 관리자에게만").doesNotContain(">API 키<");
 
         // 관리 전용 모드의 비관리자
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, true));
         String forGuest = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(forGuest).doesNotContain(adminOnly.toArray(String[]::new)).contains("검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
+        assertThat(forGuest).doesNotContain(adminOnly.toArray(String[]::new)).doesNotContain("/admin/boot-settings").contains("검색 튜닝");
 
         // 평문 no-auth — 단일 운영자 전제라 다 보인다
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, false));
         String plain = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(plain).contains(adminOnly);
+    }
+
+    /** 메뉴의 이름 — 메뉴마다 칸이 정확히 하나 있어야 한다. */
+    private static List<String> menusOf(String html) {
+        List<String> links = Pattern.compile("href=\"#pane-(\\w+)\" data-menu").matcher(html).results().map(m -> m.group(1)).toList();
+        assertThat(Pattern.compile("<section id=\"pane-(\\w+)\"").matcher(html).results().map(m -> m.group(1)).toList()).isEqualTo(links);
+        return links;
     }
 
     private void stubMinimalView() {
@@ -587,7 +610,7 @@ class SettingsControllerRenderTest {
     }
 
     @Test
-    @DisplayName("GET /settings — 맨 아래 정보 카드: 버전·빌드 시각·라이선스는 누구나, 실행 환경(Java·Spring Boot)은 관리자에게만")
+    @DisplayName("GET /settings — 정보 카드: 버전·빌드 시각·라이선스는 누구나, 실행 환경(Java·Spring Boot)은 관리자에게만")
     void aboutCardShowsVersionToEveryoneAndRuntimeOnlyToAdmins() throws Exception {
         stubMinimalView();
         when(aboutService.info()).thenReturn(new com.example.ragagent.model.AboutInfo("RAG Agent", "0.5.5-SNAPSHOT",
@@ -604,7 +627,8 @@ class SettingsControllerRenderTest {
         assertThat(forAdmin).contains(">애플리케이션 버전<", ">빌드 일시<", ">라이선스<", ">저작권<");
         // 애플리케이션 이름과 버전은 한 칸 — 「애플리케이션 버전 : RAG Agent 0.5.5-SNAPSHOT」, 네 항목은 2 x 2(col-md-6)
         assertThat(forAdmin.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ")).contains("애플리케이션 버전 : RAG Agent 0.5.5-SNAPSHOT");
-        assertThat(forAdmin.substring(forAdmin.indexOf("id=\"about-card\"")).split("col-md-6", -1).length - 1).isEqualTo(4);
+        assertThat(forAdmin.substring(forAdmin.indexOf("id=\"about-card\""), forAdmin.indexOf("</section>", forAdmin.indexOf("id=\"about-card\""))).split("col-md-6", -1).length - 1).isEqualTo(4);
+        assertThat(menusOf(forAdmin)).as("정보는 맨 아래 메뉴").endsWith("screen", "info");
         assertThat(forAdmin).contains("Java <span>21.0.5</span>", "Spring Boot <span>4.1.2</span>");
 
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, true));
@@ -613,6 +637,33 @@ class SettingsControllerRenderTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(forGuest).contains("0.5.5-SNAPSHOT", "Apache License 2.0");
         assertThat(forGuest).doesNotContain("21.0.5", "4.1.2", ">실행 환경<");
+    }
+
+    @Autowired SettingsController controller;
+
+    @Test
+    @DisplayName("GET /settings — 정보 카드의 폴더 표는 실제 관리자에게만, 예전 배치면 나누는 방법도 함께")
+    void foldersAreShownToAdminsOnly() throws Exception {
+        stubMinimalView();
+        when(aboutService.info()).thenReturn(new com.example.ragagent.model.AboutInfo("RAG Agent", "1", null, "L", "https://l", "C", "21", "4"));
+        java.nio.file.Path root = java.nio.file.Path.of("srv-root");
+        controller.setAppPaths(new com.example.ragagent.config.AppPaths(null, root.resolve("data"), root.resolve("backup-db"),
+                root.resolve("backup-documents"), root.resolve("logs")));
+        try {
+            foldersFor();
+        } finally {
+            controller.setAppPaths(null);   // 컨텍스트는 다른 테스트와 나눠 쓴다
+        }
+    }
+
+    private void foldersFor() throws Exception {
+        String forAdmin = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(forAdmin).contains("id=\"app-paths\"", "backup-db", "backup-documents", "지운 문서의 원본", "--move-home");
+
+        String forUser = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(new AppUserDetails("id-2", "user@local", "", "User", "USER", true, false))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(forUser).doesNotContain("srv-root", "--move-home");
     }
 
     @Test
@@ -884,26 +935,6 @@ class SettingsControllerRenderTest {
     }
 
     // ── 설정 화면 정리: 재기동 필요 · 임베딩 차원 · 접히는 카드 ────────────────────────────────────
-
-    @Test
-    @DisplayName("GET /settings — 조회 전용 그룹에는 '재기동 필요' 배지가 없고(고칠 수 없는 값), 제목에 '조회 전용'이 보이며, 임베딩 차원 옆에도 없다")
-    void readOnlyGroupHasNoRestartBadge() throws Exception {
-        SettingItem fixed = new SettingItem(null, "settings.item.rerank-enabled", "false",
-                "text", false, false, null, null, null, null);
-        SettingsView view = new SettingsView(
-                List.of(providerRow("local", true, false, SettingsView.ProviderConnection.pending())),
-                "COST_FIRST", "0.0", "6000", "bge-m3", "http://localhost:1234/v1", "1024", "chroma",
-                List.of(new SettingGroup("search_fixed", "settings.group.search_fixed", List.of(fixed))));
-        when(settingsService.buildView()).thenReturn(view);
-        AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
-
-        String html = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-
-        assertThat(html).contains("검색 (조회 전용 — 바꾸는 곳은 「기동 설정」)");
-        assertThat(html).doesNotContain("재기동 필요");
-        assertThat(html).containsPattern("1024</span>\\s*</td>");   // 임베딩 차원 값 바로 뒤에 배지가 없다
-    }
 
     @Test
     @DisplayName("GET /admin/settings/thinking — 카드는 접힌 채(<details> 에 open 이 없다)로 오고, [다시 계산] 은 접힌 머리말 밖(본문)에 있다")

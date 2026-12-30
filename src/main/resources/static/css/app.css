@@ -626,6 +626,14 @@
     min-width: 0;
 }
 
+/* 원문 보기 — 답변이 쓴 절의 제목(chat.html showUsedSections) */
+.used-section {
+    background: var(--bs-warning-bg-subtle);
+    border-left: 4px solid var(--bs-warning);
+    padding-left: .5rem;
+    scroll-margin-top: .5rem;
+}
+
 /* ── Chat source badges + retrieval metrics ───────────────────────────── */
 /* A source is a pair: the `.source-ref` badge and the `.source-metrics` span that
    describes it. The two inline paths (chat-stream.js's SSE render and chat.html's
@@ -950,3 +958,6 @@ body:has(> main > .doc-editor) > main { flex: 1; min-height: 0; display: flex; f
     .ed-find { width: 150px; }
     .ed-diff { grid-template-columns: 1fr; }
 }
+
+/* 설정 화면: 화면에서 삭제한 로컬 LLM 줄 — 흐리게 하되 [되돌리기] 가 든 마지막 칸은 그대로 */
+.provider-removed > td:not(:last-child) { opacity: .5; }

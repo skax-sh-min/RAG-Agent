@@ -190,7 +190,7 @@ public class CarryOverService implements CarryOver {
 
     /** 색인할 때와 같은 변환(LLM 교정 전). */
     private String raw(Path file, String filename, String imageId, Path pictures) throws IOException {
-        return filename.toLowerCase(Locale.ROOT).endsWith(".docx") ? loader.convertDocxToMd(file, imageId, pictures) : TextFiles.read(file);
+        return filename.toLowerCase(Locale.ROOT).endsWith(".docx") ? loader.convertDocxToMd(file, imageId, pictures) : TextFiles.content(file);
     }
 
     private String read(String file) {

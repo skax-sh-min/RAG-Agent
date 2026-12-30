@@ -635,7 +635,7 @@ class DocumentIndexerTest {
     @Test
     void cancelledUploadNeverPublishesNewSourceOrChangesExistingFile() throws IOException {
         var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
-                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+                new com.example.ragagent.service.DocumentBackupCleaner(props));
         Path docs = Files.createDirectories(rag.userDocumentsDir("u", "latest"));
         Path stage = Files.createDirectories(docs.resolve(".uploads"));
         Path newUpload = Files.writeString(stage.resolve("new.txt"), "new content");
@@ -659,7 +659,7 @@ class DocumentIndexerTest {
     @Test
     void deletingLatestDoesNotLeaveLegacySourceInLatestSync() throws IOException {
         var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
-                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+                new com.example.ragagent.service.DocumentBackupCleaner(props));
         Path root = Files.createDirectories(rag.userDocumentsDir("u", "latest"));
         Path original = Files.writeString(root.resolve("guide.txt"), "shared legacy original");
         String sha = DocumentIndexer.computeSha256(original);
@@ -680,7 +680,7 @@ class DocumentIndexerTest {
     @Test
     void sameFileInTwoVersionsKeepsSeparateIndexesAndSources() throws IOException {
         var rag = new com.example.ragagent.service.RagService(indexer, docRegistry, vectorStore, keywordRepo, props,
-                mock(com.example.ragagent.service.DocumentBackupCleaner.class));
+                new com.example.ragagent.service.DocumentBackupCleaner(props));
         Path firstSource = Files.createDirectories(rag.userDocumentsDir("u", "latest")).resolve("guide.txt");
         Path secondSource = Files.createDirectories(rag.userDocumentsDir("u", "2.0")).resolve("guide.txt");
         Files.writeString(firstSource, "same content");

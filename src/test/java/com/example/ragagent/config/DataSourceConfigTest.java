@@ -199,7 +199,8 @@ class DataSourceConfigTest {
         HikariConfig c = DataSourceConfig.buildHikariConfig(dir.resolve("a.db"), 1, "sqlite-vec", "", "", dir.resolve("native"));
 
         assertThat(c.getConnectionInitSql()).startsWith("SELECT load_extension('").contains("sqlite-vec-" + VecExtension.version());
-        assertThat(DataSourceConfig.bundledExtensionDir(dir.toString())).isEqualTo(dir.toAbsolutePath().normalize().resolve("native"));
+        assertThat(DataSourceConfig.bundledExtensionDir("", dir.toString())).isEqualTo(dir.toAbsolutePath().normalize().resolve("native"));
+        assertThat(DataSourceConfig.bundledExtensionDir(dir.resolve("cache").toString(), "x")).isEqualTo(dir.resolve("cache"));
     }
 
     // ── 세션 PRAGMA (URL 파라미터) ──────────────────────────────────

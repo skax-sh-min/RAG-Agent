@@ -195,7 +195,7 @@ public class ProviderCatalog {
             fields = changedFields(now.get(), next.get());
             pending = fields.isEmpty() ? ProviderEdit.Pending.NONE : ProviderEdit.Pending.CHANGE;
         } else {
-            pending = ProviderEdit.Pending.NONE;
+            pending = s != null && s.deleted() ? ProviderEdit.Pending.REMOVED : ProviderEdit.Pending.NONE;
         }
         return new ProviderEdit(origin, pending, fields, startupFailures.get(name),
                 s == null ? null : s.contextSize());
@@ -205,6 +205,22 @@ public class ProviderCatalog {
     public List<AppProperties.ProviderConfig> pendingAdditions() {
         List<AppProperties.ProviderConfig> next = nextList();
         return next.stream().filter(c -> find(running, c.name()).isEmpty()).toList();
+    }
+
+    /**
+     * 화면에서 삭제해 지금 돌지 않는 LOCAL 프로바이더(properties 정의 그대로) — 표에서 빼면 되돌릴 자리까지 사라진다: 이름이 이미 있어 다시
+     * 추가할 수도 없다. 그래서 로컬 LLM 은 삭제한 뒤에도 흐린 줄로 남기고 [되돌리기] 를 둔다.
+     */
+    public List<AppProperties.ProviderConfig> removedLocals() {
+        List<AppProperties.ProviderConfig> next = nextList();
+        return base.stream().filter(AppProperties.ProviderConfig::isLocal)
+                .filter(c -> find(running, c.name()).isEmpty() && find(next, c.name()).isEmpty()).toList();
+    }
+
+    /** 설정 파일에서의 순서 — 지금 돌지 않는 줄도 표의 제자리에 그리려고. 화면에서 추가한 것은 맨 뒤다. */
+    public int positionOf(String name) {
+        for (int i = 0; i < base.size(); i++) if (name.equals(base.get(i).name())) return i;
+        return Integer.MAX_VALUE;
     }
 
     /** 편집 폼의 처음 값 — 다음 기동에 쓰일 정의(저장된 편집 포함). 새 프로바이더면 빈 폼. */

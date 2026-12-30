@@ -40,8 +40,12 @@ public class DataSourceConfig {
 
     private static final Logger log = LoggerFactory.getLogger(DataSourceConfig.class);
 
-    @Value("${app.data-dir:./data}")
+    @Value("${app.data-dir}")
     private String dataDir;
+
+    /** jar 에 든 sqlite-vec 를 꺼내 두는 곳 — 지워도 다시 생긴다. 비면 데이터 폴더의 {@code native/}. */
+    @Value("${app.paths.native:}")
+    private String nativeDir;
 
     @Value("${spring.datasource.hikari.maximum-pool-size:1}")
     private int maxPoolSize;
@@ -201,9 +205,8 @@ public class DataSourceConfig {
      */
     @Bean
     @Primary
-    public DataSource dataSource(SqliteVecStatus sqliteVecStatus) throws IOException {
+    public DataSource dataSource(SqliteVecStatus sqliteVecStatus, DataDirLock dataDirLock) throws IOException {
         Path dbPath = resolveDbPath(dataDir, vectorStoreType, legacyVectorDbPath);
-        verifyWritable(Path.of(dataDir));
         if (dbPath.getParent() != null) verifyWritable(dbPath.getParent());
         if (!dbPath.equals(defaultDbPath(dataDir))) {
             warnLegacyPath(dbPath);
@@ -211,7 +214,7 @@ public class DataSourceConfig {
         HikariConfig config;
         try {
             config = buildHikariConfig(dbPath, maxPoolSize, vectorStoreType, sqliteVecExtensionPath, sqliteVecEntrypoint,
-                    bundledExtensionDir(dataDir));
+                    bundledExtensionDir(nativeDir, dataDir));
         } catch (IllegalStateException e) {
             if (!isSqliteVec(vectorStoreType)) throw e;
             // 확장을 찾지·꺼내지 못했다 — DB 는 확장 없이 연다(FIRST_RUN_SETUP_DESIGN §5.1).
@@ -233,8 +236,7 @@ public class DataSourceConfig {
 
     /**
      * 데이터 폴더를 만들고 실제로 써 본다 — FIRST_RUN_SETUP_DESIGN §5.8. 실패하면 <b>어느 폴더에 왜 못 쓰는지와 무엇을 정하면 되는지</b>를
-     * 한 문장으로 말하고 멈춘다. systemd 서비스는 작업 폴더가 {@code /} 라 기본값 {@code ./data} 가 {@code /data} 가 되어, 예전에는
-     * SQLite 드라이버의 낯선 오류로만 드러났다.
+     * 한 문장으로 말하고 멈춘다. 사용자 폴더가 없는 서비스 계정에서 흔하고, 말하지 않으면 SQLite 드라이버의 낯선 오류로만 드러난다.
      */
     static void verifyWritable(Path dir) {
         Path abs = dir.toAbsolutePath().normalize();
@@ -244,9 +246,25 @@ public class DataSourceConfig {
             Files.delete(probe);
         } catch (IOException | SecurityException e) {
             throw new IllegalStateException("데이터 폴더에 쓸 수 없습니다: " + abs + " (" + e.getClass().getSimpleName() + ": "
-                    + e.getMessage() + ") — DATA_DIR 를 쓸 수 있는 폴더로 정하세요(서비스로 띄웠다면 WorkingDirectory 나 "
-                    + "Environment=DATA_DIR=… 를 정하세요; 작업 폴더가 / 이면 기본값 ./data 는 /data 가 됩니다).", e);
+                    + e.getMessage() + ") — 환경변수 RAG_AGENT_HOME 을 쓸 수 있는 폴더로 정하세요(서비스 계정은 사용자 폴더가 없을 수 있습니다).", e);
         }
+    }
+
+    /** 같은 데이터 폴더로 앱이 두 개 뜨지 않게 — {@code dataSource()} 가 기대므로 DB 를 열기 전에 잡고, 풀을 닫은 뒤에 놓는다. */
+    @Bean(destroyMethod = "close")
+    public DataDirLock dataDirLock() {
+        Path dir = Path.of(dataDir);
+        verifyWritable(dir);
+        refuseMovedFolder(dir);
+        return DataDirLock.acquire(dir);
+    }
+
+    /** {@code --move-home} 으로 비운 폴더를 다시 열면 빈 DB 가 새로 생겨 데이터가 사라진 것처럼 보인다 — 옮긴 곳을 말하고 멈춘다. */
+    static void refuseMovedFolder(Path dir) {
+        Path to = HomeMover.movedTo(dir);
+        if (to == null) return;
+        throw new DataDirException("이 폴더의 데이터는 옮겨졌습니다: " + dir.toAbsolutePath().normalize() + " → " + to,
+                "DATA_DIR 을 지우세요(.env 와 런처 설정). 새 위치가 기본 위치가 아니면 RAG_AGENT_HOME=" + to + " 를 정하세요.");
     }
 
     /** 확장 상태 — {@code dataSource()} 가 채우고 벡터 저장소 쪽이 읽는다. */
@@ -273,7 +291,8 @@ public class DataSourceConfig {
     }
 
     /** jar 에 든 sqlite-vec 확장을 꺼내 두는 곳 — {@code {data-dir}/native}. */
-    static Path bundledExtensionDir(String dataDir) {
+    static Path bundledExtensionDir(String nativeDir, String dataDir) {
+        if (nativeDir != null && !nativeDir.isBlank()) return Path.of(nativeDir);
         return Path.of(dataDir).toAbsolutePath().normalize().resolve("native");
     }
 

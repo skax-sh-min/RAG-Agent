@@ -26,7 +26,7 @@ import java.util.Map;
  * <p>Guest-open in every auth mode, exactly like chat: the write it performs is a pending row that
  * has no effect on search until an admin approves it. Everything is scoped to
  * {@link CurrentUser#userId()} — note that in no-auth mode this is only a per-visitor id when
- * {@code app.auth.guest-identity} is set to something other than the default {@code shared}
+ * {@code app.auth.guest-identity} is set to something other than {@code shared}
  * (see {@code GuestIdentityResolver}); under {@code shared} every guest sees one common list.
  */
 @Controller

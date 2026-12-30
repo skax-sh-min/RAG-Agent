@@ -5,17 +5,23 @@ import com.example.ragagent.export.DocxRenderer;
 import com.example.ragagent.image.ImageStorage;
 import com.example.ragagent.export.ExportFormat;
 import com.example.ragagent.export.ExportPreprocessor;
+import com.example.ragagent.export.ExportStamp;
 import com.example.ragagent.export.ChunkReassembler;
 import com.example.ragagent.ingestion.DocRegistry;
 import com.example.ragagent.export.PlainTextRenderer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -106,15 +112,42 @@ public class DocumentExportService {
         // mirrors the upload-time addHeadingNumbers rule (see DocumentIndexer's .pptx branch).
         boolean numbering = options.addHeadingNumbersAndToc() && !pptx;
         String baseName = stripExtension(sourceName == null || sourceName.isBlank() ? docId : sourceName);
+        String stamp = stamp(docId, version, baseName);
 
         // DB 에 둔 그림은 렌더러(ZIP·DOCX)가 파일 경로로 읽도록 임시 사본을 만든다 — 그 사본은 렌더가 끝나면 지운다.
         try (ImageStorage.Materializer images = imageStorage().materializer()) {
             return switch (format) {
-                case MD   -> renderMarkdown(rebuilt, options, numbering, baseName, docId, images);
-                case TXT  -> renderText(rebuilt, options, numbering, baseName);
-                case DOCX -> renderDocx(rebuilt, options, numbering, baseName, docId, images);
+                case MD   -> renderMarkdown(rebuilt, options, numbering, baseName, docId, stamp, images);
+                case TXT  -> renderText(rebuilt, options, numbering, baseName, stamp);
+                case DOCX -> renderDocx(rebuilt, options, numbering, baseName, docId, stamp, images);
             };
         }
+    }
+
+    /** 어느 문서의 언제 모습인가 — 문서 이름은 관리자가 붙인 것, 없으면 원본 파일명. */
+    private String stamp(String docId, String version, String baseName) {
+        String name = docRegistry.findByDocId(docId).map(DocRegistry.DocRegistryEntry::displayName).filter(n -> !n.isBlank()).orElse(baseName);
+        return ExportStamp.of(name, versions.labelOf(version), docRegistry.editions().get(docId), LocalDate.now(clock));
+    }
+
+    /** 사람이 읽는 날짜라 서버의 시계({@code app.time-zone})를 따른다. */
+    private Clock clock = Clock.system(ZoneId.of("Asia/Seoul"));
+
+    @Autowired
+    public void setTimeZone(@Value("${app.time-zone:Asia/Seoul}") String timeZone) {
+        clock = Clock.system(ZoneId.of(timeZone));
+    }
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /** 버전이 둘 이상인 배포에서만 이름에 버전을 붙인다 — 세터 주입(없으면 {@code latest} 하나뿐인 배포로 본다). */
+    private DocumentVersions versions = DocumentVersions.latestOnly();
+
+    @Autowired(required = false)
+    public void setDocumentVersions(DocumentVersions versions) {
+        this.versions = versions;
     }
 
     /** 그림 저장소 — 세터로 받는다(테스트가 생성자를 직접 부른다). 받지 못하면 디스크 그림만 읽는 예전 동작. */
@@ -133,9 +166,9 @@ public class DocumentExportService {
     // ── per-format rendering ─────────────────────────────────────────────────────────────────
 
     private Result renderMarkdown(String rebuilt, Options options, boolean numbering,
-                                  String baseName, String docId, ImageStorage.Materializer images) {
+                                  String baseName, String docId, String stamp, ImageStorage.Materializer images) {
         Set<Path> used = new LinkedHashSet<>();
-        String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering,
+        String md = "> " + stamp + "\n\n" + ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering,
                 (path, spot) -> {
                     // A link to a file that won't be in the ZIP renders as a broken image in every
                     // viewer — name it instead, the same note the DOCX export writes.
@@ -159,15 +192,15 @@ public class DocumentExportService {
         return new Result(zip, baseName + ".zip", ExportFormat.ZIP_CONTENT_TYPE);
     }
 
-    private Result renderText(String rebuilt, Options options, boolean numbering, String baseName) {
+    private Result renderText(String rebuilt, Options options, boolean numbering, String baseName, String stamp) {
         String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering,
                 (path, spot) -> ExportPreprocessor.ImageReplacement.inline("(이미지: " + fileNameOf(path) + ")"));
-        return new Result(PlainTextRenderer.render(md).getBytes(StandardCharsets.UTF_8),
+        return new Result((stamp + "\n\n" + PlainTextRenderer.render(md)).getBytes(StandardCharsets.UTF_8),
                 baseName + ".txt", ExportFormat.TXT.contentType());
     }
 
     private Result renderDocx(String rebuilt, Options options, boolean numbering,
-                              String baseName, String docId, ImageStorage.Materializer images) {
+                              String baseName, String docId, String stamp, ImageStorage.Materializer images) {
         String md = ExportPreprocessor.preprocess(rebuilt, options.includeImageDescriptions(), numbering, false,
                 (path, spot) -> {
                     Path resolved = images.resolve(path);
@@ -184,7 +217,7 @@ public class DocumentExportService {
                             : ExportPreprocessor.ImageReplacement.ownLine(token);
                 });
         try {
-            byte[] bytes = DocxRenderer.render(md, baseName, numbering);
+            byte[] bytes = DocxRenderer.render(md, baseName, numbering, stamp);
             return new Result(bytes, baseName + ".docx", ExportFormat.DOCX.contentType());
         } catch (Exception e) {
             log.error("[EXPORT] DOCX 생성 실패 docId={}: {}", docId, e.getMessage());

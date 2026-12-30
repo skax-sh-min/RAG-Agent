@@ -1,6 +1,7 @@
 package com.example.ragagent;
 
 import com.example.ragagent.config.AppProperties;
+import com.example.ragagent.config.HomeMover;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -21,6 +22,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class RagAgentApplication {
 
     public static void main(String[] args) {
+        Integer moved = HomeMover.runIfAsked(args);   // --move-home 은 앱을 띄우지 않는다
+        if (moved != null) System.exit(moved);
         SpringApplication.run(RagAgentApplication.class, args);
     }
 }

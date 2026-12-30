@@ -40,6 +40,10 @@ public enum Requirement {
     public String fixHref() {
         return switch (this) {
             case LLM, EMBEDDING, VISION, MICRO_TEXT, RERANKER -> "/settings#llm-providers";
+            case AGENT -> "/settings#pane-llm";
+            case OCR -> "/settings#pane-documents";
+            case MCP -> "/settings#pane-security";
+            case VECTOR_STORE -> "/settings#vector-db-card";
             case DOCUMENTS -> "/documents";
             case LAUNCHER, LAUNCHER_API -> "/settings#app-manage-card";
             default -> "/settings";

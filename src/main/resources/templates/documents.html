@@ -104,7 +104,7 @@
                         <input class="form-check-input" type="checkbox" id="carry-over-checkbox" checked/>
                         <label class="form-check-label small" for="carry-over-checkbox"
                                th:text="#{doc.upload.carry.option}"
-                               th:title="#{doc.upload.carry.tooltip}">이전 판에서 이어받기</label>
+                               th:title="#{doc.upload.carry.tooltip}">이전 파일에서 이어받기</label>
                     </div>
                     <button id="compare-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled onclick="compareFiles()"
                             th:text="#{doc.upload.compare}" th:title="#{doc.upload.compare.tooltip}">먼저 견주기</button>
@@ -361,7 +361,7 @@
             showToast(`${f.name}: ${I18N.fileTooBig}`, 'warning'));
         selectedFiles = files.filter(f => f.size <= limit);
         if (selectedFiles.length === 0) return;
-        const target = replaceTarget;       // 문서 행의 [새 판] — 이 선택에만 쓴다
+        const target = replaceTarget;       // 문서 행의 [파일 교체] — 이 선택에만 쓴다
         replaceTarget = null;
         if (target) {
             selectedFiles = selectedFiles.slice(0, 1);
@@ -539,7 +539,7 @@
             <tr class="d-none"><td colspan="4" class="ps-4 bg-body-tertiary"><div id="file-compare-${i}" class="small"></div></td></tr>`;
         }).join('');
         document.getElementById('file-list').classList.remove('d-none');
-        selectedFiles.forEach((f, i) => askEdition(i));     // 새 판인지 묻는다 — js/document-carry.js
+        selectedFiles.forEach((f, i) => askEdition(i));     // 기존 문서를 고친 파일인지 묻는다 — js/document-carry.js
     }
 
     function removeFile(i) {
@@ -822,7 +822,7 @@
             form.append('addHeadingNumbers', options.addHeadingNumbers ? 'true' : 'false');
             form.append('skipLlmCorrection', options.skipLlmCorrection ? 'true' : 'false');
             if (options.force) form.append('force', 'true');
-            (options.carry || []).forEach(([name, value]) => form.append(name, value));   // 이전 판에서 이어받기 — js/document-carry.js
+            (options.carry || []).forEach(([name, value]) => form.append(name, value));   // 이전 파일에서 이어받기 — js/document-carry.js
 
             let currentTaskId = null;
 

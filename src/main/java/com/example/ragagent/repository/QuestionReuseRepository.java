@@ -365,6 +365,7 @@ public class QuestionReuseRepository {
                   -- 답변 당시의 장 번호와 쪽 — 청크가 살아 있어 위의 chapter·page 가 지금 것일 때 둘을 견준다.
                   NULLIF(NULLIF(NULLIF(TRIM(r.chapter_no), ''), '0'), '0.0') AS chapter_then,
                   NULLIF(TRIM(r.page_or_slide), '') AS page_then,
+                  r.answer_share AS answer_share,
                   -- c.content (vec_document_chunks, sqlite-vec only) is the untouched stored chunk
                   -- text — the same thing the live/in-session preview shows via Document.getText().
                   -- f.content (chunk_fts) is the derived embedding/FTS search text (§10.1 Contextual
@@ -404,8 +405,14 @@ public class QuestionReuseRepository {
                         rs.getString("status"),
                         rs.getString("doc_version"),
                         rs.getString("chapter_then"),
-                        rs.getString("page_then")),
+                        rs.getString("page_then"),
+                        rs.getDouble("answer_share") > 0),
                 turnId);
+    }
+
+    /** 그 턴의 답변 — 턴이 없으면 {@code null}. */
+    public String findAnswer(long turnId) {
+        return vectorJdbc.query("SELECT answer FROM conversation_turns WHERE id = ?", rs -> rs.next() ? rs.getString(1) : null, turnId);
     }
 
     /**
@@ -637,12 +644,13 @@ public class QuestionReuseRepository {
 
     public record SourcePreviewRow(String chunkId, String docId, String filename,
                                    String pageOrSlide, String chapterNo, String content,
-                                   String status, String docVersion, String chapterThen, String pageThen) {
+                                   String status, String docVersion, String chapterThen, String pageThen,
+                                   boolean contributed) {
 
         /** 답변 당시의 자리를 모르는 행 — 테스트 편의용. */
         public SourcePreviewRow(String chunkId, String docId, String filename, String pageOrSlide, String chapterNo, String content,
                                 String status, String docVersion) {
-            this(chunkId, docId, filename, pageOrSlide, chapterNo, content, status, docVersion, null, null);
+            this(chunkId, docId, filename, pageOrSlide, chapterNo, content, status, docVersion, null, null, false);
         }
 
         public SourcePreviewRow(String chunkId, String docId, String filename,

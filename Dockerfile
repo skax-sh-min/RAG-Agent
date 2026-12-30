@@ -16,6 +16,9 @@ RUN apk add --no-cache tesseract-ocr tesseract-ocr-data-kor
 # docx-wmf-convert=true: RUN apk add --no-cache libreoffice
 COPY --from=builder /app/target/*.jar app.jar
 RUN mkdir -p /app/data/documents /app/data/images
+# 데이터는 볼륨(/app/data)에 — 정하지 않으면 컨테이너의 사용자 폴더(~/.rag-agent)에 쌓여 컨테이너를 지울 때 함께 사라진다.
+# DATA_DIR 만 정하면 백업과 로그도 이 안에 있다(APP_HOME_DESIGN §4).
+ENV DATA_DIR=/app/data
 EXPOSE 8080
 
 # 비-root 실행. 이 프로세스는 문서를 파싱하고(PDFBox/POI), OCR 을 JNA 로 같은 프로세스에 붙이며,

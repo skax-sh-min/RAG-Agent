@@ -9,6 +9,7 @@ import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.security.AppUserDetails;
 import com.example.ragagent.service.DocumentFamilyService;
 import com.example.ragagent.service.DocumentVersionService;
+import com.example.ragagent.service.DocumentVersionService.Action;
 import com.example.ragagent.service.DocumentVersionService.Plan;
 import com.example.ragagent.service.DocumentVersionService.Result;
 import com.example.ragagent.service.DocumentVersionService.Row;
@@ -86,7 +87,7 @@ class DocumentVersionControllerWebMvcTest {
     }
 
     private static Plan plan(boolean rename, List<String> missing, Why... blockers) {
-        return new Plan(rename, "latest", "9.0", !rename, List.of("a", "b"), 2388, 7, missing, 4, List.of(blockers));
+        return new Plan(rename ? Action.RENAME : Action.MOVE, "latest", "9.0", !rename, List.of("a", "b"), 2388, 7, missing, 4, 0, List.of(blockers));
     }
 
     private String html(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request) throws Exception {
@@ -98,7 +99,7 @@ class DocumentVersionControllerWebMvcTest {
     @DisplayName("관리자가 아니면 보기도 바꾸기도 못 한다")
     void adminOnly() throws Exception {
         mvc.perform(get("/admin/versions").with(user(USER))).andExpect(status().isForbidden());
-        for (String path : List.of("plan", "rename", "move", "default", "delete")) {
+        for (String path : List.of("plan", "rename", "move", "copy", "default", "delete")) {
             mvc.perform(post("/admin/versions/" + path).param("name", "9.0").with(user(USER)).with(csrf())).andExpect(status().isForbidden());
         }
         verifyNoInteractions(service);
@@ -152,6 +153,21 @@ class DocumentVersionControllerWebMvcTest {
         when(service.planMove(List.of("a", "b"), "10.0")).thenReturn(plan(false, List.of(), new Why("file-exists", List.of("a.md", "10.0")), new Why("work-running", List.of())));
         String blocked = html(post("/admin/versions/plan").param("action", "move").param("from", "latest").param("to", "10.0").param("docIds", "a", "b"));
         assertThat(blocked).contains("“10.0” 버전에 같은 이름의 파일이 있습니다: a.md").contains("영향도 분석이 진행 중").doesNotContain("startVersionTask");
+    }
+
+    @Test
+    @DisplayName("버전 복사 — 이름만 묻고, 무엇을 베끼는지와 더 드는 크기를 보인 뒤 시작한다")
+    void copy() throws Exception {
+        when(service.overview()).thenReturn(List.of(new Row("latest", true, 23, 2388, 12, false)));
+        assertThat(html(get("/admin/versions"))).contains("이 버전 복사").contains("openVersionDialog(&#39;copy&#39;".replace("&#39;", "'"));
+        String dialog = html(get("/admin/versions/dialog").param("action", "copy").param("from", "latest"));
+        assertThat(dialog).contains("“latest” 복사").contains("name=\"action\" value=\"copy\"").contains("새 이름").doesNotContain("docIds").doesNotContain("version-targets");
+        when(service.planCopy("latest", "9.0")).thenReturn(new Plan(Action.COPY, "latest", "9.0", true, List.of("a", "b"), 2388, 0, List.of(), 6, 12_582_912, List.of()));
+        String plan = html(post("/admin/versions/plan").param("action", "copy").param("from", "latest").param("to", "9.0"));
+        assertThat(plan).contains("LLM 과 임베딩은 쓰지 않습니다").contains("12").contains("대화는 “latest” 에 남습니다").contains("복사하는 동안 6초쯤").contains("복사하기")
+                .doesNotContain("출처는 그대로입니다");
+        mvc.perform(post("/admin/versions/copy").param("from", "latest").param("to", "9.0").with(user(ADMIN)).with(csrf())).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.taskId").value("task-1"));
     }
 
     @Test

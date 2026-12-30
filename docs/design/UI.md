@@ -59,7 +59,7 @@ src/main/resources/
 │       ├── change-proposal-card.html      # 유지보수 수정안 카드 1장 (고치기 · 맥락 다시 만들기)
 │       ├── doc-images.html                # 「그림 위치」 다이얼로그 내용
 │       ├── readiness.html                 # 「준비 상태」 카드 + 모든 화면 위의 알림줄
-│       ├── boot-settings.html             # 「기동 설정」 카드
+│       ├── boot-settings.html             # 기동 설정 묶음(카드마다) · 재시작 막대
 │       ├── settings-group.html            # 설정 그룹 카드 1장
 │       ├── settings-thinking.html         # 생각(추론) 수준 카드
 │       ├── time.html                      # UTC 시각 태그 (브라우저가 시간대를 바꾼다)
@@ -77,10 +77,10 @@ src/main/resources/
         ├── chat-stream.js                # SSE 스트리밍 클라이언트 (fetch + ReadableStream)
         ├── document-editor.js            # 문서 편집 화면
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
-        ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
+        ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 · 복사 다이얼로그
         ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
         ├── document-history.js           # 문서 이력 다이얼로그 · 되돌리기의 진행
-        ├── document-carry.js             # 올리기 전에 이전 판과 견주기 · 새 판으로 바꾸기
+        ├── document-carry.js             # 올리기 전에 이전 파일과 견주기 · 파일 교체
         ├── markdown-tex-symbols.js       # LaTeX 기호 → 문자 (marked 확장)
         └── vendor/highlight.min.js       # 코드 하이라이트
 ```
@@ -120,21 +120,21 @@ src/main/resources/
 |--------|------|------|------|
 | GET | `/documents` | `documents.html` | 문서 관리 페이지 |
 | POST | `/ui/documents/upload` | 202 `{"taskId":"..."}` / 409 `{"status":"preflight_warnings","filename","problems":[…]}` | 파일 업로드 수신 → 비동기 인덱싱 시작. 폼 필드 `version`·`tags`·`addImageDescriptions`·`addHeadingNumbers`·`skipLlmCorrection`(`.md` 전용)·`force`·`previous`(`auto`·`none`·문서 ID)·`keep`(앱에서 고친 글을 남길 절, 여러 번)·`replaces`(바꿀 같은 버전의 문서). `.md` + `skipLlmCorrection=true` + `force` 없음이면 코드 펜스 사전 점검에 걸릴 때 **아무것도 저장하지 않고** 409(아래 "LLM 교정 건너뛰기" 참고) |
-| POST | `/admin/documents/compare` | `fragments/doc-compare :: result` | 올리기 전에 이전 판과 견주기(관리자) — 파일·`version`·`addHeadingNumbers`·`replaces` 를 받아 이어받을 문서, 바뀌는 절, 고를 수 있는 절을 그린다. 아무것도 저장하지 않는다. 파일 행 아래에 놓이고 `js/document-carry.js` 가 고른 값을 업로드에 싣는다 |
-| GET | `/admin/documents/edition-hint` | `fragments/doc-compare :: ask` / `:: result` / 204 | 고른 파일이 이 버전에 있는 문서의 새 판인지 묻기(관리자) — `name`·`version` 만 받고 파일은 받지 않는다(`EditionName`). 이름이 비슷한 문서가 1~3개면 [이 파일로 바꾸기]와 함께 묻고, 없거나 더 많으면 204. `replaces` 를 주면 그 문서를 바꾼다는 안내를 그린다 — 절을 견주지 못하는 PPTX · PDF · TXT 는 `compare` 대신 이것을 부른다 |
+| POST | `/admin/documents/compare` | `fragments/doc-compare :: result` | 올리기 전에 이전 파일과 견주기(관리자) — 파일·`version`·`addHeadingNumbers`·`replaces` 를 받아 이어받을 문서, 바뀌는 절, 고를 수 있는 절을 그린다. 아무것도 저장하지 않는다. 파일 행 아래에 놓이고 `js/document-carry.js` 가 고른 값을 업로드에 싣는다 |
+| GET | `/admin/documents/edition-hint` | `fragments/doc-compare :: ask` / `:: result` / 204 | 고른 파일이 이 버전에 있는 문서를 고친 파일인지 묻기(관리자) — `name`·`version` 만 받고 파일은 받지 않는다(`EditionName`). 이름이 비슷한 문서가 1~3개면 [이 파일로 교체]와 함께 묻고, 없거나 더 많으면 204. `replaces` 를 주면 그 문서를 바꾼다는 안내를 그린다 — 절을 견주지 못하는 PPTX · PDF · TXT 는 `compare` 대신 이것을 부른다 |
 | GET | `/ui/documents/progress/{taskId}` | `text/event-stream` (SSE) | 인덱싱 진행 이벤트 (`stage`, `done`, `error`) |
 | GET | `/ui/documents/progress/{taskId}/status` | JSON (`IndexingProgressEvent`) | 1회성 상태 조회 — SSE를 새로 열지 않고도 마지막 상태(`buffers`에 있으면 그 이벤트, 워커만 등록돼 있으면 `running`, 둘 다 없으면 `unknown`)를 즉시 확인 |
 | POST | `/ui/documents/progress/{taskId}/cancel` | `204` | 진행 중인 업로드/인덱싱 취소(워커 `interrupt()`, §6.16.1) — 관리자 게이트 |
 | DELETE | `/ui/documents/{docId}` | `200` | 문서 삭제 |
 | GET | `/ui/documents/{docId}/export` | 바이너리(MD/TXT/DOCX, MD+이미지는 ZIP) | 현재 색인된 청크로 문서를 재구성해 다운로드(§ 문서 내보내기, [ADMIN_MANUAL.md §3.3](../ADMIN_MANUAL.md#33-문서-내보내기) 참고) — 관리자 전용 |
 | GET / PATCH | `/ui/documents/{docId}/tags/edit`·`/tags/view`·`/tags` | 프래그먼트 | 문서 태그 인라인 편집(편집 폼 / 보기 / 저장 — `doc_registry.tags`·벡터 메타·`chunk_fts.doc_tags` 세 곳을 함께 갱신). 편집·저장은 관리자 게이트, 보기는 게스트 개방 |
-| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 이름과 판 편집(`displayName` · `edition` — `edition` 을 보내지 않으면 그대로). 이름은 바로 바뀌고, 검색용 글을 다시 만드는 작업이 시작되면 `HX-Trigger: {"doc-name-task":{"taskId"}}` 로 알린다(`js/document-names.js` 가 따라간다). 다른 작업이 쥔 문서면 409 `RAG-DOC-002` |
+| GET / PATCH | `/ui/documents/{docId}/display-name/edit`·`/display-name/view`·`/display-name` | 프래그먼트 | 이름과 개정 번호 편집(`displayName` · `edition` — `edition` 을 보내지 않으면 그대로). 이름은 바로 바뀌고, 검색용 글을 다시 만드는 작업이 시작되면 `HX-Trigger: {"doc-name-task":{"taskId"}}` 로 알린다(`js/document-names.js` 가 따라간다). 다른 작업이 쥔 문서면 409 `RAG-DOC-002` |
 | POST | `/admin/document-names/refresh` (`docIds` 없으면 전부) | JSON `{"taskId"}` / `{}` | 옛 이름으로 남은 검색용 글 다시 만들기 — 진행은 `/ui/documents/progress/{taskId}`(`stage=renaming`). 이미 돌고 있으면 그 작업에 더하고 같은 번호를 돌려준다 |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
 | GET | `/admin/versions` | `fragments/doc-versions :: card` | 「버전」 카드(`DocumentVersionController`, 관리자 전용) — 화면은 `viewerAdmin` 일 때만 부른다(`isAdmin` 은 정식 인증에서 누구에게나 참) |
-| GET | `/admin/versions/dialog?action=rename\|move&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |
+| GET | `/admin/versions/dialog?action=rename\|move\|copy&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 · 버전 복사 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |
 | POST | `/admin/versions/plan` | `fragments/doc-versions :: plan` | 미리보기 — 바뀌는 것 또는 막는 까닭. 아무것도 쓰지 않는다 |
-| POST | `/admin/versions/rename` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
+| POST | `/admin/versions/rename` · `/admin/versions/copy` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
 | POST | `/admin/versions/default` · `/admin/versions/delete` (`name`) | `204` + `HX-Refresh: true` / `409` | 기본 버전 바꾸기 · 빈 버전 지우기 — 버전 이름이 화면 여러 곳에 있어 페이지를 새로 그린다 |
 | GET | `/admin/versions/check?name=` | `fragments/doc-links :: check` | [기본으로]를 누르면 여는 점검 — 바꾸면 기본 검색에서 빠지는 것. 바꾸기는 그 안의 버튼이 `POST /admin/versions/default` 로 한다 |
 | GET / POST | `/admin/versions/links?left=&right=` | `fragments/doc-links :: dialog` | 두 버전의 같은 문서 잇기(`DocumentFamilyController`) — POST 는 `pair`(`왼쪽 id/오른쪽 id`, 여러 개) 또는 `manualLeft`·`manualRight`, `fill`. `HX-Trigger: doc-links-changed` 로 목록과 카드를 새로 읽게 하고, 이름을 채웠으면 `doc-name-task` 도 싣는다 |
@@ -214,7 +214,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET | `/admin/chunks/{chunkId}/link?collection=` | JSON `{"link":"MD\|DIVERGED\|DOCUMENT_DIVERGED\|NO_MD\|NONE"}` | 이 청크가 변환 MD 와 이어져 있는가 — 편집 패널이 저장하기 전에 알린다 |
 | POST | `/admin/chunks/{chunkId}` (JSON `{text, metadata, base, chunkOnly, confirmed}`) | `202` `{done:"MD", taskId, …}` / `200` `{done:"CHUNK\|META\|NOTHING\|CONFIRM", …}` / `409`·`422`·`423` 평문 사유 | 청크 저장(`ChunkEditController` → `ChunkScreenService`). 변환 MD 와 이어진 청크의 본문은 MD 까지 함께 바꾼다(진행은 `/ui/documents/progress/{taskId}`). `CONFIRM` = 다른 청크도 바뀌므로 확인받은 뒤 `confirmed` 로 다시 보낸다. `422` = MD 로 옮길 수 없는 수정 — 사유를 보이고 `chunkOnly` 로 다시 보낼지 묻는다. `base` 는 `/detail` 의 `textHash`. 메타데이터는 `excerpt_keywords`·`chunk_context` 두 키만 저장본 위에 병합(`AdminService.mergeEditableMeta()`), 큐레이션 청크는 그 둘도 거부 |
 | POST | `/admin/chunks/{chunkId}/reindex` | `200` / `404` | **이 청크만 재인덱싱** — body `{"regenerateKeywords": true\|false}`. id 보존 upsert + FTS 재색인; 큐레이션 청크는 서버가 `doc_type`으로 갈라 `CuratedQaService.reembedRow()`(행 단위)로 보낸다(ADMIN_MANUAL §4.5) |
-| DELETE | `/admin/chunks/{chunkId}?collection=&chunkOnly=&confirmed=` | 위와 같음 | 청크 삭제 — 변환 MD 와 이어진 청크면 MD 에서도 지운다. **`confirmed` 가 없으면 지우지 않고** 무엇이 바뀌는지만 돌려준다(`CONFIRM`) |
+| DELETE | `/admin/chunks/{chunkId}?collection=&chunkOnly=&confirmed=&renumber=` | 위와 같음 | 청크 삭제 — 변환 MD 와 이어진 청크면 MD 에서도 지운다. **`confirmed` 가 없으면 지우지 않고** 무엇이 바뀌는지만 돌려준다(`CONFIRM`). 지우면 뒤 제목의 번호가 어긋날 때만 `numbering`(`{headings, chunks, from, to}`)이 실리고, 화면은 브라우저 확인 창 대신 `#deleteChunkModal` 로 번호도 다시 매길지 묻는다(`renumber=true`) |
 | POST | `/admin/chunk-images` (multipart `file`) · `/admin/chunk-images/markers` · `/admin/chunk-images/edit` | JSON `{"path","url"}` · `[{"index","path","url","exists","unconvertible","described","description"}]` · `{"text","markers","warning"}` | 청크 편집 패널의 **「이미지」 패널**(그림 추가·교체·삭제·설명 생성, `AdminChunkImageController` → `ChunkImageService`/`ChunkImageEditor`). 업로드는 `images/chunks/{해시}.ext` 에 저장하고 경로만 돌려준다; `markers`·`edit`(`action` = `insert`/`replace`/`remove`/`describe`)은 **본문 텍스트를 받아 바뀐 본문을 돌려줄 뿐 저장하지 않는다** — 저장은 청크의 「저장」 하나(규칙을 JS 가 아니라 서버에 둔 이유: JS 테스트 하네스가 없다). 전부 `/admin/**` 라 `ROLE_ADMIN` 전용 |
 | GET / POST | `/admin/chunk-images/overwrite-info?path=` · `/admin/chunk-images/overwrite`(multipart `path`·`file`) | JSON `{path, format, documents, answerRefs, hasOriginal}` · `{path, bytes, version}` | 그림 행의 📋 **붙여넣기로 내용 바꾸기** — 문서에서 뽑은 그림(png·jpg·gif)의 이름은 두고 내용만 바꾼다. 먼저 이 그림을 쓰는 문서·과거 답변 수를 보여 주고, 바꾸면 **즉시 저장**된다(재색인 없음). 감사 `chunk.image_overwrite` |
 | GET | `/admin/embedding-rebuild` | JSON `Status` | **임베딩 재생성 카드**(sqlite-vec 전용 — `EmbeddingRebuildController`, 백엔드가 chroma 면 빈이 없다) 상태 — `tableDimension`·`configuredDimension`·`dimensionMismatch`·`totalChunks`·`vectorCount`·`missingVectors`(청크 수 − 벡터 수, 불일치면 청크 전부)·`running`·`job`(`state` RUNNING/DONE/CANCELLED/FAILED, `mode`, `phase`, `total`·`done`·`skipped`·`failed`, `failures`(최대 20개 예시)). 페이지를 열 때 한 번, 작업이 도는 동안만 2초마다 호출된다 |
@@ -273,7 +273,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 > - **재사용 열이 둘인 이유**: `재사용함`은 이 대화가 과거 답변을 재사용한 횟수, `재사용됨`은 **이 대화의 답변이** 다른 턴에서 재사용된 횟수다. 삭제 버튼 옆에서 읽어야 할 값은 후자다 — 지우면 그 턴들이 전부 `"참조 원문 삭제됨"`이 되므로 0보다 크면 ◆ 표시가 붙는다.
 > - `진단` 열은 검색이 실제로 돈 턴 수다. 턴 수와 크게 벌어지면(⚠) 재사용·Direct 위주의 대화라는 뜻이다.
 > - 상단 요약 스트립은 **배포 전체 기준**이라 아래 목록을 걸러도 움직이지 않는다. 여기 `소속 대화 없는 턴 N건`이 뜨면 `thread_meta` 행 없이 남은 턴이 있다는 뜻 — 목록 쿼리가 구조적으로 볼 수 없는 상태라 숫자로만 알린다(`/admin/registry/reconcile-chunks`와 같은 성격의 정합성 표시).
-> - `app.auth.guest-identity=shared`(기본)이면 전 방문자가 하나의 게스트 id를 공유해 목록이 사용자 한 명으로 뭉친다 — "한 명이 썼다"로 오독하지 않도록 패널이 그 이유를 배너로 밝힌다.
+> - `app.auth.guest-identity=shared` 이면 전 방문자가 하나의 게스트 id를 공유해 목록이 사용자 한 명으로 뭉친다 — "한 명이 썼다"로 오독하지 않도록 패널이 그 이유를 배너로 밝힌다.
 > - **상세**는 그 대화의 턴 목록(시각·질문·모드·경로·피드백)을 지연 로딩한다. `경로` 배지가 `재사용`/`Direct`/`검색`으로 이 턴이 무엇을 했는지 알려주고, `검색`인 턴에만 **출처** 버튼이 붙어 진단 패널과 같은 표를 편다. **원문** 버튼은 질문·답변 전문을 오프캔버스로 여는데, 그 호출이 `admin.thread.read` 감사를 남긴다(목록 자체에는 답변이 실리지 않는다 — [ADMIN_MANUAL.md §4.8](../ADMIN_MANUAL.md#48-대화-목록--전-사용자-대화-조회삭제-625) 참고).
 > - **삭제**는 되돌릴 수 없고 남의 대화에까지 닿으므로, 확인 문구의 숫자를 렌더된 행이 아니라 **클릭 시점에 서버에서 다시 읽는다**(`delete-preview`). 대가가 있는 줄만 조건부로 붙는다 — 큐레이션 0건·재사용됨 0건이면 그 줄이 아예 없다(늘 "0건 회수"를 보여주면 정작 값이 있을 때의 경고가 묻힌다). 삭제 후에는 행 하나를 빼지 않고 목록 전체를 다시 그린다(요약·전체 개수·페이지 경계가 모두 움직인다).
 > - 표에 `min-width`가 걸려 있다 — 고정 폭 열 합계가 좁은 창의 테이블 폭을 다 먹으면 유연 열(제목)이 `max-width:0`(말줄임 관용구) 때문에 몇 px로 눌린다. 넘치는 만큼은 `.table-responsive`가 가로 스크롤로 흡수한다.
@@ -341,7 +341,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 
 ### 3.5 설정 관리 (SettingsController)
 
-조회(`GET /settings`)는 게스트에게도 열려 있다 — 관리자 전용 카드(준비 상태 · 기동 설정 · 앱 관리 · 인덱싱 · 문서 변환 · 운영 · 외부 서버 연결 · 보안 · 생각 수준)는 `SettingsView.forViewer()` 가 **모델에서 빼고** 그린다. API 키는 값을 내보내지 않는다: 게스트에게는 줄과 칸 자체가 없고, 관리자에게도 앞뒤 세 글자만(외부 서버 연결 · 보안 카드, `maskSecret()`) 또는 설정됨/없음만(프로바이더 표) 보인다.
+조회(`GET /settings`)는 게스트에게도 열려 있다 — 관리자 전용 카드(준비 상태 · 벡터 DB · 앱 관리 · 인덱싱 · 문서 변환 · 운영 · 보안 · 생각 수준)는 `SettingsView.forViewer()` 가 **모델에서 빼고** 그린다. API 키는 값을 내보내지 않는다: 게스트에게는 줄과 칸 자체가 없고, 관리자에게도 앞뒤 세 글자만(기동 설정 묶음) 또는 설정됨/없음만(프로바이더 표) 보인다.
 
 수정 엔드포인트(`/admin/settings/**`)는 `/admin/**`과 동일한 인가를 상속한다:
 - 평문 no-auth — 관리자 자동 주입
@@ -350,9 +350,12 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 
 화면에서도 편집 입력·저장/기본값 버튼은 `isAdmin`일 때만 렌더되고(그 외는 값만 표시), 서버 인가가 1차 방어선이다.
 
-**"화면 표시" 카드는 예외다** — 채팅 글자 크기(최소·작게·보통·크게)를 고르는 카드로, 서버에 아무것도 보내지 않고 이 브라우저에만 저장하므로 누구나 바꿀 수 있다(§9.4). 그래서 "관리자만 값을 변경할 수 있습니다" 안내는 카드 아래 **서버 설정** 제목 밑에 둔다.
+**"화면 표시" 카드는 예외다** — 채팅 글자 크기(최소·작게·보통·크게)를 고르는 카드로, 서버에 아무것도 보내지 않고 이 브라우저에만 저장하므로 누구나 바꿀 수 있다(§9.4). 그래서 "관리자만 값을 변경할 수 있습니다" 안내는 화면 맨 위가 아니라 서버 설정이 있는 칸마다 두고, 「화면 (UI)」 칸에서는 이 카드 아래에 둔다.
 
-**카드 순서**: 준비 상태(관리자) → 기동 설정(관리자) → 화면 표시 → LLM 라우팅 → 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영 → 보안·접속, 뒤의 넷은 관리자) → 생각(추론) 수준(관리자) → 조회 전용 그룹(외부 서버 연결(관리자) · 검색 · 쿼리 임베딩 캐시) → 앱 관리(관리자) → 정보. 그룹 순서는 `SettingsService.buildView()` 가 정하고, 템플릿은 `SettingsView.editableGroups()`·`readOnlyGroups()` 를 따로 그려 그 사이에 생각 수준 카드를 끼운다(편집 가능 = 그 그룹에 편집할 수 있는 항목이 하나라도 있다). 그룹 카드 마크업은 `fragments/settings-group.html` 하나다.
+**메뉴와 칸**: 카드는 주제별 메뉴 아홉으로 나뉜다 — 상태(준비 상태 · 앱 관리) → LLM(LLM 라우팅 · LLM 튜닝 · 생각 수준) → 벡터 DB → 검색(검색 튜닝 · 리랭크) → 문서 처리(인덱싱/청킹 · 문서 변환) → 접속 · 보안(보안·접속 · 요청 제한) → 운영(백업 · 로그 · 저장 공간 · app-launcher 연동) → 화면 (UI)(화면 표시 · UI) → 정보. 핫 설정 그룹의 메뉴는 `SettingGroup.menu()` 가 정하고 템플릿은 `settings.groupsIn('…')` 로 그린다. **카드는 주제로 나누고 한 값은 한 곳에만 둔다** — 다시 시작해야 반영되는 값은 같은 주제의 카드 아래에 기동 설정 묶음으로 놓인다(`SettingGroup.bootSection()`). 그룹 카드 마크업은 `fragments/settings-group.html` 하나다.
+- 칸(`section.settings-pane#pane-<메뉴>`)은 모두 페이지에 있고 스크립트가 하나만 보인다. 그래서 메뉴를 오가도 넣던 값이 남고, 카드의 HTMX 는 메뉴와 상관없이 처음에 한 번 불러온다.
+- 다른 화면이 거는 `/settings#vector-db-card` 같은 링크는 그 자리가 든 칸을 열고 거기로 간다. 주소가 없으면 이 탭에서 마지막에 본 메뉴(`sessionStorage`), 처음이면 관리자는 상태, 아니면 LLM 이다.
+- 볼 것이 없는 메뉴는 나오지 않는다. 비관리자에게는 LLM · 검색 · 화면 (UI) · 정보 넷이다. 정보 카드의 폴더 표(데이터 · DB 백업 · 지운 문서의 원본 · 로그의 실제 경로)는 실제 관리자에게만 그린다. 재시작 막대는 메뉴와 상관없이 위에 붙는다.
 
 | Method | Path | 반환 | 설명 |
 |--------|------|------|------|
@@ -360,7 +363,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET | `/settings/llm-status` | `fragments/settings-providers :: statuses` | 프로바이더 표의 **상태 칸**을 서버에 실제로 접속해 본 결과(모델 목록 API `GET {base}/v1/models`)로 채운다 — 칸마다 `hx-swap-oob` 로 같은 id(`prov-status-N`)를 바꿔 끼우는 조각들이다. `/settings` 가 "확인 중"으로 그려 두고 이 요청을 붙인다. `/settings` 와 같은 권한(게스트 개방 모드에서는 게스트도), 서버 여러 대를 병렬로 묻고 3초 안에 끝난 결과는 재사용한다. 같은 응답이 임베딩·리랭커 서버의 **주소별** 배지(`embed-status-N`·`rerank-status-N`)도 바꿔 끼운다 |
 | GET / POST | `/admin/readiness` · `/admin/readiness/refresh` · `/admin/readiness/mute` | `fragments/readiness :: card` | 「준비 상태」 카드 — 보기 · 다시 확인 · 알림에서 빼기 |
 | GET | `/ui/readiness/banner` · `/api/v1/readiness` | 프래그먼트 / JSON | 모든 화면 위의 알림줄(60초마다) · 같은 결과의 API |
-| GET / POST | `/admin/boot-settings` · `/admin/boot-settings/save` · `/admin/boot-settings/reset` · `/admin/boot/restart` | 프래그먼트 / JSON | 「기동 설정」 카드 — 보기 · 저장 · 지우기 · 다시 시작 |
+| GET / POST | `/admin/boot-settings?section=` · `/restart-bar` · `/save` · `/reset` · `/admin/boot/restart` | 프래그먼트 / JSON | 기동 설정 — 묶음 하나(`BootSettingCatalog.GROUPS`) · 재시작 막대 · 저장 · 지우기 · 다시 시작. 저장과 지우기는 그 묶음과 함께 막대를 `hx-swap-oob` 로 돌려준다 |
 | POST | `/admin/settings/update` | `fragments/settings-item :: item` | 핫 수정 가능 항목 하나에 오버라이드 저장(`key`, `value`) — 재기동 없이 다음 검색부터 반영, 감사 로그 기록 |
 | POST | `/admin/settings/reset` | `fragments/settings-item :: item` | 오버라이드 삭제 → 프로퍼티 기본값으로 복귀, 감사 로그 기록 |
 | POST | `/admin/settings/provider/toggle` | `fragments/settings-providers :: providers` | LLM 프로바이더 활성/비활성 토글(`name`, `enabled`) — `ProviderToggle`(메모리 전용, `settings_override`와 무관)이라 **재기동 시 초기화**됨. 이름이 같은 프로바이더는 함께 토글되고, 마지막 활성 프로바이더는 비활성화 거부(400). 감사 로그 기록 |
@@ -373,39 +376,44 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 | GET / POST | `/admin/settings/benchmark` · `/run` · `/jobs/{id}` · `/jobs/{id}/cancel` | 페이지 `model-benchmark` · 이하 `model-benchmark :: job` | 「성능 측정」 팝업(`ModelBenchmarkController`) — 고른 LLM·임베딩·리랭커에 정해진 입력을 보내 시간과 TPS 를 잰다. 앱 전체에서 하나만 돌고 화면이 2초마다 `/jobs/{id}` 를 다시 읽는다 |
 
 - 핫 수정 가능 항목만 `key`를 받아 수정할 수 있다:
-  - **검색 튜닝**(다음 검색부터 반영) — 유사도 임계값·RRF 가중치/k·후보 배수·태그 후보 배수·질의 확장 최소 길이·재시도 후보 확대·검색 문서 수(topK)·질의 확장 · 독립화·하이브리드 검색·**큐레이션 검색·큐레이션 가중치·큐레이션 최소 유사도**·재검색 점수 문턱·턴당 최대 검색 횟수. topK 아래의 리랭크 후보 수·최종 컷은 파생값이라 조회만 된다
+  - **검색 튜닝**(다음 검색부터 반영) — 유사도 임계값·RRF 가중치/k·태그 후보 배수·질의 확장 최소 길이·답변 재시도 상한·재시도 후보 확대·검색 문서 수(topK)·질의 확장 · 독립화·하이브리드 검색·**큐레이션 검색·큐레이션 가중치·큐레이션 최소 유사도**
+  - **리랭크**(다음 검색부터 반영) — LLM 리랭크 후보 배수·재검색 점수 문턱·턴당 최대 검색 횟수. 리랭크 후보 수·최종 컷은 topK 의 파생값이라 조회만 된다. LLM 리랭크 켜기는 카드 아래의 기동 설정이고, 리랭커 서버의 주소·모델은 접속 상태를 함께 보이는 LLM 라우팅 카드에 남는다
   - **인덱싱/청킹**(다음 인덱싱/↺ 재인덱싱부터 반영) — 청크 크기·오버랩·최소 크기·**소제목 분할(`chunk-split-granular`)**·동시 파일 수(`1~4`)·동시 LLM 호출 수(`1~8`)·키워드 추출 배치 크기와 시간 제한·임베딩 청크 최대 글자 수와 동시 배치 수·그림 저장 위치.
     두 동시성 값의 범위는 **`/settings` 입력 한계일 뿐**이다 — `indexingSafe()`는 `<= 0`만 걸러내고
     상한 clamp가 없어서, 환경변수로 더 큰 값을 준 배포는 그대로 동작하되 설정 화면에서 그 값을 다시
     넣을 수는 없다(온도들과 다른 점이다. 아래 참고).
-  - **문서 변환**(다음 업로드부터 반영) — PPTX 슬라이드 정리 넷·PPTX 도형 그림 넷·DOCX 그림·도형 합성·코드 블록 기본 언어. 같은 카드의 이미지 설명·OCR·EMF/WMF 변환은 조회 전용이다(빈을 켜고 끄는 값이라 「기동 설정」에서 고친다)
-  - **운영** — 로그 수준·DB 정기 백업과 보관 개수·문서 백업 보관 일수와 용량·저장 상한·감사 로그. 용량 칸은 `20GB` 처럼 단위가 필수다(`Kind.SIZE`)
-  - **보안·접속**(다음 요청부터 반영) — 요청 제한 켜기와 분당 한도 여섯
+  - **문서 변환**(다음 업로드부터 반영) — PPTX 슬라이드 정리 넷·PPTX 도형 그림 넷·DOCX 그림·도형 합성·코드 블록 기본 언어. 이미지 설명·OCR·EMF/WMF 변환은 빈을 켜고 끄는 값이라 카드 아래의 기동 설정 묶음에 있다
+  - **운영 메뉴의 카드 넷** — 백업(DB 정기 백업과 보관 개수·문서 백업 보관 일수와 용량) · 로그(로그 수준·감사 로그) · 저장 공간(저장 상한·사용량) · app-launcher 연동(조회 전용). 용량 칸은 `20GB` 처럼 단위가 필수다(`Kind.SIZE`)
+  - **요청 제한**(다음 요청부터 반영) — 켜기와 분당 한도 여섯
   - **LLM**(다음 LLM 호출부터 반영, §6.18) — **temperature 4종 전부**: 일반/RAG(`llm.temperature`, clamp `[0.0, 0.3]`)·Direct 응답(`llm.direct-temperature`, `[0.0, 1.0]`)·인덱싱/백그라운드(`llm.indexing-temperature`, `[0.0, 0.1]`)·C(응용) 창의(`llm.creative-temperature`, `[0.0, 1.0]`). 각각 자기 계열의 다음 호출부터 반영된다.
     이 넷은 **`/settings` 스펙 범위와 `llmSafe()`의 clamp가 같은 값**이라, 환경변수로 범위를 벗어난 값을 줘도 같은 상한에서 잘린다 — 화면이 거부하는 값이 뒤에서 적용되는 일이 없다. 한쪽만 고치면 그 성질이 깨진다.
   - **응용(C) 모드**(`llm.creative-mode-enabled`, BOOL, 기본 ON) — 같은 LLM 그룹에 **창의 온도 바로 다음**에 놓인다(온도가 "어떻게", 이쪽이 "열어 둘까"). 끄면 채팅 입력창의 C 버튼이 렌더되지 않고 서버가 요청을 `N`으로 강등한다(§3.4 응답 모드 토글).
   - **출력 상한 (max-tokens)** — 블로킹 호출의 출력 상한(`llm.max-tokens`, INT 8,000~64,000, step 500) — 단순한 출력 길이 손잡이가 아니다. 대화 이력 예산(×0.5) · MD 교정 섹션 크기 · 인덱싱 출력 예약 · 컨텍스트 입력 예산이 모두 여기서 파생되므로, 내리면 그 다섯이 함께 내려간다. 범위의 바닥이 0 이 아닌 이유가 그것이다.
   - **초과 시 제외 문서 수** — 컨텍스트 초과 재시도당 제외할 문서 수(`llm.shrink-step`, INT 1~10, 기본 **1**) — LLM 서버가 프롬프트를 컨텍스트 초과로 거절했을 때 재시도마다 덜어낼 문서 수(§6.26-9). 값이 클수록 왕복이 줄지만 버려지는 근거가 늘어난다; 문서를 덜어내는 걸음이 5번까지라 **이 값 × 5** 가 도달 가능한 최대 축소폭이다.
-  - **그 밖의 LLM 튜닝 줄** — 답변 뒤 질문 다듬기·추가 질문(개수)·답변 무진행 제한·연결 절대 상한·동시 호출 대기 상한·답변 재시도 상한·질문 최대 글자 수·이력 조회 턴 수·요약 셋. 범위는 [ADMIN_MANUAL §2](../ADMIN_MANUAL.md) 의 표가 단일 출처다
+  - **그 밖의 LLM 튜닝 줄** — 답변 뒤 질문 다듬기·추가 질문(개수)·답변 무진행 제한·연결 절대 상한·동시 호출 대기 상한·질문 최대 글자 수·이력 조회 턴 수·요약 셋. 범위는 [ADMIN_MANUAL §2](../ADMIN_MANUAL.md) 의 표가 단일 출처다
   - **프로바이더 표의 열 순서는 상태 → 활성화 → 생각 제어**(마지막은 관리자만)다. **상태**는 미설정 · 접속불가 · 정상 세 단계(+ 확인하는 동안의 "확인 중")다 — 미설정은 설정이 갖춰지지 않아(주소·키 없음) 서버가 만들어지지 않은 것이고, 나머지는 화면을 열 때 모델 목록 API 로 **실제로 접속해 본 결과**다. 페이지는 서버를 기다리지 않고 "확인 중"으로 먼저 그려진 뒤 `GET /settings/llm-status` 가 칸을 채운다(죽은 서버의 연결 타임아웃 3초가 페이지를 붙잡지 않게). 배지의 말풍선에 응답 시간 또는 접속하지 못한 사유가 있고, 서킷 브레이커가 건너뛰는 중이면 "차단 중"이 덧붙는다(접속 여부와 별개의 사실). 토글·재탐지 뒤의 표는 마지막 확인을 그대로 보여 준다. **카드 하단의 임베딩·리랭커 표**(`역할 · 모델 · 주소 · 기타` — 주소 칸이 가장 넓고 기타 칸이 가장 좁다)에서 **주소마다 한 줄**에 같은 3단계 배지가 붙는다(서버는 응답하는데 설정한 모델이 `/v1/models` 목록에 없으면 정상 대신 **모델없음**) — 두 서버는 LLM 라우터 밖이라 프로바이더 표에 행이 없고 이 표가 유일한 확인 자리다(`{주소}/v1/models` 로 접속, 주소가 비면 `-` + 미설정). 기타 칸에는 임베딩 차원.
-  - **"재기동 필요" 배지는 고칠 수 있는데 재기동해야 반영되는 칸(프로바이더 편집)에만 붙는다** — 조회 전용 그룹(외부 서버 연결 · 검색 · 쿼리 임베딩 캐시)은 제목이 "「기동 설정」에서 바꿉니다"라고 말한다. **생각(추론) 수준 카드는 접힌 채로 시작한다**(머리말을 눌러 펴고 닫으며, 펴 둔 상태는 [다시 계산]·창 재탐지로 카드가 갱신된 뒤에도 이 화면을 연 동안 유지된다).
+  - **"재기동 필요" 배지는 고칠 수 있는데 재기동해야 반영되는 칸(프로바이더 편집)에만 붙는다**. 기동 설정 묶음은 제목 옆에 "저장하면 다시 시작한 뒤 반영됩니다"를 적는다. **생각(추론) 수준 카드는 접힌 채로 시작한다**(머리말을 눌러 펴고 닫으며, 펴 둔 상태는 [다시 계산]·창 재탐지로 카드가 갱신된 뒤에도 이 화면을 연 동안 유지된다).
   - **컨텍스트 다시 탐지** 버튼(LLM 라우팅 카드 **제목 줄 오른쪽 끝**, `isAdmin` 일 때만 렌더 — 프로바이더 표 조각 `#llm-providers` 밖에 둔다: 표는 토글·재탐지마다 통째로 바뀌므로 그 안에 두면 버튼도 매번 다시 그려진다) — 등록된 LOCAL 프로바이더에게 컨텍스트 창을 지금 다시 물어본다(§6.26 A5, `POST /admin/settings/context-window/reprobe` → 프로바이더 표 전체를 되돌려 `컨텍스트` 열이 제자리에서 갱신된다). 결과는 조각 안, 표 위에 프로바이더별 배지로 남고(**갱신됨** / **변화 없음** / **응답 없음 — 이전 값 유지** / **선언됨 — 탐지 안 함**, 그리고 창이 16K 미만이면 **16K 미만 — 지원 밖**), **"물어봤고 같았다"와 "안 물어봤다"를 반드시 구분해 보여야 한다** — 후자로 오해하면 버튼이 고장 난 것처럼 보인다. 출력 예약이 새 창과 어긋나면 재기동 안내가 함께 뜬다(그 값은 빈 생성 시점에 굳는다).
-  - **저장 용량** — 운영 카드의 두 줄이다: 문서 저장 사용량(`documents`+`converted`+`images`, `documents/backup/` 제외 — 측정값이라 조회만)과 상한(`app.upload.max-total-size`, 핫 — 다음 업로드부터). 사용량을 함께 내는 이유는, 상한만 적혀 있으면 운영자가 어디쯤 와 있는지 알 방법이 업로드가 거부되는 순간뿐이기 때문이다. 이 값은 30초 memoize된다(화면을 열 때마다 디렉터리를 훑지 않게) — 업로드 검사 경로는 이 캐시를 쓰지 않고 매번 다시 잰다
+  - **저장 용량** — 저장 공간 카드의 두 줄이다: 문서 저장 사용량(`documents`+`converted`+`images`, `documents/backup/` 제외 — 측정값이라 조회만)과 상한(`app.upload.max-total-size`, 핫 — 다음 업로드부터). 사용량을 함께 내는 이유는, 상한만 적혀 있으면 운영자가 어디쯤 와 있는지 알 방법이 업로드가 거부되는 순간뿐이기 때문이다. 이 값은 30초 memoize된다(화면을 열 때마다 디렉터리를 훑지 않게) — 업로드 검사 경로는 이 캐시를 쓰지 않고 매번 다시 잰다
   - **UI**(다음 페이지 렌더부터 반영) — 출처 미리보기(`ui.source-preview-enabled`, 기본 ON). 끄면 채팅 출처 배지의 팝오버 미리보기(§4)가 사라진다. **출처 검색 수치 표시**(`ui.retrieval-metrics-enabled`, 기본 **OFF**) — 켜면 출처마다 `유사도 0.72 · 응답 31%`가 붙는다(§4 "출처 검색 진단 수치")
-  - 그 외 키(조회 전용: `rerank-enabled`·쿼리 임베딩 캐시 등)는 400(`IllegalArgumentException`)으로 거부된다.
-- **「기동 설정」 카드**(`fragments/boot-settings`, 관리자) — 기동할 때 굳는 값을 **환경변수 이름 그대로** 받는다(허용 목록 `BootSettingCatalog`, 테이블 `boot_config`). 줄마다 지금 쓰는 값과 출처(환경변수 / 화면 / 기본값)를 보이고, 환경변수로 정해진 줄은 잠근다. 저장하면 "재시작하면 반영되는 변경 N개" 띠와 [다시 시작]이 뜬다(앱을 다시 띄워 줄 실행 방식이 아니면 안내만). 비밀 값은 암호화해 두고 다시 보이지 않는다.
+  - 그 외 키(기동 설정: `rerank-enabled`·쿼리 임베딩 캐시 등)는 400(`IllegalArgumentException`)으로 거부된다.
+- **기동 설정**(`fragments/boot-settings`, 관리자) — 기동할 때 굳는 값을 **환경변수 이름 그대로** 받는다(허용 목록 `BootSettingCatalog`, 테이블 `boot_config`). 카드 하나로 모으지 않고 값이 속한 카드마다 묶음 하나씩 놓는다: LLM 라우팅(`providers` · `embedding`) · 벡터 DB(`vectorstore`) · LLM 튜닝 · 검색 튜닝 · 리랭크 · 문서 변환 · 백업 · 로그 · 보안·접속(이 카드는 묶음만 있다). 예전에는 카드 하나에 46줄이 있었고 그중 36줄이 다른 카드의 조회 줄과 겹쳤다(2026-12-30 정리).
+  - 줄에는 지금 쓰는 값과 출처(환경변수 / 화면 / 기본값)만 보이고 [고치기]를 눌러야 입력칸이 열린다. 환경변수로 정해진 줄은 잠근다. 비밀 값은 암호화해 두고 다시 보이지 않는다.
+  - 타임아웃 · 동시 호출 · 캐시 크기는 "고급"으로 접는다(`advanced`). 다른 값에 기대는 줄은 그 값일 때만 보인다(`onlyWhen` — 차원은 sqlite-vec, `CHROMA_*` 는 chroma, tessdata 는 OCR). 저장해 두고 재시작을 기다리는 값으로 판단하고, 바꿔 둔 줄은 감추지 않는다.
+  - 바꾼 것이 있으면 화면 위에 "재시작하면 반영되는 변경 N개" 막대와 [다시 시작]이 붙어 있다(`#boot-restart`, 앱을 다시 띄워 줄 실행 방식이 아니면 안내만).
+- **「벡터 DB」 카드**(`#vector-db-card`, 관리자) — LLM 라우팅 바로 아래. sqlite-vec(기본)와 Chroma 를 고르고, 바꾸면 재인덱싱이 필요하다고 저장 전에 묻는다. 저장소를 더하려면 `BootSettingCatalog` 의 선택지와 그 저장소의 줄, `ONLY_WHEN` 을 함께 더한다(pgvector 는 아직 없다).
 - **「준비 상태」 카드와 알림줄**(`fragments/readiness`) — 기능마다 사용 가능·일부 제한·설정 필요·연결 안 됨·재시작 후 반영 중 하나와 그 이유를 보인다. 알림줄은 모든 화면 위에 뜨고 60초마다 다시 그린다. [쓰지 않음]은 핫 설정 `ui.readiness-muted` 에 남는다(이 카드의 버튼으로만 바뀐다).
 - 값 검증 실패(범위 초과, 타입 불일치)도 400 — `GlobalExceptionHandler`가 처리.
 - **항목 이름은 짧게, 설명은 이름의 풍선으로** — 라벨 키 `settings.item.X` 는 짧은 이름만 담고, 설명은 짝 키 `settings.desc.X`(`SettingsService.descriptionKey()`)에 있다. `fragments/settings-item.html` 이 이름과 ⓘ 를 한 `span.setting-label-tip`(점선 밑줄 · `cursor: help` · `tabindex=0` 이라 키보드 포커스로도 뜬다)으로 묶어 툴팁을 단다. **편집 가능한 숫자 항목은 설명 아래 줄에 허용 범위**(`settings.range.number`, 입력칸 툴팁과 같은 문구)를 덧붙인다 — 입력칸이 없는 게스트에게도 범위가 보이게. 줄바꿈은 `custom-class` `setting-desc-tip` 의 `white-space: pre-line` 이 살린다(bool 은 값이 둘뿐이라 붙이지 않는다). 편집 가능한 항목을 새로 만들면 두 번들에 설명도 넣을 것 — 빠지면 화면에 메시지 키가 그대로 보인다(`SettingsDescriptionTest`).
   - 풍선 폭(`settings.html` 의 `.tooltip-wide`)은 **`min(480px, 100vw − 32px)`** — 0.875rem 본문에서 한 줄에 한글 약 32자라 설명 대부분이 두세 줄에 끝난다. `/admin` 의 같은 이름 클래스는 한두 문장짜리 안내용 320px 이고 페이지 로컬이라 공유되지 않는다. 좁은 화면에서는 양옆 16px 여백을 남기고 줄어든다.
 - **편집 칸에 마우스를 올리면 허용 범위가 툴팁으로 뜬다** — 숫자 칸은 `설정 가능 범위 1 ~ 1000 (입력 단위 1)`, bool 칸은 `설정 가능 값 true 또는 false`(`settings.range.number`/`.bool`). 툴팁은 행이 아니라 `<input>`/`<select>` 자신에 붙어 있어(타입별로 요소가 이미 갈라져 있으므로 조건 분기가 없다) 조작할 칸 바로 옆에 뜬다. 경계값은 `Double`이라 그대로 찍으면 `1.0 ~ 1000.0`이 되므로 `SettingItem.minLabel()/maxLabel()/stepLabel()`이 다듬는다(레코드 컴포넌트가 아닌 일반 메서드 — `SourceRef.staleBadge()` 선례). `data-bs-trigger="hover"`를 명시하는데, Bootstrap 기본값 `'hover focus'`로 두면 값을 고치려고 클릭한 순간 툴팁이 떠서 아래 행을 가린 채 blur까지 남는다.
   - 툴팁 재초기화 훅은 `htmx:afterSwap`이 아니라 **`htmx.onLoad`**여야 한다: `hx-swap=outerHTML`은 기존 행을 DOM에서 떼어내므로 그 행에서 발화하는 `afterSwap`이 `document.body`까지 버블링하지 못할 수 있고, `htmx:load`는 **새로 삽입된** 노드에서 발화하니 항상 도달한다. 편집 가능한 행에 툴팁이 생기기 전에는 스왑되는 행에 툴팁이 하나도 없어 드러나지 않던 차이다.
-- 기동할 때 굳는 값(LLM 리랭크 · 벡터 스토어 백엔드 · 임베딩 설정 · 기본 라우팅 모드 등)은 이 격자에서 조회 전용이고 「기동 설정」 카드에서 고친다. **`max-tokens`는 §6.26 A6 이후 LLM 핫 그룹의 편집 가능한 행이다** — 프로바이더 빈의 `defaultOptions`에 구워지는 값은 여전히 기동 시점 것이지만, 그건 옵션을 안 싣는 프레임워크 내부 호출자의 폴백일 뿐이고 앱의 모든 블로킹 호출은 자기 옵션을 실어 보내 `MaxTokensCappingChatModel`의 호출마다 재계산되는 상한을 받는다.
+- 기동할 때 굳는 값(LLM 리랭크 · 벡터 스토어 백엔드 · 임베딩 설정 · 기본 라우팅 모드 등)은 이 격자가 아니라 같은 카드의 기동 설정 묶음에 있다. **`max-tokens`는 §6.26 A6 이후 LLM 핫 그룹의 편집 가능한 행이다** — 프로바이더 빈의 `defaultOptions`에 구워지는 값은 여전히 기동 시점 것이지만, 그건 옵션을 안 싣는 프레임워크 내부 호출자의 폴백일 뿐이고 앱의 모든 블로킹 호출은 자기 옵션을 실어 보내 `MaxTokensCappingChatModel`의 호출마다 재계산되는 상한을 받는다.
 - **LLM 라우팅 표의 열**: 우선순위(맨 왼쪽) · 프로바이더 · role · 모델 · 컨텍스트 · 접속 주소 · API 키(관리자에게만, 설정됨/없음만) · 상태 · 활성화 · 생각 제어(관리자) · 편집(관리자, 맨 오른쪽).
-- **프로바이더 편집**(관리자, `ProviderCatalog`) — 제목 줄의 [로컬 프로바이더 추가]와 행마다 [편집]이 표 위(`#provider-editor`)에 폼을 연다. 폼: 우선순위 · 이름(새 프로바이더만) · role · type · 컨텍스트(자동 탐지가 안 될 때만 — 탐지값이 있거나 선언됐으면 칸이 잠긴다. 넣은 값은 나중에 탐지가 성공하면 덮이고, 실패하면 남는다) · 모델 · 접속 주소. **API 키 칸은 없다**(OpenAI·Gemini 키는 `.env` 나 「기동 설정」, 로컬 서버의 키는 `.env`) — 그래서 추가는 LOCAL 만 되고, 키 있는 프로바이더는 접속 주소의 호스트·포트를 바꿀 수 없다. **컨텍스트는 저장 즉시**, 나머지는 **재기동 뒤** 반영되며 그동안 이름 옆에 배지가 붙는다: `화면에서 고침`/`화면에서 추가`(출처) · `재기동 후 적용: 모델·접속 주소…` · `재기동 후 추가`(아직 돌지 않는 행 — 흐리게, 상태·활성화·생각 제어 칸이 비어 있다) · `재기동 후 삭제` · `기동 검증 실패`(지난 기동에서 화면 값으로 모델 검증에 실패해 설정 파일 값으로 떴다 — 사유는 말풍선). 화면에 남긴 것이 있으면 [되돌리기]가 보인다. 저장이 성공하면 표 조각 전체가 바뀌어 폼이 닫히고 위에 안내가 남는다.
+- **프로바이더 편집**(관리자, `ProviderCatalog`) — 제목 줄의 [로컬 프로바이더 추가]와 행마다 [편집]이 표 위(`#provider-editor`)에 폼을 연다. 폼: 우선순위 · 이름(새 프로바이더만) · role · type · 컨텍스트(자동 탐지가 안 될 때만 — 탐지값이 있거나 선언됐으면 칸이 잠긴다. 넣은 값은 나중에 탐지가 성공하면 덮이고, 실패하면 남는다) · 모델 · 접속 주소. **API 키 칸은 없다**(OpenAI·Gemini 키는 `.env` 나 표 아래의 기동 설정 묶음, 로컬 서버의 키는 `.env`) — 그래서 추가는 LOCAL 만 되고, 키 있는 프로바이더는 접속 주소의 호스트·포트를 바꿀 수 없다. **컨텍스트는 저장 즉시**, 나머지는 **재기동 뒤** 반영되며 그동안 이름 옆에 배지가 붙는다(삭제한 로컬 LLM 은 재기동 뒤에도 표에서 빠지지 않고 `삭제됨` 배지와 [되돌리기]만 있는 흐린 줄로 남는다 — 줄까지 없애면 되돌릴 자리가 없다. 삭제한 원격 프로바이더는 숨는다): `화면에서 고침`/`화면에서 추가`(출처) · `재기동 후 적용: 모델·접속 주소…` · `재기동 후 추가`(아직 돌지 않는 행 — 흐리게, 상태·활성화·생각 제어 칸이 비어 있다) · `재기동 후 삭제` · `기동 검증 실패`(지난 기동에서 화면 값으로 모델 검증에 실패해 설정 파일 값으로 떴다 — 사유는 말풍선). 화면에 남긴 것이 있으면 [되돌리기]가 보인다. 저장이 성공하면 표 조각 전체가 바뀌어 폼이 닫히고 위에 안내가 남는다.
 - **프로바이더 활성/비활성**(`/admin/settings/provider/toggle`)은 위 `key`/`value` 오버라이드 메커니즘과 별개다 — `settings_override`에 저장되지 않는 메모리 전용(`ProviderToggle`) 토글이라 **재기동하면 초기화**된다. LLM 라우팅 표의 각 행에서 관리자에게만 활성화/비활성화 버튼이 보인다. 표 본문 행 사이의 구분선은 CSS로 숨겨져 있다(`app.css`의 `#llm-providers tbody > tr > *`) — 헤더 밑줄만 남아 열 제목과 데이터를 구분한다.
 - **LOCAL_ONLY 배포에서는 NORMAL/PREMIUM 프로바이더가 표에서 통째로 숨겨진다**: `app.llm.default-routing-mode=LOCAL_ONLY`일 때 `SettingsService.visibleProviders()`가 `role != LOCAL`인 프로바이더를 필터링한다(`providerRows()`/`setProviderEnabled()` 둘 다 동일하게 적용) — NORMAL/PREMIUM 항목이 향후 모드 전환에 대비해 `application.properties`에 여전히 남아있을 수 있다. 숨겨진 프로바이더는 토글 엔드포인트로도 조작할 수 없다(이름이 "알 수 없는 프로바이더"로 거부됨) — 표시 범위와 조작 가능 범위가 항상 일치한다. (안내 배너·토글 휘발성 안내 문구는 UX 정리 차원에서 제거됨 — 동작 자체는 그대로.)
-- LLM 라우팅 카드는 `<hr>`로 두 구역을 나눈다: 위쪽은 라우팅 모드(LLM 자체 — `max-tokens`는 편집 가능해지면서 LLM 핫 그룹으로 옮겨졌고, 요약 칸에 남겨 두면 같은 값이 두 곳에 다른 조작 가능성으로 보인다), 아래쪽은 임베딩(모델·**접속 주소**(`settings.embeddingBaseUrl`, `app.embedding.base-url`/`EMBED_BASE_URLS` 조회 전용)·차원). 임베딩 접속 주소는 채팅 LLM과 별도 엔드포인트일 수 있어(§6.21 로드밸런싱 등) 조회 전용으로만 노출된다.
+- LLM 라우팅 카드는 프로바이더 표 → 기본 전략·원격 API 키 묶음 → 임베딩·리랭커 표(주소마다 접속 상태) → 임베딩·리랭커 서버 묶음 순서다. 임베딩·리랭커의 주소와 모델은 표에 보이므로 묶음의 줄은 값을 되풀이하지 않는다(`shownAbove`). 관리자가 아니면 두 묶음 대신 라우팅 모드와 차원만 조회로 보인다.
 - 상세는 [ADMIN_MANUAL.md §2](../ADMIN_MANUAL.md#2-설정-페이지-settings--llmrag-옵션-조회핫-수정) 참고.
 
 ### 3.5-bis 지식 제안 게시판 (CuratedSubmissionController)
@@ -415,7 +423,7 @@ REST API: `GET /api/v1/llm/usage`, `GET /api/v1/llm/usage/history?days=N` — �
 **모든 인증 모드에서 게스트에게 열려 있다** —
 등록이 만드는 것은 검색에 영향을 주지 않는 `pending` 행 하나뿐이고, 실제 색인은 관리자 승인(§3.4)을 거친다.
 모든 조회·쓰기가 `CurrentUser.userId()` 스코프이며, no-auth 모드에서 "내 제안"이 방문자별로 갈리려면
-`app.auth.guest-identity`가 기본값 `shared`가 아니어야 한다([OPERATOR_MANUAL.md §9.4.3](../OPERATOR_MANUAL.md#943-접속자별-채팅-개인화-appauthguest-identity)).
+`app.auth.guest-identity`가 `shared`가 아니어야 한다(기본값은 `hybrid`)([OPERATOR_MANUAL.md §9.4.3](../OPERATOR_MANUAL.md#943-접속자별-채팅-개인화-appauthguest-identity)).
 
 | Method | Path | 반환 | 설명 |
 |--------|------|------|------|
@@ -671,7 +679,7 @@ PROGRESSIVE 업그레이드 시 `🔝 고추론 재분석 → {premiumProvider}`
 
 ### 출처 Hover 미리보기
 
-**출처 라벨 형식**: `RetrievalService.formatSource()`가 청크 메타데이터의 `chapter_no`(H2~H6 헤딩 기반 계층 번호, 예: `1.5.3`)가 "0"이 아니면 `"파일명 | ch 1.5.3"`, PPTX·PDF 는 `"파일명 | p.12"`, 그 밖(DOCX·MD·TXT 의 첫 소제목 앞)은 `"파일명"` 만 표시한다. 번호는 지금 문서의 것이고, 다시 연 대화에서 답변 당시와 다르면 뒤에 `(답변 당시 1.5.3)`, 슬라이드·쪽은 `(답변 당시 p.7)` 이 붙는다(`SourceRef.positionThen`, 문구 `sources.position-then`) — 문서 버전이 **둘 이상일 때만** 이름 뒤에 버전이 붙는다(`"파일명 (9.0) | p.12"`, `DocumentVersions.labelOf`; 하나면 글자까지 예전과 같다). **페이지도 모르면 그 자리를 비운다**(`"파일명"`) — 예전에는 `"파일명 | p.?"` 였는데, 챕터 쪽은 이미 같은 규칙(`"ch ?"` 대신 파일명만)이라 페이지 쪽만 물음표를 찍고 있었다. 이게 드러나는 자리는 **삭제된 청크**다: 다시 연 대화의 출처는 위치를 라이브 조인으로 가져오므로 청크가 지워지면 그 조인이 비어 온다(그래서 `turn_source_ref` 가 턴 저장 시 위치를 함께 스냅샷해 두고, 조인이 비면 그 값을 쓴다 — 다만 그 컬럼이 생기기 전에 저장된 턴은 스냅샷이 없어 여전히 비어 온다). 그때 `?` 는 "페이지가 있는데 못 읽었다"처럼 보이지만 실제로는 가리킬 페이지가 더는 존재하지 않는다. **스냅샷도 없으면 파일명은 `doc_id` 에서 꺼낸다**(`DocRegistry.filenameFromDocId()`) — `doc_id` 가 `파일명_sha256앞8자리`라 파일명이 거기 들어 있고, 문서 목록도 같은 규칙으로 파일명을 얻는다. 추가 조회가 없으니 대화를 열 때 턴마다 도는 경로(SQLite pool=1)에 부담이 없고, 문서까지 지워진 출처도 같은 이름을 얻는다. 처음에는 `doc_registry` 에서 파일명을 읽으려 했는데(`DocRegistry.findFilenames()`) 그 테이블에는 파일명 컬럼이 없어, 이 경로를 타는 대화가 열리지 않았다(2026-09-28 수정). **큐레이션 Q&A**(§10.10 · §10.11, 승인된 지식 제안)가 출처로 포함된 경우엔 파일명·페이지가 없으므로 `"💬 큐레이션 Q&A"` 고정 라벨로 표시된다.
+**출처 라벨 형식**: `RetrievalService.formatSource()`가 청크 메타데이터의 `chapter_no`(H2~H6 헤딩 기반 계층 번호, 예: `1.5.3`)가 "0"이 아니면 `"파일명 | ch 1.5.3"`, PPTX·PDF 는 `"파일명 | p.12"`, 그 밖(DOCX·MD·TXT 의 첫 소제목 앞)은 `"파일명"` 만 표시한다. 번호는 지금 문서의 것이고, 다시 연 대화에서 답변 당시와 다르면 뒤에 `(답변 당시 1.5.3)`, 슬라이드·쪽은 `(답변 당시 p.7)` 이 붙는다(`SourceRef.positionThen`, 문구 `sources.position-then`). 답변이 쓴 절을 가릴 수 있으면 첫 절 대신 그 절들을 적는다(`"파일명 | ch 26.20, 26.21"`, 셋까지 — `ChunkSections`, 어림). 스트리밍은 검색 직후 첫 절로 그렸다가 `done` 의 `sections` 로 바꾼다. 절의 제목은 `data-sections` 에 실려, 출처를 누르면 원문 보기가 첫 절로 가고 그 제목들을 칠한다(`.used-section`). 문서 버전이 **둘 이상일 때만** 이름 뒤에 버전이 붙는다(`"파일명 (9.0) | p.12"`, `DocumentVersions.labelOf`; 하나면 글자까지 예전과 같다). **페이지도 모르면 그 자리를 비운다**(`"파일명"`) — 예전에는 `"파일명 | p.?"` 였는데, 챕터 쪽은 이미 같은 규칙(`"ch ?"` 대신 파일명만)이라 페이지 쪽만 물음표를 찍고 있었다. 이게 드러나는 자리는 **삭제된 청크**다: 다시 연 대화의 출처는 위치를 라이브 조인으로 가져오므로 청크가 지워지면 그 조인이 비어 온다(그래서 `turn_source_ref` 가 턴 저장 시 위치를 함께 스냅샷해 두고, 조인이 비면 그 값을 쓴다 — 다만 그 컬럼이 생기기 전에 저장된 턴은 스냅샷이 없어 여전히 비어 온다). 그때 `?` 는 "페이지가 있는데 못 읽었다"처럼 보이지만 실제로는 가리킬 페이지가 더는 존재하지 않는다. **스냅샷도 없으면 파일명은 `doc_id` 에서 꺼낸다**(`DocRegistry.filenameFromDocId()`) — `doc_id` 가 `파일명_sha256앞8자리`라 파일명이 거기 들어 있고, 문서 목록도 같은 규칙으로 파일명을 얻는다. 추가 조회가 없으니 대화를 열 때 턴마다 도는 경로(SQLite pool=1)에 부담이 없고, 문서까지 지워진 출처도 같은 이름을 얻는다. 처음에는 `doc_registry` 에서 파일명을 읽으려 했는데(`DocRegistry.findFilenames()`) 그 테이블에는 파일명 컬럼이 없어, 이 경로를 타는 대화가 열리지 않았다(2026-09-28 수정). **큐레이션 Q&A**(§10.10 · §10.11, 승인된 지식 제안)가 출처로 포함된 경우엔 파일명·페이지가 없으므로 `"💬 큐레이션 Q&A"` 고정 라벨로 표시된다.
 
 출처 목록 항목에 Bootstrap Popover (`hover focus` 트리거). `SourceRef.preview`에 청크 텍스트 앞 700자 포함.
 
@@ -849,7 +857,7 @@ done 이벤트    (답변 완료 후)   → attribution {chunkId: 0.0~1.0} → �
 
 | 데이터 | 저장 위치 | 생명주기 |
 |--------|----------|---------|
-| `threadId` (현재 선택) | HTTP 세션 (`HttpSession`) — **페이지 라우트만 만든다**(`ChatController` 의 `/`·`/chat/{id}`). `ThreadContextResolver` 는 `getSession(false)` 로 읽기만 하므로 REST 호출은 세션을 만들지 않는다(예전에는 쿠키 없는 스크립트 호출 하나마다 8시간짜리 세션이 남았다) | 브라우저 세션 |
+| `threadId` (현재 선택) | HTTP 세션 (`HttpSession`) — **페이지 라우트만 만든다**(`ChatController` 의 `/`·`/chat/{id}`). `ThreadContextResolver` 는 `getSession(false)` 로 읽기만 하므로 REST 호출은 세션을 만들지 않는다(만들면 쿠키 없는 스크립트 호출 하나마다 12시간짜리 세션이 남는다) | 브라우저 세션 |
 | 대화 이력 텍스트 | SQLite `conversation_turns` | 영속 |
 | 대화 제목·버전·라우팅 모드·태그 | SQLite `thread_meta` | 영속 |
 | turn별 응답 모드·검색 스코프 태그 | SQLite `conversation_turns` (`response_mode`, `selected_tags`) | 영속 — 좋아요 승격 시 재사용(§4) |
@@ -884,7 +892,7 @@ done 이벤트    (답변 완료 후)   → attribution {chunkId: 0.0~1.0} → �
 > **타임아웃은 두 겹이다**: `SseEmitter`에 들어가는 값은 활동 여부와 무관한 절대 상한
 > `app.sse-timeout-seconds`(`SSE_TIMEOUT_SECONDS`, 기본 **7200초** — 폭주 생성에 대한 백스톱일 뿐)이고,
 > 실제로 "멈춘 응답"을 끊는 건 `StreamingAgentService`가 직접 감시하는 무활동 타임아웃
-> `app.sse-idle-timeout-seconds`(`SSE_IDLE_TIMEOUT_SECONDS`, 기본 **300초**)다 — 노드 전환·토큰·
+> `app.sse-idle-timeout-seconds`(`SSE_IDLE_TIMEOUT_SECONDS`, 기본 **1800초**)다 — 노드 전환·토큰·
 > sources 이벤트가 올 때마다 리셋되므로 느리지만 계속 생성 중인 로컬 LLM 응답은 잘리지 않는다.
 
 ```

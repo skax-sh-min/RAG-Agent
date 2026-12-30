@@ -69,10 +69,35 @@ if [ -f "$ENV_FILE" ]; then
   # 인용 없는 `FOO=a b` 는 b 를 명령으로 실행하려 해 실패한다.
   set -a; . "./$ENV_FILE"; set +a
 else
-  # .env 없이도 뜬다 — 첫 실행이면 브라우저의 첫 실행 마법사(/setup)가 필요한 것만 묻고, 설정은 data/memory.db 에 남는다
+  # .env 없이도 뜬다 — 첫 실행이면 브라우저의 첫 실행 마법사(/setup)가 필요한 것만 묻고, 설정은 앱의 DB 에 남는다
   # (FIRST_RUN_SETUP_DESIGN). 확인 코드와 열 주소는 아래 앱 로그의 배너에 나온다.
   echo "알림: $ENV_FILE 파일이 없습니다 — 환경변수 없이 띄웁니다. 첫 실행이면 브라우저로 /setup 을 여세요."
   NO_ENV_FILE=1
+fi
+
+# 앱 홈을 절대 경로로 정해 넘긴다 — app-launcher 에 등록할 때 환경변수의 글자가 그대로 남으므로 상대 경로로는 어느 폴더인지 알 수 없다
+# (APP_HOME_DESIGN §6). 쓰던 ./data 를 여는 배포에서는 정하지 않는다: 정하면 빈 새 폴더가 열린다.
+absolute() {
+  case "$1" in
+    /*|"~"*|[A-Za-z]:*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$(pwd)" "${1#./}" ;;
+  esac
+}
+if [ -n "$DATA_DIR" ]; then
+  DATA_DIR=$(absolute "$DATA_DIR")
+  export DATA_DIR
+fi
+if [ -n "$RAG_AGENT_HOME" ]; then
+  RAG_AGENT_HOME=$(absolute "$RAG_AGENT_HOME")
+  export RAG_AGENT_HOME
+elif [ -z "$DATA_DIR" ] && [ ! -f data/memory.db ]; then
+  if [ -f data/MOVED-TO.txt ]; then
+    RAG_AGENT_HOME=$(cat data/MOVED-TO.txt)   # --move-home 이 남긴 새 위치
+    export RAG_AGENT_HOME
+  elif [ -n "$HOME" ] && [ ! -d data/documents ]; then
+    RAG_AGENT_HOME="$HOME/.rag-agent"
+    export RAG_AGENT_HOME
+  fi
 fi
 
 # .cmd 와 동일하게 .env 값을 덮어써서 8081 로 띄운다(다른 포트를 쓰려면 이 줄을 수정).
@@ -115,8 +140,8 @@ else
   JAR_PATH=$(ls -t target/rag-agent-*.jar 2>/dev/null | grep -v -- '-launcher\.jar$' | head -1 || true)
 fi
 
-# .cmd 와 같은 자리(data/rag-agent.jar)를 쓴다 — 아래 복사 대상이자 실행 대상.
-RUN_DIR="data"
+# .cmd 와 같은 자리(run/rag-agent.jar)를 쓴다 — 아래 복사 대상이자 실행 대상.
+RUN_DIR="run"
 RUN_JAR="$RUN_DIR/rag-agent.jar"
 SKIP_COPY=""
 
@@ -145,23 +170,21 @@ else
 fi
 
 # Docker 를 쓰지 않는 스크립트이므로 chroma 백엔드면 Chroma 서버가 이미 떠 있어야 한다.
-# .env 가 없으면 벡터 저장소는 첫 실행 마법사·설정 화면에서 정한다(기본 sqlite-vec) — 경고하지 않는다.
-[ -n "$NO_ENV_FILE" ] && [ -z "$VECTORSTORE_TYPE" ] && VECTORSTORE_CHECK=skip
-case "${VECTORSTORE_CHECK:-${VECTORSTORE_TYPE:-chroma}}" in
-  skip) ;;
+# 정하지 않으면 sqlite-vec 이거나 첫 실행 마법사·설정 화면에서 정한 것이다 — 경고하지 않는다.
+case "${VECTORSTORE_TYPE:-sqlite-vec}" in
   sqlite-vec) ;;
   *)
-    echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-chroma} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
+    echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-sqlite-vec} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
     echo "      ${CHROMA_HOST:-http://localhost}:${CHROMA_PORT:-8001} 에 Chroma 가 이미 실행 중이어야 합니다."
     echo "      외부 의존 없이 돌리려면 .env 에 VECTORSTORE_TYPE=sqlite-vec 를 설정하세요."
     ;;
 esac
 
-# .cmd 와 동일하게 버전 없는 고정 경로(data/rag-agent.jar)로 복사한 뒤 그것을 실행한다.
+# .cmd 와 동일하게 버전 없는 고정 경로(run/rag-agent.jar)로 복사한 뒤 그것을 실행한다.
 # 이유 두 가지: (1) 실행 중에도 target/ 을 지우고 다시 빌드할 수 있다 — 실행 파일과 빌드
 # 산출물이 분리되므로 mvn clean 이 돌아가는 앱을 건드리지 않는다. (2) 버전이 올라가도
 # 실행 명령·서비스 등록·로그 경로가 그대로다.
-# 참고: data/ 는 .gitignore 대상이고 DATA_DIR 과는 무관하다 — 여기서는 단순히 JAR 을 두는 자리다.
+# 참고: run/ 은 .gitignore 대상이고 데이터와 무관하다 — 실행할 JAR 만 둔다(예전에는 data/ 에 두어 데이터를 백업하면 함께 딸려 갔다).
 # RUN_DIR/RUN_JAR 는 위에서(빌드 산출물 탐색 직후) 이미 정해 뒀다 — 폴백이 그 값을 봐야 하기 때문.
 if [ -z "$SKIP_COPY" ]; then
   mkdir -p "$RUN_DIR"

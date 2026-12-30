@@ -5,7 +5,7 @@ REM comment fragments get executed as commands. This happens even when the
 REM file encoding matches the console code page.
 REM
 REM Runs an already built jar (no Docker): loads .env, copies the newest
-REM target\rag-agent-X.Y.Z.jar to data\rag-agent.jar and runs that. Pass -b
+REM target\rag-agent-X.Y.Z.jar to run\rag-agent.jar and runs that. Pass -b
 REM to build first, or -cb to clean and build first; the build runs the tests
 REM unless -st is added (-DskipTests). Works from any folder, including a
 REM double-click in Explorer: it moves to the project root first.
@@ -56,7 +56,7 @@ echo working directory: %CD%
 set "ENV_FILE=.env"
 set "NO_ENV_FILE="
 REM No .env is fine: on a first run the browser setup wizard (/setup) asks for the
-REM minimum and keeps the settings in data\memory.db. The setup code and the
+REM minimum and keeps the settings in the app database. The setup code and the
 REM addresses to open are printed in the app log banner below.
 if exist "%ENV_FILE%" (
     echo Loading...
@@ -65,6 +65,16 @@ if exist "%ENV_FILE%" (
     echo NOTICE: no .env at %CD% - starting without environment variables. On a first run open /setup in a browser.
     set "NO_ENV_FILE=1"
 )
+
+REM Pass the folders as absolute paths: app-launcher stores the text of these
+REM variables when the app registers, and a relative path does not say which
+REM folder it is. A ./data folder in use is left alone - setting the home then
+REM would open an empty new folder (docs\design\APP_HOME_DESIGN.md).
+if defined DATA_DIR if not "!DATA_DIR:~0,1!"=="~" for %%I in ("!DATA_DIR!") do set "DATA_DIR=%%~fI"
+if defined RAG_AGENT_HOME if not "!RAG_AGENT_HOME:~0,1!"=="~" for %%I in ("!RAG_AGENT_HOME!") do set "RAG_AGENT_HOME=%%~fI"
+REM MOVED-TO.txt is left by --move-home and holds the new home.
+if not defined RAG_AGENT_HOME if not defined DATA_DIR if not exist "%CD%\data\memory.db" if exist "%CD%\data\MOVED-TO.txt" set /p RAG_AGENT_HOME=<"%CD%\data\MOVED-TO.txt"
+if not defined RAG_AGENT_HOME if not defined DATA_DIR if not exist "%CD%\data\memory.db" if not exist "%CD%\data\documents" set "RAG_AGENT_HOME=%USERPROFILE%\.rag-agent"
 
 set "SERVER_PORT=8081"
 
@@ -117,15 +127,15 @@ for /f "delims=" %%f in ('dir /b /o:d "%CD%\target\rag-agent-*.jar" 2^>nul') do 
 )
 )
 if defined JAR_NAME echo JAR_NAME=!JAR_NAME!
-REM No build output, but a previously copied data\rag-agent.jar exists: run that
+REM No build output, but a previously copied run\rag-agent.jar exists: run that
 REM one instead of failing. This is the "mvn clean, then start again without
 REM rebuilding" case - the copy would have nothing to copy from.
 set "SKIP_COPY="
 if not defined JAR_NAME (
-    if exist "%CD%\data\rag-agent.jar" (
+    if exist "%CD%\run\rag-agent.jar" (
         echo.
         echo NOTICE: no rag-agent-*.jar under %CD%\target
-        echo         running the existing data\rag-agent.jar instead ^(no copy^).
+        echo         running the existing run\rag-agent.jar instead ^(no copy^).
         echo         To run the latest build, stop and run: mvnw clean package -DskipTests
         echo.
         REM timeout fails when stdin is redirected; fall back to ping.
@@ -133,16 +143,16 @@ if not defined JAR_NAME (
         set "SKIP_COPY=1"
         set "JAR_NAME=rag-agent.jar (existing)"
     ) else (
-        echo ERROR: no rag-agent-*.jar under %CD%\target and no data\rag-agent.jar - build it first.
+        echo ERROR: no rag-agent-*.jar under %CD%\target and no run\rag-agent.jar - build it first.
         set "EXIT_CODE=1"
         goto :end
     )
 )
 
 REM this script starts no Chroma server: with the chroma backend it must already run.
-REM Without .env the vector store is chosen in the setup wizard or settings (default sqlite-vec).
+REM When it is not set, the vector store is chosen in the setup wizard or settings (default sqlite-vec).
 set "VS_CHECK=%VECTORSTORE_TYPE%"
-if defined NO_ENV_FILE if not defined VECTORSTORE_TYPE set "VS_CHECK=sqlite-vec"
+if not defined VECTORSTORE_TYPE set "VS_CHECK=sqlite-vec"
 if /i not "%VS_CHECK%"=="sqlite-vec" (
     echo WARNING: VECTORSTORE_TYPE=%VECTORSTORE_TYPE% - this script does not start Chroma.
     echo          Chroma must already be running, or set VECTORSTORE_TYPE=sqlite-vec in .env.
@@ -154,10 +164,10 @@ echo =======================================================
 
 REM "cp" is not a Windows command; "copy" does not create the target folder.
 if not defined SKIP_COPY (
-    if not exist "%CD%\data" mkdir "%CD%\data"
-    copy /Y "%CD%\target\!JAR_NAME!" "%CD%\data\rag-agent.jar" >nul
+    if not exist "%CD%\run" mkdir "%CD%\run"
+    copy /Y "%CD%\target\!JAR_NAME!" "%CD%\run\rag-agent.jar" >nul
     if errorlevel 1 (
-        echo ERROR: failed to copy the jar. A running app may be locking data\rag-agent.jar.
+        echo ERROR: failed to copy the jar. A running app may be locking run\rag-agent.jar.
         set "EXIT_CODE=1"
         goto :end
     )
@@ -179,7 +189,7 @@ REM Supervised run: exit code 3 means "restart me" (the Restart button in settin
 REM and in the setup wizard). Any other exit code ends the script.
 set "RAG_AGENT_SUPERVISED=1"
 :run_app
-java %JAVA_ENC% %JAVA_STACK% -jar "data\rag-agent.jar"
+java %JAVA_ENC% %JAVA_STACK% -jar "run\rag-agent.jar"
 set "EXIT_CODE=!ERRORLEVEL!"
 if "!EXIT_CODE!"=="3" (
     echo =======================================================
@@ -187,7 +197,7 @@ if "!EXIT_CODE!"=="3" (
     echo =======================================================
     goto :run_app
 )
-REM java %JAVA_ENC% %JAVA_STACK% -jar "data\rag-agent.jar" >> run.log 2>&1
+REM java %JAVA_ENC% %JAVA_STACK% -jar "run\rag-agent.jar" >> run.log 2>&1
 
 echo =======================================================
 echo Done.

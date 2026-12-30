@@ -97,7 +97,7 @@
         <input type="text" name="displayName" class="form-control form-control-sm"
                th:value="${doc.displayName}" th:placeholder="#{doc.name.placeholder}" th:aria-label="#{doc.name.placeholder}"
                th:title="${doc.filename}" maxlength="200" style="min-width:200px;">
-        <input type="text" name="edition" class="form-control form-control-sm" th:value="${doc.edition}" maxlength="30" style="width:110px;"
+        <input type="text" name="edition" class="form-control form-control-sm" th:value="${doc.edition}" maxlength="30" style="width:160px;"
                th:placeholder="#{doc.name.edition}" th:aria-label="#{doc.name.edition}" th:title="#{doc.name.edition.title}">
         <button type="submit" class="btn btn-sm btn-primary py-0 px-2 text-nowrap" th:text="#{doc.name.save}">저장</button>
         <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 text-nowrap"

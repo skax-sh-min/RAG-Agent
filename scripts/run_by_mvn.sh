@@ -23,15 +23,21 @@ else
   echo "알림: $ENV_FILE 파일이 없습니다 — 환경변수 없이 띄웁니다. 첫 실행이면 브라우저로 /setup 을 여세요."
 fi
 
+# 개발 실행 — 설치해서 쓰는 앱의 데이터와 섞이지 않게 한다(정하지 않으면 둘 다 ~/.rag-agent 를 연다). 쓰던 ./data 가 있으면 그것을 쓴다.
+if [ -z "$RAG_AGENT_HOME" ] && [ -z "$DATA_DIR" ] && [ ! -f data/memory.db ]; then
+  RAG_AGENT_HOME="$(pwd)/.rag-agent-dev"
+  export RAG_AGENT_HOME
+fi
+
 # .cmd 와 동일하게 .env 값을 덮어써서 8081 로 띄운다(다른 포트를 쓰려면 이 줄을 수정).
 SERVER_PORT=8081
 export SERVER_PORT
 
 # Docker 를 쓰지 않는 스크립트이므로 chroma 백엔드면 Chroma 서버가 이미 떠 있어야 한다.
-case "${VECTORSTORE_TYPE:-chroma}" in
+case "${VECTORSTORE_TYPE:-sqlite-vec}" in
   sqlite-vec) ;;
   *)
-    echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-chroma} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
+    echo "경고: VECTORSTORE_TYPE=${VECTORSTORE_TYPE:-sqlite-vec} 입니다 — 이 스크립트는 Chroma 를 띄우지 않습니다."
     echo "      ${CHROMA_HOST:-http://localhost}:${CHROMA_PORT:-8001} 에 Chroma 가 이미 실행 중이어야 합니다."
     echo "      외부 의존 없이 돌리려면 .env 에 VECTORSTORE_TYPE=sqlite-vec 를 설정하세요."
     ;;

@@ -31,11 +31,220 @@
         <span th:text="#{settings.title}">Settings</span>
     </h5>
 
+    <!--/* ── 재시작을 기다리는 변경 — 기동 설정은 카드마다 묶음으로 놓이고(FIRST_RUN_SETUP_DESIGN §7) 다시 시작은 여기 한 곳에서 한다. 실제 관리자에게만 */-->
+    <div th:if="${viewerAdmin}" id="boot-restart" hx-get="/admin/boot-settings/restart-bar" hx-trigger="load" hx-swap="outerHTML"></div>
+
+    <!--/* 메뉴와 칸 — 카드는 주제로 나누고 고른 메뉴의 칸만 보인다. 칸은 모두 페이지에 있으므로 메뉴를 오가도 넣던 값이 남는다.
+         어느 카드가 어느 메뉴인가: 핫 설정 그룹은 SettingGroup.menu(), 나머지는 아래 자리. 비관리자에게는 볼 것이 없는 메뉴가 나오지 않는다. */-->
+    <div class="row g-3" id="settings-layout">
+        <div class="col-12 col-lg-2">
+            <nav id="settings-menu" class="nav nav-pills flex-lg-column flex-lg-nowrap gap-1" th:attr="aria-label=#{settings.title},data-first=${viewerAdmin} ? 'status' : 'llm'">
+                <a th:if="${viewerAdmin}" class="nav-link py-1 px-2 text-nowrap" href="#pane-status" data-menu="status"><i class="bi bi-activity me-1"></i><span th:text="#{settings.menu.status}">status</span></a>
+                <a class="nav-link py-1 px-2 text-nowrap" href="#pane-llm" data-menu="llm"><i class="bi bi-cpu me-1"></i><span th:text="#{settings.menu.llm}">llm</span></a>
+                <a th:if="${viewerAdmin}" class="nav-link py-1 px-2 text-nowrap" href="#pane-vector" data-menu="vector"><i class="bi bi-database me-1"></i><span th:text="#{settings.menu.vector}">vector</span></a>
+                <a th:if="${!settings.groupsIn('search').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-search" data-menu="search"><i class="bi bi-search me-1"></i><span th:text="#{settings.menu.search}">search</span></a>
+                <a th:if="${!settings.groupsIn('documents').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-documents" data-menu="documents"><i class="bi bi-file-earmark-text me-1"></i><span th:text="#{settings.menu.documents}">documents</span></a>
+                <a th:if="${!settings.groupsIn('security').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-security" data-menu="security"><i class="bi bi-shield-lock me-1"></i><span th:text="#{settings.menu.security}">security</span></a>
+                <a th:if="${!settings.groupsIn('operations').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-operations" data-menu="operations"><i class="bi bi-gear me-1"></i><span th:text="#{settings.menu.operations}">operations</span></a>
+                <a class="nav-link py-1 px-2 text-nowrap" href="#pane-screen" data-menu="screen"><i class="bi bi-display me-1"></i><span th:text="#{settings.menu.screen}">screen</span></a>
+                <a th:if="${about != null}" class="nav-link py-1 px-2 text-nowrap" href="#pane-info" data-menu="info"><i class="bi bi-info-circle me-1"></i><span th:text="#{settings.menu.info}">info</span></a>
+            </nav>
+        </div>
+        <div class="col-12 col-lg-10">
+<section th:if="${viewerAdmin}" id="pane-status" class="settings-pane" data-menu="status">
     <!-- ── 준비 상태 — FIRST_RUN_SETUP_DESIGN §6.5 ①, 실제 관리자에게만(GET /admin/readiness 가 카드로 바꾼다) ── -->
     <div th:if="${viewerAdmin}" id="readiness-card" hx-get="/admin/readiness" hx-trigger="load" hx-swap="outerHTML"></div>
-    <!-- ── 기동 설정 — FIRST_RUN_SETUP_DESIGN §7, 실제 관리자에게만(GET /admin/boot-settings) ── -->
-    <div th:if="${viewerAdmin}" id="boot-settings-card" hx-get="/admin/boot-settings" hx-trigger="load" hx-swap="outerHTML"></div>
 
+    <!--/* ── 앱 관리 (app-launcher) — 실제 관리자에게만(viewerAdmin: isAdmin 은 정식 인증에서 누구에게나 참이다).
+         업데이트 확인과 이 앱의 재시작을 런처에 요청한다. 브라우저는 이 앱의 /admin/update/** 만 부르고 런처 토큰은 나가지 않는다.
+         적용(새 버전으로 교체)은 /admin 「새 버전」 카드에 그대로 있다 — 여기서는 확인 결과와 그 카드로 가는 링크만. */-->
+    <div th:if="${viewerAdmin}" id="app-manage-card" class="card mb-4">
+        <div class="card-header d-flex align-items-center">
+            <i class="bi bi-arrow-repeat me-1"></i><span class="fw-semibold" th:text="#{settings.app-manage.title}">App management</span>
+            <span class="ms-2 small text-muted" th:text="#{settings.app-manage.subtitle}">through app-launcher</span>
+        </div>
+        <div class="card-body py-2 small">
+            <div class="d-flex align-items-center gap-3 flex-wrap">
+                <div><span th:text="#{settings.app-manage.current}">Current</span> <strong id="am-current">-</strong></div>
+                <div><span th:text="#{settings.app-manage.latest}">Latest</span> <strong id="am-latest">-</strong></div>
+                <div class="ms-auto d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="am-check" disabled>
+                        <i class="bi bi-cloud-arrow-down me-1"></i><span th:text="#{settings.app-manage.check}">Check for updates</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="am-restart" disabled>
+                        <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{settings.app-manage.restart}">Restart</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
+                <div id="am-state" class="text-muted" th:text="#{settings.app-manage.loading}">Loading…</div>
+                <!--/* 런처가 작업이 끝나기를 기다리는 재시작에만 보인다 */-->
+                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="am-restart-cancel">
+                    <i class="bi bi-x-circle me-1"></i><span th:text="#{settings.app-manage.restart-cancel}">Cancel restart</span>
+                </button>
+            </div>
+            <div id="am-last" class="mt-1 text-muted d-none"></div>
+            <div id="am-hint" class="mt-1 text-muted d-none"></div>
+            <!--/* 런처 접속 — 자동 등록의 진행·결과(LauncherConnection). 버튼은 등록을 지금 한 번 더 묻는다. */-->
+            <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
+                <div><span th:text="#{settings.app-manage.connection}">Launcher connection</span> : <span id="am-conn" class="text-muted">-</span></div>
+                <button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="am-connect" disabled>
+                    <i class="bi bi-plug me-1"></i><span th:text="#{settings.app-manage.connect}">Connect to launcher</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="mt-2 text-muted" th:utext="#{settings.app-manage.help}">help</div>
+        </div>
+    </div>
+</section>
+
+<section id="pane-llm" class="settings-pane" data-menu="llm">
+    <div th:replace="~{fragments/settings-group :: readonly}"></div>
+    <!-- ── LLM providers ─────────────────────────────────────────────────── -->
+    <div class="card mb-4">
+        <!--/* 컨텍스트 다시 탐지 버튼은 제목 줄 오른쪽 끝에 둔다(관리자만). 표 조각(#llm-providers)은 토글·재탐지 응답으로
+             통째로 바뀌므로 버튼을 그 바깥에 두어야 자리가 흔들리지 않는다 — 결과는 여전히 조각 안에 그려진다. */-->
+        <div class="card-header d-flex align-items-center">
+            <span class="fw-semibold" th:text="#{settings.group.llm}">LLM Routing</span>
+            <!--/* 프로바이더 추가(관리자) — 폼은 표 조각 안의 #provider-editor 에 열린다. LOCAL 만 추가할 수 있다(키를 화면에서 받지 않는다). */-->
+            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-auto py-0"
+                    hx-get="/admin/settings/provider/editor" hx-target="#provider-editor" hx-swap="innerHTML"
+                    th:title="#{settings.btn.provider-add.hint}">
+                <i class="bi bi-plus-lg me-1"></i><span th:text="#{settings.btn.provider-add}">Add provider</span>
+            </button>
+            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-2 py-0"
+                    hx-post="/admin/settings/context-window/reprobe"
+                    hx-target="#llm-providers" hx-swap="outerHTML"
+                    th:title="#{settings.btn.reprobe.hint}">
+                <i class="bi bi-arrow-repeat me-1"></i><span th:text="#{settings.btn.reprobe}">Re-detect context</span>
+            </button>
+            <!--/* 성능 측정(관리자) — 새 창(팝업)으로 연다. 창이 막히면 링크가 새 탭으로 열린다. */-->
+            <a th:if="${isAdmin}" href="/admin/settings/benchmark" target="model-benchmark" rel="noopener"
+               class="btn btn-sm btn-outline-secondary ms-2 py-0"
+               onclick="const w = window.open(this.href, 'model-benchmark', 'width=1280,height=860,resizable=yes,scrollbars=yes'); if (w) { w.focus(); return false; }"
+               th:title="#{settings.btn.benchmark.hint}">
+                <i class="bi bi-speedometer2 me-1"></i><span th:text="#{settings.btn.benchmark}">Benchmark</span>
+            </a>
+        </div>
+        <div class="card-body p-0">
+            <div th:replace="~{fragments/settings-providers :: providers(${settings.providers}, null)}"></div>
+            <div th:if="${viewerAdmin}" class="border-top px-3" hx-get="/admin/boot-settings?section=providers" hx-trigger="load" hx-swap="innerHTML"></div>
+            <!--/* 임베딩·리랭커 — LLM 라우터 밖의 서버. 위 프로바이더 표와 같은 모양(table-sm · 연한 머리글 · 같은 글자 크기)으로
+                 바로 아래에 둔다. 주소가 여럿이면(A,B) 주소마다 한 줄에 접속 상태 배지가 붙고, 배지는 GET /settings/llm-status 가
+                 id(embed-status-N · rerank-status-N)로 채운다. 주소 칸을 넓게, 기타 칸을 좁게. */-->
+            <div class="table-responsive border-top">
+                <table class="table table-sm mb-0 align-middle" style="table-layout: fixed; min-width: 720px;">
+                    <colgroup>
+                        <col style="width: 9%"/><col style="width: 20%"/><col style="width: 53%"/><col style="width: 18%"/>
+                    </colgroup>
+                    <thead class="table-light">
+                    <tr>
+                        <th class="ps-3 text-center" th:text="#{settings.endpoint.col.type}">Role</th>
+                        <th th:text="#{settings.endpoint.col.model}">Model</th>
+                        <th th:text="#{settings.endpoint.col.address}">Address</th>
+                        <th class="pe-3" th:text="#{settings.endpoint.col.extra}">Extra</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr>
+                        <td class="ps-3 text-center" th:text="#{settings.endpoint.type.embedding}">Embedding</td>
+                        <td class="text-break"><span th:replace="~{fragments/settings-providers :: auxModelName(${settings.embeddingModel}, ${settings.embeddingEndpoints}, 'embed-model', false)}"></span></td>
+                        <td>
+                            <div th:each="e, iter : ${settings.embeddingEndpoints}" class="text-break">
+                                <span th:text="${e.url}">http://localhost:1234/v1</span>
+                                <span th:replace="~{fragments/settings-providers :: auxStatus('embed-status-' + ${iter.index}, ${e.connection}, false)}"></span>
+                            </div>
+                        </td>
+                        <td class="pe-3"><span class="text-secondary" th:text="#{settings.item.embedding-dimensions}">Embedding dimensions</span>:
+                            <span th:text="${settings.embeddingDimensions}">1024</span></td>
+                    </tr>
+                    <tr>
+                        <td class="ps-3 text-center" th:text="#{settings.endpoint.type.reranker}">Reranker</td>
+                        <td class="text-break"><span th:replace="~{fragments/settings-providers :: auxModelName(${settings.rerankerModel}, ${settings.rerankerEndpoints}, 'rerank-model', false)}"></span></td>
+                        <td>
+                            <div th:each="e, iter : ${settings.rerankerEndpoints}" class="text-break">
+                                <span th:text="${e.url}">http://localhost:28095</span>
+                                <span th:replace="~{fragments/settings-providers :: auxStatus('rerank-status-' + ${iter.index}, ${e.connection}, false)}"></span>
+                            </div>
+                        </td>
+                        <td class="pe-3"></td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div th:if="${viewerAdmin}" class="border-top px-3" hx-get="/admin/boot-settings?section=embedding" hx-trigger="load" hx-swap="innerHTML"></div>
+        </div>
+        <!--/* 관리자는 위 묶음에서 보고 고친다 */-->
+        <div th:unless="${viewerAdmin}" class="card-footer small">
+            <div class="row g-2">
+                <div class="col-12 col-md-4">
+                    <span class="text-secondary" th:text="#{settings.item.default-routing-mode}">Routing mode</span>:
+                    <span class="font-monospace" th:text="${settings.defaultRoutingMode}">COST_FIRST</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <th:block th:each="group : ${settings.groupsIn('llm')}">
+        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
+    </th:block>
+
+    <!--/* ── 생각(추론) 수준 — 호출 지점별 (PLAN §6.29 ⑦) ──────────────────────────────────────────────
+         (파서 수준 주석 — 렌더 결과에 남지 않는다: 게스트의 페이지에 엔드포인트 경로가 새지 않게 한다)
+         관리자에게만 그린다(읽기까지 — 프로바이더 이름·창 크기·관측값이 드러난다). 내용은 /admin/settings/thinking 이 채운다:
+         그 경로가 /admin/** 이라 화면에서 감추는 것이 아니라 서버가 게스트·일반 사용자를 막는다. 페이지를 열 때 한 번,
+         그리고 창 재탐지가 끝났을 때(thinking-preview-stale) 다시 불러온다 — 창이 바뀌면 예산 숫자가 전부 바뀌기 때문이다. */-->
+    <div th:if="${isAdmin}" id="thinking-card" class="card mb-4"
+         hx-get="/admin/settings/thinking" hx-trigger="load, thinking-preview-stale from:body" hx-swap="outerHTML">
+        <!--/* 카드는 접힌 채로 시작한다 — 자리표시자도 접힌 카드와 같은 한 줄이라, 내용이 도착해도 화면이 출렁이지 않는다. */-->
+        <div class="card-header d-flex align-items-center flex-wrap gap-2 thinking-card-summary">
+            <i class="bi bi-chevron-right thinking-chevron"></i>
+            <i class="bi bi-lightbulb"></i>
+            <span class="fw-semibold" th:text="#{settings.thinking.title}">Thinking level per call site</span>
+            <span class="text-secondary small" th:text="#{settings.thinking.loading}">Loading…</span>
+        </div>
+    </div>
+</section>
+
+<section th:if="${viewerAdmin}" id="pane-vector" class="settings-pane" data-menu="vector">
+    <!--/* ── 벡터 DB — 관리자에게만. 기본은 앱에 든 sqlite-vec, 고르면 Chroma. 다른 저장소가 생기면 선택지와 그 저장소의 줄을 여기 더한다 ── */-->
+    <div th:if="${viewerAdmin}" id="vector-db-card" class="card mb-4">
+        <div class="card-header">
+            <span class="fw-semibold" th:text="#{settings.vector-db.title}">Vector DB</span>
+            <span class="ms-2 small text-muted" th:text="#{settings.vector-db.hint}">Where the vectors live</span>
+        </div>
+        <div class="card-body py-0 px-3" hx-get="/admin/boot-settings?section=vectorstore" hx-trigger="load" hx-swap="innerHTML"></div>
+    </div>
+</section>
+
+<section th:if="${!settings.groupsIn('search').isEmpty()}" id="pane-search" class="settings-pane" data-menu="search">
+    <div th:replace="~{fragments/settings-group :: readonly}"></div>
+    <th:block th:each="group : ${settings.groupsIn('search')}">
+        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
+    </th:block>
+</section>
+
+<section th:if="${!settings.groupsIn('documents').isEmpty()}" id="pane-documents" class="settings-pane" data-menu="documents">
+    <div th:replace="~{fragments/settings-group :: readonly}"></div>
+    <th:block th:each="group : ${settings.groupsIn('documents')}">
+        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
+    </th:block>
+</section>
+
+<section th:if="${!settings.groupsIn('security').isEmpty()}" id="pane-security" class="settings-pane" data-menu="security">
+    <div th:replace="~{fragments/settings-group :: readonly}"></div>
+    <th:block th:each="group : ${settings.groupsIn('security')}">
+        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
+    </th:block>
+</section>
+
+<section th:if="${!settings.groupsIn('operations').isEmpty()}" id="pane-operations" class="settings-pane" data-menu="operations">
+    <div th:replace="~{fragments/settings-group :: readonly}"></div>
+    <th:block th:each="group : ${settings.groupsIn('operations')}">
+        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
+    </th:block>
+</section>
+
+<section id="pane-screen" class="settings-pane" data-menu="screen">
     <!-- ── 화면 표시 — 이 브라우저에만 저장되고 누구나 바꾼다(아래 서버 설정과 달리 관리자 권한과 무관하다).
          적용·저장은 base.html 의 setChatFontSize(), 단계별 크기는 app.css '채팅 글자 크기'. ─────────────── -->
     <div class="card mb-4" id="display-settings">
@@ -102,167 +311,13 @@
         </div>
     </div>
 
-    <!-- ── 서버 설정 — 전 사용자 공통, 변경은 관리자만 ─────────────────────────── -->
-    <h6 class="fw-semibold mb-1" th:text="#{settings.server.title}">Server settings (LLM / RAG)</h6>
-    <p class="text-secondary small mb-3" th:text="#{settings.subtitle}">
-        View the effective configuration. Hot-editable items apply on the next search without a restart.
-    </p>
-
-    <!-- Guest / non-admin hint (management-only mode) -->
-    <div th:unless="${isAdmin}" class="alert alert-secondary py-2 small" role="alert">
-        <i class="bi bi-info-circle me-1"></i>
-        <span th:text="#{settings.readonly.hint}">Only administrators can change these values.</span>
-    </div>
-
-    <!-- ── LLM providers ─────────────────────────────────────────────────── -->
-    <div class="card mb-4">
-        <!--/* 컨텍스트 다시 탐지 버튼은 제목 줄 오른쪽 끝에 둔다(관리자만). 표 조각(#llm-providers)은 토글·재탐지 응답으로
-             통째로 바뀌므로 버튼을 그 바깥에 두어야 자리가 흔들리지 않는다 — 결과는 여전히 조각 안에 그려진다. */-->
-        <div class="card-header d-flex align-items-center">
-            <span class="fw-semibold" th:text="#{settings.group.llm}">LLM Routing</span>
-            <!--/* 프로바이더 추가(관리자) — 폼은 표 조각 안의 #provider-editor 에 열린다. LOCAL 만 추가할 수 있다(키를 화면에서 받지 않는다). */-->
-            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-auto py-0"
-                    hx-get="/admin/settings/provider/editor" hx-target="#provider-editor" hx-swap="innerHTML"
-                    th:title="#{settings.btn.provider-add.hint}">
-                <i class="bi bi-plus-lg me-1"></i><span th:text="#{settings.btn.provider-add}">Add provider</span>
-            </button>
-            <button th:if="${isAdmin}" type="button" class="btn btn-sm btn-outline-secondary ms-2 py-0"
-                    hx-post="/admin/settings/context-window/reprobe"
-                    hx-target="#llm-providers" hx-swap="outerHTML"
-                    th:title="#{settings.btn.reprobe.hint}">
-                <i class="bi bi-arrow-repeat me-1"></i><span th:text="#{settings.btn.reprobe}">Re-detect context</span>
-            </button>
-            <!--/* 성능 측정(관리자) — 새 창(팝업)으로 연다. 창이 막히면 링크가 새 탭으로 열린다. */-->
-            <a th:if="${isAdmin}" href="/admin/settings/benchmark" target="model-benchmark" rel="noopener"
-               class="btn btn-sm btn-outline-secondary ms-2 py-0"
-               onclick="const w = window.open(this.href, 'model-benchmark', 'width=1280,height=860,resizable=yes,scrollbars=yes'); if (w) { w.focus(); return false; }"
-               th:title="#{settings.btn.benchmark.hint}">
-                <i class="bi bi-speedometer2 me-1"></i><span th:text="#{settings.btn.benchmark}">Benchmark</span>
-            </a>
-        </div>
-        <div class="card-body p-0">
-            <div th:replace="~{fragments/settings-providers :: providers(${settings.providers}, null)}"></div>
-            <!--/* 임베딩·리랭커 — LLM 라우터 밖의 서버. 위 프로바이더 표와 같은 모양(table-sm · 연한 머리글 · 같은 글자 크기)으로
-                 바로 아래에 둔다. 주소가 여럿이면(A,B) 주소마다 한 줄에 접속 상태 배지가 붙고, 배지는 GET /settings/llm-status 가
-                 id(embed-status-N · rerank-status-N)로 채운다. 주소 칸을 넓게, 기타 칸을 좁게. */-->
-            <div class="table-responsive border-top">
-                <table class="table table-sm mb-0 align-middle" style="table-layout: fixed; min-width: 720px;">
-                    <colgroup>
-                        <col style="width: 9%"/><col style="width: 20%"/><col style="width: 53%"/><col style="width: 18%"/>
-                    </colgroup>
-                    <thead class="table-light">
-                    <tr>
-                        <th class="ps-3 text-center" th:text="#{settings.endpoint.col.type}">Role</th>
-                        <th th:text="#{settings.endpoint.col.model}">Model</th>
-                        <th th:text="#{settings.endpoint.col.address}">Address</th>
-                        <th class="pe-3" th:text="#{settings.endpoint.col.extra}">Extra</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    <tr>
-                        <td class="ps-3 text-center" th:text="#{settings.endpoint.type.embedding}">Embedding</td>
-                        <td class="text-break"><span th:replace="~{fragments/settings-providers :: auxModelName(${settings.embeddingModel}, ${settings.embeddingEndpoints}, 'embed-model', false)}"></span></td>
-                        <td>
-                            <div th:each="e, iter : ${settings.embeddingEndpoints}" class="text-break">
-                                <span th:text="${e.url}">http://localhost:1234/v1</span>
-                                <span th:replace="~{fragments/settings-providers :: auxStatus('embed-status-' + ${iter.index}, ${e.connection}, false)}"></span>
-                            </div>
-                        </td>
-                        <td class="pe-3"><span class="text-secondary" th:text="#{settings.item.embedding-dimensions}">Embedding dimensions</span>:
-                            <span th:text="${settings.embeddingDimensions}">1024</span></td>
-                    </tr>
-                    <tr>
-                        <td class="ps-3 text-center" th:text="#{settings.endpoint.type.reranker}">Reranker</td>
-                        <td class="text-break"><span th:replace="~{fragments/settings-providers :: auxModelName(${settings.rerankerModel}, ${settings.rerankerEndpoints}, 'rerank-model', false)}"></span></td>
-                        <td>
-                            <div th:each="e, iter : ${settings.rerankerEndpoints}" class="text-break">
-                                <span th:text="${e.url}">http://localhost:28095</span>
-                                <span th:replace="~{fragments/settings-providers :: auxStatus('rerank-status-' + ${iter.index}, ${e.connection}, false)}"></span>
-                            </div>
-                        </td>
-                        <td class="pe-3"></td>
-                    </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-        <div class="card-footer small">
-            <div class="row g-2">
-                <div class="col-12 col-md-4">
-                    <span class="text-secondary" th:text="#{settings.item.default-routing-mode}">Routing mode</span>:
-                    <span class="font-monospace" th:text="${settings.defaultRoutingMode}">COST_FIRST</span>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ── 편집 가능한 그룹 — LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 (SettingsService.buildView() 의 순서) ── -->
-    <th:block th:each="group : ${settings.editableGroups()}">
+    <div th:replace="~{fragments/settings-group :: readonly}"></div>
+    <th:block th:each="group : ${settings.groupsIn('screen')}">
         <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
     </th:block>
+</section>
 
-    <!--/* ── 생각(추론) 수준 — 호출 지점별 (PLAN §6.29 ⑦) ──────────────────────────────────────────────
-         (파서 수준 주석 — 렌더 결과에 남지 않는다: 게스트의 페이지에 엔드포인트 경로가 새지 않게 한다)
-         관리자에게만 그린다(읽기까지 — 프로바이더 이름·창 크기·관측값이 드러난다). 내용은 /admin/settings/thinking 이 채운다:
-         그 경로가 /admin/** 이라 화면에서 감추는 것이 아니라 서버가 게스트·일반 사용자를 막는다. 페이지를 열 때 한 번,
-         그리고 창 재탐지가 끝났을 때(thinking-preview-stale) 다시 불러온다 — 창이 바뀌면 예산 숫자가 전부 바뀌기 때문이다. */-->
-    <div th:if="${isAdmin}" id="thinking-card" class="card mb-4"
-         hx-get="/admin/settings/thinking" hx-trigger="load, thinking-preview-stale from:body" hx-swap="outerHTML">
-        <!--/* 카드는 접힌 채로 시작한다 — 자리표시자도 접힌 카드와 같은 한 줄이라, 내용이 도착해도 화면이 출렁이지 않는다. */-->
-        <div class="card-header d-flex align-items-center flex-wrap gap-2 thinking-card-summary">
-            <i class="bi bi-chevron-right thinking-chevron"></i>
-            <i class="bi bi-lightbulb"></i>
-            <span class="fw-semibold" th:text="#{settings.thinking.title}">Thinking level per call site</span>
-            <span class="text-secondary small" th:text="#{settings.thinking.loading}">Loading…</span>
-        </div>
-    </div>
-
-    <!-- ── 조회 전용 그룹 — 맨 뒤 ─────────────────────────────────────────── -->
-    <th:block th:each="group : ${settings.readOnlyGroups()}">
-        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
-    </th:block>
-
-    <!--/* ── 앱 관리 (app-launcher) — 실제 관리자에게만(viewerAdmin: isAdmin 은 정식 인증에서 누구에게나 참이다).
-         업데이트 확인과 이 앱의 재시작을 런처에 요청한다. 브라우저는 이 앱의 /admin/update/** 만 부르고 런처 토큰은 나가지 않는다.
-         적용(새 버전으로 교체)은 /admin 「새 버전」 카드에 그대로 있다 — 여기서는 확인 결과와 그 카드로 가는 링크만. */-->
-    <div th:if="${viewerAdmin}" id="app-manage-card" class="card mb-4">
-        <div class="card-header d-flex align-items-center">
-            <i class="bi bi-arrow-repeat me-1"></i><span class="fw-semibold" th:text="#{settings.app-manage.title}">App management</span>
-            <span class="ms-2 small text-muted" th:text="#{settings.app-manage.subtitle}">through app-launcher</span>
-        </div>
-        <div class="card-body py-2 small">
-            <div class="d-flex align-items-center gap-3 flex-wrap">
-                <div><span th:text="#{settings.app-manage.current}">Current</span> <strong id="am-current">-</strong></div>
-                <div><span th:text="#{settings.app-manage.latest}">Latest</span> <strong id="am-latest">-</strong></div>
-                <div class="ms-auto d-flex gap-2">
-                    <button type="button" class="btn btn-sm btn-outline-primary" id="am-check" disabled>
-                        <i class="bi bi-cloud-arrow-down me-1"></i><span th:text="#{settings.app-manage.check}">Check for updates</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-danger" id="am-restart" disabled>
-                        <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{settings.app-manage.restart}">Restart</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
-                    </button>
-                </div>
-            </div>
-            <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
-                <div id="am-state" class="text-muted" th:text="#{settings.app-manage.loading}">Loading…</div>
-                <!--/* 런처가 작업이 끝나기를 기다리는 재시작에만 보인다 */-->
-                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="am-restart-cancel">
-                    <i class="bi bi-x-circle me-1"></i><span th:text="#{settings.app-manage.restart-cancel}">Cancel restart</span>
-                </button>
-            </div>
-            <div id="am-last" class="mt-1 text-muted d-none"></div>
-            <div id="am-hint" class="mt-1 text-muted d-none"></div>
-            <!--/* 런처 접속 — 자동 등록의 진행·결과(LauncherConnection). 버튼은 등록을 지금 한 번 더 묻는다. */-->
-            <div class="mt-2 d-flex align-items-center gap-3 flex-wrap">
-                <div><span th:text="#{settings.app-manage.connection}">Launcher connection</span> : <span id="am-conn" class="text-muted">-</span></div>
-                <button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="am-connect" disabled>
-                    <i class="bi bi-plug me-1"></i><span th:text="#{settings.app-manage.connect}">Connect to launcher</span><i class="bi bi-lock-fill am-lock" aria-hidden="true"></i>
-                </button>
-            </div>
-            <div class="mt-2 text-muted" th:utext="#{settings.app-manage.help}">help</div>
-        </div>
-    </div>
-
+<section th:if="${about != null}" id="pane-info" class="settings-pane" data-menu="info">
     <!-- ── 정보 — 버전 · 빌드 시각 · 라이선스. 누구나 본다. 실행 환경(Java · Spring Boot)은 관리자에게만 ── -->
     <div th:if="${about != null}" id="about-card" class="card mb-4">
         <div class="card-header fw-semibold">
@@ -294,10 +349,68 @@
                     <span class="fw-semibold" th:text="#{settings.about.runtime}">Runtime</span> :
                     Java <span th:text="${about.javaVersion}">21</span> · Spring Boot <span th:text="${about.bootVersion}">4</span>
                 </div>
+                <!--/* 폴더의 실제 자리 — 서버의 폴더 구조라 실제 관리자에게만 */-->
+                <div class="col-12" th:if="${viewerAdmin and appPaths != null}" id="app-paths">
+                    <span class="fw-semibold" th:text="#{settings.about.paths}">Folders</span>
+                    <table class="table table-sm mb-0 mt-1">
+                        <tr th:each="e : ${appPaths}">
+                            <td class="text-nowrap pe-3" th:text="#{${e.key}}">Data</td>
+                            <td class="font-monospace text-break" th:text="${e.value}">/home/me/.rag-agent/data</td>
+                        </tr>
+                    </table>
+                    <div th:if="${oldLayout}" class="text-secondary" th:text="#{settings.paths.old-layout}">Backups and logs are inside the data folder.</div>
+                </div>
             </div>
         </div>
     </div>
+</section>
+        </div>
     </div>
+
+<!--/* 메뉴 — 주소의 #pane-… 이나 화면 안의 자리(#vector-db-card 처럼 다른 화면이 거는 링크)가 든 칸을 연다. 없으면 이 탭에서 마지막에 본 메뉴,
+     그것도 없으면 관리자는 상태, 아니면 LLM 이다. 칸을 그린 바로 뒤에서 실행해 전부 보였다 사라지는 깜빡임이 없다. */-->
+<script>
+    (function () {
+        const KEY = 'settings-menu';
+        const links = Array.from(document.querySelectorAll('#settings-menu [data-menu]'));
+        const panes = Array.from(document.querySelectorAll('.settings-pane'));
+        const known = name => panes.some(p => p.dataset.menu === name);
+
+        function show(name) {
+            panes.forEach(p => p.classList.toggle('d-none', p.dataset.menu !== name));
+            links.forEach(a => {
+                const on = a.dataset.menu === name;
+                a.classList.toggle('active', on);
+                if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+            });
+            try { sessionStorage.setItem(KEY, name); } catch (e) { /* 저장을 막은 브라우저 */ }
+        }
+
+        /** 주소가 가리키는 칸을 연다. @return 가리키는 것이 없으면 false */
+        function follow() {
+            const target = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+            const pane = target && target.closest('.settings-pane');
+            if (!pane) return false;
+            show(pane.dataset.menu);
+            if (target !== pane) target.scrollIntoView({ block: 'start' });
+            return true;
+        }
+
+        let last = null;
+        try { last = sessionStorage.getItem(KEY); } catch (e) { /* 위와 같다 */ }
+        show(known(last) ? last : document.getElementById('settings-menu').dataset.first);
+        follow();
+        window.addEventListener('hashchange', follow);
+        document.getElementById('settings-menu').addEventListener('click', e => {
+            const a = e.target.closest('[data-menu]');
+            if (!a) return;
+            e.preventDefault();                       // 칸의 맨 위로 튀지 않게 — 주소만 바꾼다
+            history.replaceState(null, '', a.getAttribute('href'));
+            show(a.dataset.menu);
+            window.scrollTo(0, 0);
+        });
+    })();
+</script>
 
 <!-- 화면 표시 — 고르는 즉시 적용하고 이 브라우저에 저장한다. 쓰는 함수(getChatFontSize/setChatFontSize)는 base.html 의
      스크립트에 있는데 그 블록이 이 콘텐츠보다 뒤에 오므로 DOMContentLoaded 에서 시작한다. -->
@@ -732,7 +845,6 @@
 </script>
 
 </section>
-
 
 
 </body>

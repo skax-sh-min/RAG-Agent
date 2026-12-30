@@ -365,7 +365,7 @@ public class DocumentLoaderService {
             Pattern.CASE_INSENSITIVE);
 
     private List<Document> loadText(Path filePath) throws IOException {
-        String content = TextFiles.read(filePath);
+        String content = TextFiles.content(filePath);
         String lower = filePath.getFileName().toString().toLowerCase();
         if (lower.endsWith(".md")) {
             List<Document> sections = splitMarkdownBySections(preprocessMarkdown(content), false);

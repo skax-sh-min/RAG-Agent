@@ -79,7 +79,7 @@ class SetupSmallPartsTest {
         Path file = Files.createFile(dir.resolve("not-a-dir"));
         assertThatThrownBy(() -> com.example.ragagent.config.DataSourceConfigAccess.verify(file.resolve("data")))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("데이터 폴더에 쓸 수 없습니다").hasMessageContaining("DATA_DIR");
+                .hasMessageContaining("데이터 폴더에 쓸 수 없습니다").hasMessageContaining("RAG_AGENT_HOME");
     }
 
     @Test

@@ -73,7 +73,7 @@ The built JAR is generated at `target/rag-agent-*.jar`.
 
 ### Local Run
 
-> **Vector store backend** — defaults to ChromaDB. Set `VECTORSTORE_TYPE=sqlite-vec` to store vectors in the SQLite file instead and **skip the "Start Chroma" step** below (the `vec0` native extension is bundled in the jar — Windows x64, macOS arm64/x64, Linux x64/arm64 on glibc; other platforms, Docker/Alpine: provide your own, see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md)). For a fully offline, no-Docker setup (sqlite-vec + local llama-server), see [OPERATOR_MANUAL.md §4.5](docs/OPERATOR_MANUAL.md#45-폐쇄망air-gapped--노-도커-실행).
+> **Vector store backend** — defaults to sqlite-vec: vectors are stored in the SQLite file, so **skip the "Start Chroma" step** below. Set `VECTORSTORE_TYPE=chroma` (or choose it in the "Vector DB" card of `/settings`) to use a ChromaDB server instead (the `vec0` native extension is bundled in the jar — Windows x64, macOS arm64/x64, Linux x64/arm64 on glibc; other platforms, Docker/Alpine: provide your own, see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md)). For a fully offline, no-Docker setup (sqlite-vec + local llama-server), see [OPERATOR_MANUAL.md §4.5](docs/OPERATOR_MANUAL.md#45-폐쇄망air-gapped--노-도커-실행).
 
 > **Chroma version — v2 API required.** Spring AI 2.1's `ChromaApi` calls only `/api/v2/tenants/{tenant}/databases/{database}/…`, and tenants/databases don't exist in Chroma's v1 API, so a v1-era server (0.5.x and earlier) is **not** compatible. The commands below and `docker-compose.yml` pin `chromadb/chroma:1.0.21` rather than `:latest`, since Chroma has changed its HTTP API across major versions before. Bump the pin deliberately, not implicitly.
 
@@ -154,21 +154,21 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `SERVER_PORT` | — | `8080` | Port the application listens on. Change only on conflict with another local service |
-| `AUTH_ENABLED` | — | `true` | Spring Security form login on/off (`app.auth.enabled`). `false` = no-login deployment: CSRF off, stateless sessions, `NoAuthAutoLoginFilter` injects a guest/admin identity and redirects to `/setup` until an admin exists — see [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) |
+| `AUTH_ENABLED` | — | `false` | Spring Security form login on/off (`app.auth.enabled`). The default, together with `AUTH_MANAGEMENT_ONLY=true` below, asks for a login only for administration. `false` = no-login deployment: CSRF off, stateless sessions, `NoAuthAutoLoginFilter` injects a guest/admin identity and redirects to `/setup` until an admin exists — see [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) |
 | `AUTH_SETUP_TOKEN` | — | none (the app makes one) | Your own setup code for the first-run wizard at `/setup` (`app.auth.setup-token`, **32+ characters**). Unset or shorter: the app creates a code, prints it in the console and keeps it in `{DATA_DIR}/setup-code.txt` until an administrator exists |
-| `AUTH_MANAGEMENT_ONLY` | — | `false` | Only meaningful with `AUTH_ENABLED=false` (`app.auth.management-only`). Chat and browsing stay guest-open while `/admin/**` and the document-write routes require a real login (gated `hasRole("ADMIN")`, not merely authenticated) |
-| `AUTH_GUEST_IDENTITY` | — | `shared` | How a no-auth visitor gets a `userId` (`app.auth.guest-identity`): `shared` (one guest for everyone, the pre-existing behavior) / `ip` / `cookie` / `hybrid` (recommended — long-lived `rag_visitor` cookie, IP otherwise). An unknown or blank value normalizes back to `shared` |
-| `LOCAL_LLM_URL` | to use this provider ✅ | none | `providers[1]` (`local`) endpoint (also used as embedding fallback, which is not gated by G3 below). **If unset or blank, this provider is disabled entirely** — no longer silently falls back to `http://localhost:1234/v1`. If set, startup calls `GET {URL}/models` to confirm it's reachable and the configured model is in the response — a missing or ambiguous model **stops startup**, an unreachable server starts circuit-broken and is used once it answers (G3, see [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성)) |
+| `AUTH_MANAGEMENT_ONLY` | — | `true` | Only meaningful with `AUTH_ENABLED=false` (`app.auth.management-only`). Chat and browsing stay guest-open while `/admin/**` and the document-write routes require a real login (gated `hasRole("ADMIN")`, not merely authenticated) |
+| `AUTH_GUEST_IDENTITY` | — | `hybrid` | How a no-auth visitor gets a `userId` (`app.auth.guest-identity`): `shared` (one guest for everyone) / `ip` / `cookie` / `hybrid` (default, recommended — long-lived `rag_visitor` cookie, IP otherwise). An unknown or blank value normalizes back to `shared` |
+| `LOCAL_LLM_URL` | — | `http://localhost:8090/v1` | `providers[1]` (`local`) endpoint. Startup calls `GET {URL}/models` to confirm it's reachable and the configured model is in the response — a missing or ambiguous model **stops startup**, an unreachable server starts circuit-broken and is used once it answers (G3, see [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성)). **An empty value turns this provider off** — see [how to turn off a server that has a default address](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기) |
 | `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API key. **Optional for local endpoints** (llama-server needs none) — as long as `LOCAL_LLM_URL` is set, the provider is kept even when the key is blank (`no-key` is substituted) |
-| `LOCAL_LLM_MODEL` | — | `google/gemma-4-e4b` | `providers[1]` model name — the id from the server's `/v1/models`, **or any part of it that no other model there shares** (e.g. `gemma-4-e4b` when LM Studio reports `google/gemma-4-e4b`; case-insensitive). G3 resolves it to the server's full id at startup and that is what every request carries |
+| `LOCAL_LLM_MODEL` | — | `gemma-4-e2b` | `providers[1]` model name — the id from the server's `/v1/models`, **or any part of it that no other model there shares** (e.g. `gemma-4-e4b` when LM Studio reports `google/gemma-4-e4b`; case-insensitive). G3 resolves it to the server's full id at startup and that is what every request carries |
 | `LOCAL_LLM_TYPE` | — | `BOTH` | `providers[1]` task type (`app.llm.providers[1].type`): `MICRO_TEXT`/`LIGHT_TEXT`/`TEXT`/`VISION`/`LIGHT_BOTH`/`BOTH`. `BOTH` handles everything. The three text types form a ladder (`MICRO_TEXT` ⊂ `LIGHT_TEXT` ⊂ `TEXT`), so `TEXT` still takes every text chore (keywords, summaries, MD correction…) — it only drops Vision, which is a separate axis. Prefer leaving a text-only model at `BOTH`: one failed Vision call is remembered and only image work is skipped afterwards |
-| `LOCAL_LLM_URL_2` | to use this provider ✅ | none | `providers[2]` (`local-2`) endpoint — a second local LLM instance registered with the same role/priority as `providers[1]` (`local`), so requests are load-balanced least-in-flight across the two (see [OPERATOR_MANUAL.md §5.4 Example 5/7](docs/OPERATOR_MANUAL.md)). **If unset or blank, this provider is disabled entirely** (zero regression — `local` alone handles everything, same as before this tier existed). **If set, startup verifies it via `GET {URL}/models`** (G3): a missing or ambiguous model name **stops startup**; an unreachable server does not — it starts circuit-broken and is used once it answers |
+| `LOCAL_LLM_URL_2` | — | `http://localhost:1234/v1` | `providers[2]` (`local-2`) endpoint — a second local LLM instance registered with the same role/priority as `providers[1]` (`local`), so requests are load-balanced least-in-flight across the two (see [OPERATOR_MANUAL.md §5.4 Example 5/7](docs/OPERATOR_MANUAL.md)). **An empty value turns this provider off** and `local` handles everything ([how](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기)). If you point `LOCAL_LLM_URL` at port 1234, change or turn off this one too, or the same server is registered twice. **Startup verifies it via `GET {URL}/models`** (G3): a missing or ambiguous model name **stops startup**; an unreachable server does not — it starts circuit-broken and is used once it answers |
 | `LOCAL_LLM_KEY_2` | — | `no-key` | `providers[2]` API key (local endpoints ignore it; `no-key` substituted when blank — no longer inherits `LOCAL_LLM_KEY`) |
-| `LOCAL_LLM_MODEL_2` | — | falls back to `LOCAL_LLM_MODEL` | `providers[2]` model name — usually the same model as `providers[1]`, replicated on a second server |
+| `LOCAL_LLM_MODEL_2` | — | falls back to `LOCAL_LLM_MODEL` (`gemma-4-e2b` if neither is set) | `providers[2]` model name — usually the same model as `providers[1]`, replicated on a second server |
 | `LOCAL_LLM_TYPE_2` | — | `BOTH` | `providers[2]` task type (`app.llm.providers[2].type`). Same value set as `LOCAL_LLM_TYPE`; usually `BOTH` |
 | `LOCAL_FAST_LLM_URL` | to use this provider ✅ | none | §6.21 task-tier offload — `providers[0]` (`local-fast`) endpoint. **If unset or blank, this provider is disabled entirely** — `MICRO_TEXT` chores are then absorbed by `local`, except the conversation summary, which is skipped instead (chat falls back to raw history). **If set, startup verifies it via `GET {URL}/models`** (G3): a missing or ambiguous model name **stops startup**; an unreachable server does not — it starts circuit-broken and is used once it answers — see [OPERATOR_MANUAL.md §5.4 Example 6](docs/OPERATOR_MANUAL.md) |
 | `LOCAL_FAST_LLM_KEY` | — | `no-key` | `providers[0]` API key. Optional for local endpoints, same as `LOCAL_LLM_KEY` |
-| `LOCAL_FAST_LLM_MODEL` | — | `Qwen3.5-0.8B-Q4_K_M.gguf` | `providers[0]` model name |
+| `LOCAL_FAST_LLM_MODEL` | with `LOCAL_FAST_LLM_URL` ✅ | none | `providers[0]` model name (e.g. `Qwen3.5-0.8B-Q4_K_M.gguf`) |
 | `LLM_ROUTING_MODE` | — | `COST_FIRST` | Default routing mode (`app.llm.default-routing-mode`). Air-gapped / local-only: set `LOCAL_ONLY` to block all external provider calls — this also hides the routing-strategy dropdown in the chat sidebar entirely, since every mode would resolve to the same provider |
 | `LLM_DEFAULT_PROVIDER_CONCURRENCY` | — | `3` | Query-path per-provider concurrency gate (`app.llm.default-provider-concurrency`) — the app never sends more concurrent requests to one provider than this (match the LLM server's real `--parallel` value). Per-provider override: `app.llm.providers[N].concurrency` |
 | `LLM_PERMIT_WAIT_TIMEOUT_SECONDS` | — | `60` | Max wait for a concurrency slot before failing fast with HTTP 429 + `Retry-After` (`app.llm.permit-wait-timeout-seconds`) instead of hanging until the read timeout. Indexing/background LLM calls are not subject to this cap |
@@ -182,18 +182,20 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `OPENAI_API_KEY` | — | — | Required for OpenAI providers. Providers auto-disabled at startup if unset |
 | `GEMINI_API_KEY1` / `GEMINI_API_KEY2` | — | — | Required for Gemini providers (one key per NORMAL/PREMIUM pair — see [OPERATOR_MANUAL.md §5](docs/OPERATOR_MANUAL.md#5-llm-프로바이더-설정)). Providers auto-disabled at startup if unset |
 | `GEMINI_MODEL` | — | `gemini-3.5-flash-lite` | Overrides the model for both Gemini NORMAL-tier providers (`providers[3]` gemini-flash-lite, `providers[4]` gemini-flash). They are a load-balancing pair — same model by default, same priority, one API key each — so this one var moves both; to run two different models, set each `providers[N].model` in `application.properties` instead |
-| `EMBED_BASE_URLS` | — | `LOCAL_LLM_URL` | Embedding endpoint(s), `,`-separated (**`,` recommended** - `;` is also accepted but breaks the run scripts that read `.env` with the shell; `A,B,C` = replicas of the same model/dimension: balanced least-in-flight, an unreachable one is skipped for 30s). Falls back to `LOCAL_LLM_URL` if unset (legacy single-address name `EMBED_BASE_URL` is still read) |
+| `EMBED_BASE_URLS` | — | `http://localhost:28091/v1` | Embedding endpoint(s), `,`-separated (**`,` recommended** - `;` is also accepted but breaks the run scripts that read `.env` with the shell; `A,B,C` = replicas of the same model/dimension: balanced least-in-flight, an unreachable one is skipped for 30s). Independent of `LOCAL_LLM_URL` (legacy single-address name `EMBED_BASE_URL` is still read) |
 | `EMBED_API_KEY` | — | `LOCAL_LLM_KEY` | Embedding API key. Falls back to `LOCAL_LLM_KEY` if unset |
-| `EMBED_MODEL` | — | `text-embedding-nomic-embed-text-v1.5` | Embedding model name |
-| `EMBED_DIMENSIONS` | sqlite-vec only | — | Embedding model's real output dimension (`app.embedding.dimensions`). Required for `sqlite-vec` (baked into the `vec0` DDL — must match the model: nomic=768, bge-m3=1024). Ignored by chroma |
+| `EMBED_MODEL` | — | `bge-m3` | Embedding model name |
+| `EMBED_DIMENSIONS` | with another model | `1024` | Embedding model's real output dimension (`app.embedding.dimensions`). Required for `sqlite-vec` (baked into the `vec0` DDL — must match the model: nomic=768, bge-m3=1024). Ignored by chroma |
 | `EMBED_USAGE_FALLBACK_ENABLED` | — | `true` | When the embedding server doesn't report token usage, approximate input tokens as chars/4 for the `/llm-usage` dashboard instead of recording 0 |
 | `EMBED_MAX_CHUNK_CHARS` | — | `0` (off) | Hard per-chunk character ceiling to fit the embedding server's batch/token limit. Set (e.g. `450`) when you hit `input (N tokens) is too large ... (batch size: 512)`; oversized chunks are force-split at line boundaries. Prefer raising the server batch (`llama-server -b/-ub`) first — see [OPERATOR_MANUAL §8](docs/OPERATOR_MANUAL.md#8-문제-해결) |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — parallel sub-batch embeds within one document's indexing (`1` = serial, default → zero regression). Set to ~(endpoints × per-endpoint parallel) to fill the E1 endpoints from a single large file |
-| `VECTORSTORE_TYPE` | — | `chroma` | Vector store backend — `chroma` or `sqlite-vec` |
+| `VECTORSTORE_TYPE` | — | `sqlite-vec` | Vector store backend — `chroma` or `sqlite-vec` |
 | `SQLITE_VEC_EXTENSION_PATH` | — | — | sqlite-vec only, optional — path to your own `vec0` loadable extension (always wins). Blank = the extension bundled in the jar (version = `sqlite-vec.version` in `pom.xml`; the build downloads and checksum-verifies it). Required for Docker/Alpine, unsupported platforms, or a jar built with `-Dsqlite-vec.skip=true` |
 | `CHROMA_HOST` | — | `http://localhost` | Chroma server host (chroma backend) |
 | `CHROMA_PORT` | — | `8001` | Chroma server port (chroma backend) |
-| `DATA_DIR` | — | `./data` | Storage path for documents, registry, and SQLite DB |
+| `RAG_AGENT_HOME` | — | `~/.rag-agent` | Home folder of the app, split by purpose: `data/` (what must not be lost - back this up), `backup/`, `logs/`, `cache/`. Set an absolute path for a service account. Data still in `./data` keeps being opened from there until you run `java -jar rag-agent.jar --move-home` - see [APP_HOME_DESIGN.md](docs/design/APP_HOME_DESIGN.md) |
+| `DATA_DIR` | — | `{home}/data` | Documents, registry and SQLite DB. Set alone, backups and logs stay inside it (the old layout). One folder can be used by one running app only |
+| `BACKUP_DIR` / `LOG_DIR` | — | `{home}/backup` / `{home}/logs` | DB backups and originals of deleted documents / application log (`rag-agent.log`, off with `LOG_FILE_ENABLED=false`) and audit log |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | The server's clock for people: log timestamps (with date and offset), the audit log's daily split, the DB backup schedule and backup file names. Stored and API times are UTC regardless, and the JVM/container time zone (`TZ`) is never read |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (unlimited) | Deployment-wide storage cap; accepts `20GB`/`500MB`, a bare number is bytes. Measures `documents` + `converted` + `images` under `DATA_DIR` — indexing's converted Markdown and extracted images, not just the uploaded originals. Over it, an upload is refused with 413 `RAG-UP-002`. Excludes `documents/backup/` (see below), so deleting a document really does free space — see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md#업로드-크기-제한) |
 | `BACKUP_RETENTION_DAYS` | — | `30` | Retention for `documents/backup/`, where deleting a document archives its original. `0` = no age limit |
@@ -214,10 +216,10 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | Folder-sync requests per minute |
 | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` requests per minute |
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | Default for every other path |
-| `AUDIT_ENABLED` | `true` | Write audit events to `data/audit/audit.log` (`app.audit.*`) |
+| `AUDIT_ENABLED` | `true` | Write audit events to `{home}/logs/audit/audit.log` (`app.audit.*`) |
 | `AUDIT_MAX_FILE_SIZE` | `10MB` | Rolling size threshold — also the Logback `AUDIT_FILE` appender's rollover trigger |
 | `AUDIT_MAX_HISTORY_DAYS` | `7` | Retention for compressed audit files |
-| `AUDIT_TOTAL_SIZE_CAP` | `100MB` | Total size cap for `data/audit/` |
+| `AUDIT_TOTAL_SIZE_CAP` | `100MB` | Total size cap for the audit log folder |
 
 ### RAG Tuning
 
@@ -236,7 +238,7 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `SEARCH_RETRY_ESCALATE` | `true` | true/false | Escalate on each **re-search** — one flag, two axes: candidate pool `round(topK × (1 + 0.5 × re-searches))` capped `×3`, **and** the final cut `topK + re-searches` (applied only when the verification call has room for it). Growing the pool alone only changes which documents compete for the same topK slots, so evidence sitting just past the cut stays out on every attempt. A retry also **evicts** up to a third of the previous cut — chunks the evaluator reported not using, from the bottom of the ranking — which is why the pool no longer has to double |
 | `SEARCH_RERANK_ENABLED` | `false` | true/false | LLM reranking stage after RRF (adds 1 LLM call/turn) |
 | `SEARCH_CANDIDATE_MULTIPLIER` | `3` | 2 ~ 5 | Candidate pool size for the LLM reranker — `topK × N` |
-| `RERANK_BASE_URLS` | _(empty = off)_ | URL(s) | Cross-encoder reranker server(s), `,`-separated for replicas (**`,` recommended**; least-in-flight, an unreachable one is skipped for 30s; legacy `RERANK_BASE_URL` still read) (`llama-server --reranking`, e.g. `http://localhost:28095`). When set, `SEARCH_TOP_K × 2` candidates are reranked by score and the final cut is `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` (derived, read-only in /settings - 20 candidates and a cut of 7 at the default 10). Replaces the LLM reranker |
+| `RERANK_BASE_URLS` | `http://localhost:28095` | URL(s) | Cross-encoder reranker server(s), `,`-separated for replicas (**`,` recommended**; least-in-flight, an unreachable one is skipped for 30s; legacy `RERANK_BASE_URL` still read) (`llama-server --reranking`). An empty value turns it off ([how](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기)). When on, `SEARCH_TOP_K × 2` candidates are reranked by score and the final cut is `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` (derived, read-only in /settings - 20 candidates and a cut of 7 at the default 10). Replaces the LLM reranker |
 | `RERANK_API_KEY` | _(empty)_ | secret | Optional. Sent as `Authorization: Bearer <key>` to the reranker (like `EMBED_API_KEY` for the embedding server); blank = no header |
 | `RERANK_MODEL` | `bge-reranker-v2-m3` | name | `model` field of the rerank request |
 | `RERANK_TIMEOUT_SECONDS` | `15` | seconds | Read timeout of one rerank call (`RERANK_CONNECT_TIMEOUT_SECONDS` 5, `RERANK_MAX_CONCURRENT` 2) |
@@ -276,11 +278,15 @@ For a **Direct turn** (§10.13) the ceiling comes from the provider's context wi
 Local LLM (LM Studio, Ollama, etc.):
 ```env
 EMBED_BASE_URLS=http://localhost:1234/v1
-EMBED_MODEL=text-embedding-nomic-embed-text-v1.5
+EMBED_MODEL=bge-m3
+# must match the embedding model
+EMBED_DIMENSIONS=1024
 LOCAL_LLM_URL=http://localhost:1234/v1
 # LOCAL_LLM_KEY is optional for local endpoints (no-key substituted when blank)
 LOCAL_LLM_KEY=
-LOCAL_LLM_MODEL=google/gemma-4-e4b
+LOCAL_LLM_MODEL=gemma-4-e2b
+# local-2 defaults to port 1234 too, so turn it off (on Windows see OPERATOR_MANUAL §5.2)
+LOCAL_LLM_URL_2=
 ```
 
 See [OPERATOR_MANUAL.md §5](docs/OPERATOR_MANUAL.md#5-llm-프로바이더-설정) for multi-provider configuration (Gemini, OpenAI, local + external hybrid).

@@ -63,7 +63,7 @@
 | 1 | 설치 확인 코드 | 콘솔이나 `setup-code.txt` 의 코드 | 앱이 만든다. `AUTH_SETUP_TOKEN` 이 있으면 그 값 | 관리자를 만들면 지운다 | 관리자가 없는 동안에는 먼저 들어온 사람이 관리자가 된다 |
 | 2 | 관리자 계정 | 이메일 · 이름(선택) · 비밀번호 · 확인 | — | `users` | 지금 `/setup` 규칙 그대로(10~72자, 영문·숫자·기호) |
 | 3 | 접속 방식 | 로그인 필수 / 관리 기능만 로그인 / 로그인 없음 | 로그인 필수 — 나중에 관리자가 설정 화면에서 바꿀 수 있다(§7) | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` | 보안 경계이고, 필터 체인이 기동 때 굳는다 |
-| 3-1 | 방문자 구분 (로그인 없는 두 방식에서만) | 모두 한 사람 / 브라우저마다 | 브라우저마다(`hybrid`) | `AUTH_GUEST_IDENTITY` | 속성 기본값 `shared` 는 게스트 모두가 같은 대화 목록을 본다. 나중에 바꾸면 이전 게스트 대화가 주인을 잃는다 |
+| 3-1 | 방문자 구분 (로그인 없는 두 방식에서만) | 모두 한 사람 / 브라우저마다 | 브라우저마다(`hybrid`) | `AUTH_GUEST_IDENTITY` | `shared` 는 게스트 모두가 같은 대화 목록을 본다. 나중에 바꾸면 이전 게스트 대화가 주인을 잃는다 |
 | 4 | 프록시 뒤인가 | 감지 결과를 확인(바꿀 수 있음) | 마법사 요청에서 감지 — 프록시 헤더가 있는가 | `TRUST_FORWARDED_FOR` | 틀리면 요청 제한·게스트 구분이 어긋난다 — 프록시 뒤인데 끄면 모든 방문자가 프록시 주소 하나로 보이고, 프록시가 없는데 켜면 방문자가 IP 를 꾸밀 수 있다 |
 
 4번의 감지 규칙: `X-Forwarded-For` 가 있고 바로 앞 주소가 사설·루프백이면 프록시 뒤로 보고 신뢰 켬을 제안한다. 없으면 끔이다([PITFALLS](../PITFALLS.md#securityclientipresolverjava)).
@@ -87,7 +87,7 @@
 - sqlite-vec: `VecExtension.extractTo()` 뒤 메모리 DB 에서 `SELECT vec_version()`.
 - Chroma: `/api/v2/heartbeat`.
 
-새 설치에서는 7번이 `VECTORSTORE_TYPE` 을 **언제나 명시적으로** 저장한다. 속성 기본값(`chroma`)은 바꾸지 않는다 — 기본값에 기대는 기존 Chroma 배포가 빈 sqlite-vec 로 넘어가면 안 되기 때문이다.
+새 설치에서는 7번이 `VECTORSTORE_TYPE` 을 **언제나 명시적으로** 저장한다. 속성 기본값은 2026-12-30 에 `chroma` 에서 `sqlite-vec` 로 바꿨다. 기본값에 기대는 기존 Chroma 배포가 빈 sqlite-vec 로 넘어가지 않게, 저장소를 정하지 않았고 색인한 문서가 있는데 sqlite-vec 의 청크가 없는 DB 는 계속 `chroma` 로 띄우고 로그로 알린다(`BootConfigEnvironmentPostProcessor`).
 
 ### 4.4 묻지 않는 것
 
@@ -96,7 +96,7 @@
 | 빠른 보조 모델(MICRO_TEXT) · 복제본 서버 · 원격 프로바이더 추가 | 없어도 답변은 된다. `/settings` LLM 라우팅 표 |
 | 리랭커 | 없으면 RRF 순서로 자른다(지금 기본). LLM 라우팅 카드 아래 표 |
 | 그림 설명(Vision) · OCR(tessdata) | 없으면 그 기능만 빠진다. 업로드 화면은 이미 그림 설명 체크박스를 끈다(`imageDescriptionAvailable`) |
-| 시간대(`APP_TIME_ZONE`) | 기본 `Asia/Seoul`. 운영 카드 |
+| 시간대(`APP_TIME_ZONE`) | 기본 `Asia/Seoul`. 로그 카드 |
 | 백업 일정·보존 · 업로드 상한 · 요청 제한 · 감사 로그 | 기본값이 곧 운영값이다 |
 | MCP · Agent | 기본 꺼짐. 켜는 순간 따로 판단할 일이다 |
 | 런처 연결 | `/settings` 「앱 관리」에 이미 있다 |
@@ -145,7 +145,7 @@
 |---|---|---|
 | `LlmConfig.primaryChatModel()` | 프로바이더 0개면 `IllegalStateException` | "미설정" 모델을 돌려준다 — 부르면 `FeatureNotConfiguredException(LLM)` |
 | `LlmRouter` 의 고르기 | 후보가 없으면 `LlmProviderExhaustedException` → 화면에는 "AI 서버가 일시적으로 응답하지 않아…" | **후보가 처음부터 0개**면 `FeatureNotConfiguredException`, 후보가 있었는데 모두 차단·실패했으면 지금처럼 소진 — "설정 안 됨"과 "장애"를 가른다 |
-| 임베딩 주소 | 마지막 대체값 `http://localhost:1234/v1` | 대체값을 없앤다(`${EMBED_BASE_URLS:${EMBED_BASE_URL:${LOCAL_LLM_URL:}}}`). 비면 "미설정" 임베딩 모델(D6) |
+| 임베딩 주소 | 마지막 대체값 `http://localhost:1234/v1` | 대체값을 없앤다(`${EMBED_BASE_URLS:${EMBED_BASE_URL:${LOCAL_LLM_URL:}}}`). 비면 "미설정" 임베딩 모델(D6). 「구현:」 2026-12-30 부터 기본 주소가 있다 — 임베딩 `http://localhost:28091/v1`, 로컬 LLM `http://localhost:8090/v1` · `http://localhost:1234/v1`, 리랭커 `http://localhost:28095`. 정하지 않은 배포는 "설정 필요"가 아니라 "연결 안 됨"으로 보인다 |
 | 화면에서 넣은 LOCAL 프로바이더(`ProviderCatalog`) | 기동 때 검증이 **어떤 이유로든** 실패하면 properties 정의로 되돌린다 — LLM 서버를 앱보다 늦게 켜면 다음 재시작까지 채팅이 안 된다 | **닿지 않음**은 차단된 채 등록한다(복제본 예외와 같은 처리 — 서버가 뜨면 저절로 쓴다). **모델 없음·모호함**만 되돌린다 |
 | sqlite-vec 차원 없음 | `resolveDimension()` 이 던져 기동 실패 | 표를 만들지 않고 벡터 저장소를 "설정 필요"로 둔다 |
 | sqlite-vec 확장 로드 실패 | 모든 커넥션의 init SQL 이 실패 → DB 전체 불통 → 기동 실패 | 기동 때 따로 한 번 로드해 보고, 실패하면 **확장 없이** 풀을 만들고 사유를 남긴다. 벡터 기능만 "연결 안 됨: 확장을 올리지 못함" |
@@ -409,8 +409,8 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | LLM 프로바이더(주소·모델·추가·삭제) | LLM 라우팅 표 — 지금 그대로 |
 | 원격 API 키 | LLM 라우팅 표의 키 칸(D1) |
 | 임베딩 · 리랭커의 주소·모델 | LLM 라우팅 카드 아래 표(지금 주소별 상태 배지가 있는 곳) |
-| 벡터 저장소 | 인덱싱 카드 — 첫 문서 뒤에는 "전체 재인덱싱이 필요합니다" 확인을 받는다 |
-| 시간대 · 백업 일정 | 운영 카드 |
+| 벡터 저장소 | 벡터 DB 카드(LLM 라우팅 아래) — 첫 문서 뒤에는 "전체 재인덱싱이 필요합니다" 확인을 받는다 |
+| 시간대 · 백업 일정 | 로그 카드 · 백업 카드 |
 | OCR 경로 | 문서 변환 카드 |
 
 줄마다 보이는 것: 지금 쓰는 값 · 저장된 값(다르면 "재시작 후 반영") · 출처(🔒 환경변수 / 화면 / 기본값) · [고치기] · 해당되면 [연결 시험] — 마법사와 같은 함수다. 환경변수로 고정된 줄은 잠기고 "환경변수 `EMBED_BASE_URLS` 로 정해짐"을 보인다. "재시작 필요" 배지는 지금 규칙대로 저장해도 바로 바뀌지 않는 칸에만 단다. 바뀐 것이 있으면 카드 위에 [다시 시작] 버튼을 둔다 — 런처·감독 실행이 아니면 버튼 대신 다시 시작하는 방법을 보인다(§5.4).
@@ -542,7 +542,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | 허용 목록 | `config/boot/BootSettingCatalog`(처음 18개 — 접속·보안 5 · 문서 검색 8 · 운영 5. 뒤에 임베딩·Chroma·리랭커 타임아웃 6 · `LLM_CIRCUIT_BREAKER_MINUTES`, 그 뒤 조회 전용이던 13개(LLM 연결·동시성 3 · 리랭크 2 · 질문 임베딩 캐시 3 · 임베딩 사용량 추정 · 이미지 설명 · EMF/WMF · `DB_BACKUP_CRON`)를 더하고 묶음을 답변 LLM·문서 변환으로 나눴다) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
 | 기동 전 읽기 | `BootConfigEnvironmentPostProcessor`(`META-INF/spring.factories`, `ConfigDataEnvironmentPostProcessor.ORDER + 1`) — 읽기 전용 연결, 허용 목록 밖·틀린 값·비밀 값(4단계 전)은 버리고 WARN, `systemEnvironment` 바로 뒤 |
 | 출처·대기 | `BootSettingSources` — 기동 때 값과 출처(ENV/SCREEN/DEFAULT)를 떠 두고 저장값과 비교해 줄마다 재시작 대기·잠김·가려짐 |
-| 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다 |
+| 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다. **2026-12-30 에 §7 대로 고쳤다** — 46줄 중 36줄이 다른 카드와 겹쳐 있었다. `SettingItem` 을 바꾸는 대신 묶음 조각(`boot-settings :: section`)을 카드마다 불러오고, 겹치던 조회 줄과 조회 전용 카드 셋은 지웠다. 벡터 저장소는 인덱싱 카드가 아니라 LLM 라우팅 아래의 「벡터 DB」 카드에 두었다 |
 | D2 | `BootSettingsController.checkAuthChange()` — 로그인 없음으로 가면 확인 체크, 로그인 없음에서 로그인 방식으로 가면 관리자 비밀번호 |
 | 재시작 | `restart/AppRestarter`(런처 `OK` → 감독 실행 `RAG_AGENT_SUPERVISED=1` → 안내) · `POST /admin/boot/restart` · `/api/v1/health` 의 `bootId` · 카드의 [다시 시작] 이 새 `bootId` 를 기다렸다 새로 고침 |
 | 준비 상태 | 임베딩 주소·차원이 저장돼 재시작을 기다리면 "재시작 후 반영", 관리자 알림줄에 "재시작하면 반영되는 변경 N개" |

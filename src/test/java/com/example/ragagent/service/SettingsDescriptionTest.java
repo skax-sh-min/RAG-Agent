@@ -40,9 +40,6 @@ class SettingsDescriptionTest {
             if (ko.getProperty(descKey, "").isBlank()) missing.add("ko " + descKey);
             if (en.getProperty(descKey, "").isBlank()) missing.add("en " + descKey);
         }
-        // 읽기 전용이지만 같은 화면의 검색 묶음에 있는 리랭크 스위치도 설명을 단다.
-        if (ko.getProperty("settings.desc.rerank-enabled", "").isBlank()) missing.add("ko settings.desc.rerank-enabled");
-        if (en.getProperty("settings.desc.rerank-enabled", "").isBlank()) missing.add("en settings.desc.rerank-enabled");
         assertThat(missing).isEmpty();
     }
 

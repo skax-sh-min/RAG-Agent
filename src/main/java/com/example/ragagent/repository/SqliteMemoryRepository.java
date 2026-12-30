@@ -32,7 +32,7 @@ public class SqliteMemoryRepository implements MemoryRepository {
      * {@code "참조 원문 삭제됨"} 으로 떨어졌다 — 화면에는 재사용 직후 정상으로 보이고(응답 본문은
      * {@code /reuse} 가 직접 실어 준다) 대화를 다시 열 때만 사라지며, 이력·지식 제안 프리필·
      * 재사용의 재사용까지 같은 조인을 타서 전부 그 문구를 받았다. 모든 방문자가 한 게스트 id 를
-     * 쓰는 기본 전략({@code guest-identity=shared})에서는 두 id 가 늘 같아 드러나지 않았고,
+     * 쓰는 공유 전략({@code guest-identity=shared})에서는 두 id 가 늘 같아 드러나지 않았고,
      * §6.22 방문자별 id·full-auth 에서만 재현됐다.
      *
      * <p>격리는 바깥 행 {@code t} 의 {@code WHERE t.user_id = ?} 가 맡는다. {@code src} 에는

@@ -56,6 +56,7 @@
 
 `/settings` LLM 라우팅 표의 [편집]·[프로바이더 추가].
 
+- **삭제한 로컬 LLM 은 표에 남긴다**(`removedLocals()`, `Pending.REMOVED`). 예전에는 재기동하면 줄이 통째로 사라져, 되돌릴 버튼도 없고 같은 이름으로 추가하는 것도 "이미 있는 이름"으로 거절돼 화면에서 복구할 길이 없었다.
 - **무엇이 언제 반영되는가.** 라우터는 기동 때 프로바이더마다 데코레이터 체인과 동시성 게이트를 만들어 `final` 목록으로 들고 있다. 실행 중에 갈아 끼우려면 전부 다시 만들어야 해서 주소·모델·type·role·우선순위·추가·삭제는 **저장하고 다음 기동에** 반영하고, 라우터 재구성 없이 되는 **컨텍스트 창 하나만** 즉시 반영한다(`ProviderContextWindows` 에 `MANUAL`). 수동 값은 **탐지가 안 될 때의 대체값**이다 — 탐지값이 있거나 `context-size` 가 선언됐으면 받지 않고(`contextLock()`, 폼 칸이 잠기며 잠긴 칸은 전송되지 않으므로 빈 값은 "지우기"가 아니라 "그대로"), 나중에 탐지가 성공하면 탐지값이 덮고, 실패하면 남는다. 덮인 뒤에도 DB 값은 지우지 않는다. 새 편집 칸을 더할 때 먼저 가를 것이 이것이다.
 - **모두가 같은 목록을 본다.** 기동 때 properties 목록에 편집을 얹은 목록(`ProviderOverlay.apply`)을 한 번 계산해 굳히고 `AppProperties.bindProviderOverlay` 로 묶는다 — `props.llmSafe().providers()` 를 읽는 소비자 전부가 "지금 돌고 있는 목록"을 본다. 실행 중 저장한 편집은 표의 "재기동 후 적용" 배지로만 보인다. `LlmConfig` 가 catalog 를 setter 로 받는 것(`@Autowired(required = false)`)은 `@Bean` 메서드 파라미터로 넣으면 `new LlmConfig().llmRouter(…)` 를 직접 부르는 테스트가 깨지기 때문이다(`null` = 편집 없음). properties 목록은 **묶기 전에** 읽어 둔다. 정적 바인딩이라 이를 묶는 테스트는 `@ResourceLock("global-state")` 와 `unbindProviderOverlay()` 가 필요하다.
 - **화면 값이 기동을 막아서는 안 된다.** 오타 난 LOCAL 값이 G3 에서 기동을 막으면 되돌릴 화면에 닿을 수 없다. `LlmConfig.precheckEditedLocalProviders()` 가 화면에서 고친 LOCAL 을 G3 전에 혼자 검증하고, 실패하면 properties 정의로 되돌린다(추가분은 이번 기동에 미등록, 수동 컨텍스트는 남는다). 저장된 편집은 지우지 않고 "기동 검증 실패" + 사유로 보여 주며 다음 기동에 다시 시도된다. 복제본 예외는 적용하지 않는다 — 꺼져 있던 서버의 값은 확인할 길이 없고, 모르는 값보다 알던 정의로 띄우는 쪽이 낫다.
@@ -287,6 +288,17 @@ TaskType × RoutingMode 로 프로바이더를 고른다. `executeWithTracking()
 - **`LOCAL_LLM_URL_2` 에서 엔드포인트를 자동으로 만들지 않는다.** 두 채팅 서버가 같은 임베딩 모델·차원이라는 보장이 없고 섞이면 인덱스가 조용히 깨진다(벡터가 비교 불가). 경고만 한다.
 - `LoadBalancingEmbeddingWireTest` 는 진짜 `OpenAiEmbeddingModel` 로 연결 거부가 실제로 `LlmRouter.isConnectionFailure` 에 걸리는 예외 모양(SDK 의 `OpenAIIoException` ← `ConnectException`)으로 오는지, 5xx 는 넘기지 않는지를 본다 — 클라이언트가 연결 실패를 다른 예외로 감싸기 시작하면 전환이 조용히 꺼지므로 목만으로는 못 지킨다.
 
+### 앱 홈 폴더 — 자동으로 옮기지 않는다
+
+`AppPathsEnvironmentPostProcessor` · `HomeMover` · `DataDirLock`. 설계는 [APP_HOME_DESIGN](design/APP_HOME_DESIGN.md).
+
+- **기본 위치를 바꾸면서 쓰던 데이터를 자동으로 옮기지 않는다.** app-launcher 가 업데이트하다 되돌리면 옛 버전은 `./data` 를 연다 — 새 버전이 이미 옮겼으면 거기에는 아무것도 없다. 그래서 쓰던 폴더를 계속 열고, 옮기는 것은 사람이 명령으로 한다.
+- **옮긴 뒤 옛 폴더를 다시 여는 설정이 남기 쉽다**(`.env` 의 `DATA_DIR=./data`). 그대로 뜨면 빈 DB 가 새로 생겨 데이터가 사라진 것처럼 보이고 첫 실행 마법사가 나온다. `MOVED-TO.txt` 가 있고 `memory.db` 가 없으면 기동을 멈춘다. 데이터를 되돌려 놓으면(`memory.db` 가 있으면) 표지는 무시한다.
+- **사용자 폴더가 기본이면 작업 폴더가 달라도 같은 DB 를 연다.** 예전에는 폴더가 다르면 데이터도 달라 개발 실행과 설치한 앱이 저절로 갈렸다. `DataDirLock` 이 동시에 뜨는 것을 막고, `run_by_mvn` 은 `.rag-agent-dev` 를 쓴다. `./mvnw spring-boot:run` 을 직접 부르면 그 보호가 없으므로 개발 브랜치의 새 마이그레이션이 설치한 앱의 DB 에 적용될 수 있다.
+- **잠그는 자리는 파일 끝 너머의 한 바이트다.** Windows 의 파일 잠금은 강제라 앞을 잠그면 프로세스 번호를 읽지도, 떠 있는 동안 폴더를 복사하지도 못한다.
+- **`HomeMover` 는 `journal_mode=DELETE` 로 바꿔 본다.** WAL 을 합쳐 파일 하나만 복사하면 되고, 다른 프로세스가 DB 를 열고 있으면 SQLite 가 거절하므로 `.lock` 을 모르는 옛 버전의 앱이 떠 있는 것도 드러난다.
+- **Docker 이미지는 `DATA_DIR=/app/data` 를 갖는다.** 없으면 데이터가 컨테이너의 사용자 폴더에 쌓여 컨테이너를 지울 때 함께 사라진다.
+
 ### `config/LlmConfig.java` — 기동 검증의 복제본 예외
 
 G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면 앱을 세웠다. 두 대를 두는 이유가 한 대가 없어도 돌아가게 하려는 것인데 기동 시점에 한 대가 꺼져 있으면 아무것도 뜨지 않았다.
@@ -295,7 +307,7 @@ G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면
 - **닿지 않은 서버는 30초 차단된 채 시작한다** — 아니면 먼저 등록된 쪽이 죽어 있을 때 첫 사용자가 그 서버의 연결 타임아웃을 문다. 대가로 헤더 표시기가 그동안 `차단 중 Ns` 를 띄운다.
 - **모델명은 설정값 그대로다**(서버에 못 물었다). 살아 있는 복제본의 해석 결과를 빌려 쓰지 않는다 — 두 서버의 종류가 같다는 보장이 없고 추측은 검증이 아니다. 경고가 "다른 id 로 부르면 전체 id 로 적으라"고 말한다. 컨텍스트 창도 탐지하지 않고 서버가 돌아온 뒤 초과의 자동 재탐지나 재탐지 버튼이 채운다.
 - 로그: 닿지 않음은 WARN 한 줄이다(복제본 덕이면 `… but its replica(s) [y] answered`, 아니면 `… starting anyway with [x] blocked`). `[LLM STARTUP CHECK FAILED]` ERROR 는 기동을 멈추는 설정 오류에만 남는다. 4xx·모델 목록이 아닌 응답은 `got no model list` 로 찍힌다(고칠 곳이 주소가 아니라 경로·키).
-- **2026-12-28 — 복제본이 없어도 닿지 않는 서버는 기동을 막지 않는다.** 예전에는 복제본이 없는 서버가 닿지 않으면 기동을 멈췄고, "LLM 서버가 앱보다 늦게 뜬다"를 피하려고 검증 전체를 끄는 `LLM_VERIFY_LOCAL_MODELS_ON_STARTUP` 이 있었다 — 그 옵션을 끄면 모델명 오타 검사까지 함께 꺼졌다. 첫 실행 설계의 원칙(FIRST_RUN_SETUP_DESIGN R4: 장애는 기동을 막지 않고 준비 상태로 알린다)에 맞춰 닿지 않는 서버는 언제나 차단된 채 등록하고(복제본 없으면 5초 — 라우터의 폴백 없는 차단과 같은 길이), 옵션은 없앴다. 설정 오류(모델 없음·모호함·4xx·목록 아님)는 그대로 기동을 멈춘다. 옛 `.env` 에 남은 그 변수는 읽히지 않을 뿐 해가 없다.
+- **2026-12-28 — 복제본이 없어도 닿지 않는 서버는 기동을 막지 않는다.** 첫 실행 설계의 원칙(FIRST_RUN_SETUP_DESIGN R4: 장애는 기동을 막지 않고 준비 상태로 알린다)에 맞춰 닿지 않는 서버는 언제나 차단된 채 등록한다(복제본 없으면 5초 — 라우터의 폴백 없는 차단과 같은 길이). 설정 오류(모델 없음·모호함·4xx·목록 아님)는 그대로 기동을 멈춘다.
 
 ### `llm/EmbeddingConcurrencyTracker.java`
 
@@ -475,7 +487,7 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 - **설정은 임베딩과 같은 모양의 자기 절이다**(`app.reranker.*` — `base-url` · `api-key` · `model` · 타임아웃 둘 · `max-concurrent`; `.env.example` 에도 임베딩 절 바로 뒤에 "리랭커 모델" 절). `api-key` 는 선택이고 있으면 `Authorization: Bearer` 로 싣는다(`CrossEncoderRerankerTest.apiKeyIsSentAsBearerOnlyWhenConfigured`). 임베딩과 달리 `LOCAL_LLM_URL` 같은 폴백은 **없다** — 다른 서버·다른 모델이라 주소를 따로 적어야 하고 비면 꺼진다. 재검색 문턱·횟수(`SEARCH_RERANK_MIN_SCORE`·`SEARCH_MAX_ATTEMPTS`)도 같은 절에 모았다(키 이름은 그대로).
 - **입력 크기.** 서버는 (질의 + 문서) 한 쌍이 `-ub 2048` 토큰 안에 들어가야 한다. 한글은 글자당 1토큰에 가까워 문서는 1,800자, 질의는 400자로 자른다. 서버를 더 작은 `-ub` 로 띄우면 (질의+문서)가 그 크기를 넘는 호출마다 **500**(`input (N tokens) is too large … increase the physical batch size`)이 나고, 건너뛰기 없이 매번 실패해 RRF 순서로 물러난다 — 2026-11-06 `-ub 512` 로 떠 있던 서버에서 호출 대부분이 그랬다. 기동 명령은 반드시 `-b 2048 -ub 2048` 이다.
 - **점수는 모델의 원점수다**(음수가 나온다, 실측 관련 +6.9 · 무관 −8.8~−10.6). 재검색 문턱(0.0)은 이 모델의 값이라 모델을 바꾸면 다시 잰다. 서버는 `results` 를 **입력 순서(index)**로 줄 수 있어(실제로 그랬다) 정렬은 우리 몫이고, 범위 밖 index·점수 없는 항목은 버린다.
-- **빈 조건은 SpEL 이다**(`@ConditionalOnExpression("!'${app.reranker.base-url:}'.isBlank()")`). `RERANK_BASE_URLS` 을 안 주면 `${RERANK_BASE_URLS:}` 가 빈 문자열이 되는데, 속성이 "있다"는 것만 보는 `@ConditionalOnProperty` 는 그것을 켜짐으로 읽는다. `CrossEncoderRerankerBeanConditionTest` 가 미설정 · 빈 문자열 · 공백 · 주소 있음을 고정한다.
+- **빈 조건은 SpEL 이다**(`@ConditionalOnExpression("!'${app.reranker.base-url:}'.isBlank()")`). `RERANK_BASE_URLS` 에 빈 값을 적으면(기본 주소 `http://localhost:28095` 를 끄는 방법) 속성이 빈 문자열이 되는데, 속성이 "있다"는 것만 보는 `@ConditionalOnProperty` 는 그것을 켜짐으로 읽는다. `CrossEncoderRerankerBeanConditionTest` 가 미설정 · 빈 문자열 · 공백 · 주소 있음을 고정한다.
 - **후보 수와 최종 컷은 설정이 아니다.** `search-top-k` 하나에서 파생한다(후보 = ×2, 최종 컷 = `max(5, ⌈top-k × 2/3⌉)`, 후보 수를 넘지 않는다 — `AppPropertiesRerankTest` 가 설계서 §4.3 표를 고정). `search-top-k` 를 핫 편집하면 다음 검색부터 따라 바뀐다.
 - **`AppProperties` 에 컴포넌트가 하나 늘었다**(46개, `reranker`). 기존 호환 생성자(44개)는 새 컴포넌트에 `null` 을 넘기고, 45개 형태를 새로 두었다. 테스트에서 정식 생성자를 직접 부르면 인자 수를 하나만 틀려도 컴파일 오류가 난다.
 - 실제 서버 점검은 `CrossEncoderRerankerLiveTest`(기본 건너뜀, `-Drerank-live.url=…`)가 한다 — 단위 테스트의 응답 모양은 서버 버전이 바뀌면 낡는다.
@@ -793,6 +805,8 @@ RAG 답변 프롬프트가 넘칠 때 **무엇을 어떤 순서로** 줄이는�
 
 **쪽 번호는 적지 않고 필드로 넣는다** (2026-12-29). 쪽은 글꼴과 용지에 따라 Word 가 정해서 앱은 알 수 없다. 목차는 `TOC \o "2-6"` 필드에 `w:dirty` 를 표시해 파일을 열 때 Word 가 채우게 하고, 바닥글은 `PAGE / NUMPAGES` 다. 개발가이드(제목 498개, 221쪽)를 Word 로 열어 목차의 쪽 번호가 채워지는 것을 확인했다. 필드 안에 제목 목록을 미리 적어 두는 것은 필드를 갱신하지 않는 뷰어에서 목차가 비지 않게 하려는 것이다. **목차는 콘텐츠 컨트롤(`docPartGallery` = Table of Contents)에 넣어야 한다** — `DocxToMarkdownConverter` 가 그것으로 자동 목차를 알아보고 버리므로, 빼면 내보낸 파일을 다시 올릴 때 목차가 본문으로 색인된다. 쪽 크기(A4)와 여백(1인치)도 이때부터 적는다. 그림과 표의 너비가 처음부터 그 크기로 재어져 있었다.
 
+**판과 날짜는 머리글에, MD · TXT 는 첫 줄에** (`export/ExportStamp`). DOCX 본문에 적으면 다시 올릴 때 색인되지만 머리글은 `DocxToMarkdownConverter` 가 읽지 않는다. MD · TXT 에는 그런 자리가 없어 읽을 때 걷는다 — 색인할 글은 `TextFiles.content()` 로 읽고, 줄 번호를 사람에게 보이는 자리(코드 블록 사전 점검)는 파일과 어긋나지 않게 `TextFiles.read()` 를 쓴다. 문구를 바꾸면 옛 파일의 줄을 못 알아보게 되므로 `ExportStamp` 의 정규식에 옛 모양도 남길 것.
+
 ### `ingestion/SimilarityFallback.java`
 
 **임계값이 너무 많이 걸렀으면 한 번만 0.05 낮춘다.** 기준은 통과한 청크 수 < `ceil(70% × min(요청 개수, app.search-top-k))`.
@@ -888,7 +902,7 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **승인은 두 경로 중 맞는 쪽으로 가야 하고, 틀리면 조용히 깨진다**: 손으로 쓴 제안 → `createFromSubmission()`(미리 나뉜 N개 행), 좋아요 출신 → `createFromLikedTurn()`(turn 을 키로 하는 행 하나, 임베딩 시점에 벡터 N개). 후자를 `insertManual` 로 태우면 `source_turn_id=NULL` 이 되어 `UNIQUE`·대화/턴 삭제 회수·재승인 시 정체성이 한꺼번에 죽는다.
 - **관리자 승인이 사용자 텍스트와 답변 프롬프트의 `[검색된 문서]` 사이의 유일한 관문이다**(`PromptInjectionGuard.wrap()` 은 질문만 감싼다) — 자동·일괄 승인 경로는 어디에도 없고 검토 패널은 본문 전체를 항상 보여 준다.
 - 제목은 `curated_qa.question` 에 들어가고(검색 텍스트가 `질문 + 본문`), **본문 길이 제한이 없다**: `approve()` 가 `splitBody()`(`ChunkSplitter`, 표·코드 경계 보호 포함)로 나눠 **N개** 행을 만들고 제목을 모든 청크에 반복한다 — "임베딩 불가능한 본문" 실패 모드를 입력 거절이 아니라 구조로 없앤다. `chunkSizeForBody()` 는 폼의 "약 N개 청크" 힌트일 뿐이다. 제안↔큐레이션이 **1:N** 이라 `displayStatus()` 는 활성 행 **개수**로 회수됨을 파생한다(전부/전무 — 어느 manual 행을 `forceRemove()` 해도 `forceRemoveBySubmission()` 으로 제안 전체가 내려간다).
-- `MAX_TITLE_LEN`=200(채팅 질문은 기본 10,000자까지라 프리필은 **자른다** — 아니면 폼이 예외로 죽는다). `MAX_PENDING_PER_USER`=20 은 **좋아요 출신에는 적용하지 않는다** — 기본 `guest-identity=shared` 에서 그 한도는 모든 방문자가 나눠 쓰는 카운터이고, 좋아요는 버튼 한 번이라 오류를 그릴 곳이 없다(`findLiveProposalForTurn` — 턴당 살아 있는 제안 하나 — 이 대신 막는다).
+- `MAX_TITLE_LEN`=200(채팅 질문은 기본 10,000자까지라 프리필은 **자른다** — 아니면 폼이 예외로 죽는다). `MAX_PENDING_PER_USER`=20 은 **좋아요 출신에는 적용하지 않는다** — `guest-identity=shared` 에서 그 한도는 모든 방문자가 나눠 쓰는 카운터이고, 좋아요는 버튼 한 번이라 오류를 그릴 곳이 없다(`findLiveProposalForTurn` — 턴당 살아 있는 제안 하나 — 이 대신 막는다).
 - **저자 수정·철회**: 수정하면 출처와 무관하게 `pending` 으로 돌아가되 큐레이션 행은 **그대로 둔다** — 승인된 항목은 새 텍스트가 승인될 때까지 계속 검색에 기여한다(오타 수정 검토 며칠 동안 항목을 잃는 것이 더 나쁜 거래). 새 상태가 필요 없다("pending 인데 활성 행 있음"은 그냥 pending 으로 읽힌다). 교체는 출처별이다: 손글씨 제안은 이전 행을 먼저 내리고(승인마다 새 id — 아니면 같은 제안이 두 번 검색된다), 좋아요 출신은 제자리 upsert(먼저 회수하면 백그라운드 벡터 삭제가 방금 쓴 같은 id 벡터와 경쟁한다). 철회는 승인본도 포함하고 회수까지 한다. `approve()`/`reject()`/`create` 는 감사된다(`curated.submission.*`).
 
 ### `repository/CuratedSubmissionRepository.java`
@@ -929,6 +943,19 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **숫자로 시작하는 제목이 모두 번호는 아니다**(`### 404 Not Found` · `### 9.0 변경 사항`). 앱이 매기는 모양(단계의 수만큼 자리, H2 만 끝에 점, 0 없음)이면서 청크의 장 번호와 많아야 한 자리만 다를 때만 뗀다. 똑같을 때로 좁히면 안 된다 — 앱에서 절을 더하고 [번호 다시 매기기]를 누르지 않은 문서는 장 번호만 밀려 있고, 그런 문서가 바로 번호를 떼야 하는 문서다. 로컬 청크의 제목 줄 14,479개 중 14,459개가 떨어졌고, 남은 20개는 슬라이드에 작성자가 쓴 번호다.
 - **임베딩 · FTS 입력에서는 떼지 않았다.** 떼면 앞에 장이 생겨도 뒤를 다시 임베딩하지 않아도 되지만, 전체를 다시 임베딩해야 하고 검색이 나아지는지 재지 않았다.
 - **출처의 번호는 지금 것이고, 답변 당시와 다르면 함께 보인다**(`ch 2.1.4 (답변 당시 2.1.3)`). 둘 다 이미 있던 값이다 — 라이브 조인의 장 번호와 `turn_source_ref.chapter_no`. 슬라이드와 쪽도 같다(`p.8 (답변 당시 p.7)`). 청크 id 가 이어질 때만 되므로 Chroma 에서는 "삭제됨"이다.
+
+### `service/ChunkSections.java` — 출처에 답변이 쓴 절
+
+청크의 장 번호는 첫 절의 것뿐인데 청크 대부분에 절이 여럿이다. 로컬의 과거 답변에서 답변에 쓰인 장 번호 출처 263개 가운데 106개(40%)는 답변이 쓴 절이 첫 절 하나가 아니었다 — 26.21 의 메서드를 설명한 답변이 `ch 26.20` 을 가리켰다. 그래서 응답 참여도의 계산(`AnswerAttribution` — 답변의 문장 → 청크)을 청크 안의 절에 한 번 더 하고, 이름의 장 번호를 그 절들로 바꾼다(`ch 26.20, 26.21`, 셋까지). 원문 보기는 첫 절로 바로 가고 그 제목들을 칠한다.
+
+- **어림이다.** 이 청크에서 온 답변의 20% 이상이 그 절에서 왔을 때만 적고, 가리지 못하면 예전처럼 첫 절을 보인다. PPTX · PDF · 큐레이션은 장 번호가 없어 그대로다.
+- **번호는 제목의 글자가 아니라 청크의 장 번호에서 센다.** 앱에서 절을 더하고 [번호 다시 매기기]를 누르지 않은 문서는 글자가 옛 번호다. 첫 제목에 적힌 번호가 장 번호와 같을 때만 글자를 믿는다. 글자가 옛 번호인데 처음 보는 상위 제목이 나오면 되풀이된 제목인지 다음 장인지 알 수 없어 비운다.
+- **되풀이된 제목은 새 절이 아니다.** 분할기가 청크마다 상위 제목을 덧붙이고 나뉜 절의 제목을 다시 적는다. 원문 보기도 같은 제목은 처음 것만 칠한다.
+- **첫 절과 같은 깊이로 묶는다**(26.21.2 → 26.21). 묶지 않으면 어느 메서드에나 있는 "매개변수" · "예외" 를 가리킨다. 묶어서 하나뿐이면 한 단계 더 들어간다(장 25 가 통째로 든 청크 → 25.5).
+- **화면에 쓰려고 저장하지 않는다.** 답변 직후에는 `FinalizeService` 가, 대화를 다시 열 때는 `QuestionReuseService.sourceRefsForTurn()` 이 저장된 답변과 **지금** 청크의 글로 다시 가린다. 그래서 번호가 늘 지금 것이다. 검색 진단 기록(`retrieval_metrics`)에는 답변 당시의 값이 함께 남지만 채팅은 그것을 읽지 않는다. 다시 여는 비용은 턴마다 평균 13ms, 가장 긴 턴이 21ms 였다(98턴).
+- 다시 열 때는 검증이 보고한 인용 문서(`usedDocs`)가 없으므로 몫이 있던 출처(`answer_share > 0`)끼리만 견준다. 드물게 답변 직후와 다른 절이 나올 수 있다.
+- **"답변 당시" 번호는 첫 절의 것만 저장돼 있다.** 나머지는 같은 만큼 밀린 것으로 센다(`ChunkSections.before`). "수정됨"인 청크는 그 안에서도 밀렸을 수 있어 첫 절이 아니면 말하지 않는다.
+- 출처를 그리는 곳은 넷이다(대화 기록 · 스트리밍 · 재사용 · `message-assistant.html`). 절의 제목은 `data-sections` 에 한 줄에 하나씩 싣고, 스트리밍은 `done` 의 `sections`(청크 id → 이름 · 제목들)로 나중에 붙인다.
 
 ### 문서를 다시 만들어도 청크의 id 를 잇는다
 
@@ -1042,7 +1069,7 @@ public class Deep {
 ### 로그·세션에 들어가는 클라이언트 입력은 모양을 검사한다
 
 - **`X-Trace-Id`** (`TraceIdFilter`): 영숫자와 `_-`, 64자 이하일 때만 받고 아니면 새로 발급한다. 이 값은 모든 로그 줄의 `[%X{traceId}]` 자리에 찍히므로 줄바꿈 하나면 가짜 로그 줄이 되고 긴 값은 매 줄에 반복돼 로그를 부풀린다(채팅·제안이 게스트 개방이라 누구나 보낼 수 있다). **거부가 아니라 재발급**이다(추적 id 가 이상하다고 요청을 실패시킬 이유가 없다). UUID 는 하이픈째로 통과한다.
-- **세션은 페이지 라우트만 만든다**(`ThreadContextResolver` 는 `getSession(false)` 로 읽기만). 이 리졸버는 `ThreadContext` 를 받는 **모든** 핸들러(REST 포함)에 걸려서, `getSession()` 이면 쿠키 없는 스크립트 호출마다 8시간짜리 세션이 쌓인다(no-auth 모드는 `STATELESS` 로 선언돼 있는데도). 여기서 만드는 `threadId` 는 아무 컨트롤러도 읽지 않는다.
+- **세션은 페이지 라우트만 만든다**(`ThreadContextResolver` 는 `getSession(false)` 로 읽기만). 이 리졸버는 `ThreadContext` 를 받는 **모든** 핸들러(REST 포함)에 걸려서, `getSession()` 이면 쿠키 없는 스크립트 호출마다 12시간짜리 세션이 쌓인다(no-auth 모드는 `STATELESS` 로 선언돼 있는데도). 여기서 만드는 `threadId` 는 아무 컨트롤러도 읽지 않는다.
 
 ### spring.autoconfigure.exclude must keep the Chroma ex
 
@@ -1141,7 +1168,7 @@ public class Deep {
 
 ### app.auth.guest-identity unknown/blank → normalized t
 
-`app.auth.guest-identity` 가 모르는 값/빈 값이면 `authSafe()` 가 `shared` 로 정규화한다(오타가 반쯤 적용된 분할이 아니라 기존 단일 게스트 동작으로 degrade). `GuestIdentityResolver` 가 기동 시 유효 전략을 로그(`[GUEST_ID] 방문자 식별 전략: …`)로 남기므로 진단할 때는 프로퍼티가 아니라 그 줄을 본다.
+`app.auth.guest-identity` 가 모르는 값/빈 값이면 `authSafe()` 가 `shared` 로 정규화한다(오타가 반쯤 적용된 분할이 아니라 단일 게스트 동작으로 degrade — 출하 기본값은 `hybrid`). `GuestIdentityResolver` 가 기동 시 유효 전략을 로그(`[GUEST_ID] 방문자 식별 전략: …`)로 남기므로 진단할 때는 프로퍼티가 아니라 그 줄을 본다.
 
 ### app.auth.management-only=true
 
@@ -1245,6 +1272,8 @@ public class Deep {
 - **대화 한 턴은 처음에 푼 버전 이름을 끝까지 쓴다.** 그사이 이름이 바뀌면 검색이 0건이 되고 턴이 없는 버전에 저장된다. 채팅 진입점 넷은 버전을 풀기 **전에** `DocumentVersions.stay()` 를 잡고 저장까지 쥔다(SSE 는 워커가 닫는다). 새 진입점을 만들면 함께 잡을 것. 세마포어가 공정해야 한다 — 아니면 질문이 이어지는 동안 옮기기가 시작되지 못한다.
 - **문서 폴더를 쓰는 작업은 `RagService.enterCorpus()` 를 지난다**(업로드 · 동기화 · 삭제 — 공유 잠금). 옮기는 중이면 거절하고, 요청이 푼 이름이 그사이 없어진 `latest` 여도 거절한다. 안 그러면 없는 버전에 문서가 생긴다. 청크만 고치는 쓰기는 잠그지 않아도 된다 — 쓰기 직전에 같은 트랜잭션에서 저장된 버전을 다시 읽는다.
 - **버전을 정해 두고 오래 도는 작업은 막는 목록에 넣는다**(`DocumentVersionService.BLOCKING` — 영향도 분석 · 수정안 …). 새 `RunningWork.Kind` 가 버전으로 검색하면 여기에도 더한다.
+- **버전 복사는 원본을 링크하지 않고 진짜로 베낀다**(`stageCopy`). 옮기기는 곧 옛 파일을 지우므로 하드 링크로 충분하지만, 복사는 두 파일이 함께 살아서 폴더의 원본을 그 자리에서 고치면 두 버전이 같이 바뀐다.
+- **복사는 새 청크 id 를 쓰고 원래 버전을 읽기만 한다.** 레지스트리에 있는데 저장소에 없는 청크가 있으면 반쪽 사본을 만들지 않고 거절한다. 그림은 베끼지 않는다 — 폴더가 원본의 해시라 두 문서가 함께 쓰고, 같은 해시의 문서가 남아 있으면 지우지 않는다(`existsOtherBySha256`). 문서에 딸린 표를 새로 만들면 `DocRegistry.copy()` 가 그것도 베껴야 하는지 볼 것.
 - **HTMX 로 넣은 폼을 바로 제출시키지 말 것** — `htmx.ajax().then()` 은 새 조각에 핸들러가 붙기 전에 풀려서 신호가 사라진다(오류도 없다). 다이얼로그를 미리보기까지 열 때는 서버가 함께 그려 준다. 슬라이스 테스트로는 잡히지 않고 브라우저에서만 보였다.
 
 ### 임베딩 모델 교체(sqlite-vec) — 벡터만 새로, 동기화로는 안 된다
@@ -1279,8 +1308,8 @@ public class Deep {
 - **연동을 끄면(`LAUNCHER_ENABLED=false`) 스타터가 `LauncherClient` 빈을 만들지 않는다** — `UpdateController` 가 생성자에서 그 빈을 그대로 받았다면 기동이 실패한다. `ObjectProvider` 로 받고 없으면 "꺼짐" 클라이언트를 쓴다. `LauncherConnection`(0.2.0 부터)도 같다.
 - **0.2.0 부터 `java -jar` 로 뜬 앱은 런처에 스스로 등록한다**(`POST /register`, 5번 · 약 15분). "런처 없이 뜨면 아무 요청도 하지 않는다"는 이제 IDE·`mvn`·Docker 에만 맞는 말이다. 여기서 걸리는 것 넷:
   - **앱 id**: 라이브러리는 `app-launcher.app-id` 를 `APP_LAUNCHER_APP_ID` 보다 먼저 읽는다. 이 앱은 그 속성을 늘 채우므로(`rag-agent`) 그대로 두면 문서에 적힌 환경변수가 조용히 무시된다 → `${LAUNCHER_APP_ID:${APP_LAUNCHER_APP_ID:rag-agent}}`(`LauncherRegistrationPropertiesTest`).
-  - **`register.env` 는 `SERVER_PORT,DATA_DIR` 이고 API 키를 넣지 않는다**: 값이 런처의 `apps/<id>.properties` 에 평문으로 남는다(JVM 옵션·실행 인자는 이 목록과 무관하게 **전부** 간다 — 명령줄에 비밀 값을 적지 말 것). 앱은 `.env` 를 스스로 읽지 않으므로 나머지는 런처 설정의 `env-file=${home}/.env` 로 준다 — **승인 전에** 더해야 한다(빠지면 런처가 다시 띄운 앱에 LLM 주소가 없다). `SERVER_PORT` 를 싣는 이유는 `run_by_jar` 가 `.env` 와 다른 포트로 띄우기 때문이다(런처 우선순위는 `env.*` 가 `env-file` 을 이긴다).
-  - **`register.github-repo` 의 기본값을 넣지 않았다**: 넣으면 런처가 실행 중인 jar 를 `versions/` 로 복사하고, 다음에 원래 jar(`data/rag-agent.jar`)로 띄우는 순간 `409 jar-mismatch` 로 거절된다. `run_by_jar` 를 계속 쓰는 사람이 이유 없이 감시에서 빠진다.
+  - **`register.env` 는 `SERVER_PORT,RAG_AGENT_HOME,DATA_DIR` 이고 API 키를 넣지 않는다**: 값이 런처의 `apps/<id>.properties` 에 평문으로 남는다(JVM 옵션·실행 인자는 이 목록과 무관하게 **전부** 간다 — 명령줄에 비밀 값을 적지 말 것). 앱은 `.env` 를 스스로 읽지 않으므로 나머지는 런처 설정의 `env-file=${home}/.env` 로 준다 — **승인 전에** 더해야 한다(빠지면 런처가 다시 띄운 앱에 LLM 주소가 없다). `SERVER_PORT` 를 싣는 이유는 `run_by_jar` 가 `.env` 와 다른 포트로 띄우기 때문이다(런처 우선순위는 `env.*` 가 `env-file` 을 이긴다).
+  - **`register.github-repo` 의 기본값을 넣지 않았다**: 넣으면 런처가 실행 중인 jar 를 `versions/` 로 복사하고, 다음에 원래 jar(`run/rag-agent.jar`)로 띄우는 순간 `409 jar-mismatch` 로 거절된다. `run_by_jar` 를 계속 쓰는 사람이 이유 없이 감시에서 빠진다.
   - **그래서 등록만 된 앱은 `LauncherClient` 가 계속 `UNMANAGED` 다**: 런처는 `update.source` 나 `app-api.allow-restart` 가 있는 앱에만 앱용 API 주소를 준다. `mode` 만 보면 "런처로 실행되지 않음"이라 말하게 되므로, `/settings` 카드는 `LauncherConnection` 의 상태를 함께 읽어 "감시하지만 앱용 API 는 열려 있지 않다"고 따로 말한다.
 - **런처가 강제 종료돼도 앱은 남는다 — 옛 `LauncherWatchdog` 는 일부러 없앴다**: app-launcher 의 기본이 `on-shutdown=leave-running` 이고 다음 런처가 pid(+ 시작 시각)로 다시 입양한다.
 - **Docker 는 대상이 아니다** — 컨테이너 안에서 스스로 바꾸려면 Docker 소켓이 필요하다. 이미지도 `java -jar` 로 뜨므로 그대로 두면 컨테이너 자신의 `127.0.0.1` 에 다섯 번 헛되이 등록을 시도한다 → `Dockerfile` 이 `APP_LAUNCHER_REGISTER=false` 를 넣는다.
@@ -1309,7 +1338,7 @@ public class Deep {
 - **출력은 `<resources>` 가 아니라 `target/classes` 에 바로 쓴다** — 자식이 `<resources>` 를 다시 선언하면 부모의 application*.properties 필터링이 조용히 꺼진다. 대가: IDE 가 pom 없이 빌드하면 번들이 없다(`mvn generate-resources` 또는 경로 지정).
 - **`mvn` 의 모든 빌드가 처음 한 번 GitHub 에 접속한다**(캐시 `~/.m2/sqlite-vec/<버전>/`). 네트워크 없이는 `-Dsqlite-vec.skip=true`(그때는 경로 필수, 확장 테스트는 `isBundled()` 로 건너뛴다). **Ant `<get>` 은 Maven 프록시 설정을 쓰지 않는다** — `MAVEN_OPTS=-Dhttps.proxyHost=…`.
 - **플랫폼 다섯**(Windows x64 · macOS arm64/x64 · Linux x64/arm64). 32비트 OS/JVM 은 미지원으로 멈춘다. `os.contains("win")` 은 `darwin` 도 참이라 `!darwin` 을 함께 본다.
-- **꺼내는 곳은 버전 폴더**(`{DATA_DIR}/native/sqlite-vec-<버전>/`) — 롤백한 옛 앱과 새 앱이 서로의 DLL 을 덮지 않는다(Windows 는 로드 중인 DLL 을 못 바꾼다). 이미 있으면 **내용까지 같을 때만** 건너뛴다. 경로에 작은따옴표가 있으면 `load_extension` SQL 이 깨지므로 같은 가드를 지난다.
+- **꺼내는 곳은 버전 폴더**(`{앱 홈}/cache/native/sqlite-vec-<버전>/`) — 롤백한 옛 앱과 새 앱이 서로의 DLL 을 덮지 않는다(Windows 는 로드 중인 DLL 을 못 바꾼다). 이미 있으면 **내용까지 같을 때만** 건너뛴다. 경로에 작은따옴표가 있으면 `load_extension` SQL 이 깨지므로 같은 가드를 지난다.
 - **라이선스**(MIT/Apache-2.0)는 저장소의 원문을 바이너리 옆에 싣는다(릴리즈 tar.gz 에 없다). 법무 검토를 거친 것은 아니다.
 - **돌려 보지 못한 것**: Windows 외 플랫폼의 실제 로드(해시만 확인) · 실제 Alpine · 프록시 환경의 다운로드.
 
@@ -1454,6 +1483,8 @@ DB·API 의 값은 UTC(`DbTimestamp`), 사람이 읽는 서버의 시계는 `app
 - **서로 맞물리는 두 계산이 같은 핫 값을 다른 때에 읽으면 틈이 생긴다.** 대화 요약은 뒤쪽 `recent-raw-turns` 개를 빼고 만들어지고 나중에 `buildContext()` 가 그 개수를 원문으로 싣는다 — 그 사이에 값이 바뀌면 그 차이만큼의 턴이 어디에도 없거나 두 번 실린다. 그래서 요약이 **자기가 뺀 수를 함께 들고 있다**(`CachedSummary.rawTurns`). 재시도 상한은 반대로 `AgentGraph` 와 `AnswerService` 가 **판정할 때마다** 읽는다(둘 중 하나만 값을 쥐면 "소진"의 뜻이 갈려 PROGRESSIVE 업그레이드가 빠진다).
 - **캐시 상한을 줄이는 것은 `removeEldestEntry` 로 되지 않는다** — 넣을 때마다 하나만 지워 옛 크기에 머문다. 넘치는 만큼 지운다(`ConversationSummarizerService.cacheSummary`).
 - **용량 칸(`Kind.SIZE`)은 단위 없는 숫자를 거절한다.** 설정 파일에서는 바이트로 읽히는 값이라 `20` 을 넣은 관리자가 20바이트 상한을 만들어 모든 업로드를 막는다. 0 만 단위 없이 받는다(무제한).
+- **기동 설정을 화면의 다른 카드에 조회 줄로 되풀이하지 말 것.** 고치는 자리(카드 하나에 46줄)와 보는 자리를 따로 두었더니 36줄이 겹쳤고, 무엇을 어디서 고치는지 알 수 없었다. 지금은 묶음마다 자리가 하나다(`SettingsServiceTest.everyBootGroupHasExactlyOnePlace`).
+- **벡터 저장소의 기본값을 바꾸면 정하지 않은 배포가 조용히 빈 저장소로 뜬다.** 그래서 이미 Chroma 에 색인한 DB 를 알아보고 `chroma` 를 이어 준다. 다시 바꿀 일이 있으면 같은 장치를 함께 둘 것.
 - **기동 설정에 넣는 값은 틀려도 앱이 떠야 한다.** `DB_BACKUP_CRON` 은 틀린 식이면 `@Scheduled` 가 기동을 멈추므로 `BootSetting.normalize()` 가 저장할 때와 기동 전에 같은 파서(`CronExpression`)로 거른다. `SQLITE_VEC_ENTRYPOINT` 를 목록에 넣지 않은 이유도 이것이다 — 틀리면 이 설정이 든 DB 자체가 열리지 않는다.
 - **정적 오버라이드를 읽는 테스트는 읽기 잠금을 건다**(`@ResourceLock(value = "global-state", mode = READ)`) — 실제 `AppProperties` 접근자를 쓰는 테스트가 오버라이드를 거는 테스트와 동시에 돌면 남의 값을 읽는다.
 - **감사 로그를 끄는 변경은 `AuditLogger.logAlways()` 로 남긴다.** `update()` 는 값을 바꾼 뒤에 기록하므로 `log()` 로는 "누가 껐는가"만 사라진다.
@@ -1601,6 +1632,8 @@ CLAUDE.md Key Files 의 긴 행을 줄이면서 옮긴 상세다. 코드를 고�
 - **신고 상자는 한 번 만들어 계속 쓴다**(`reportBox`). 청크 경계는 계획을 받을 때마다 다시 그리므로, 상자도 새로 만들면 치던 반려 사유가 사라진다. 문서 영역 안의 입력 칸이라 `input`·`paste` 를 밖으로 내보내지 않고, Ctrl+Z 도 문서 되돌리기로 보내지 않는다.
 - **제목 번호의 규칙을 편집기에 따로 만들지 말 것**(`HeadingNumbers`). 재인덱싱이 부르는 `MarkdownCorrectionService.reapplyHeadingNumbers()` 를 그대로 쓴다. 다르게 매기면 다음 재인덱싱이 번호를 또 바꾼다. 번호는 다른 수정이 모두 끝난 MD 에서 정해지므로, 계획을 한 번 세워 그 결과에서 틀린 제목을 찾고 수정에 얹어 다시 세운다.
 - **번호만 바뀐 청크를 "고침"으로 다루지 말 것.** 자릿수가 늘어 청크가 몇 글자 길어지면 멀쩡한 청크가 둘로 나뉘고, 수백 개의 맥락·키워드를 LLM 으로 다시 만들게 된다. `EditPlanner` 는 번호만 고치는 수정을 따로 받아(`numbering`) 그 줄만 갈아 끼우고 `FOLLOW` 로 센다. 번호 수정은 문서 하나에 3,000개를 넘기도 하므로 수정마다 목록을 처음부터 찾는 코드를 넣으면 화면이 멈춘다.
+- **번호만 바뀐 청크를 과거 답변에 "수정됨"으로 알리지 말 것**(`ChunkMatch.renumbered`). 재사용 해시는 검색용 글의 것이라 제목 번호 하나만 바뀌어도 달라진다. [번호 다시 매기기]를 만들 때 이를 놓쳐, 번호가 밀린 청크를 근거로 한 답변이 모두 "수정됨"이 되고 재사용이 막혔다(2026-12-29 수정). 이제 해시만 옮긴다(`carryChunkHash`) — 이어받기와 재인덱싱은 처음부터 그렇게 했다. 저장 취소도 같은 판정을 지난다. 코드 블록의 짝이 안 맞는 청크(로컬 2,389개 중 36개)는 제목인지 코드인지 가릴 수 없어 "수정됨"으로 둔다.
+- **청크를 지울 때 번호를 권하는 기준은 "이 삭제로 새로 어긋나는 제목이 있는가"다**(`planRenumbering`). 어긋난 제목이 있기만 하면 권하면, 번호를 쓰지 않는 문서에서 청크 하나를 지울 때마다 문서 전체에 번호를 붙이자고 묻는다. 고르면 전부터 어긋나 있던 제목까지 함께 바로잡는다.
 - **초안을 문서마다 하나만 두지 말 것.** 안내가 떠 있는 동안 한 글자만 쳐도 남아 있던 초안이 덮였고, 저장 취소와 다른 탭의 저장이 그것을 지웠다. 열린 화면마다 따로 두고(`keepDraft(MINE, …)`), 남은 초안은 사람이 고를 때까지 지우지 않는다. 충돌했을 때 얹을 것은 저장해 둔 초안이 아니라 화면에서 모은다(`setAside`). 이름에 사용자가 들어가고 로그아웃할 때 지운다(`layout/base.html`).
 - **문서를 다시 받는 동안 화면을 풀지 말 것.** 새 문서가 그려지면 앞의 화면은 버려진다. 저장이 끝나자마자 풀던 동안 그 0.3초에 친 글이 사라지고 상태는 "저장됨"이 됐다. 상태를 처음으로 돌리는 것도 새 문서를 받은 뒤다(`start()`) — 먼저 돌리면 받지 못했을 때 옛 문서를 고치게 된다.
 - **쓰기 직전에 다시 읽을 것**(`requireUnchanged`). 청크만 바꾸는 저장과 재인덱싱은 문서 잠금을 잡지 않으므로, LLM·임베딩을 기다리는 사이에 청크가 바뀔 수 있다. 정보를 읽어서 고쳐 쓰는 일(`updateTags` · `updateChunk`)도 한 트랜잭션에서 한다 — 나눠 하면 그 사이에 끝난 저장의 순번·맥락이 옛 값으로 돌아간다.

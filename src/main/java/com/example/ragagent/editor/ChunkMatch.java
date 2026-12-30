@@ -1,6 +1,7 @@
 package com.example.ragagent.editor;
 
 import com.example.ragagent.service.ChunkImageEditor;
+import com.example.ragagent.service.MarkdownCorrectionService;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -41,6 +42,23 @@ public final class ChunkMatch {
     }
 
     private ChunkMatch() {}
+
+    /** 제목의 번호만 바뀌었는가 — 다른 글자는 공백까지 같다(앞뒤 공백만 빼고, 저장하며 다듬는다). 바뀐 것이 없으면 거짓이다. */
+    static boolean renumbered(String was, String now) {
+        List<String> a = MdLines.split(was.strip()), b = MdLines.split(now.strip());
+        if (a.size() != b.size() || a.equals(b)) return false;
+        int[] fence = MdLines.fenceOpen(a);
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i).equals(b.get(i))) continue;
+            int level = fence[i] < 0 ? MdLines.headingLevel(a.get(i)) : 0;
+            if (level == 0 || level != MdLines.headingLevel(b.get(i)) || !unnumbered(a.get(i)).equals(unnumbered(b.get(i)))) return false;
+        }
+        return true;
+    }
+
+    private static String unnumbered(String heading) {
+        return MarkdownCorrectionService.withoutHeadingNumber(heading.strip().substring(MdLines.headingLevel(heading)).strip());
+    }
 
     /** 글이 같은 청크를 찾는 열쇠 — 제목 번호와 공백은 보지 않는다. */
     static String key(String text) {

@@ -106,6 +106,13 @@ public class VectorStoreFacade {
         provider.moveVersion(to, springDocIds);
     }
 
+    /** {@link VectorStoreProvider#copyToVersion} */
+    public int copyToVersion(String to, Map<String, String> chunkIds, Map<String, String> docIds) {
+        if (chunkIds.isEmpty()) return 0;
+        requireReady();
+        return provider.copyToVersion(to, chunkIds, docIds);
+    }
+
     /** {@link VectorStoreProvider#idsInVersion} */
     public List<String> idsInVersion(String version) {
         return provider.idsInVersion(version);

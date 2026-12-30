@@ -107,8 +107,8 @@ class DocumentCompareControllerWebMvcTest {
     void nothingToCarryOver() throws Exception {
         when(carryOver.compare(any(), any(), any(), anyBoolean(), any(), any())).thenReturn(new CarryOverService.Comparison(null, null, null));
 
-        assertThat(html(null)).contains("이어받을 이전 판이 없습니다").doesNotContain("data-carry");
-        assertThat(html("guide v1.7.docx_ab12cd34")).contains("\"guide v1.7.docx\" 을(를) 이 파일로 바꿉니다", "data-carry=\"separate\"", "data-replaces=\"guide v1.7.docx_ab12cd34\"");
+        assertThat(html(null)).contains("이어받을 이전 파일이 없습니다").doesNotContain("data-carry");
+        assertThat(html("guide v1.7.docx_ab12cd34")).contains("\"guide v1.7.docx\" 을(를) 이 파일로 교체합니다", "data-carry=\"separate\"", "data-replaces=\"guide v1.7.docx_ab12cd34\"");
     }
 
     private static DocumentInfo doc(String filename, String displayName, String version) {
@@ -128,7 +128,7 @@ class DocumentCompareControllerWebMvcTest {
 
         String html = hint("교육자료_v2.pptx").getContentAsString(StandardCharsets.UTF_8);
 
-        assertThat(html).contains("새 판인가요?", "바꾸지 않으면 따로 올립니다", "신입 &lt;교육&gt;", "(교육자료_v1.pptx)", "data-carry=\"replace\"", "data-doc-id=\"교육자료_v1.pptx_id\"");
+        assertThat(html).contains("기존 문서를 고친 파일인가요?", "교체하지 않으면 따로 올립니다", "신입 &lt;교육&gt;", "(교육자료_v1.pptx)", "data-carry=\"replace\"", "data-doc-id=\"교육자료_v1.pptx_id\"");
         assertThat(html.split("data-carry", -1)).as("다른 버전의 문서와 이름이 다른 문서는 묻지 않는다").hasSize(2);
         verifyNoInteractions(carryOver, quota);
     }
@@ -152,7 +152,7 @@ class DocumentCompareControllerWebMvcTest {
     @DisplayName("견주지 못하는 형식을 바꾸기로 하면 무엇을 바꾸는지와, 전체를 새로 색인한다는 것을 알린다")
     void replacingAFileThatCannotBeCompared() throws Exception {
         String html = hint("교육_v2.pptx", "replaces", "교육_v1.pptx_ab12cd34").getContentAsString(StandardCharsets.UTF_8).replace("&quot;", "\"");
-        assertThat(html).contains("\"교육_v1.pptx\" 을(를) 이 파일로 바꿉니다", "data-carry=\"separate\"", "글이 이어지는 청크는 과거 답변의 출처로 남습니다").doesNotContain("새 판인가요");
+        assertThat(html).contains("\"교육_v1.pptx\" 을(를) 이 파일로 교체합니다", "data-carry=\"separate\"", "글이 이어지는 청크는 과거 답변의 출처로 남습니다").doesNotContain("새 판인가요");
     }
 
     @Test

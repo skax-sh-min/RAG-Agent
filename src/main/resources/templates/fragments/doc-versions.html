@@ -47,6 +47,9 @@
                         <a th:if="${v.documents() > 0}" class="btn btn-sm btn-outline-secondary ms-1" th:href="@{/admin/versions/diff(left=${versionRows[0].name()},right=${v.name()})}"
                            th:title="#{version.btn.diff.title(${versionRows[0].name()})}" th:text="#{version.btn.diff}">비교</a>
                     </th:block>
+                    <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported or v.documents() == 0}"
+                            th:attr="data-version=${v.name()}" th:title="#{version.btn.copy.title}"
+                            onclick="openVersionDialog('copy', this.dataset.version)" th:text="#{version.btn.copy}">이 버전 복사</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported}" th:attr="data-version=${v.name()}"
                             onclick="openVersionDialog('rename', this.dataset.version)" th:text="#{version.btn.rename}">이름 바꾸기</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary ms-1" th:disabled="${!supported or v.documents() == 0}"
@@ -65,14 +68,14 @@
     <div th:unless="${supported}" class="card-footer small text-muted" th:text="#{version.why.chroma}">할 수 없습니다</div>
 </div>
 
-<!-- 이름 바꾸기 · 문서 옮기기 — documents.html 의 #version-modal-body 로 들어간다. 고치면 앞의 미리보기는 지운다. -->
-<form th:fragment="dialog" id="version-form" hx-post="/admin/versions/plan" hx-target="#version-plan" hx-swap="innerHTML"
+<!-- 이름 바꾸기 · 문서 옮기기 · 버전 복사(action = rename | move | copy) — documents.html 의 #version-modal-body 로 들어간다. 고치면 앞의 미리보기는 지운다. -->
+<form th:fragment="dialog" id="version-form" th:with="move=${action == 'move'}" hx-post="/admin/versions/plan" hx-target="#version-plan" hx-swap="innerHTML"
       oninput="document.getElementById('version-plan').replaceChildren()">
-    <input type="hidden" name="action" th:value="${rename} ? 'rename' : 'move'"/>
+    <input type="hidden" name="action" th:value="${action}"/>
     <input type="hidden" name="from" th:value="${from}"/>
-    <h6 class="mb-3" th:text="${rename} ? #{version.dialog.rename(${from})} : #{version.dialog.move(${from})}">제목</h6>
+    <h6 class="mb-3" th:text="#{${'version.dialog.' + action}(${from})}">제목</h6>
 
-    <fieldset th:unless="${rename}" class="mb-3">
+    <fieldset th:if="${move}" class="mb-3">
         <legend class="form-label small fw-semibold mb-1" th:text="#{version.dialog.choose}">옮길 문서</legend>
         <div class="form-check">
             <input type="checkbox" class="form-check-input" id="version-doc-all"
@@ -90,16 +93,16 @@
     </fieldset>
 
     <label class="form-label small fw-semibold mb-1" for="version-to"
-           th:text="${rename} ? #{version.dialog.newname} : #{version.dialog.target}">이름</label>
+           th:text="${move} ? #{version.dialog.target} : #{version.dialog.newname}">이름</label>
     <div class="input-group input-group-sm">
         <input id="version-to" name="to" type="text" class="form-control" maxlength="50" autocomplete="off" required th:value="${to}"
-               th:attr="list=${rename} ? null : 'version-targets'"/>
+               th:attr="list=${move} ? 'version-targets' : null"/>
         <button type="submit" class="btn btn-outline-primary" th:text="#{version.btn.preview}">미리보기</button>
     </div>
-    <datalist id="version-targets" th:unless="${rename}">
+    <datalist id="version-targets" th:if="${move}">
         <option th:each="t : ${targets}" th:value="${t}"></option>
     </datalist>
-    <div class="form-text" th:text="${rename} ? #{version.dialog.rename.hint} : #{version.dialog.move.hint}">설명</div>
+    <div class="form-text" th:text="#{${'version.dialog.' + action + '.hint'}}">설명</div>
 
     <div id="version-plan" class="mt-3"><th:block th:if="${plan != null}"><div th:replace="~{fragments/doc-versions :: plan}"></div></th:block></div>
 </form>
@@ -118,8 +121,10 @@
             <li th:if="${plan.rename()}" th:text="#{version.plan.conversations(${plan.conversations()})}">대화</li>
             <li th:if="${plan.creates()}" th:text="#{version.plan.creates(${plan.to()})}">새 버전</li>
             <li th:unless="${plan.rename()}" th:text="#{version.plan.stays(${plan.from()})}">대화는 그대로</li>
-            <li th:text="#{version.plan.same}">내용은 그대로</li>
-            <li th:text="#{version.plan.time(${plan.seconds()})}">시간</li>
+            <li th:unless="${plan.copy()}" th:text="#{version.plan.same}">내용은 그대로</li>
+            <li th:if="${plan.copy()}" th:text="#{version.plan.copied(${plan.from()})}">그대로 베낀다</li>
+            <li th:if="${plan.copy()}" th:text="#{version.plan.size(${plan.size()})}">크기</li>
+            <li th:text="${plan.copy()} ? #{version.plan.time.copy(${plan.seconds()})} : #{version.plan.time(${plan.seconds()})}">시간</li>
         </ul>
         <div th:unless="${#lists.isEmpty(plan.missing())}" class="alert alert-warning small py-2">
             <span th:text="#{version.plan.missing(${#lists.size(plan.missing())})}">원본이 없는 문서</span>
@@ -129,7 +134,7 @@
         </div>
         <div class="text-end">
             <button type="button" class="btn btn-sm btn-primary" onclick="startVersionTask(this.form)"
-                    th:text="${plan.rename()} ? #{version.btn.rename} : #{version.btn.start.move}">하기</button>
+                    th:text="${plan.copy()} ? #{version.btn.start.copy} : (${plan.rename()} ? #{version.btn.rename} : #{version.btn.start.move})">하기</button>
         </div>
     </th:block>
 </div>

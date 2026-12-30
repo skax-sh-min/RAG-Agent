@@ -246,7 +246,7 @@
                                                버튼이 어느 턴의 어느 출처인지와 응답 참여도 0% 여부를
                                                판단하는 키. 스트리밍 경로는 chat-stream.js가 같은 값을 심는다. -->
                                           <span class="source-item" th:each="src : ${turnSourcesByTurnId[turn.id]}"
-                                                th:attr="data-turn-id=${turn.id},data-share=${src.answerShare}">
+                                                th:attr="data-turn-id=${turn.id},data-share=${src.answerShare},data-sections=${src.sectionTitles()}">
                                           <a href="#"
                                               class="source-ref badge bg-secondary text-decoration-none"
                                               th:text="${src.positionThen == null} ? ${src.label} : ${src.label} + ' ' + #{sources.position-then(${src.positionThen})}"
@@ -745,7 +745,25 @@
         return !(share > 0) || Math.round(share * 100) === 0;
     }
 
-    function openChunkFullTextModal(chunkId, label, item) {
+    /* 제목을 견주는 모양 — 서버(ChunkSections)처럼 앞의 번호와 꾸밈 글자를 뺀다. 렌더하며 공백이 달라질 수 있어 공백도 뺀다. */
+    function sectionKey(title) {
+        return title.replace(/^\s*\d+(?:\.\d+)*\.?\s+/, '').replace(/[*`\\\s]/g, '').toLowerCase();
+    }
+
+    /* 답변이 쓴 절(SourceRef.sections)을 칠하고 첫 절로 간다. 분할기가 상위 제목을 되풀이해 적으므로 같은 제목은 처음 것만. 찾지 못하면 처음부터 보인다. */
+    function showUsedSections(titles) {
+        const headings = Array.from(chunkFullTextModalBody.querySelectorAll('h1,h2,h3,h4,h5,h6'));
+        const found = titles.map(t => headings.find(h => sectionKey(h.textContent) === sectionKey(t))).filter(Boolean);
+        found.forEach(h => h.classList.add('used-section'));
+        if (found.length === 0) return;
+        const first = headings.find(h => found.includes(h));
+        const go = () => first.scrollIntoView({ block: 'start' });
+        go();
+        /* 창이 열리는 중이면 높이가 아직 없다 — 다 열린 뒤 한 번 더. */
+        chunkFullTextModalEl.addEventListener('shown.bs.modal', go, { once: true });
+    }
+
+    function openChunkFullTextModal(chunkId, label, item, titles) {
         if (!chunkFullTextModal || !chunkFullTextModalBody) return;
         const turnId = item && item.dataset ? (item.dataset.turnId || '') : '';
         /* 버튼은 "제거 대상을 특정할 수 있고" + "참여도 0%"일 때만. 스트리밍 중인 턴은 done
@@ -760,7 +778,10 @@
         chunkFullTextModal.show();
         fetch('/api/v1/chunks/' + encodeURIComponent(chunkId))
             .then(res => res.ok ? res.json() : Promise.reject(res.status === 404 ? 'notfound' : 'error'))
-            .then(data => renderMarkdownWithImageMarkers(chunkFullTextModalBody, data.content || ''))
+            .then(data => {
+                renderMarkdownWithImageMarkers(chunkFullTextModalBody, data.content || '');
+                if (titles.length > 0) showUsedSections(titles);
+            })
             .catch(reason => {
                 const text = reason === 'notfound' ? CHUNK_NOTFOUND_TEXT : CHUNK_ERROR_TEXT;
                 chunkFullTextModalBody.innerHTML = `<div class="text-muted small">${text}</div>`;
@@ -777,7 +798,9 @@
         const chunkId = badge.dataset.chunkId;
         if (!chunkId) return;
         e.preventDefault();
-        openChunkFullTextModal(chunkId, badge.textContent, badge.closest('.source-item'));
+        const item = badge.closest('.source-item');
+        const titles = badge.dataset.sections || (item && item.dataset.sections) || '';
+        openChunkFullTextModal(chunkId, badge.textContent, item, titles.split('\n').filter(Boolean));
     });
 
     /* 현재 대화에서 이 청크 제거 — 표시 전용(서버도 turn_source_ref.hidden_at만 세운다).
@@ -1221,7 +1244,8 @@
                 ? `data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-placement="top" data-preview-md="${previewMd}"`
                 : '';
             const chunkIdAttr = chunkId ? `data-chunk-id="${chunkId}"` : '';
-            return `<a href="#" class="source-ref badge bg-secondary text-decoration-none me-1 mb-1" ${popoverAttrs} ${chunkIdAttr} title="${label}">${label}</a>`;
+            const sections = (s && Array.isArray(s.sections)) ? s.sections.map(x => x.title).join('\n') : '';
+            return `<a href="#" class="source-ref badge bg-secondary text-decoration-none me-1 mb-1" ${popoverAttrs} ${chunkIdAttr} ${sections ? `data-sections="${escHtml(sections)}"` : ''} title="${label}">${label}</a>`;
         }).join('');
         return `<div class="mt-2">${refs}</div>`;
     }

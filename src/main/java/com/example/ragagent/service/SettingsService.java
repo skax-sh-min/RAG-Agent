@@ -87,16 +87,22 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             new Spec(SettingsKeys.SEARCH_SIMILARITY_THRESHOLD,     Kind.DOUBLE, 0.0, 1.0,  0.01, "settings.item.similarity-threshold"),
             new Spec(SettingsKeys.SEARCH_RRF_KEYWORD_WEIGHT,       Kind.DOUBLE, 0.1, 10.0, 0.1,  "settings.item.rrf-keyword-weight"),
             new Spec(SettingsKeys.SEARCH_RRF_K,                    Kind.INT,    1,   1000, 1,    "settings.item.rrf-k"),
-            new Spec(SettingsKeys.SEARCH_CANDIDATE_MULTIPLIER,     Kind.INT,    1,   20,   1,    "settings.item.candidate-multiplier"),
             new Spec(SettingsKeys.SEARCH_TAG_CANDIDATE_MULTIPLIER, Kind.INT,    1,   20,   1,    "settings.item.tag-candidate-multiplier"),
             new Spec(SettingsKeys.SEARCH_MULTIQUERY_MIN_LENGTH,    Kind.INT,    0,   1000, 1,    "settings.item.multiquery-min-length"),
+            // 검증에서 반려된 답변을 다시 검색해 쓰는 횟수 — 바로 아래 "재시도 후보 확대"가 그 재검색의 폭이라 함께 둔다. 다음 질문부터
+            new Spec(SettingsKeys.MAX_RETRY_COUNT,                Kind.INT,    0,   4,     1,   "settings.item.max-retry-count"),
             new Spec(SettingsKeys.SEARCH_RETRY_ESCALATE,           Kind.BOOL,   0,   0,    0,    "settings.item.retry-escalate"),
             new Spec(SettingsKeys.SEARCH_TOP_K,                    Kind.INT,    1,   50,   1,    "settings.item.top-k"),
             new Spec(SettingsKeys.SEARCH_MULTIQUERY_ENABLED,       Kind.BOOL,   0,   0,    0,    "settings.item.multiquery-enabled"),
             new Spec(SettingsKeys.SEARCH_HYBRID_ENABLED,           Kind.BOOL,   0,   0,    0,    "settings.item.hybrid-enabled"),
             new Spec(SettingsKeys.SEARCH_CURATED_QA_ENABLED,       Kind.BOOL,   0,   0,    0,    "settings.item.curated-qa-enabled"),
             new Spec(SettingsKeys.SEARCH_CURATED_QA_WEIGHT,        Kind.DOUBLE, 0.1, 10.0, 0.1,  "settings.item.curated-qa-weight"),
-            new Spec(SettingsKeys.SEARCH_CURATED_QA_MIN_SIMILARITY, Kind.DOUBLE, 0.0, 1.0, 0.01, "settings.item.curated-qa-min-similarity"),
+            new Spec(SettingsKeys.SEARCH_CURATED_QA_MIN_SIMILARITY, Kind.DOUBLE, 0.0, 1.0, 0.01, "settings.item.curated-qa-min-similarity")
+    );
+
+    // 리랭크 카드 — 다음 검색부터. 후보 배수는 LLM 리랭크, 아래 둘은 교차 인코더 리랭커의 것이다.
+    private static final List<Spec> RERANK_HOT_SPECS = List.of(
+            new Spec(SettingsKeys.SEARCH_CANDIDATE_MULTIPLIER,     Kind.INT,    1,   20,   1,    "settings.item.candidate-multiplier"),
             // §6.33 — 교차 인코더 리랭커가 있을 때만 의미가 있다. 문턱은 모델의 원점수라 음수도 유효하다(bge-reranker-v2-m3 는 대략 -10~+10).
             new Spec(SettingsKeys.SEARCH_RERANK_MIN_SCORE,          Kind.DOUBLE, -20.0, 20.0, 0.1, "settings.item.rerank-min-score"),
             new Spec(SettingsKeys.SEARCH_MAX_ATTEMPTS,              Kind.INT,    1, AppProperties.MAX_SEARCH_MAX_ATTEMPTS, 1, "settings.item.search-max-attempts")
@@ -168,7 +174,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
             new Spec(SettingsKeys.SSE_TIMEOUT,                    Kind.INT,    600, 14400, 60,  "settings.item.sse-timeout"),
             new Spec(SettingsKeys.LLM_PERMIT_WAIT_TIMEOUT,        Kind.INT,    5,   600,   5,   "settings.item.llm-permit-wait-timeout"),
             // 대화 — 다음 질문부터. 요약 셋은 다음에 만드는 요약부터
-            new Spec(SettingsKeys.MAX_RETRY_COUNT,                Kind.INT,    0,   4,     1,   "settings.item.max-retry-count"),
             new Spec(SettingsKeys.CHAT_MAX_QUESTION_CHARS,        Kind.INT,
                     QuestionLimit.MIN_CONFIGURED, QuestionLimit.MAX_CONFIGURED, 100, "settings.item.chat-max-question-chars"),
             new Spec(SettingsKeys.MEMORY_FETCH_LIMIT_TURNS,       Kind.INT,    5,   200,   1,   "settings.item.memory-fetch-limit-turns"),
@@ -186,21 +191,29 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     /** 로그 수준의 허용 값 — 화면에 이 모양(대문자) 그대로 저장·표시된다. */
     static final List<String> LOG_LEVEL_CHOICES = List.of("TRACE", "DEBUG", "INFO", "WARN", "ERROR");
 
-    // 운영 — 로그 수준은 저장 즉시(LoggingSystem 에 직접 건다), DB 백업 둘은 다음 정기 실행·다음 정리부터(DatabaseBackupService 가
-    // 쓸 때마다 다시 읽는다). cron·폴더는 스케줄러·경로가 기동 때 굳어 여기에 없다.
-    private static final List<Spec> OPERATIONS_HOT_SPECS = List.of(
-            new Spec(SettingsKeys.LOGGING_LEVEL,  Kind.CHOICE, 0, 0,   0, "settings.item.logging-level", LOG_LEVEL_CHOICES),
+    // 백업 카드 — DB 백업 둘은 다음 정기 실행·다음 정리부터(DatabaseBackupService 가 쓸 때마다 다시 읽는다), 문서 백업 둘은 다음 정리부터.
+    // cron 은 스케줄러가 기동 때 굳어 카드 아래의 기동 설정 묶음에 있다.
+    private static final List<Spec> BACKUP_HOT_SPECS = List.of(
             new Spec(SettingsKeys.BACKUP_ENABLED, Kind.BOOL,   0, 0,   0, "settings.item.backup-enabled"),
             new Spec(SettingsKeys.BACKUP_KEEP,    Kind.INT,    1, 365, 1, "settings.item.backup-keep"),
             new Spec(SettingsKeys.BACKUP_RETENTION_DAYS, Kind.INT, 0, 3650, 1, "settings.item.backup-retention-days"),
-            new Spec(SettingsKeys.BACKUP_MAX_SIZE,       Kind.SIZE, 0, 0, 0, "settings.item.backup-max-size"),
-            new Spec(SettingsKeys.UPLOAD_MAX_TOTAL_SIZE, Kind.SIZE, 0, 0, 0, "settings.item.storage-limit"),
+            new Spec(SettingsKeys.BACKUP_MAX_SIZE,       Kind.SIZE, 0, 0, 0, "settings.item.backup-max-size")
+    );
+
+    // 저장 공간 카드 — 다음 업로드부터
+    private static final List<Spec> STORAGE_HOT_SPECS = List.of(
+            new Spec(SettingsKeys.UPLOAD_MAX_TOTAL_SIZE, Kind.SIZE, 0, 0, 0, "settings.item.storage-limit")
+    );
+
+    // 로그 카드 — 로그 수준은 저장 즉시(LoggingSystem 에 직접 건다), 감사 로그는 다음 이벤트부터
+    private static final List<Spec> LOGGING_HOT_SPECS = List.of(
+            new Spec(SettingsKeys.LOGGING_LEVEL,  Kind.CHOICE, 0, 0,   0, "settings.item.logging-level", LOG_LEVEL_CHOICES),
             new Spec(SettingsKeys.AUDIT_ENABLED,  Kind.BOOL,   0, 0,   0, "settings.item.audit-enabled")
     );
 
     // 요청 제한 — 다음 요청부터. 하한은 화면이 스스로를 잠그지 않게 잡았다: 설정 화면과 헤더의 주기적 조회가 모두 '기본' 버킷을 쓰므로
     // 그 한도가 너무 낮으면 관리자가 값을 되돌리러 들어올 수 없다. 채팅은 화면을 여는 것도 한 번으로 센다.
-    private static final List<Spec> SECURITY_HOT_SPECS = List.of(
+    private static final List<Spec> RATE_LIMIT_HOT_SPECS = List.of(
             new Spec(SettingsKeys.RATE_LIMIT_ENABLED, Kind.BOOL, 0,  0,     0,  "settings.item.rate-limit-enabled"),
             new Spec(SettingsKeys.RATE_LIMIT_CHAT,    Kind.INT,  5,  10000, 1,  "settings.item.rate-limit-chat"),
             new Spec(SettingsKeys.RATE_LIMIT_UPLOAD,  Kind.INT,  1,  10000, 1,  "settings.item.rate-limit-upload"),
@@ -214,12 +227,15 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     static {
         Map<String, Spec> m = new LinkedHashMap<>();
         for (Spec s : SEARCH_HOT_SPECS) m.put(s.key(), s);
+        for (Spec s : RERANK_HOT_SPECS) m.put(s.key(), s);
         for (Spec s : INDEXING_HOT_SPECS) m.put(s.key(), s);
         for (Spec s : CONVERSION_HOT_SPECS) m.put(s.key(), s);
         for (Spec s : LLM_HOT_SPECS) m.put(s.key(), s);
         for (Spec s : UI_HOT_SPECS) m.put(s.key(), s);
-        for (Spec s : OPERATIONS_HOT_SPECS) m.put(s.key(), s);
-        for (Spec s : SECURITY_HOT_SPECS) m.put(s.key(), s);
+        for (Spec s : BACKUP_HOT_SPECS) m.put(s.key(), s);
+        for (Spec s : LOGGING_HOT_SPECS) m.put(s.key(), s);
+        for (Spec s : STORAGE_HOT_SPECS) m.put(s.key(), s);
+        for (Spec s : RATE_LIMIT_HOT_SPECS) m.put(s.key(), s);
         // §6.29 — 호출 지점별 생각 수준. 키는 ThinkingSite 가 만든다(사이트를 더하면 여기도 저절로 는다). 일반 항목 격자(*_HOT_SPECS)에는
         // 넣지 않는다 — 이 키들의 유일한 편집 자리는 생각 수준 카드다.
         for (ThinkingSite site : ThinkingSite.values()) {
@@ -521,23 +537,26 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     public SettingsView buildView() {
         List<ProviderRow> providers = providerRows(true);
 
-        // 화면 순서 그대로다: 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹)이 먼저, 조회 전용(재기동 필요)
-        // 그룹이 나중이다(운영·보안처럼 고칠 수 있는 줄이 하나라도 있으면 앞). 템플릿은 두 무리 사이에 생각 수준 카드를 끼운다(SettingsView.editableGroups()/readOnlyGroups()).
+        // 화면 순서 그대로다. 기동 설정과 겹치는 조회 줄은 두지 않는다 — 한 값은 한 곳에만 보인다(SettingGroup.bootSection())
         List<SettingGroup> groups = List.of(
                 new SettingGroup("llm_hot", "settings.group.llm_hot", llmHotItems()),
                 new SettingGroup("ui_hot", "settings.group.ui_hot", uiHotItems()),
-                new SettingGroup("search_hot", "settings.group.search_hot", searchHotItems()),
+                new SettingGroup("search_hot", "settings.group.search_hot", editableItems(SEARCH_HOT_SPECS)),
+                new SettingGroup("rerank", "settings.group.rerank", rerankItems()),
                 new SettingGroup("indexing", "settings.group.indexing", indexingItems()),
                 new SettingGroup("conversion", "settings.group.conversion", conversionItems()),
-                new SettingGroup("operations", "settings.group.operations", operationsItems()),
-                new SettingGroup("connection", "settings.group.connection", connectionItems()),
-                new SettingGroup("security", "settings.group.security", securityItems()),
-                new SettingGroup("search_fixed", "settings.group.search_fixed", fixedSearchItems()),
-                new SettingGroup("cache", "settings.group.cache", cacheItems())
+                new SettingGroup("backup", "settings.group.backup", editableItems(BACKUP_HOT_SPECS)),
+                new SettingGroup("logging", "settings.group.logging", editableItems(LOGGING_HOT_SPECS)),
+                new SettingGroup("storage", "settings.group.storage", storageItems()),
+                new SettingGroup("launcher", "settings.group.launcher", launcherItems()),
+                // 인증 · 접속 경로 · MCP 는 기동 때 굳는다 — 이 카드에는 기동 설정 묶음만 있다
+                new SettingGroup("security", "settings.group.security", List.of()),
+                new SettingGroup("rate_limit", "settings.group.rate_limit", editableItems(RATE_LIMIT_HOT_SPECS))
         );
 
         AppProperties.LlmConfig llm = props.llmSafe();
-        Integer dim = props.embeddingSafe().dimensions();
+        // 차원 설정은 sqlite-vec 만 쓴다 — Chroma 는 첫 벡터에서 스스로 알아내므로 설정값을 보이면 틀릴 수 있다
+        Integer dim = "chroma".equals(props.vectorStoreSafe().type()) ? null : props.embeddingSafe().dimensions();
         return new SettingsView(
                 providers,
                 llm.defaultRoutingMode(),
@@ -597,7 +616,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                             providerCatalog == null ? null : providerCatalog.editOf(cfg.name()));
                 })
                 .toList());
-        // 재기동하면 추가될, 아직 돌지 않는 프로바이더 — 맨 아래에 흐리게. 상태·토글·생각 제어 칸은 비운다(그릴 사실이 없다).
+        // 재기동하면 추가될, 아직 돌지 않는 프로바이더 — 흐리게. 상태·토글·생각 제어 칸은 비운다(그릴 사실이 없다).
         if (providerCatalog != null) {
             boolean localOnly = isLocalOnlyDeployment();
             for (AppProperties.ProviderConfig cfg : providerCatalog.pendingAdditions()) {
@@ -608,6 +627,12 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                                 : "%,d (%s)".formatted(cfg.declaredContextSize(), "수동 입력"),
                         null, ProviderConnection.notConfigured(), providerCatalog.editOf(cfg.name())));
             }
+            // 화면에서 삭제한 로컬 LLM — 되돌릴 자리가 남게 같은 모양의 흐린 줄로
+            for (AppProperties.ProviderConfig cfg : providerCatalog.removedLocals()) {
+                rows.add(new ProviderRow(cfg.name(), "LOCAL", cfg.priority(), cfg.model(), cfg.baseUrl(), false, false, null, false,
+                        "-", null, ProviderConnection.notConfigured(), providerCatalog.editOf(cfg.name())));
+            }
+            rows.sort(java.util.Comparator.comparingInt(r -> providerCatalog.positionOf(r.name())));
         }
         return rows;
     }
@@ -935,19 +960,20 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     static List<String> hotItemLabelKeys() {
         List<String> keys = new ArrayList<>();
         for (List<Spec> specs : List.of(SEARCH_HOT_SPECS, INDEXING_HOT_SPECS, CONVERSION_HOT_SPECS, LLM_HOT_SPECS, UI_HOT_SPECS,
-                OPERATIONS_HOT_SPECS, SECURITY_HOT_SPECS)) {
+                RERANK_HOT_SPECS, BACKUP_HOT_SPECS, LOGGING_HOT_SPECS, STORAGE_HOT_SPECS, RATE_LIMIT_HOT_SPECS)) {
             for (Spec spec : specs) keys.add(spec.labelKey());
         }
         return keys;
     }
 
-    private List<SettingItem> searchHotItems() {
-        List<SettingItem> items = new ArrayList<>(SEARCH_HOT_SPECS.size() + 2);
-        for (Spec s : SEARCH_HOT_SPECS) {
-            items.add(editableItem(s.key()));
-            // §6.33 — 후보 수·최종 컷은 설정이 아니라 search-top-k 의 파생값이다. 고치는 곳(top-k) 바로 아래에 조회 전용으로 보인다.
-            if (SettingsKeys.SEARCH_TOP_K.equals(s.key())) items.addAll(derivedRerankItems());
-        }
+    private List<SettingItem> editableItems(List<Spec> specs) {
+        return specs.stream().map(s -> editableItem(s.key())).toList();
+    }
+
+    /** 리랭크 카드 — 고칠 수 있는 줄 뒤에, search-top-k 에서 나오는 후보 수·최종 컷(§6.33)을 조회 전용으로. */
+    private List<SettingItem> rerankItems() {
+        List<SettingItem> items = new ArrayList<>(editableItems(RERANK_HOT_SPECS));
+        items.addAll(derivedRerankItems());
         return items;
     }
 
@@ -978,15 +1004,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         this.crossEncoder = crossEncoder;
     }
 
-    /** Only rerank-enabled remains read-only here — it's an {@code @ConditionalOnProperty} bean that
-     *  can't be hot-swapped (topK / multiquery / hybrid moved to the hot group). */
-    private List<SettingItem> fixedSearchItems() {
-        return List.of(
-                readOnly("settings.item.rerank-enabled", Boolean.toString(props.searchRerankEnabled()), null,
-                        "settings.desc.rerank-enabled")
-        );
-    }
-
     /** Chunking + indexing concurrency: hot-editable but they apply on the NEXT indexing / ↺ re-index,
      *  not the next search (existing chunks are not re-split), hence a distinct group + note. */
     private List<SettingItem> indexingItems() {
@@ -997,18 +1014,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     /** PPTX/DOCX conversion knobs — apply on the next upload; already-converted documents are untouched. */
     private List<SettingItem> conversionItems() {
-        List<SettingItem> items = new ArrayList<>(CONVERSION_HOT_SPECS.size() + 4);
+        List<SettingItem> items = new ArrayList<>(CONVERSION_HOT_SPECS.size());
         for (Spec s : CONVERSION_HOT_SPECS) items.add(editableItem(s.key()));
-        // 조회 전용 — 이미지 설명·OCR·EMF/WMF 는 빈 자체를 켜고 끄는 값(@ConditionalOnProperty)이라 고치는 자리가 「기동 설정」 카드다
-        AppProperties.ImageDescriptionProperties image = props.imageDescriptionSafe();
-        items.add(readOnly("settings.item.image-description-enabled", Boolean.toString(image.enabled()), null,
-                "settings.desc.image-description-enabled"));
-        items.add(readOnly("settings.item.image-ocr-enabled", Boolean.toString(image.ocrEnabled()), null,
-                "settings.desc.image-ocr-enabled"));
-        items.add(readOnly("settings.item.docx-emf-convert", Boolean.toString(image.docxEmfConvert()), null,
-                "settings.desc.docx-emf-convert"));
-        items.add(readOnly("settings.item.docx-wmf-convert", Boolean.toString(image.docxWmfConvert()), null,
-                "settings.desc.docx-wmf-convert"));
         return items;
     }
 
@@ -1025,74 +1032,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
      *  (§6.26 A6); only each provider bean's defaultOptions still needs a restart, and that is just
      *  the fallback for callers that attach no options of their own. */
     private List<SettingItem> llmHotItems() {
-        List<SettingItem> items = new ArrayList<>(LLM_HOT_SPECS.size() + 1);
+        List<SettingItem> items = new ArrayList<>(LLM_HOT_SPECS.size());
         for (Spec s : LLM_HOT_SPECS) items.add(editableItem(s.key()));
-        // Tool 선택은 기동 때 굳는다(ToolPlanService 가 받는 app.agent.enabled) — 고치는 자리는 「기동 설정」 카드
-        items.add(readOnly("settings.item.agent-enabled", Boolean.toString(envBool("app.agent.enabled", false)), null,
-                "settings.desc.agent-enabled"));
-        return items;
-    }
-
-    /**
-     * LLM·임베딩·리랭커 서버와의 연결 — 전부 기동 때 클라이언트·게이트·검증에 굳는 값이라 조회 전용이다. 소비자와 같은 접근자에서 읽는다
-     * ({@code llmSafe()} · {@code embeddingSafe()} · {@code rerankerSafe()}).
-     */
-    private List<SettingItem> connectionItems() {
-        AppProperties.LlmConfig llm = props.llmSafe();
-        AppProperties.RerankerConfig reranker = props.rerankerSafe();
-        return List.of(
-                readOnly("settings.item.llm-connect-timeout", llm.connectTimeoutSeconds() + "s", null,
-                        "settings.desc.llm-connect-timeout"),
-                readOnly("settings.item.llm-read-timeout", llm.readTimeoutSeconds() + "s", null,
-                        "settings.desc.llm-read-timeout"),
-                readOnly("settings.item.llm-default-provider-concurrency", Integer.toString(llm.defaultProviderConcurrency()),
-                        null, "settings.desc.llm-default-provider-concurrency"),
-                readOnly("settings.item.embed-usage-fallback",
-                        Boolean.toString(props.embeddingSafe().usageFallbackEnabled() == null
-                                || props.embeddingSafe().usageFallbackEnabled()), null,
-                        "settings.desc.embed-usage-fallback"),
-                readOnly("settings.item.rerank-max-concurrent",
-                        reranker == null || reranker.maxConcurrent() == null ? "2" : Integer.toString(reranker.maxConcurrent()),
-                        null, "settings.desc.rerank-max-concurrent"),
-                // 키 둘은 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS) — 이 카드 자체도 관리자 전용(ADMIN_ONLY_GROUPS)
-                readOnly("settings.item.embed-api-key", maskSecret(envString("app.embedding.api-key", null)), null,
-                        "settings.desc.embed-api-key"),
-                readOnly("settings.item.rerank-api-key", maskSecret(envString("app.reranker.api-key", null)), null,
-                        "settings.desc.rerank-api-key"),
-                readOnly("settings.item.sqlite-vec-entrypoint", envString("app.vectorstore.sqlite-vec.entrypoint", "(자동)"), null,
-                        "settings.desc.sqlite-vec-entrypoint"),
-                readOnly("settings.item.chroma-host", envString("spring.ai.vectorstore.chroma.client.host", "http://localhost"),
-                        null, "settings.desc.chroma-host"),
-                readOnly("settings.item.chroma-port", envString("spring.ai.vectorstore.chroma.client.port", "8001"), null,
-                        "settings.desc.chroma-port"));
-    }
-
-    /**
-     * 요청 제한(고칠 수 있다 — 다음 요청부터)과 인증·접속 경로·MCP(보안 체인이 기동 때 굳히는 값이라 여기서는 조회 전용 — 고치는 자리는
-     * 「기동 설정」 카드). <b>비밀은 보이지 않는다</b>: MCP API 키는 가린 값만 보인다. 인증 셋은 {@code authSafe()}(모드 정규화 뒤의 값),
-     * 나머지는 보안 설정이 읽는 그 속성이다.
-     */
-    private List<SettingItem> securityItems() {
-        AppProperties.AuthConfig auth = props.authSafe();
-        List<SettingItem> items = new ArrayList<>(SECURITY_HOT_SPECS.size() + 8);
-        for (Spec s : SECURITY_HOT_SPECS) items.add(editableItem(s.key()));
-        items.addAll(List.of(
-                readOnly("settings.item.auth-enabled", Boolean.toString(auth.enabled()), null, "settings.desc.auth-enabled"),
-                readOnly("settings.item.auth-management-only", Boolean.toString(auth.managementOnly()), null,
-                        "settings.desc.auth-management-only"),
-                readOnly("settings.item.auth-guest-identity", auth.guestIdentity(), null, "settings.desc.auth-guest-identity"),
-                readOnly("settings.item.trust-forwarded-for", Boolean.toString(envBool("app.trust-forwarded-for", false)), null,
-                        "settings.desc.trust-forwarded-for"),
-                readOnly("settings.item.secure-cookie",
-                        com.example.ragagent.web.AutoSecureCookieProcessor.parse(envString("app.session-cookie-secure", "auto"))
-                                .name().toLowerCase(java.util.Locale.ROOT), null,
-                        "settings.desc.secure-cookie"),
-                readOnly("settings.item.mcp-server-enabled", Boolean.toString(envBool("spring.ai.mcp.server.enabled", false)),
-                        null, "settings.desc.mcp-server-enabled"),
-                readOnly("settings.item.mcp-read-api-key", maskSecret(envString("app.mcp.read-api-key", null)), null,
-                        "settings.desc.mcp-read-api-key"),
-                readOnly("settings.item.mcp-admin-api-key", maskSecret(envString("app.mcp.admin-api-key", null)), null,
-                        "settings.desc.mcp-admin-api-key")));
         return items;
     }
 
@@ -1107,18 +1048,19 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         return v.substring(0, 3) + "***" + v.substring(v.length() - 3);
     }
 
-    /**
-     * 운영 카드 — 고칠 수 있는 줄(로그 수준 · DB 백업 켜기 · 남길 개수 · 문서 백업 보관 일수·용량 · 저장 상한 · 감사 로그)과 조회 전용(백업 시각 —
-     * 고치는 자리는 「기동 설정」 카드 · 문서 저장 사용량 · 런처 연동)이 한 카드에 섞인다. 감사 로그 파일의 크기·보관은 화면에 두지 않는다.
-     */
-    private List<SettingItem> operationsItems() {
-        List<SettingItem> items = new ArrayList<>(OPERATIONS_HOT_SPECS.size() + 10);
-        for (Spec s : OPERATIONS_HOT_SPECS) items.add(editableItem(s.key()));
-        String zone = envString("app.time-zone", "Asia/Seoul");
-        items.add(readOnly("settings.item.db-backup-cron",
-                envString("app.backup.cron", "0 30 3 * * *") + " (" + zone + ")", null, "settings.desc.db-backup-cron"));
+    /** 저장 공간 카드 — 상한과 지금 사용량(측정값, 조회 전용). */
+    private List<SettingItem> storageItems() {
+        List<SettingItem> items = new ArrayList<>(editableItems(STORAGE_HOT_SPECS));
         items.add(storageUsedItem());
-        // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
+        return items;
+    }
+
+    /**
+     * app-launcher 카드 — 전부 조회 전용이다(런처가 앱을 띄울 때 넘기는 값). 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의
+     * LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만({@code SettingsView.ADMIN_ONLY_ITEMS}).
+     */
+    private List<SettingItem> launcherItems() {
+        List<SettingItem> items = new ArrayList<>(4);
         items.add(readOnly("settings.item.launcher-enabled", Boolean.toString(envBool("app-launcher.enabled", true)), null,
                 "settings.desc.launcher-enabled"));
         String launcherUrl = envString("app-launcher.url", null);
@@ -1304,17 +1246,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                         StorageQuotaService.formatBytes(limit), Math.round(used * 100.0 / limit))
                 : StorageQuotaService.formatBytes(used);
         return readOnly("settings.item.storage-used", usage, null, "settings.tooltip.storage-used");
-    }
-
-    private List<SettingItem> cacheItems() {
-        return List.of(
-                readOnly("settings.item.query-embed-cache-enabled",
-                        Boolean.toString(props.searchQueryEmbedCacheEnabledSafe()), null),
-                readOnly("settings.item.query-embed-cache-max-size",
-                        Integer.toString(props.searchQueryEmbedCacheMaxSizeSafe()), null),
-                readOnly("settings.item.query-embed-cache-ttl",
-                        Integer.toString(props.searchQueryEmbedCacheTtlSecondsSafe()), null)
-        );
     }
 
     private static SettingItem readOnly(String labelKey, String value, String note) {

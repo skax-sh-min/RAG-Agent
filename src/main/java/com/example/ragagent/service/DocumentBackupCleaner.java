@@ -219,12 +219,20 @@ public class DocumentBackupCleaner {
         }
     }
 
-    /** {@code {dataDir}/documents/backup} — the single definition of where archives live,
-     *  shared with {@code StorageQuotaService}'s exclusion so the two can't drift apart. */
-    public Path backupDir() {
-        return Path.of(props.dataDir()).resolve("documents").resolve(BACKUP_DIR_NAME);
+    private com.example.ragagent.config.AppPaths paths;
+
+    /** 폴더를 정한 자리 — 테스트가 생성자를 직접 불러 세터로 받는다. 없으면 예전 자리다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPaths(com.example.ragagent.config.AppPaths paths) {
+        this.paths = paths;
     }
 
-    /** Directory name {@code RagService.archiveSourceFile} writes into. */
+    /** {@code {backup}/documents}, or {@code {dataDir}/documents/backup} in the old layout — the single definition of where archives live,
+     *  shared with {@code StorageQuotaService}'s exclusion so the two can't drift apart. */
+    public Path backupDir() {
+        return paths != null ? paths.documentBackups() : Path.of(props.dataDir()).resolve("documents").resolve(BACKUP_DIR_NAME);
+    }
+
+    /** The old layout's directory name, inside {@code documents/} — {@code StorageQuotaService} still skips it there. */
     public static final String BACKUP_DIR_NAME = "backup";
 }

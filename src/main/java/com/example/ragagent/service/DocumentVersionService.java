@@ -29,14 +29,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * 버전 이름 바꾸기 · 문서 옮기기 · 기본 버전 (DOCUMENT_VERSION_DESIGN §4). 문서 id · 청크 id · 본문 · 임베딩 · 변환 MD · 그림은 바꾸지 않는다 — 버전
+ * 버전 이름 바꾸기 · 문서 옮기기 · 버전 복사 · 기본 버전 (DOCUMENT_VERSION_DESIGN §4). 이름 바꾸기와 옮기기에서 문서 id · 청크 id · 본문 · 임베딩 · 변환 MD · 그림은 바꾸지 않는다 — 버전
  * 이름표와 원본 파일의 자리만 바뀌므로 과거 답변의 출처와 신고, 편집 이력이 이어지고 LLM·임베딩 서버를 부르지 않는다.
  *
  * <p>순서(§4.3): 확인 → 문서 잠금 전부 → DB 백업 → 새 폴더에 원본 사본 → 도는 답변을 기다림 → <b>한 트랜잭션</b> → 사본을 제자리로, 옛 파일 삭제.
  * 어디서 멈춰도 {@link VersionFolderMover} 가 다음 기동에 마저 하거나 되돌린다.
+ *
+ * <p>버전 복사(§4.6)는 같은 순서로 하되 원래 버전을 건드리지 않는다 — 청크 · 벡터 · 변환 MD · 원본을 새 id 로 하나 더 둔다. 도는 답변도 기다리지 않는다.
  *
  * <p>벡터가 앱의 SQLite 트랜잭션에 들어가는 백엔드(sqlite-vec)에서만 한다. Chroma 는 버전마다 컬렉션이 다르고 트랜잭션이 없어 도중에 멈추면 두 버전에
  * 나뉜다 — 시험하지 않았으므로 거절한다.
@@ -83,18 +86,38 @@ public class DocumentVersionService {
 
     public record Row(String name, boolean isDefault, int documents, int chunks, int conversations, boolean deletable) {}
 
+    public enum Action { RENAME, MOVE, COPY }
+
     /**
      * 무엇이 바뀌는가 — 아무것도 쓰지 않고 만든다.
      *
-     * @param rename        버전 전체의 이름인가, 고른 문서인가
+     * @param action        버전 전체의 이름 바꾸기인가, 고른 문서 옮기기인가, 버전 전체의 복사인가
      * @param creates       {@code to} 가 새로 생기는 버전인가
      * @param conversations 이름이 함께 바뀌는 대화 수(이름 바꾸기만)
      * @param missing       원본 파일이 디스크에 없는 문서 — 막지 않고 알린다. 전부터 없던 것이라 옮긴 뒤의 동기화도 전과 같이 이 문서를 지운다
      * @param seconds       다른 요청이 기다리는 시간의 어림
+     * @param bytes         디스크에 더 드는 크기(복사만) — 원본과 변환 MD
      * @param blockers      비어 있어야 할 수 있다
      */
-    public record Plan(boolean rename, String from, String to, boolean creates, List<String> docIds, int chunks, int conversations,
-                       List<String> missing, int seconds, List<Why> blockers) {
+    public record Plan(Action action, String from, String to, boolean creates, List<String> docIds, int chunks, int conversations,
+                       List<String> missing, int seconds, long bytes, List<Why> blockers) {
+        public boolean rename() {
+            return action == Action.RENAME;
+        }
+
+        public boolean copy() {
+            return action == Action.COPY;
+        }
+
+        /** 지나가는 단계 — 복사는 원래 버전을 바꾸지 않으므로 답변을 기다리지 않는다. */
+        public List<Step> steps() {
+            return copy() ? List.of(Step.BACKUP, Step.FILES, Step.COPY, Step.FINISH) : List.of(Step.BACKUP, Step.FILES, Step.WAIT, Step.MOVE, Step.FINISH);
+        }
+
+        public String size() {
+            return StorageQuotaService.formatBytes(bytes);
+        }
+
         public int documents() {
             return docIds.size();
         }
@@ -108,7 +131,7 @@ public class DocumentVersionService {
     public record Result(Plan plan, int files, List<String> leftover, String backup, long millis) {}
 
     /** 진행 단계 — 문구는 번들 {@code version.step.<이름>}. */
-    public enum Step { BACKUP, FILES, WAIT, MOVE, FINISH }
+    public enum Step { BACKUP, FILES, WAIT, MOVE, COPY, FINISH }
 
     private final DocVersionRepository repository;
     private final DocumentVersions versions;
@@ -140,6 +163,14 @@ public class DocumentVersionService {
         this.rebuild = rebuild;
         this.families = families;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(jdbc.getDataSource())));
+    }
+
+    private StorageQuotaService quota;
+
+    /** 저장 공간 상한 — 없으면(단위 테스트) 보지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setQuota(StorageQuotaService quota) {
+        this.quota = quota;
     }
 
     // ── 보기 ─────────────────────────────────────────────────────────────────
@@ -177,7 +208,30 @@ public class DocumentVersionService {
             Map<String, Path> there = folders.filesIn(to);
             filesOf(from, docs).keySet().stream().filter(there::containsKey).forEach(f -> why.add(Why.of("file-exists", f, to)));
         }
-        return plan(true, from, to, docs, repository.countConversations(from), why);
+        return plan(Action.RENAME, from, to, docs, repository.countConversations(from), 0, why);
+    }
+
+    /** 버전 전체를 새 이름으로 하나 더 — 색인한 문서만. 폴더에 넣어 두기만 한 파일은 그 버전에 남는다. */
+    public Plan planCopy(String from, String rawTo) {
+        List<Why> why = new ArrayList<>();
+        String to = nameOf(rawTo, why);
+        Set<Map.Entry<String, DocRegistry.DocRegistryEntry>> docs = documentsOf(from);
+        if (!versions.names().contains(from)) why.add(Why.of("gone", from));
+        else if (docs.isEmpty()) why.add(Why.of("no-documents", from));
+        if (to != null && DocumentVersion.usesRootFolder(to)) why.add(Why.of("latest-reserved"));
+        else if (to != null && versions.names().contains(to)) why.add(Why.of("copy-name-taken", to));
+        else if (to != null && !folders.filesIn(to).isEmpty()) why.add(Why.of("folder-has-files", to));
+        Map<String, Path> sources = new LinkedHashMap<>();
+        addSources(sources, docs);
+        long bytes = folders.sizeOf(docs.stream().map(Map.Entry::getKey).toList(), sources.values());
+        if (quota != null) {
+            try {
+                quota.checkCanAccept(bytes, String.valueOf(to));
+            } catch (com.example.ragagent.exception.StorageQuotaExceededException e) {
+                why.add(Why.of("storage-full", StorageQuotaService.formatBytes(bytes)));
+            }
+        }
+        return plan(Action.COPY, from, to, docs, 0, bytes, why);
     }
 
     /** @param docIds 한 버전의 문서들 */
@@ -211,19 +265,19 @@ public class DocumentVersionService {
                 else if (familiesThere.contains(family.get(e.getKey()))) why.add(Why.of("linked-there", filename, to));
             }
         }
-        return plan(false, from.isEmpty() ? null : from.iterator().next(), to, docs, 0, why);
+        return plan(Action.MOVE, from.isEmpty() ? null : from.iterator().next(), to, docs, 0, 0, why);
     }
 
-    private Plan plan(boolean rename, String from, String to, Collection<Map.Entry<String, DocRegistry.DocRegistryEntry>> docs,
-                      int conversations, List<Why> why) {
+    private Plan plan(Action action, String from, String to, Collection<Map.Entry<String, DocRegistry.DocRegistryEntry>> docs,
+                      int conversations, long bytes, List<Why> why) {
         if (!supported()) why.add(Why.of("chroma"));
         why.addAll(busy());
         int chunks = docs.stream().mapToInt(e -> e.getValue().chunks()).sum();
         List<String> missing = docs.stream().filter(e -> folders.sourceOf(e.getKey(), e.getValue()).isEmpty())
                 .map(e -> DocRegistry.filenameFromDocId(e.getKey())).toList();
-        return new Plan(rename, from, to, to != null && !rename && !versions.names().contains(to),
+        return new Plan(action, from, to, to != null && action != Action.RENAME && !versions.names().contains(to),
                 docs.stream().map(Map.Entry::getKey).toList(), chunks, conversations, missing,
-                (int) Math.ceil(chunks * MILLIS_PER_CHUNK / 1000), List.copyOf(why));
+                (int) Math.ceil(chunks * MILLIS_PER_CHUNK / 1000), bytes, List.copyOf(why));
     }
 
     private String nameOf(String raw, List<Why> why) {
@@ -278,7 +332,11 @@ public class DocumentVersionService {
         long t0 = System.nanoTime();
         try (DocumentWriteLocks.Lease all = locks.tryAcquireAll()) {
             if (all == null) throw new RefusedException(List.of(Why.of("documents-busy")));
-            Plan now = seen.rename() ? planRename(seen.from(), seen.to()) : planMove(seen.docIds(), seen.to());
+            Plan now = switch (seen.action()) {
+                case RENAME -> planRename(seen.from(), seen.to());
+                case MOVE -> planMove(seen.docIds(), seen.to());
+                case COPY -> planCopy(seen.from(), seen.to());
+            };
             if (!now.possible()) throw new RefusedException(now.blockers());
 
             onStep.accept(Step.BACKUP);
@@ -286,6 +344,7 @@ public class DocumentVersionService {
             if (!backup.ok()) throw new RefusedException(List.of(Why.of("backup-failed", String.valueOf(backup.error()))));
 
             onStep.accept(Step.FILES);
+            if (now.copy()) return copy(now, beforeCommit, onStep, backup.file(), t0);
             VersionFolderMover.Finished finished;
             try {
                 VersionFolderMover.Manifest manifest = folders.stage(now.from(), now.to(), now.rename(), now.docIds(), sourcesOf(now));
@@ -310,6 +369,42 @@ public class DocumentVersionService {
                     now.documents(), now.chunks(), finished.files(), ms);
             return new Result(now, finished.files(), finished.leftover(), backup.file(), ms);
         }
+    }
+
+    /** 원래 버전은 읽기만 한다. 실패하면 새 버전에 아무것도 남지 않는다. */
+    private Result copy(Plan p, Runnable beforeCommit, Consumer<Step> onStep, String backup, long t0) throws IOException {
+        Map<String, DocRegistry.DocRegistryEntry> docs = new LinkedHashMap<>();
+        documentsOf(p.from()).forEach(e -> docs.put(e.getKey(), e.getValue()));
+        Map<String, String> docIds = new LinkedHashMap<>();
+        docs.forEach((id, e) -> docIds.put(id, DocumentIndexer.versionedId(DocRegistry.filenameFromDocId(id), e.sha256(), p.to(),
+                n -> !docIds.containsValue(n) && registry.findByDocId(n, DocRegistry.SHARED).isEmpty())));
+        VersionFolderMover.Finished finished;
+        try {
+            VersionFolderMover.Manifest manifest = folders.stageCopy(p.from(), p.to(), docIds, sourcesOf(p));
+            beforeCommit.run();
+            onStep.accept(Step.COPY);
+            tx.executeWithoutResult(s -> {
+                Map<String, String> chunkIds = new LinkedHashMap<>();
+                docs.values().forEach(e -> e.springDocIds().forEach(id -> chunkIds.put(id, UUID.randomUUID().toString())));
+                int copied = vectors.copyToVersion(p.to(), chunkIds, docIds);
+                // 레지스트리에 있는데 저장소에 없는 청크 — 반쪽짜리 사본을 만들지 않는다
+                if (copied < chunkIds.size()) throw new RefusedException(List.of(Why.of("chunks-missing", chunkIds.size() - copied)));
+                keywords.copyToVersion(p.to(), chunkIds, docIds);
+                docs.forEach((id, e) -> registry.copy(id, docIds.get(id), p.to(), e.springDocIds().stream().map(chunkIds::get).toList()));
+                repository.addIfAbsent(p.to());
+                repository.widenCuratedScope(p.from(), p.to());
+            });
+            versions.reload();
+            onStep.accept(Step.FINISH);
+            finished = folders.finish(manifest);
+        } catch (IOException | RuntimeException | Error e) {
+            folders.settle(p.to());
+            versions.reload();
+            throw e;
+        }
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        log.info("[VERSION] 복사 '{}' → '{}': 문서 {}개, 청크 {}개, 파일 {}개, {} ms", p.from(), p.to(), p.documents(), p.chunks(), finished.files(), ms);
+        return new Result(p, finished.files(), finished.leftover(), backup, ms);
     }
 
     private Map<String, Path> sourcesOf(Plan p) {

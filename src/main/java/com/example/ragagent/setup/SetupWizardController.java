@@ -66,7 +66,7 @@ public class SetupWizardController {
                                  BootConfigRepository bootRepo, BootSettingSources sources,
                                  ProviderOverrideRepository providerRepo, AppRestarter restarter, AuditLogger audit,
                                  DataSource dataSource,
-                                 @Value("${app.data-dir:./data}") String dataDir,
+                                 @Value("${app.data-dir}") String dataDir,
                                  org.springframework.core.env.Environment env) {
         this.code = code;
         this.users = users;
@@ -247,7 +247,7 @@ public class SetupWizardController {
             if (!str(body, "embedModel").isBlank()) raw.put("EMBED_MODEL", str(body, "embedModel"));
             if (!str(body, "embedDimensions").isBlank()) raw.put("EMBED_DIMENSIONS", str(body, "embedDimensions"));
         }
-        // 벡터 저장소는 새 설치에서 언제나 명시한다 — 속성 기본값(chroma)에 기대는 기존 배포를 바꾸지 않으려고 기본값은 그대로 둔다(§4.3)
+        // 벡터 저장소는 새 설치에서 언제나 명시한다 — 기본값이 나중에 바뀌어도 이 배포는 흔들리지 않는다(§4.3)
         String type = or(str(body, "vectorType"), "sqlite-vec").toLowerCase(Locale.ROOT);
         raw.put("VECTORSTORE_TYPE", type);
         if (type.equals("chroma")) {

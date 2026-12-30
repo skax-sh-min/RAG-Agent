@@ -50,6 +50,23 @@ public class SettingsController {
 
     /** 맨 아래 「정보」 카드의 값. 세터 주입 — 이 컨트롤러의 생성자를 테스트가 직접 부르므로 생성자에 더하지 않았다(없으면 카드가 없다). */
     private AboutService aboutService;
+    private com.example.ragagent.config.AppPaths appPaths;
+
+    /** 정보 카드의 폴더 표 — 테스트가 생성자를 직접 부르므로 세터 주입. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAppPaths(com.example.ragagent.config.AppPaths appPaths) {
+        this.appPaths = appPaths;
+    }
+
+    /** 메시지 키 → 절대 경로. 템플릿이 실제 관리자에게만 그린다. */
+    private static java.util.Map<String, String> folders(com.example.ragagent.config.AppPaths p) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("settings.paths.data", p.data().toString());
+        m.put("settings.paths.db-backups", p.dbBackups().toString());
+        m.put("settings.paths.document-backups", p.documentBackups().toString());
+        m.put("settings.paths.logs", p.logs().toString());
+        return m;
+    }
 
     @Autowired(required = false)
     void setAboutService(AboutService aboutService) {
@@ -65,6 +82,10 @@ public class SettingsController {
         // 「앱 관리」 카드(업데이트 확인 · 재시작) — 실제 관리자에게만 그린다. 엔드포인트(/admin/update/**)는 서버가 따로 막는다
         model.addAttribute("viewerAdmin", admin);
         if (aboutService != null) model.addAttribute("about", aboutService.info());
+        if (appPaths != null) {
+            model.addAttribute("appPaths", folders(appPaths));
+            model.addAttribute("oldLayout", appPaths.oldLayout());
+        }
         return "settings";
     }
 

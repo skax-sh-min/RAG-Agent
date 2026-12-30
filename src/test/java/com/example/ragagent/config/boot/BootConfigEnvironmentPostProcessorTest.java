@@ -73,4 +73,32 @@ class BootConfigEnvironmentPostProcessorTest {
         assertThat(env.getProperty("app.embedding.model")).isEqualTo("env-model");
         assertThat(env.getProperty("app.embedding.dimensions")).isEmpty();
     }
+
+    private String startedType(String environment, String... sql) throws Exception {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("memory.db")); Statement st = c.createStatement()) {
+            for (String x : sql) st.execute(x);
+        }
+        StandardEnvironment env = new StandardEnvironment();
+        var sources = env.getPropertySources();
+        sources.replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, new SystemEnvironmentPropertySource(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, environment == null ? Map.of() : Map.of("VECTORSTORE_TYPE", environment)));
+        sources.addLast(new MapPropertySource("application", Map.of("app.data-dir", dir.toString(), "app.vectorstore.type", "${VECTORSTORE_TYPE:sqlite-vec}")));
+        DeferredLogFactory logs = destination -> destination.get();
+        new BootConfigEnvironmentPostProcessor(logs).postProcessEnvironment(env, new SpringApplication());
+        return env.getProperty("app.vectorstore.type");
+    }
+
+    @Test
+    @DisplayName("벡터 DB 의 기본은 sqlite-vec — 다만 정하지 않고 Chroma 를 쓰던 배포는 계속 chroma 로 뜨고, 정한 값이 있으면 그것이 이긴다")
+    void oldChromaDeploymentKeepsChroma() throws Exception {
+        assertThat(startedType(null)).as("새 설치").isEqualTo("sqlite-vec");
+        assertThat(startedType(null, "CREATE TABLE doc_registry(doc_id TEXT, chunks INTEGER)")).as("문서가 없다").isEqualTo("sqlite-vec");
+        assertThat(startedType(null, "INSERT INTO doc_registry VALUES ('a', 3)")).as("색인했는데 sqlite-vec 의 청크가 없다").isEqualTo("chroma");
+        assertThat(startedType(null, "CREATE TABLE vec_document_chunks(spring_doc_id TEXT)")).as("표만 있다").isEqualTo("chroma");
+        assertThat(startedType("sqlite-vec")).isEqualTo("sqlite-vec");
+        assertThat(startedType(null, "CREATE TABLE boot_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, secret INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, updated_by TEXT)",
+                "INSERT INTO boot_config(key, value, updated_at) VALUES ('VECTORSTORE_TYPE', 'sqlite-vec', 'x')")).as("화면에서 고른 값").isEqualTo("sqlite-vec");
+        assertThat(startedType(null, "DELETE FROM boot_config", "INSERT INTO vec_document_chunks VALUES ('c')")).as("sqlite-vec 를 쓰던 배포").isEqualTo("sqlite-vec");
+        assertThat(startedType("chroma")).isEqualTo("chroma");
+    }
 }

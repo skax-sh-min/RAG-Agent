@@ -14,6 +14,21 @@ class ChunkMatchTest {
     private static final String C = "## 3. 점검\n로그를 본다.\n오류가 없어야 한다.";
 
     @Test
+    @DisplayName("제목의 번호만 바뀌었는가 — 본문과 코드의 숫자, 제목의 수준은 번호가 아니다")
+    void onlyNumbersChanged() {
+        String was = "## 1. 점검\n### 1.2 주간\n\n3.1 버전을 쓴다.\n```\n# 1.1 주석\n```";
+        assertThat(ChunkMatch.renumbered(was, was.replace("### 1.2", "### 1.1"))).isTrue();
+        assertThat(ChunkMatch.renumbered(was, was.replace("## 1. 점검", "## 2. 점검").replace("### 1.2", "### 2.2"))).isTrue();
+        assertThat(ChunkMatch.renumbered(was + "  \n", was.replace("### 1.2", "### 1.1"))).as("끝의 공백").isTrue();
+        assertThat(ChunkMatch.renumbered(was, was)).as("바뀐 것이 없다").isFalse();
+        assertThat(ChunkMatch.renumbered(was, was.replace("주간", "월간"))).isFalse();
+        assertThat(ChunkMatch.renumbered(was, was.replace("### 1.2", "#### 1.2"))).as("수준이 바뀌었다").isFalse();
+        assertThat(ChunkMatch.renumbered(was, was.replace("3.1 버전", "3.2 버전"))).as("본문의 숫자").isFalse();
+        assertThat(ChunkMatch.renumbered(was, was.replace("# 1.1 주석", "# 1.2 주석"))).as("코드의 숫자").isFalse();
+        assertThat(ChunkMatch.renumbered(was, was.replace("3.1 버전을", "3.1  버전을"))).as("본문의 공백").isFalse();
+    }
+
+    @Test
     @DisplayName("앞에 장이 하나 생겨 번호와 순서가 밀려도 글이 같은 청크를 알아본다")
     void numbersAndPositionsDoNotMatter() {
         ChunkMatch.Result r = ChunkMatch.pair(List.of(A, B), List.of("## 1. 개요\n처음 읽는 글.", A.replace("1.", "2."), B.replace("2.", "3.") + "  \n"));

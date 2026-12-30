@@ -539,13 +539,17 @@ class ChatControllerHtmxTest {
                 new MemoryRepository.Turn(1L, "질문", "## 요약\n답변", null, null, 0, 0, 0, "local", 1, null, "N", null, false)));
         SourceRef moved = new SourceRef("가이드.docx | ch 2.1.4", "본문", "c1", "d1", null).withPositionThen("2.1.3");
         SourceRef same = new SourceRef("가이드.docx | ch 3.1", "본문", "c2", "d1", null);
-        when(retrievalMetricsService.enrich(any())).thenReturn(java.util.Map.of(1L, List.of(moved, same)));
+        SourceRef used = new SourceRef("util.md | ch 26.20", "본문", "c3", "d2", null).withSections(List.of(
+                new com.example.ragagent.model.UsedSection("26.20", "메서드: a(\"x\")"), new com.example.ragagent.model.UsedSection("26.21", "메서드: b")));
+        when(retrievalMetricsService.enrich(any())).thenReturn(java.util.Map.of(1L, List.of(moved, same, used)));
         AppUserDetails principal = new AppUserDetails("id-1", "user@local", "", "User", "USER", true, false);
 
         String ko = mvc.perform(get("/chat/thread-01").with(user(principal)).locale(java.util.Locale.KOREAN))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
         assertThat(ko).contains(">가이드.docx | ch 2.1.4 (답변 당시 2.1.3)</a>").contains(">가이드.docx | ch 3.1</a>");
+        assertThat(ko).as("쓴 절의 제목은 원문 보기가 자리를 찾는 데 쓴다").contains(">util.md | ch 26.20, 26.21</a>").contains("data-sections=\"메서드: a(&quot;x&quot;)\n메서드: b\"");
+        assertThat(ko.split("data-sections=\"", -1)).as("절을 가리지 못한 출처에는 없다").hasSizeLessThan(5);
         assertThat(ko).as("화면 스크립트가 쓰는 문구 — 자리표시자가 그대로 나간다").containsPattern("SOURCE_POSITION_THEN = \"\\([^\"]* \\{0}\\)\";");
     }
 

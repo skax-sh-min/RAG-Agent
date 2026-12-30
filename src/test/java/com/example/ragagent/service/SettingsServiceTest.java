@@ -317,26 +317,28 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("buildView — llm_hot/ui_hot/search_hot/indexing/conversion/operations/connection/security/search_fixed/cache 10그룹, 모든 핫 키가 편집 가능 항목으로 노출")
-    void buildView_structure() {
+    @DisplayName("buildView — 열두 그룹(기동 설정과 겹치는 조회 전용 그룹은 없다), 모든 핫 키가 편집 가능 항목으로 노출")
+    void buildView_structure() throws Exception {
         SettingsView view = service.buildView();
 
-        assertThat(view.groups()).hasSize(10);
-        // 화면 순서 — 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹), 그 뒤 조회 전용(템플릿이 사이에 생각 수준 카드를 끼운다)
+        assertThat(view.groups()).hasSize(12);
+        // 같은 메뉴 안의 순서가 화면 순서다 — 요청 제한은 보안·접속 아래, 리랭크는 검색 튜닝 아래
         assertThat(view.groups()).extracting(SettingsView.SettingGroup::id).containsExactly(
-                "llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "connection", "security", "search_fixed", "cache");
-        assertThat(view.editableGroups()).extracting(SettingsView.SettingGroup::id)
-                .containsExactly("llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "security");
-        assertThat(view.readOnlyGroups()).extracting(SettingsView.SettingGroup::id)
-                .containsExactly("connection", "search_fixed", "cache");
+                "llm_hot", "ui_hot", "search_hot", "rerank", "indexing", "conversion", "backup", "logging", "storage", "launcher", "security", "rate_limit");
+        // 고칠 수 있는 줄이 없는 카드는 둘 — 조회 전용인 app-launcher 와 기동 설정만 있는 보안·접속
+        assertThat(view.groups()).filteredOn(g -> g.items().stream().noneMatch(SettingsView.SettingItem::editable))
+                .extracting(SettingsView.SettingGroup::id).containsExactly("launcher", "security");
+        // 메뉴를 모르는 그룹은 화면에서 사라진다
+        String html = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/templates/settings.html"));
+        assertThat(view.groups()).allSatisfy(g -> assertThat(html).as(g.id()).contains("id=\"pane-" + g.menu() + "\"", "settings.groupsIn('" + g.menu() + "')}\">"));
         // indexing + llm_hot groups exist (chunk/file-concurrency + direct-temperature knobs live here)
         assertThat(view.groups()).anyMatch(g -> g.id().equals("indexing"));
         assertThat(view.groups()).anyMatch(g -> g.id().equals("llm_hot"));
         assertThat(view.groups()).anyMatch(g -> g.id().equals("ui_hot"));
-        // 운영 카드의 조회 전용 행 — 상한 둘은 고칠 수 있는 줄이고 사용량·백업 시각·런처만 남는다
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("operations")).singleElement()
-                .satisfies(g -> assertThat(g.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
-                        .containsExactly("settings.item.db-backup-cron", "settings.item.storage-used",
+        // 운영 메뉴의 조회 전용 행 — 저장 사용량과 런처
+        assertThat(view.groups()).filteredOn(g -> g.menu().equals("operations"))
+                .satisfies(gs -> assertThat(gs.stream().flatMap(g -> g.items().stream())).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
+                        .containsExactly("settings.item.storage-used",
                                 "settings.item.launcher-enabled", "settings.item.launcher-url",
                                 "settings.item.launcher-app-id", "settings.item.launcher-token"));
         // every hot-editable key is rendered as an editable row somewhere (search_hot + indexing + llm_hot + ui_hot)
@@ -643,47 +645,42 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("buildView — 연결 카드와 보안 카드의 인증·MCP 줄은 조회 전용이고(요청 제한만 편집 가능), MCP 키는 가린 값만 보인다")
-    void buildView_connectionAndSecurityRows() {
-        service.setEnvironment(new org.springframework.mock.env.MockEnvironment()
-                .withProperty("app.mcp.read-api-key", "secret-read-key-0123456789")
-                .withProperty("app.trust-forwarded-for", "true"));
+    @DisplayName("buildView — 보안 카드에는 줄이 없고 요청 제한은 따로 있다. 인증·MCP 는 보안 카드의 기동 설정 묶음에만 있고 키가 모델에 실리지 않는다")
+    void buildView_rateLimitsAreApartFromSecurity() {
+        service.setEnvironment(new org.springframework.mock.env.MockEnvironment().withProperty("app.mcp.read-api-key", "secret-read-key-0123456789"));
         SettingsView view = service.buildView();
-        Map<String, String> security = new LinkedHashMap<>();
-        view.groups().stream().filter(g -> g.id().equals("security")).findFirst().orElseThrow()
-                .items().forEach(i -> security.put(i.label(), i.value()));
-
-        assertThat(security).containsEntry("settings.item.mcp-read-api-key", "sec***789")
-                .containsEntry("settings.item.mcp-admin-api-key", "미설정")
-                .containsEntry("settings.item.trust-forwarded-for", "true")
-                .containsEntry("settings.item.auth-enabled", Boolean.toString(props.authSafe().enabled()));
-        assertThat(security.values()).noneMatch(v -> v.contains("secret-read-key"));
-        assertThat(security).containsEntry("settings.item.rate-limit-enabled", Boolean.toString(props.rateLimitSafe().enabled()));
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("connection")).singleElement()
-                .satisfies(g -> assertThat(g.items()).noneMatch(SettingsView.SettingItem::editable));
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("security")).singleElement()
-                .satisfies(g -> assertThat(g.items()).filteredOn(SettingsView.SettingItem::editable)
-                        .hasSize(7).allMatch(i -> i.key().startsWith("rate-limit.")));
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("connection")).singleElement()
-                .satisfies(g -> assertThat(g.items()).extracting(SettingsView.SettingItem::label).containsExactly(
-                        "settings.item.llm-connect-timeout", "settings.item.llm-read-timeout",
-                        "settings.item.llm-default-provider-concurrency",
-                        "settings.item.embed-usage-fallback",
-                        "settings.item.rerank-max-concurrent", "settings.item.embed-api-key", "settings.item.rerank-api-key",
-                        "settings.item.sqlite-vec-entrypoint", "settings.item.chroma-host", "settings.item.chroma-port"));
+        assertThat(view.groups()).filteredOn(g -> g.id().equals("security")).singleElement().satisfies(g -> {
+            assertThat(g.items()).isEmpty();
+            assertThat(g.bootSection()).isEqualTo("security");
+        });
+        assertThat(view.groups()).filteredOn(g -> g.id().equals("rate_limit")).singleElement()
+                .satisfies(g -> assertThat(g.items()).hasSize(7).allMatch(i -> i.editable() && i.key().startsWith("rate-limit.")));
+        assertThat(view.groups().stream().flatMap(g -> g.items().stream())).noneMatch(i -> String.valueOf(i.value()).contains("sec***"));
     }
 
     @Test
-    @DisplayName("buildView — 리랭크 후보 수·최종 컷은 search-top-k 바로 아래 조회 전용으로, 검색이 쓰는 파생값과 같다 (§6.33)")
-    void buildView_derivedRerankItemsSitUnderTopKAndMatchWhatSearchUses() {
-        List<SettingsView.SettingItem> items = service.buildView().groups().stream()
-                .filter(g -> g.id().equals("search_hot")).findFirst().orElseThrow().items();
-        int topKIdx = -1;
-        for (int i = 0; i < items.size(); i++) if (SettingsKeys.SEARCH_TOP_K.equals(items.get(i).key())) topKIdx = i;
-        assertThat(topKIdx).isGreaterThanOrEqualTo(0);
+    @DisplayName("기동 설정의 묶음은 빠짐없이 화면의 한 자리에만 놓인다 — 라우팅 카드 둘 · 벡터 DB 카드 · 주제가 같은 카드의 아래")
+    void everyBootGroupHasExactlyOnePlace() throws Exception {
+        String html = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/templates/settings.html"));
+        List<String> placed = new java.util.ArrayList<>(java.util.regex.Pattern.compile("boot-settings\\?section=(\\w+)").matcher(html).results().map(m -> m.group(1)).toList());
+        service.buildView().groups().stream().map(SettingsView.SettingGroup::bootSection).filter(java.util.Objects::nonNull).forEach(placed::add);
+        assertThat(placed).containsExactlyInAnyOrderElementsOf(com.example.ragagent.config.boot.BootSettingCatalog.GROUPS);
+        assertThat(html.indexOf("id=\"vector-db-card\"")).as("벡터 DB 는 LLM 다음").isGreaterThan(html.indexOf("section=embedding")).isLessThan(html.indexOf("settings.groupsIn('search')}\">"));
+    }
 
-        SettingsView.SettingItem candidates = items.get(topKIdx + 1);
-        SettingsView.SettingItem cut = items.get(topKIdx + 2);
+    @Test
+    @DisplayName("buildView — 리랭크 후보 수·최종 컷은 리랭크 카드에 조회 전용으로, 검색이 쓰는 파생값과 같다 (§6.33)")
+    void buildView_derivedRerankItemsMatchWhatSearchUses() {
+        SettingsView view = service.buildView();
+        List<SettingsView.SettingItem> items = view.groups().stream().filter(g -> g.id().equals("rerank")).findFirst().orElseThrow().items();
+        assertThat(items).extracting(SettingsView.SettingItem::label).containsExactly("settings.item.candidate-multiplier",
+                "settings.item.rerank-min-score", "settings.item.search-max-attempts", "settings.item.rerank-candidates", "settings.item.rerank-top-k");
+        // 재시도 상한은 재검색의 폭(재시도 후보 확대)과 한 카드에 있다
+        assertThat(view.groups()).filteredOn(g -> g.id().equals("search_hot")).singleElement().satisfies(g -> assertThat(g.items())
+                .extracting(SettingsView.SettingItem::key).containsSubsequence(SettingsKeys.MAX_RETRY_COUNT, SettingsKeys.SEARCH_RETRY_ESCALATE));
+
+        SettingsView.SettingItem candidates = items.get(3);
+        SettingsView.SettingItem cut = items.get(4);
         assertThat(candidates.label()).isEqualTo("settings.item.rerank-candidates");
         assertThat(cut.label()).isEqualTo("settings.item.rerank-top-k");
         assertThat(candidates.editable()).isFalse();
@@ -712,7 +709,7 @@ class SettingsServiceTest {
         s.update(SettingsKeys.SEARCH_TOP_K, "20");
 
         List<SettingsView.SettingItem> derived = s.buildView().groups().stream()
-                .filter(g -> g.id().equals("search_hot")).flatMap(g -> g.items().stream())
+                .filter(g -> g.id().equals("rerank")).flatMap(g -> g.items().stream())
                 .filter(i -> i.label().equals("settings.item.rerank-candidates")
                         || i.label().equals("settings.item.rerank-top-k")).toList();
         assertThat(derived).extracting(SettingsView.SettingItem::value).containsExactly("40", "14");
@@ -744,9 +741,7 @@ class SettingsServiceTest {
         SettingsView.SettingGroup llm = service.buildView().groups().stream()
                 .filter(g -> g.id().equals("llm_hot")).findFirst().orElseThrow();
 
-        // 조회 전용 행은 기동 때 굳는 Tool 선택 하나뿐이다(배지 없음 — 바꾸는 곳은 「기동 설정」 카드)
-        assertThat(llm.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
-                .containsExactly("settings.item.agent-enabled");
+        assertThat(llm.items()).allMatch(SettingsView.SettingItem::editable);
         assertThat(llm.items()).extracting(SettingsView.SettingItem::label)
                 .noneMatch(label -> label.contains("mode-budget"));
     }
@@ -941,23 +936,22 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("forViewer — 비관리자에게는 관리자 전용 그룹(외부 서버 연결 포함)과 키 줄이 빠진다")
+    @DisplayName("forViewer — 비관리자에게는 관리자 전용 그룹과 키 줄이 빠진다")
     void forViewer_dropsKeyRowsForNonAdmins() {
         service.setEnvironment(new org.springframework.mock.env.MockEnvironment()
-                .withProperty("app.embedding.api-key", "embed-key-123456"));
+                .withProperty("app-launcher.token", "launcher-token-123456"));
         SettingsView full = service.buildView();
         SettingsView guest = full.forViewer(false);
 
         assertThat(full.forViewer(true)).isSameAs(full);
         assertThat(guest.groups()).extracting(SettingsView.SettingGroup::id)
-                .doesNotContain("indexing", "conversion", "operations", "connection", "security")
-                .contains("search_fixed", "cache");
+                .containsExactly("llm_hot", "ui_hot", "search_hot", "rerank");
         assertThat(guest.groups().stream().flatMap(g -> g.items().stream()))
                 .extracting(SettingsView.SettingItem::label)
-                .doesNotContain("settings.item.embed-api-key", "settings.item.rerank-api-key", "settings.item.chroma-host");
+                .doesNotContain("settings.item.launcher-token");
         assertThat(full.groups().stream().flatMap(g -> g.items().stream())
-                .filter(i -> i.label().equals("settings.item.embed-api-key")).findFirst().orElseThrow().value())
-                .isEqualTo("emb***456");
+                .filter(i -> i.label().equals("settings.item.launcher-token")).findFirst().orElseThrow().value())
+                .isEqualTo("lau***456");
     }
 
     @Test

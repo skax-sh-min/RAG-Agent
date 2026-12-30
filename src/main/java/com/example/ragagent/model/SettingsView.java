@@ -32,20 +32,18 @@ public record SettingsView(
     }
 
     /**
-     * 관리자에게만 보이는 그룹 — 인덱싱/청킹 · 문서 변환 · 운영(로그·백업·저장 공간) · 외부 서버 연결 · 보안·접속. {@code /settings} 는
-     * 게스트에게도 열리지만 이 다섯은 운영자의 관심사이고, 외부 서버 연결·보안·접속은 배포의 내부 주소·방어 설정을 드러낸다. 템플릿이 숨기는 것이 아니라 컨트롤러가
+     * 관리자에게만 보이는 그룹 — 문서 처리 · 접속·보안 · 운영 메뉴의 카드 전부. {@code /settings} 는
+     * 게스트에게도 열리지만 이들은 운영자의 관심사이고, 배포의 내부 주소·방어 설정을 드러낸다. 템플릿이 숨기는 것이 아니라 컨트롤러가
      * {@link #forViewer(boolean)} 로 <b>모델에서 뺀다</b> — 그래야 HTML 에도 실리지 않는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_GROUPS =
-            java.util.Set.of("indexing", "conversion", "operations", "connection", "security");
+            java.util.Set.of("indexing", "conversion", "backup", "logging", "storage", "launcher", "security", "rate_limit");
 
     /**
-     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(외부 서버 연결 · 보안·접속 · 운영)에 있지만
+     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(app-launcher)에 있지만
      * 그 그룹이 바뀌어도 새지 않게 줄 단위로도 적는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_ITEMS = java.util.Set.of(
-            "settings.item.embed-api-key", "settings.item.rerank-api-key",
-            "settings.item.mcp-read-api-key", "settings.item.mcp-admin-api-key",
             "settings.item.launcher-token");
 
     /** 보는 사람에게 맞춘 화면 — 관리자면 그대로, 아니면 {@link #ADMIN_ONLY_GROUPS} 와 {@link #ADMIN_ONLY_ITEMS} 를 뺀 사본. */
@@ -64,14 +62,9 @@ public record SettingsView(
     /** 임베딩·리랭커 표의 주소 한 줄 — 주소와 그 주소의 마지막 접속 확인. */
     public record EndpointRow(String url, ProviderConnection connection) {}
 
-    /** 편집할 수 있는 항목이 하나라도 있는 그룹 — 화면에서 생각 수준 카드보다 앞에 온다. 순서는 {@link #groups()} 그대로. */
-    public List<SettingGroup> editableGroups() {
-        return groups.stream().filter(SettingGroup::editable).toList();
-    }
-
-    /** 조회 전용 그룹(재기동 필요 등) — 화면 맨 뒤. */
-    public List<SettingGroup> readOnlyGroups() {
-        return groups.stream().filter(g -> !g.editable()).toList();
+    /** 이 메뉴에 놓이는 그룹 — 순서는 {@link #groups()} 그대로. 비관리자의 사본({@link #forViewer})에서는 빌 수 있고, 그러면 메뉴도 나오지 않는다. */
+    public List<SettingGroup> groupsIn(String menu) {
+        return groups.stream().filter(g -> menu.equals(g.menu())).toList();
     }
 
     /**
@@ -139,9 +132,14 @@ public record SettingsView(
                     null, null, null);
         }
 
-        /** 재기동하면 추가될, 아직 돌고 있지 않은 행인가 — 토글·상태·생각 제어 칸이 그 행에는 의미가 없다. */
-        public boolean pendingAdd() {
-            return edit.pending() == ProviderEdit.Pending.ADD;
+        /** 지금 돌고 있지 않은 행인가(재기동하면 추가될 것 · 화면에서 삭제한 것) — 토글·상태·생각 제어 칸이 그 행에는 의미가 없다. */
+        public boolean notRunning() {
+            return edit.pending() == ProviderEdit.Pending.ADD || removed();
+        }
+
+        /** 화면에서 삭제한 행인가 — 할 수 있는 것은 [되돌리기] 뿐이다. */
+        public boolean removed() {
+            return edit.pending() == ProviderEdit.Pending.REMOVED;
         }
 
         /** "생각 제어" 열의 3단계 — 호출 지점별 생각 수준 설정이 이 프로바이더로 가는 요청에 실리는가. */
@@ -154,7 +152,7 @@ public record SettingsView(
      * 화면의 프로바이더 편집({@code ProviderCatalog})이 표의 한 행에 대해 아는 것.
      *
      * @param origin         이 정의가 어디서 왔는가 — properties 그대로 · 화면에서 고침 · 화면에서 추가
-     * @param pending        다음 기동에 일어날 일 — 없음 · 바뀜 · 추가 · 삭제
+     * @param pending        다음 기동에 일어날 일 — 없음 · 바뀜 · 추가 · 삭제. {@code REMOVED} 는 이미 삭제돼 돌지 않는 것
      * @param pendingFields  바뀌는 칸({@code pending == CHANGE}) — {@code base-url}·{@code model}·{@code type}·{@code role}·{@code priority}
      * @param startupFailure 지난 기동에서 화면 값으로 검증에 실패해 properties 값으로 떨어졌다면 그 사유, 아니면 {@code null}
      * @param manualContext  화면에서 넣은 컨텍스트(토큰, 저장 즉시 반영 중) — 없으면 {@code null}
@@ -164,7 +162,7 @@ public record SettingsView(
 
         public enum Origin { PROPERTIES, EDITED, ADDED }
 
-        public enum Pending { NONE, CHANGE, ADD, DELETE }
+        public enum Pending { NONE, CHANGE, ADD, DELETE, REMOVED }
 
         public ProviderEdit {
             pendingFields = pendingFields == null ? List.of() : List.copyOf(pendingFields);
@@ -311,10 +309,29 @@ public record SettingsView(
             this(id, title, items, null);
         }
 
-        /** 편집할 수 있는 항목이 하나라도 있는가 — 검색 튜닝처럼 조회 전용 항목(리랭크)이 섞여 있어도 편집 그룹이다. */
-        public boolean editable() {
-            return items.stream().anyMatch(SettingItem::editable);
+        /** 이 그룹이 놓이는 메뉴({@code settings.html} 의 {@code data-menu}). 모르는 그룹은 어디에도 그려지지 않는다. */
+        public String menu() {
+            return switch (id) {
+                case "llm_hot" -> "llm";
+                case "search_hot", "rerank" -> "search";
+                case "indexing", "conversion" -> "documents";
+                case "security", "rate_limit" -> "security";
+                case "backup", "logging", "storage", "launcher" -> "operations";
+                case "ui_hot" -> "screen";
+                default -> "";
+            };
         }
+
+        /** 이 카드 아래에 놓을 기동 설정 묶음({@code BootSettingCatalog.GROUPS}) — 없으면 {@code null}. */
+        public String bootSection() {
+            return switch (id) {
+                case "llm_hot" -> "llm";
+                case "search_hot" -> "search";
+                case "conversion", "security", "rerank", "backup", "logging" -> id;
+                default -> null;
+            };
+        }
+
     }
 
     /**

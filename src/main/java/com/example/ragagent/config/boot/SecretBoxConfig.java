@@ -11,7 +11,7 @@ import java.nio.file.Path;
 public class SecretBoxConfig {
 
     @Bean
-    public SecretBox secretBox(@Value("${app.data-dir:./data}") String dataDir) {
+    public SecretBox secretBox(@Value("${app.data-dir}") String dataDir) {
         return SecretBox.forDataDir(Path.of(dataDir));
     }
 }

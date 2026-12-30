@@ -110,6 +110,19 @@ public class DocRegistry {
         jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id = ? AND family_id IS NULL", family, toDocId);
     }
 
+    /**
+     * 문서의 행을 다른 버전에 하나 더 둔다(버전 복사) — 이름 · 태그 · 판 · 검색용 글의 이름이 같고, 두 문서를 같은 문서로 잇는다. 호출자의 트랜잭션 안에서 부른다.
+     *
+     * @param springDocIds 사본의 청크 id
+     */
+    public void copy(String docId, String copyId, String version, List<String> springDocIds) {
+        DocRegistryEntry e = findByDocId(docId, SHARED).orElseThrow(() -> new IllegalStateException("없는 문서: " + docId));
+        put(copyId, SHARED, new DocRegistryEntry(e.sha256(), version, e.indexedAt(), e.chunks(), springDocIds, e.errors(), e.chunkOverlap(), e.displayName()));
+        jdbc.update("UPDATE doc_registry SET family_id = ? WHERE doc_id = ? AND family_id IS NULL", java.util.UUID.randomUUID().toString(), docId);
+        jdbc.update("UPDATE doc_registry SET (tags, edition, search_name, family_id) = (SELECT tags, edition, search_name, family_id FROM doc_registry WHERE doc_id = ?) "
+                + "WHERE doc_id = ?", docId, copyId);
+    }
+
     /** 새 판으로 바꾼 문서 — 과거 답변의 출처 · 열린 신고 · 수정안이 가리키던 문서 id 를 새 문서로. 청크 id 는 그대로 이어져 있다. */
     public void replaceReferences(String fromDocId, String toDocId) {
         for (String table : List.of("turn_source_ref", "chunk_report", "change_proposal", "doc_snapshot")) {

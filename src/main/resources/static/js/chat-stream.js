@@ -416,6 +416,22 @@
         reorderSources(container);
     }
 
+    /* done 이벤트의 sections(chunkId → 이름·절 제목들) — 어느 절을 썼는지는 답변이 끝나야 안다. 이름의 장 번호를 그 절들로 바꾸고, 원문 보기가
+       그 절로 가게 제목을 싣는다(서버 렌더러 둘의 data-sections 와 같다). */
+    function applySections(bubbleId, sections) {
+        const container = document.getElementById(`stream-sources-${bubbleId}`);
+        if (!container || !sections) return;
+        container.querySelectorAll('.source-ref[data-chunk-id]').forEach(badge => {
+            const used = sections[badge.getAttribute('data-chunk-id')];
+            if (!used) return;
+            badge.textContent = used.label;
+            /* 미리보기가 켜져 있으면 Bootstrap 이 title 을 옮겨 놓았다 — title 을 다시 달면 말풍선이 둘이 된다. */
+            badge.setAttribute(badge.hasAttribute('data-bs-original-title') ? 'data-bs-original-title' : 'title', used.label);
+            const item = badge.closest('.source-item');
+            if (item) item.dataset.sections = used.titles;
+        });
+    }
+
     /* done 이벤트의 promptExcluded(chunkId 배열)를 이미 그려진 출처 배지에 덧붙인다.
        참여도(applyAttribution)와 같은 사후 갱신이고 이유도 같다 — 배지는 RETRIEVAL 직후에
        그려지는데 축소는 ANSWER 에서 일어난다.
@@ -748,6 +764,7 @@
         //    참여도는 답변이 끝나야 나오므로 여기서 chunkId로 찾아 덧붙인다. 재시도가 있었으면
         //    `sources`가 다시 와서 배지가 새로 그려졌을 수 있으므로 항상 현재 DOM 기준으로 찾는다.
         applyAttribution(bubbleId, data.attribution);
+        applySections(bubbleId, data.sections);
         applyPromptExcluded(bubbleId, data.promptExcluded);
 
         // 4. 배지는 본문 위, 안내 줄은 본문 아래, 피드백+메타데이터는 맨 아래 한 줄 — 서버 렌더러 둘(chat.html

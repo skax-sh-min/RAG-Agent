@@ -672,6 +672,12 @@ public class StreamingAgentService {
             if (s.chunkId() != null && s.answerShare() != null) shares.put(s.chunkId(), s.answerShare());
         }
         if (!shares.isEmpty()) m.put("attribution", shares);
+        // 답변이 쓴 절도 답변이 끝나야 안다 — 이름의 장 번호가 바뀌고, 원문 보기가 그 절로 간다.
+        Map<String, Map<String, String>> sections = new LinkedHashMap<>();
+        for (SourceRef s : result.sources()) {
+            if (s.chunkId() != null && s.sectionTitles() != null) sections.put(s.chunkId(), Map.of("label", s.label(), "titles", s.sectionTitles()));
+        }
+        if (!sections.isEmpty()) m.put("sections", sections);
         // 컨텍스트 예산으로 프롬프트에서 빠진 출처 — 참여도와 같은 이유로 사후 갱신이다. 출처 배지는
         // RETRIEVAL 직후에 그려지는데 축소는 ANSWER 에서 일어나므로, 그 시점에는 알 수 없는 값이다.
         List<String> excluded = result.sources().stream()

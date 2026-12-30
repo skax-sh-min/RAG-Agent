@@ -84,6 +84,11 @@ public class KeywordSearchRepository {
             """;
     private static final String CREATE_CHUNK_FTS_KEY_DOC_INDEX_SQL =
             "CREATE INDEX IF NOT EXISTS idx_chunk_fts_key_doc ON chunk_fts_key(doc_id)";
+    private static final String INSERT_CHUNK_FTS_SQL = """
+            INSERT INTO chunk_fts
+                (rowid, spring_doc_id, doc_id, version, filename, page, chapter, chunk_index, doc_tags, content, keywords)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
     private static final String INSERT_CHUNK_FTS_KEY_SQL = """
             INSERT OR REPLACE INTO chunk_fts_key
                 (spring_doc_id, fts_rowid, doc_id, version, filename, page, chapter, content_hash)
@@ -351,11 +356,7 @@ public class KeywordSearchRepository {
                             contentHash(content)
                     });
                 }
-                jdbc.batchUpdate("""
-                        INSERT INTO chunk_fts
-                            (rowid, spring_doc_id, doc_id, version, filename, page, chapter, chunk_index, doc_tags, content, keywords)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """, ftsRows);
+                jdbc.batchUpdate(INSERT_CHUNK_FTS_SQL, ftsRows);
                 jdbc.batchUpdate(INSERT_CHUNK_FTS_KEY_SQL, keyRows);
             });
         } catch (Exception e) {
@@ -444,6 +445,36 @@ public class KeywordSearchRepository {
             // chunk_fts 를 spring_doc_id 로 직접 찾으면 코퍼스 전체를 훑는다 — rowid 로 찾는다.
             jdbc.update("UPDATE chunk_fts SET version = ? WHERE rowid IN (SELECT fts_rowid FROM chunk_fts_key" + in + ")", args.toArray());
             jdbc.update("UPDATE chunk_fts_key SET version = ?" + in, args.toArray());
+        }
+    }
+
+    /**
+     * 청크의 키워드 색인을 다른 버전에 하나 더 둔다 — 글과 해시는 그대로다. 호출자의 트랜잭션 안에서 부르고, 실패하면 삼키지 않는다.
+     *
+     * @param chunkIds 원래 청크 id → 사본의 id
+     * @param docIds   원래 문서 id → 사본의 문서 id
+     */
+    public void copyToVersion(String to, Map<String, String> chunkIds, Map<String, String> docIds) {
+        if (!isAvailable()) return;
+        List<String> all = List.copyOf(chunkIds.keySet());
+        for (int i = 0; i < all.size(); i += KEY_BACKFILL_PAGE) {
+            List<String> ids = all.subList(i, Math.min(all.size(), i + KEY_BACKFILL_PAGE));
+            long[] rowid = {maxRowid()};
+            List<Object[]> ftsRows = new ArrayList<>(ids.size());
+            List<Object[]> keyRows = new ArrayList<>(ids.size());
+            jdbc.query("""
+                    SELECT k.spring_doc_id, k.doc_id, k.filename, k.page, k.chapter, k.content_hash, f.chunk_index, f.doc_tags, f.content, f.keywords
+                      FROM chunk_fts_key k CROSS JOIN chunk_fts f ON f.rowid = k.fts_rowid
+                     WHERE k.spring_doc_id IN (""" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")",
+                    (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                        String id = chunkIds.get(rs.getString(1)), docId = docIds.get(rs.getString(2));
+                        long at = ++rowid[0];
+                        ftsRows.add(new Object[] {at, id, docId, to, rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10)});
+                        keyRows.add(new Object[] {id, at, docId, to, rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)});
+                    }, ids.toArray());
+            if (ftsRows.isEmpty()) continue;
+            jdbc.batchUpdate(INSERT_CHUNK_FTS_SQL, ftsRows);
+            jdbc.batchUpdate(INSERT_CHUNK_FTS_KEY_SQL, keyRows);
         }
     }
 

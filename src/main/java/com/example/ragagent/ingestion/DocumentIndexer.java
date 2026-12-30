@@ -235,7 +235,7 @@ public class DocumentIndexer {
             // then run it through the same MD pipeline DOCX uses (format correction → section split).
             // Graceful: convert()/correct() keep the original text if the LLM is unavailable.
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "TXT → Markdown 구조화 중..."));
-            String plainText = TextFiles.read(req.path());
+            String plainText = TextFiles.content(req.path());
             String structuredMd = textToMarkdownService.convert(plainText, docId,
                     (done, total) -> req.onProgress().accept(
                             IndexingProgressEvent.of("structuring", done, total, req.filename(),
@@ -251,7 +251,7 @@ public class DocumentIndexer {
             rawDocs = loaderService.loadFromMarkdown(sourceMd);
         } else if (lower.endsWith(".md")) {
             req.onProgress().accept(IndexingProgressEvent.of("loading", 0, 0, req.filename(), "Markdown 로드 중..."));
-            String rawMd = TextFiles.read(req.path());
+            String rawMd = TextFiles.content(req.path());
             Files.createDirectories(rawMdPath.getParent());
             Files.writeString(rawMdPath, rawMd);
             if (req.skipLlmCorrection()) {
@@ -1097,10 +1097,15 @@ public class DocumentIndexer {
         if (here.isPresent()) return here.get();
         String content = sha256.substring(0, 8);
         if (DocumentVersion.usesRootFolder(version) && isFree(filename + "_" + content)) return filename + "_" + content;
+        return versionedId(filename, sha256, version, this::isFree);
+    }
+
+    /** 기본 폴더({@code latest})가 아닌 버전에서 새로 만드는 문서 id — 다른 문서가 쓰는 id 는 건너뛴다. */
+    public static String versionedId(String filename, String sha256, String version, java.util.function.Predicate<String> free) {
         for (int n = 0; ; n++) {
             String key = versionKey(n == 0 ? version : version + "\n" + n).substring(0, 16);
-            String id = filename + "_" + key + "-" + content;
-            if (isFree(id)) return id;
+            String id = filename + "_" + key + "-" + sha256.substring(0, 8);
+            if (free.test(id)) return id;
         }
     }
 

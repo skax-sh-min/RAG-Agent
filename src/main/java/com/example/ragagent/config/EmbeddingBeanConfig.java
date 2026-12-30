@@ -32,8 +32,8 @@ public class EmbeddingBeanConfig {
         AppProperties.EmbeddingConfig cfg = props.embeddingSafe();
         if (cfg == null || cfg.baseUrl() == null || cfg.baseUrl().isBlank()) {
             // 설정 없이도 뜬다(FIRST_RUN_SETUP_DESIGN §5.1 · D6) — 문서 올리기·검색만 "설정 필요"(RAG-CFG-001)가 된다.
-            log.warn("[EMBED CONFIG] 임베딩 주소가 없습니다(EMBED_BASE_URLS · EMBED_BASE_URL · LOCAL_LLM_URL 모두 비어 있음) — "
-                    + "문서 올리기·문서 기반 답변은 설정할 때까지 쓸 수 없습니다. 예전에는 http://localhost:1234/v1 로 시도했습니다.");
+            log.warn("[EMBED CONFIG] 임베딩 주소가 없습니다(EMBED_BASE_URLS 가 비어 있음) — "
+                    + "문서 올리기·문서 기반 답변은 설정할 때까지 쓸 수 없습니다.");
             return new com.example.ragagent.llm.NotConfiguredEmbeddingModel();
         }
         String model = cfg.model() != null ? cfg.model() : "text-embedding-ada-002";
@@ -75,8 +75,7 @@ public class EmbeddingBeanConfig {
      * 채팅은 로컬 서버 두 대로 이중화했는데 임베딩은 그중 한 대에만 걸려 있는 구성을 기동 때 알린다.
      *
      * <p>임베딩은 라우터 밖이라 채팅의 장애 전환을 받지 못한다 — 그 한 대가 죽으면 채팅 모델은 다른 서버로 넘어가도 RAG
-     * 턴은 질문 임베딩에서 실패한다. 기본값({@code EMBED_BASE_URLS} 가 비면 {@code LOCAL_LLM_URL})이 정확히 그 모양이라
-     * 이중화 배포가 모르는 채 빠지기 쉽다. {@code LOCAL_LLM_URL_2} 에서 엔드포인트를 <b>자동으로 만들지 않는</b> 이유는
+     * 턴은 질문 임베딩에서 실패한다. {@code EMBED_BASE_URLS} 에 채팅 서버 한 대만 적은 이중화 배포가 모르는 채 빠지기 쉽다. {@code LOCAL_LLM_URL_2} 에서 엔드포인트를 <b>자동으로 만들지 않는</b> 이유는
      * 두 서버가 같은 임베딩 모델·차원을 띄웠다는 보장이 없어서다(섞이면 인덱스가 깨진다) — 그래서 고치지 않고 알리기만 한다.
      * 임베딩이 따로 떨어진 서버를 쓰면 이중화와 무관하므로 말하지 않는다.
      */
