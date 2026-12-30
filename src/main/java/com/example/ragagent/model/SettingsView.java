@@ -132,9 +132,14 @@ public record SettingsView(
                     null, null, null);
         }
 
-        /** 재기동하면 추가될, 아직 돌고 있지 않은 행인가 — 토글·상태·생각 제어 칸이 그 행에는 의미가 없다. */
-        public boolean pendingAdd() {
-            return edit.pending() == ProviderEdit.Pending.ADD;
+        /** 지금 돌고 있지 않은 행인가(재기동하면 추가될 것 · 화면에서 삭제한 것) — 토글·상태·생각 제어 칸이 그 행에는 의미가 없다. */
+        public boolean notRunning() {
+            return edit.pending() == ProviderEdit.Pending.ADD || removed();
+        }
+
+        /** 화면에서 삭제한 행인가 — 할 수 있는 것은 [되돌리기] 뿐이다. */
+        public boolean removed() {
+            return edit.pending() == ProviderEdit.Pending.REMOVED;
         }
 
         /** "생각 제어" 열의 3단계 — 호출 지점별 생각 수준 설정이 이 프로바이더로 가는 요청에 실리는가. */
@@ -147,7 +152,7 @@ public record SettingsView(
      * 화면의 프로바이더 편집({@code ProviderCatalog})이 표의 한 행에 대해 아는 것.
      *
      * @param origin         이 정의가 어디서 왔는가 — properties 그대로 · 화면에서 고침 · 화면에서 추가
-     * @param pending        다음 기동에 일어날 일 — 없음 · 바뀜 · 추가 · 삭제
+     * @param pending        다음 기동에 일어날 일 — 없음 · 바뀜 · 추가 · 삭제. {@code REMOVED} 는 이미 삭제돼 돌지 않는 것
      * @param pendingFields  바뀌는 칸({@code pending == CHANGE}) — {@code base-url}·{@code model}·{@code type}·{@code role}·{@code priority}
      * @param startupFailure 지난 기동에서 화면 값으로 검증에 실패해 properties 값으로 떨어졌다면 그 사유, 아니면 {@code null}
      * @param manualContext  화면에서 넣은 컨텍스트(토큰, 저장 즉시 반영 중) — 없으면 {@code null}
@@ -157,7 +162,7 @@ public record SettingsView(
 
         public enum Origin { PROPERTIES, EDITED, ADDED }
 
-        public enum Pending { NONE, CHANGE, ADD, DELETE }
+        public enum Pending { NONE, CHANGE, ADD, DELETE, REMOVED }
 
         public ProviderEdit {
             pendingFields = pendingFields == null ? List.of() : List.copyOf(pendingFields);

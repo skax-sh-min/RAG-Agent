@@ -178,7 +178,10 @@ class SettingsControllerRenderTest {
                 new ProviderRow("local", "LOCAL", 7, "qwen", "http://localhost:1234/v1", true, false, null, true, "-",
                         null, null, edited),
                 new ProviderRow("local-3", "LOCAL", 2, "m3", "http://b:1/v1", false, false, null, false, "-",
-                        null, SettingsView.ProviderConnection.notConfigured(), added)));
+                        null, SettingsView.ProviderConnection.notConfigured(), added),
+                new ProviderRow("local-2", "LOCAL", 1, "m2", "http://c:1/v1", false, false, null, false, "-",
+                        null, SettingsView.ProviderConnection.notConfigured(), new SettingsView.ProviderEdit(
+                                SettingsView.ProviderEdit.Origin.EDITED, SettingsView.ProviderEdit.Pending.REMOVED, List.of(), null, null))));
         AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
 
         String html = mvc.perform(post("/admin/settings/provider/toggle").locale(Locale.KOREAN)
@@ -194,7 +197,11 @@ class SettingsControllerRenderTest {
         assertThat(html).contains("화면에서 고침", "재기동 후 적용", "모델", "접속 주소", "기동 검증 실패",
                 "화면에서 추가", "재기동 후 추가");
         // 아직 돌지 않는 행에는 상태 칸이 없다 — 같은 요소의 th:replace 가 th:unless 보다 먼저 돌아 "미설정" 이 그려지던 자리
-        assertThat(html).contains("id=\"prov-status-0\"").doesNotContain("id=\"prov-status-1\"");
+        assertThat(html).contains("id=\"prov-status-0\"").doesNotContain("id=\"prov-status-1\"", "id=\"prov-status-2\"");
+        // 화면에서 삭제한 로컬 LLM — 줄은 남고, 할 수 있는 것은 되돌리기뿐이다
+        String removed = html.substring(html.indexOf("provider-removed"));
+        assertThat(removed).contains("local-2", ">삭제됨<", "/admin/settings/provider/revert", "#prov-edit-2")
+                .doesNotContain("provider/editor", "화면에서 고침");
     }
 
     @Test

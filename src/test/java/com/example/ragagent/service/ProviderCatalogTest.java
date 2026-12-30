@@ -278,6 +278,28 @@ class ProviderCatalogTest {
     }
 
     @Test
+    @DisplayName("삭제하고 재기동해도 로컬 LLM 은 '삭제됨' 줄로 남아 되돌릴 수 있다 — 원격은 숨긴다")
+    void removedLocalsStayVisible() {
+        AppProperties.ProviderConfig[] base = {local("local", "http://a:1/v1", "m", null), local("local-2", "http://b:1/v1", "m", null), remote("gpt", "http://c:1/v1")};
+        ProviderCatalog before = catalog(base);
+        before.delete("local");
+        before.delete("gpt");
+        assertThat(before.removedLocals()).as("아직 돌고 있다 — '재기동 후 삭제'로 보인다").isEmpty();
+        AppProperties.unbindProviderOverlay();
+
+        ProviderCatalog c = catalog(base);
+        assertThat(c.removedLocals()).extracting(AppProperties.ProviderConfig::name).containsExactly("local");
+        assertThat(c.editOf("local").pending()).isEqualTo(ProviderEdit.Pending.REMOVED);
+        assertThat(c.editOf("local").revertible()).isTrue();
+
+        assertThat(c.positionOf("local")).as("표에서는 설정 파일의 순서대로").isLessThan(c.positionOf("local-2"));
+
+        c.revert("local");
+        assertThat(c.removedLocals()).isEmpty();
+        assertThat(c.pendingAdditions()).extracting(AppProperties.ProviderConfig::name).containsExactly("local");
+    }
+
+    @Test
     @DisplayName("LOCAL_ONLY 배포에서는 LOCAL 이 하나는 남아야 한다")
     void localOnlyKeepsALocalProvider() {
         ProviderCatalog c = catalog("LOCAL_ONLY", local("local", "http://a:1/v1", "m", null), remote("gpt", "https://api.x.com/v1"));

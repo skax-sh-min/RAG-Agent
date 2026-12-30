@@ -616,7 +616,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                             providerCatalog == null ? null : providerCatalog.editOf(cfg.name()));
                 })
                 .toList());
-        // 재기동하면 추가될, 아직 돌지 않는 프로바이더 — 맨 아래에 흐리게. 상태·토글·생각 제어 칸은 비운다(그릴 사실이 없다).
+        // 재기동하면 추가될, 아직 돌지 않는 프로바이더 — 흐리게. 상태·토글·생각 제어 칸은 비운다(그릴 사실이 없다).
         if (providerCatalog != null) {
             boolean localOnly = isLocalOnlyDeployment();
             for (AppProperties.ProviderConfig cfg : providerCatalog.pendingAdditions()) {
@@ -627,6 +627,12 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                                 : "%,d (%s)".formatted(cfg.declaredContextSize(), "수동 입력"),
                         null, ProviderConnection.notConfigured(), providerCatalog.editOf(cfg.name())));
             }
+            // 화면에서 삭제한 로컬 LLM — 되돌릴 자리가 남게 같은 모양의 흐린 줄로
+            for (AppProperties.ProviderConfig cfg : providerCatalog.removedLocals()) {
+                rows.add(new ProviderRow(cfg.name(), "LOCAL", cfg.priority(), cfg.model(), cfg.baseUrl(), false, false, null, false,
+                        "-", null, ProviderConnection.notConfigured(), providerCatalog.editOf(cfg.name())));
+            }
+            rows.sort(java.util.Comparator.comparingInt(r -> providerCatalog.positionOf(r.name())));
         }
         return rows;
     }

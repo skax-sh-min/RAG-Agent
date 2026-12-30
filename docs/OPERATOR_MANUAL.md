@@ -1514,7 +1514,7 @@ G1·G2는 "이 프로바이더를 조용히 빼고 계속 진행"이지만, **G3
 | 실행 방법 | 끄는 방법 |
 |---|---|
 | Linux · macOS · Docker (`.env`) | 빈 값을 적습니다 — `LOCAL_LLM_URL_2=` |
-| Windows 실행 스크립트(`run_by_*.cmd`) | `.env` 의 빈 값은 변수가 지워져 **기본 주소로 돌아갑니다**. LLM 은 `/settings` 의 「LLM」 메뉴에서 그 프로바이더를 삭제하고(재시작 후 반영), 리랭커는 `=` 뒤에 **공백 한 칸**을 적거나 `application.properties` 의 기본값을 비웁니다 |
+| Windows 실행 스크립트(`run_by_*.cmd`) | `.env` 의 빈 값은 변수가 지워져 **기본 주소로 돌아갑니다**. LLM 은 `/settings` 의 「LLM」 메뉴에서 그 프로바이더를 삭제하고(재시작 후 반영 — 표에는 `삭제됨` 으로 남고 [되돌리기]로 다시 켭니다), 리랭커는 `=` 뒤에 **공백 한 칸**을 적거나 `application.properties` 의 기본값을 비웁니다 |
 
 끄지 않아도 서버가 없으면 앱은 뜹니다(그 서버만 차단된 채 시작, 리랭커는 RRF 순서로 물러남). **다만 그 포트에 다른 모델을 올린 서버가 있으면** G3 가 설정 오류로 보고 기동을 멈춥니다 — 예를 들어 LM Studio(1234)에 `gemma-4-e2b` 가 아닌 모델만 있으면 `[LLM STARTUP CHECK FAILED] provider=[local-2]` 가 나옵니다. `LOCAL_LLM_MODEL_2`(또는 `LOCAL_LLM_MODEL`)를 그 모델로 적거나 위 방법으로 끄세요.
 

@@ -56,6 +56,7 @@
 
 `/settings` LLM 라우팅 표의 [편집]·[프로바이더 추가].
 
+- **삭제한 로컬 LLM 은 표에 남긴다**(`removedLocals()`, `Pending.REMOVED`). 예전에는 재기동하면 줄이 통째로 사라져, 되돌릴 버튼도 없고 같은 이름으로 추가하는 것도 "이미 있는 이름"으로 거절돼 화면에서 복구할 길이 없었다.
 - **무엇이 언제 반영되는가.** 라우터는 기동 때 프로바이더마다 데코레이터 체인과 동시성 게이트를 만들어 `final` 목록으로 들고 있다. 실행 중에 갈아 끼우려면 전부 다시 만들어야 해서 주소·모델·type·role·우선순위·추가·삭제는 **저장하고 다음 기동에** 반영하고, 라우터 재구성 없이 되는 **컨텍스트 창 하나만** 즉시 반영한다(`ProviderContextWindows` 에 `MANUAL`). 수동 값은 **탐지가 안 될 때의 대체값**이다 — 탐지값이 있거나 `context-size` 가 선언됐으면 받지 않고(`contextLock()`, 폼 칸이 잠기며 잠긴 칸은 전송되지 않으므로 빈 값은 "지우기"가 아니라 "그대로"), 나중에 탐지가 성공하면 탐지값이 덮고, 실패하면 남는다. 덮인 뒤에도 DB 값은 지우지 않는다. 새 편집 칸을 더할 때 먼저 가를 것이 이것이다.
 - **모두가 같은 목록을 본다.** 기동 때 properties 목록에 편집을 얹은 목록(`ProviderOverlay.apply`)을 한 번 계산해 굳히고 `AppProperties.bindProviderOverlay` 로 묶는다 — `props.llmSafe().providers()` 를 읽는 소비자 전부가 "지금 돌고 있는 목록"을 본다. 실행 중 저장한 편집은 표의 "재기동 후 적용" 배지로만 보인다. `LlmConfig` 가 catalog 를 setter 로 받는 것(`@Autowired(required = false)`)은 `@Bean` 메서드 파라미터로 넣으면 `new LlmConfig().llmRouter(…)` 를 직접 부르는 테스트가 깨지기 때문이다(`null` = 편집 없음). properties 목록은 **묶기 전에** 읽어 둔다. 정적 바인딩이라 이를 묶는 테스트는 `@ResourceLock("global-state")` 와 `unbindProviderOverlay()` 가 필요하다.
 - **화면 값이 기동을 막아서는 안 된다.** 오타 난 LOCAL 값이 G3 에서 기동을 막으면 되돌릴 화면에 닿을 수 없다. `LlmConfig.precheckEditedLocalProviders()` 가 화면에서 고친 LOCAL 을 G3 전에 혼자 검증하고, 실패하면 properties 정의로 되돌린다(추가분은 이번 기동에 미등록, 수동 컨텍스트는 남는다). 저장된 편집은 지우지 않고 "기동 검증 실패" + 사유로 보여 주며 다음 기동에 다시 시도된다. 복제본 예외는 적용하지 않는다 — 꺼져 있던 서버의 값은 확인할 길이 없고, 모르는 값보다 알던 정의로 띄우는 쪽이 낫다.
