@@ -66,7 +66,7 @@ public class SetupWizardController {
                                  BootConfigRepository bootRepo, BootSettingSources sources,
                                  ProviderOverrideRepository providerRepo, AppRestarter restarter, AuditLogger audit,
                                  DataSource dataSource,
-                                 @Value("${app.data-dir:./data}") String dataDir,
+                                 @Value("${app.data-dir}") String dataDir,
                                  org.springframework.core.env.Environment env) {
         this.code = code;
         this.users = users;

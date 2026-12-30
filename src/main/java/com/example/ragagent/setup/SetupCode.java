@@ -40,7 +40,7 @@ public class SetupCode {
     private volatile String generated;
 
     public SetupCode(@Value("${app.auth.setup-token:${AUTH_SETUP_TOKEN:}}") String configuredToken,
-                     @Value("${app.data-dir:./data}") String dataDir) {
+                     @Value("${app.data-dir}") String dataDir) {
         this.configuredToken = configuredToken == null ? "" : configuredToken;
         this.file = Path.of(dataDir).toAbsolutePath().normalize().resolve(FILE_NAME);
     }

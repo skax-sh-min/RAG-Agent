@@ -40,7 +40,7 @@ public class DataSourceConfig {
 
     private static final Logger log = LoggerFactory.getLogger(DataSourceConfig.class);
 
-    @Value("${app.data-dir:./data}")
+    @Value("${app.data-dir}")
     private String dataDir;
 
     @Value("${spring.datasource.hikari.maximum-pool-size:1}")
@@ -201,9 +201,8 @@ public class DataSourceConfig {
      */
     @Bean
     @Primary
-    public DataSource dataSource(SqliteVecStatus sqliteVecStatus) throws IOException {
+    public DataSource dataSource(SqliteVecStatus sqliteVecStatus, DataDirLock dataDirLock) throws IOException {
         Path dbPath = resolveDbPath(dataDir, vectorStoreType, legacyVectorDbPath);
-        verifyWritable(Path.of(dataDir));
         if (dbPath.getParent() != null) verifyWritable(dbPath.getParent());
         if (!dbPath.equals(defaultDbPath(dataDir))) {
             warnLegacyPath(dbPath);
@@ -247,6 +246,14 @@ public class DataSourceConfig {
                     + e.getMessage() + ") — DATA_DIR 를 쓸 수 있는 폴더로 정하세요(서비스로 띄웠다면 WorkingDirectory 나 "
                     + "Environment=DATA_DIR=… 를 정하세요; 작업 폴더가 / 이면 기본값 ./data 는 /data 가 됩니다).", e);
         }
+    }
+
+    /** 같은 데이터 폴더로 앱이 두 개 뜨지 않게 — {@code dataSource()} 가 기대므로 DB 를 열기 전에 잡고, 풀을 닫은 뒤에 놓는다. */
+    @Bean(destroyMethod = "close")
+    public DataDirLock dataDirLock() {
+        Path dir = Path.of(dataDir);
+        verifyWritable(dir);
+        return DataDirLock.acquire(dir);
     }
 
     /** 확장 상태 — {@code dataSource()} 가 채우고 벡터 저장소 쪽이 읽는다. */

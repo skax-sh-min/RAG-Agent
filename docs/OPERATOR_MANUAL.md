@@ -267,7 +267,7 @@ copy .env.example .env
 | `SQLITE_VEC_ENTRYPOINT` | — | — | sqlite-vec 전용(선택) — `load_extension` 엔트리포인트 강제. 보통 불필요 |
 | `CHROMA_HOST` | — | `http://localhost` | **chroma 전용** — Chroma 서버 호스트 (프로토콜 포함). Docker Compose 환경에서는 서비스명 `chroma`로 자동 지정됨 |
 | `CHROMA_PORT` | — | `8001` | **chroma 전용** — Chroma 서버 포트. Docker Compose 환경에서는 `8000`으로 자동 지정됨 |
-| `DATA_DIR` | — | `./data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
+| `DATA_DIR` | — | `./data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. 상대 경로는 작업 폴더 기준으로, 맨 앞의 `~/` 는 사용자 폴더로 풀어 기동할 때 절대 경로로 정합니다. **한 폴더는 앱 하나만 씁니다** — 이미 쓰는 앱이 있으면 두 번째 앱은 그 프로세스 번호를 알리고 뜨지 않습니다(`.lock`). Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함, 예: `2026-10-14 13:52:03.905+09:00`)·감사 로그 파일 회전·정기 백업 시각(`DB_BACKUP_CRON`)·백업 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 입니다. `TZ`/`-Duser.timezone`(JVM 시간대)과도 무관해서, TZ 설정 없는 컨테이너(UTC)에서도 이 시계로 찍고 돕니다. 틀린 값이면 기동이 멈춥니다. 재기동 필요 |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있음 — 상세는 아래 "업로드 크기 제한" |
 | `AUTH_ENABLED` | — | `false` | `true` 면 모든 화면에 로그인이 필요합니다. 기본값 `false` 는 `AUTH_MANAGEMENT_ONLY` 의 기본값 `true` 와 함께 **관리 전용 인증**(채팅·조회는 게스트, 관리 화면과 문서 쓰기는 로그인)이 됩니다. 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
@@ -2698,6 +2698,7 @@ curl http://localhost:8001/api/v2/heartbeat   # v1 경로는 1.x 서버에서 40
 | Chroma 연결 실패 | Chroma 컨테이너 실행 확인 (`docker ps` 또는 `container ls`) |
 | 포트 충돌 | `lsof -i :8080`으로 점유 프로세스 확인 후 종료 |
 | JDK 버전 | `java -version` → 21 이상인지 확인 |
+| `데이터 폴더를 다른 RAG Agent 가 쓰고 있습니다: … (프로세스 N)` | 같은 `DATA_DIR` 로 앱이 이미 떠 있습니다. 그 앱을 끄거나, 따로 쓰려면 `DATA_DIR` 로 다른 폴더를 정합니다. 앱이 비정상 종료해도 잠금은 저절로 풀리므로 `.lock` 파일을 지울 필요는 없습니다 |
 | 기동 로그의 `[SQLITE-VEC] 벡터 테이블(vec_embeddings)은 N차원으로 만들어져 있는데 app.embedding.dimensions(EMBED_DIMENSIONS)는 M 입니다` ERROR (앱은 뜬다 — 벡터 색인·검색만 실패) | 임베딩 모델을 바꾸고 벡터 테이블을 다시 만들지 않은 상태(또는 `EMBED_DIMENSIONS` 오타). 모델을 바꾼 것이면 `/admin` 의 「임베딩 재생성」 카드에서 [§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec) 3단계를, 모델은 그대로이고 설정만 틀렸으면 `EMBED_DIMENSIONS` 를 N 으로 되돌리고 재기동 |
 | `OpenAI API key must be set` 또는 `At least one credential source must be specified` (`openAiApi`/`openAiDecisionModel` 등 빈 생성 실패) | 앱은 채팅·임베딩 모델과 SDK 클라이언트를 전부 직접 만들고(`LlmConfig`/`EmbeddingBeanConfig`) Spring AI의 OpenAI 자동설정 빈은 **하나도 쓰지 않는다**. 자동설정이 하나라도 켜지면 기동 때 클라이언트 빈을 만들면서 `spring.ai.openai.api-key` 를 요구하는데, 앱은 그 값을 두지 않으므로 기동이 멈춘다. `application.properties`의 `spring.autoconfigure.exclude`에 **OpenAI 모델 자동설정 전부**(2.1 기준 `OpenAiChat`/`OpenAiResponsesChat`/`OpenAiEmbedding`/`OpenAiAudioSpeech`/`OpenAiAudioTranscription`/`OpenAiImage`/`OpenAiModeration`/`OpenAiDecision`AutoConfiguration)가 제외돼 있어야 한다. 이 줄이 지워졌는지, Spring AI 를 올리며 새 자동설정이 생기지 않았는지 확인(빌드에서는 `AutoConfigExclusionTest` 가 잡는다) |
 

@@ -98,7 +98,7 @@ public class DatabaseBackupService {
     private volatile RunResult last;
 
     public DatabaseBackupService(DataSource dataSource,
-                                 @Value("${app.data-dir:./data}") String dataDir,
+                                 @Value("${app.data-dir}") String dataDir,
                                  @Value("${app.backup.enabled:true}") boolean enabled,
                                  @Value("${app.backup.cron:0 30 3 * * *}") String cron,
                                  @Value("${app.backup.keep:7}") int keep,

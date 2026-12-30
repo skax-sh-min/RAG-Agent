@@ -3,7 +3,7 @@
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
 
     <!-- app.properties 값 주입 -->
-    <springProperty name="dataDir"           source="app.data-dir"                defaultValue="./data"/>
+    <springProperty name="dataDir"           source="app.data-dir"                defaultValue="${java.io.tmpdir}/rag-agent"/>
     <springProperty name="auditMaxFileSize"  source="app.audit.max-file-size"     defaultValue="10MB"/>
     <springProperty name="auditMaxHistory"   source="app.audit.max-history-days"  defaultValue="7"/>
     <springProperty name="auditTotalSizeCap" source="app.audit.total-size-cap"    defaultValue="100MB"/>

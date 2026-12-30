@@ -4,7 +4,6 @@ import com.example.ragagent.config.DataSourceConfig;
 import org.apache.commons.logging.Log;
 import org.springframework.boot.EnvironmentPostProcessor;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.boot.logging.DeferredLogFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -32,7 +31,7 @@ import java.util.Optional;
  * {@code 명령줄·시스템 속성 > 환경변수 > 화면(boot_config) > application.properties 기본값} 이 된다. 지금 {@code .env} 로 운영하는 배포는
  * 아무것도 바뀌지 않는다.
  *
- * <p>설정 파일 처리 뒤에 돈다({@code app.data-dir} 을 알아야 한다). DB 파일이 없으면 아무것도 하지 않고, 있으면 <b>읽기 전용</b>
+ * <p>설정 파일 처리와 폴더 정하기({@link AppPathsEnvironmentPostProcessor}) 뒤에 돈다. DB 파일이 없으면 아무것도 하지 않고, 있으면 <b>읽기 전용</b>
  * 연결로 표를 읽고 닫는다(풀이 생기기 전의 짧은 연결이라 pool=1 규칙과 부딪치지 않는다). 표가 아직 없으면(Flyway 전) 빈 것으로 본다.
  * 허용 목록({@link BootSettingCatalog}) 밖의 키·틀린 값·비밀 값(4단계 전)은 버리고 WARN 한다 — 기동은 막지 않는다.
  * 등록은 {@code META-INF/spring.factories}.
@@ -50,15 +49,15 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
 
     @Override
     public int getOrder() {
-        return ConfigDataEnvironmentPostProcessor.ORDER + 1;
+        return AppPathsEnvironmentPostProcessor.ORDER + 1;
     }
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment env, SpringApplication application) {
         keepChromaOfOldDeployment(env);
-        Path db = DataSourceConfig.resolveDbPath(env.getProperty("app.data-dir", "./data"),
+        Path db = DataSourceConfig.resolveDbPath(env.getRequiredProperty(AppPathsEnvironmentPostProcessor.DATA_DIR),
                 env.getProperty("app.vectorstore.type", "sqlite-vec"), env.getProperty("app.vectorstore.sqlite-vec.db-path", ""));
-        Result r = read(db, Path.of(env.getProperty("app.data-dir", "./data")));
+        Result r = read(db, Path.of(env.getRequiredProperty(AppPathsEnvironmentPostProcessor.DATA_DIR)));
         r.problems().forEach(p -> log.warn("[BOOT CONFIG] " + p));
         if (r.values().isEmpty()) return;
         MutablePropertySources sources = env.getPropertySources();
@@ -81,7 +80,7 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
      */
     private void keepChromaOfOldDeployment(ConfigurableEnvironment env) {
         if (env.containsProperty("VECTORSTORE_TYPE")) return;
-        if (!indexedIntoChroma(DataSourceConfig.resolveDbPath(env.getProperty("app.data-dir", "./data"), "chroma", ""))) return;
+        if (!indexedIntoChroma(DataSourceConfig.resolveDbPath(env.getRequiredProperty(AppPathsEnvironmentPostProcessor.DATA_DIR), "chroma", ""))) return;
         env.getPropertySources().addLast(new MapPropertySource(OLD_CHROMA_SOURCE, Map.of("VECTORSTORE_TYPE", "chroma")));
         log.warn("[BOOT CONFIG] VECTORSTORE_TYPE 이 없는데 이 DB 의 문서는 Chroma 에 색인되어 있어 계속 chroma 로 시작합니다. 기본값은 이제 sqlite-vec 입니다 — "
                 + "계속 Chroma 를 쓰려면 설정 화면의 「벡터 DB」나 환경변수로 chroma 를 정해 두세요.");
