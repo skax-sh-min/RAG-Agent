@@ -554,7 +554,7 @@ class SettingsControllerRenderTest {
         for (String section : List.of("providers", "embedding", "vectorstore", "search", "conversion", "operations", "security")) {
             assertThat(forAdmin).as(section).containsOnlyOnce("/admin/boot-settings?section=" + section + "\"");
         }
-        assertThat(menusOf(forAdmin)).containsExactly("status", "llm", "vector", "search", "documents", "security", "operations", "screen");
+        assertThat(menusOf(forAdmin)).startsWith("status", "llm", "vector", "search", "documents", "security", "operations", "screen");
         assertThat(forAdmin).contains("data-first=\"status\"");
         assertThat(forAdmin).as("프로바이더 표의 API 키 칸은 관리자에게 보인다").contains(">API 키<");
 
@@ -563,7 +563,7 @@ class SettingsControllerRenderTest {
         String forUser = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(forUser).doesNotContain(adminOnly.toArray(String[]::new)).doesNotContain("/admin/boot-settings", "vector-db-card").contains("검색 튜닝");
-        assertThat(menusOf(forUser)).as("볼 것이 없는 메뉴는 나오지 않는다").containsExactly("status", "llm", "search", "screen");
+        assertThat(menusOf(forUser)).as("볼 것이 없는 메뉴는 나오지 않는다").startsWith("llm", "search", "screen").doesNotContain("status");
         assertThat(forUser).contains("data-first=\"llm\"");
         assertThat(forUser).as("키에 관한 칸은 관리자에게만").doesNotContain(">API 키<");
 
@@ -614,7 +614,8 @@ class SettingsControllerRenderTest {
         assertThat(forAdmin).contains(">애플리케이션 버전<", ">빌드 일시<", ">라이선스<", ">저작권<");
         // 애플리케이션 이름과 버전은 한 칸 — 「애플리케이션 버전 : RAG Agent 0.5.5-SNAPSHOT」, 네 항목은 2 x 2(col-md-6)
         assertThat(forAdmin.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ")).contains("애플리케이션 버전 : RAG Agent 0.5.5-SNAPSHOT");
-        assertThat(forAdmin.substring(forAdmin.indexOf("id=\"about-card\""), forAdmin.indexOf("id=\"pane-llm\"")).split("col-md-6", -1).length - 1).isEqualTo(4);
+        assertThat(forAdmin.substring(forAdmin.indexOf("id=\"about-card\""), forAdmin.indexOf("</section>", forAdmin.indexOf("id=\"about-card\""))).split("col-md-6", -1).length - 1).isEqualTo(4);
+        assertThat(menusOf(forAdmin)).as("정보는 맨 아래 메뉴").endsWith("screen", "info");
         assertThat(forAdmin).contains("Java <span>21.0.5</span>", "Spring Boot <span>4.1.2</span>");
 
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, true));

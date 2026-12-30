@@ -39,7 +39,7 @@
     <div class="row g-3" id="settings-layout">
         <div class="col-12 col-lg-2">
             <nav id="settings-menu" class="nav nav-pills flex-lg-column flex-lg-nowrap gap-1" th:attr="aria-label=#{settings.title},data-first=${viewerAdmin} ? 'status' : 'llm'">
-                <a class="nav-link py-1 px-2 text-nowrap" href="#pane-status" data-menu="status"><i class="bi bi-activity me-1"></i><span th:text="#{settings.menu.status}">status</span></a>
+                <a th:if="${viewerAdmin}" class="nav-link py-1 px-2 text-nowrap" href="#pane-status" data-menu="status"><i class="bi bi-activity me-1"></i><span th:text="#{settings.menu.status}">status</span></a>
                 <a class="nav-link py-1 px-2 text-nowrap" href="#pane-llm" data-menu="llm"><i class="bi bi-cpu me-1"></i><span th:text="#{settings.menu.llm}">llm</span></a>
                 <a th:if="${viewerAdmin}" class="nav-link py-1 px-2 text-nowrap" href="#pane-vector" data-menu="vector"><i class="bi bi-database me-1"></i><span th:text="#{settings.menu.vector}">vector</span></a>
                 <a th:if="${!settings.groupsIn('search').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-search" data-menu="search"><i class="bi bi-search me-1"></i><span th:text="#{settings.menu.search}">search</span></a>
@@ -47,10 +47,11 @@
                 <a th:if="${!settings.groupsIn('security').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-security" data-menu="security"><i class="bi bi-shield-lock me-1"></i><span th:text="#{settings.menu.security}">security</span></a>
                 <a th:if="${!settings.groupsIn('operations').isEmpty()}" class="nav-link py-1 px-2 text-nowrap" href="#pane-operations" data-menu="operations"><i class="bi bi-gear me-1"></i><span th:text="#{settings.menu.operations}">operations</span></a>
                 <a class="nav-link py-1 px-2 text-nowrap" href="#pane-screen" data-menu="screen"><i class="bi bi-display me-1"></i><span th:text="#{settings.menu.screen}">screen</span></a>
+                <a th:if="${about != null}" class="nav-link py-1 px-2 text-nowrap" href="#pane-info" data-menu="info"><i class="bi bi-info-circle me-1"></i><span th:text="#{settings.menu.info}">info</span></a>
             </nav>
         </div>
         <div class="col-12 col-lg-10">
-<section id="pane-status" class="settings-pane" data-menu="status">
+<section th:if="${viewerAdmin}" id="pane-status" class="settings-pane" data-menu="status">
     <!-- ── 준비 상태 — FIRST_RUN_SETUP_DESIGN §6.5 ①, 실제 관리자에게만(GET /admin/readiness 가 카드로 바꾼다) ── -->
     <div th:if="${viewerAdmin}" id="readiness-card" hx-get="/admin/readiness" hx-trigger="load" hx-swap="outerHTML"></div>
 
@@ -92,41 +93,6 @@
                 </button>
             </div>
             <div class="mt-2 text-muted" th:utext="#{settings.app-manage.help}">help</div>
-        </div>
-    </div>
-
-    <!-- ── 정보 — 버전 · 빌드 시각 · 라이선스. 누구나 본다. 실행 환경(Java · Spring Boot)은 관리자에게만 ── -->
-    <div th:if="${about != null}" id="about-card" class="card mb-4">
-        <div class="card-header fw-semibold">
-            <i class="bi bi-info-circle me-1"></i><span th:text="#{settings.about.title}">About</span>
-        </div>
-        <div class="card-body py-2 small">
-            <!-- 2 x 2: 애플리케이션 버전 | 빌드 일시 / 라이선스 | 저작권 (좁은 화면에서는 한 줄씩) -->
-            <div class="row g-2">
-                <div class="col-md-6">
-                    <span class="fw-semibold" th:text="#{settings.about.app-version}">Application version</span> :
-                    <span th:text="${about.name}">RAG Agent</span>
-                    <span th:if="${!about.devBuild()}" th:text="${about.version}">0.0.0</span>
-                    <span th:if="${about.devBuild()}" class="text-secondary" th:text="#{settings.about.dev-build}">Development build</span>
-                </div>
-                <div class="col-md-6">
-                    <span class="fw-semibold" th:text="#{settings.about.build-time}">Build time</span> :
-                    <span th:if="${about.buildTime != null}" th:utext="${about.buildTimeElement()}">2026-01-01 00:00 UTC</span>
-                    <span th:if="${about.buildTime == null}" class="text-secondary">-</span>
-                </div>
-                <div class="col-md-6">
-                    <span class="fw-semibold" th:text="#{settings.about.license}">License</span> :
-                    <a th:href="${about.licenseUrl}" th:text="${about.licenseName}" target="_blank" rel="noopener noreferrer">Apache License 2.0</a>
-                </div>
-                <div class="col-md-6">
-                    <span class="fw-semibold" th:text="#{settings.about.copyright}">Copyright</span> :
-                    <span th:text="${about.copyright}">Copyright</span>
-                </div>
-                <div class="col-12" th:if="${isAdmin}">
-                    <span class="fw-semibold" th:text="#{settings.about.runtime}">Runtime</span> :
-                    Java <span th:text="${about.javaVersion}">21</span> · Spring Boot <span th:text="${about.bootVersion}">4</span>
-                </div>
-            </div>
         </div>
     </div>
 </section>
@@ -349,6 +315,43 @@
     <th:block th:each="group : ${settings.groupsIn('screen')}">
         <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
     </th:block>
+</section>
+
+<section th:if="${about != null}" id="pane-info" class="settings-pane" data-menu="info">
+    <!-- ── 정보 — 버전 · 빌드 시각 · 라이선스. 누구나 본다. 실행 환경(Java · Spring Boot)은 관리자에게만 ── -->
+    <div th:if="${about != null}" id="about-card" class="card mb-4">
+        <div class="card-header fw-semibold">
+            <i class="bi bi-info-circle me-1"></i><span th:text="#{settings.about.title}">About</span>
+        </div>
+        <div class="card-body py-2 small">
+            <!-- 2 x 2: 애플리케이션 버전 | 빌드 일시 / 라이선스 | 저작권 (좁은 화면에서는 한 줄씩) -->
+            <div class="row g-2">
+                <div class="col-md-6">
+                    <span class="fw-semibold" th:text="#{settings.about.app-version}">Application version</span> :
+                    <span th:text="${about.name}">RAG Agent</span>
+                    <span th:if="${!about.devBuild()}" th:text="${about.version}">0.0.0</span>
+                    <span th:if="${about.devBuild()}" class="text-secondary" th:text="#{settings.about.dev-build}">Development build</span>
+                </div>
+                <div class="col-md-6">
+                    <span class="fw-semibold" th:text="#{settings.about.build-time}">Build time</span> :
+                    <span th:if="${about.buildTime != null}" th:utext="${about.buildTimeElement()}">2026-01-01 00:00 UTC</span>
+                    <span th:if="${about.buildTime == null}" class="text-secondary">-</span>
+                </div>
+                <div class="col-md-6">
+                    <span class="fw-semibold" th:text="#{settings.about.license}">License</span> :
+                    <a th:href="${about.licenseUrl}" th:text="${about.licenseName}" target="_blank" rel="noopener noreferrer">Apache License 2.0</a>
+                </div>
+                <div class="col-md-6">
+                    <span class="fw-semibold" th:text="#{settings.about.copyright}">Copyright</span> :
+                    <span th:text="${about.copyright}">Copyright</span>
+                </div>
+                <div class="col-12" th:if="${isAdmin}">
+                    <span class="fw-semibold" th:text="#{settings.about.runtime}">Runtime</span> :
+                    Java <span th:text="${about.javaVersion}">21</span> · Spring Boot <span th:text="${about.bootVersion}">4</span>
+                </div>
+            </div>
+        </div>
+    </div>
 </section>
         </div>
     </div>
