@@ -63,7 +63,7 @@ RAG Agent 시스템 배포·설정·운영 가이드입니다. 화면에서 하�
 ## 1. 시스템 개요
 
 **기술 스택**: Spring Boot 4.2.1 + Spring AI 2.1.1, Java 21 Virtual Threads  
-**벡터 DB**: ChromaDB(기본) 또는 sqlite-vec — `VECTORSTORE_TYPE`으로 선택 (§3.1 참조)  
+**벡터 DB**: sqlite-vec(기본, 앱에 내장) 또는 ChromaDB — `VECTORSTORE_TYPE`으로 선택 (§3.1 참조)  
 **대화 저장**: SQLite WAL  
 **프론트엔드**: Thymeleaf + HTMX (SSE 스트리밍)
 
@@ -194,12 +194,12 @@ Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw 
 
 #### 벡터 스토어 백엔드 선택 (chroma / sqlite-vec)
 
-`VECTORSTORE_TYPE` 환경변수로 벡터 스토어 백엔드를 선택합니다.
+`VECTORSTORE_TYPE` 환경변수나 `/settings` 의 「벡터 DB」 카드로 벡터 스토어 백엔드를 선택합니다. 정하지 않으면 `sqlite-vec` 입니다(2026-12-30 부터 — 그 전에는 `chroma`). 정하지 않고 Chroma 에 문서를 색인해 둔 DB 는 자동으로 계속 `chroma` 로 시작하고 로그(`[BOOT CONFIG]`)가 그 사실을 알립니다. **바꾸면 모든 문서를 재인덱싱해야 합니다.**
 
 | 모드 | 기동 명령 | 비고 |
 |------|----------|------|
-| `chroma` (기본) | `docker compose --profile chroma up -d` | ChromaDB 컨테이너 필요 |
-| `sqlite-vec` | `docker compose up -d` | 외부 컨테이너 없음 — SQLite 한 파일에 벡터 저장 |
+| `sqlite-vec` (기본) | `docker compose up -d` | 외부 컨테이너 없음 — SQLite 한 파일에 벡터 저장. Docker 이미지에서는 확장을 직접 준비해야 합니다(아래 2) |
+| `chroma` | `docker compose --profile chroma up -d` | ChromaDB 컨테이너 필요. `.env` 에 `VECTORSTORE_TYPE=chroma` |
 
 > Docker Compose v2.24+ 필요 (`env_file` 의 `required: false` 형식 — 더 낮은 버전이면 `env_file: [.env]` 로 바꾸고 `.env` 를 꼭 만들어 두세요). `.env`에 `COMPOSE_PROFILES=chroma`를 두면 `--profile` 없이도 chroma가 기동됩니다.
 
@@ -262,7 +262,7 @@ copy .env.example .env
 | `EMBED_MODEL` | — | `text-embedding-nomic-embed-text-v1.5` | 임베딩 모델 식별자. **인덱싱 후 그냥 바꾸지 마세요** — 벡터 차원이 달라지면 기존 검색이 깨지고, 차원이 같아도 옛 벡터와 새 벡터는 서로 비교할 수 없습니다. 바꾸려면 **전체를 다시 임베딩**해야 합니다 (chroma: 컬렉션 삭제 / sqlite-vec: `vec_embeddings` 만 DROP — 차원이 DDL에 고정되며 `EMBED_DIMENSIONS`도 함께 변경). **sqlite-vec 은 `/admin` 의 「임베딩 재생성」 카드로 앱 안에서 합니다(백업 → 설정 변경·재기동 → 카드 → 검증 → 롤백 — [§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec))** — 디렉터리 동기화·재업로드로는 다시 임베딩되지 않습니다 |
 | `EMBED_DIMENSIONS` | sqlite-vec 시 ✅ | — | **sqlite-vec 전용** — 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). vec0 테이블이 `FLOAT[dim]`이라 DDL에 고정 → 모델 실제 차원과 **정확히 일치**해야 함 (nomic-embed-text=768, bge-m3=1024, text-embedding-3-small=1536). chroma 모드에선 무시(빈값→null). sqlite-vec 모드에서 미설정이면 앱은 뜨지만 벡터 테이블을 만들지 않고 문서 검색이 "설정 필요"로 남습니다. **이미 만들어진 `vec_embeddings` 의 차원과 다르면** 기동 로그에 ERROR 가 남고(앱은 뜹니다) 벡터 색인·검색이 실패합니다 — 모델을 바꿨다면 `/admin` 의 「임베딩 재생성」 카드로 다시 만드세요([§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec)) |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — 단일 문서 인덱싱 시 서브배치 병렬 임베딩 수(1=직렬, 기본 → 회귀 0). 대략 (엔드포인트 수 × 엔드포인트별 병렬)로 설정.<br>Chroma는 임베딩만 병렬(버퍼 후 1회 upsert), sqlite-vec는 병렬 임베딩 후 직렬 삽입(pool=1, §10.9.3 스트리밍 메모리 상한을 속도와 맞바꿈). 여러 파일 대량 인덱싱은 `INDEXING_MAX_FILES`로 이미 분산 |
-| `VECTORSTORE_TYPE` | — | `chroma` | 벡터 스토어 백엔드 — `chroma` 또는 `sqlite-vec` (§3.1 "벡터 스토어 백엔드 선택" 참조) |
+| `VECTORSTORE_TYPE` | — | `sqlite-vec` | 벡터 스토어 백엔드 — `sqlite-vec`(앱에 내장) 또는 `chroma`(별도 서버). 2026-12-30 전에 정하지 않고 Chroma 를 쓰던 DB 는 계속 `chroma` 로 시작한다 (§3.1 "벡터 스토어 백엔드 선택" 참조) |
 | `SQLITE_VEC_EXTENSION_PATH` | — | — | **sqlite-vec 전용, 선택** — 직접 준 `vec0` 로더블 확장 절대경로 (suffix 생략 가능). **주면 언제나 그 파일이 이깁니다.** **비우면 jar 에 든 확장**(빌드가 `pom.xml` 의 `sqlite-vec.version` 으로 받아 넣은 것)을 `{DATA_DIR}/native/` 로 꺼내 씁니다 — Docker(Alpine/musl)·번들하지 않는 플랫폼·`-Dsqlite-vec.skip=true` 빌드에서는 직접 지정해야 합니다(비우면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그의 `[SQLITE-VEC]` ERROR 와 「준비 상태」가 이유를 말합니다) |
 | `SQLITE_VEC_ENTRYPOINT` | — | — | sqlite-vec 전용(선택) — `load_extension` 엔트리포인트 강제. 보통 불필요 |
 | `CHROMA_HOST` | — | `http://localhost` | **chroma 전용** — Chroma 서버 호스트 (프로토콜 포함). Docker Compose 환경에서는 서비스명 `chroma`로 자동 지정됨 |
@@ -350,7 +350,7 @@ copy .env.example .env
 
 #### HTTP Timeout 튜닝
 
-> `SSE_*` 둘은 `/settings` 의 LLM 튜닝 카드에서 재기동 없이(다음 질문부터), `LLM_*`·`EMBED_*`·`CHROMA_*`·`RERANK_*` 타임아웃은 「기동 설정」 카드에서(재기동 뒤 반영) 고칠 수 있습니다.
+> `SSE_*` 둘은 `/settings` 의 LLM 튜닝 카드에서 재기동 없이(다음 질문부터), `LLM_*`·`EMBED_*`·`CHROMA_*`·`RERANK_*` 타임아웃은 그 값이 속한 카드의 기동 설정 묶음에서(재기동 뒤 반영) 고칠 수 있습니다.
 
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
@@ -715,7 +715,7 @@ EMBED_MODEL=text-embedding-3-large
 | `change.propose` / `.edit` / `.withdraw` / `.regenerate-context` / `.approve` / `.reject` / `.apply` | 문서 유지보수 수정안 — 외부 에이전트의 제안 · 고치기 · 빼기 · 맥락·키워드 다시 만들기 · 승인 · 거절 · 청크별 적용 결과(본문은 남기지 않는다, 관리자 매뉴얼 §10) |
 | `tool.call` / `tool.denied` / `mcp.auth.denied` | 채팅·MCP 의 Tool 호출과 권한 거부 · MCP API 키 인증 실패 |
 | `settings.update` / `settings.reset` / `settings.provider.toggle` / `.save` / `.delete` / `.revert` / `settings.context-window.reprobe` | `/settings` 변경 · 프로바이더 켜고 끄기·편집·삭제·되돌리기 · 컨텍스트 창 재탐지(§8) |
-| `setup.complete` / `boot.update` / `boot.reset` / `admin.boot.restart` | 첫 실행 마법사 완료 · 「기동 설정」 카드의 저장·지우기 · 다시 시작 |
+| `setup.complete` / `boot.update` / `boot.reset` / `admin.boot.restart` | 첫 실행 마법사 완료 · 기동 설정의 저장·지우기 · 다시 시작 |
 | `admin.db-backup.run` / `admin.embedding-rebuild.start` / `.cancel` | 수동 DB 백업(§6.2.2) · 임베딩 재생성 시작·중단(§7.3) |
 | `admin.update.check` / `.apply` / `.cancel` / `admin.app.restart` / `admin.app.restart.cancel` / `admin.launcher.connect` / `launcher.shutdown` | 새 버전 확인·적용·취소 · 앱 재시작·재시작 취소 · 런처 접속 · 런처의 종료 요청 |
 | `llm-usage.delete-orphan` | orphan 사용 기록 삭제 |
@@ -767,7 +767,7 @@ EMBED_MODEL=text-embedding-3-large
 2. **콘솔의 배너를 본다** — 열 주소(이 서버의 IP × 포트)와 **확인 코드**가 나온다. 같은 코드가 `{DATA_DIR}/setup-code.txt` 에도 있다(서비스면 `journalctl -u <서비스>`, Docker 면 `docker compose logs app`). 환경변수 `AUTH_SETUP_TOKEN`(32자 이상)을 정했으면 그 값이 코드다. 다른 PC 에서 안 열리면 방화벽(ufw · firewalld · 클라우드 보안 그룹)에서 포트를 연다.
 3. **브라우저로 연다** — 관리자가 없는 동안 모든 화면이 `/setup` 으로 가고 API 는 `503 RAG-CFG-002` 다. 마법사는 확인 코드(공백·하이픈·대소문자 무시) → 관리자 → 접속 방식(기본 로그인 필수) · 프록시 여부 → 답변 LLM → 문서 검색(임베딩 · 벡터 저장소) → 확인 순서이고, 뒤의 둘은 건너뛸 수 있다. [연결 시험]은 **이 서버에서** 나가므로 LLM 이 다른 PC 에 있으면 `localhost` 가 아니라 그 PC 의 IP 를 쓴다(LM Studio 는 "로컬 네트워크에서 제공"과 방화벽 허용 필요).
 4. **저장하면 다시 시작한다** — 감독 실행이면 자동, 아니면 안내대로 직접. 관리자는 바로 생기고 세션 쿠키가 `auto` 라 HTTP 로도 로그인된다.
-5. **설정 화면에서 마무리한다** — 맨 위 「준비 상태」가 기능별로 무엇이 안 되고 왜인지 말하고, 「기동 설정」 카드에서 나머지를 고친다(다시 시작해야 반영).
+5. **설정 화면에서 마무리한다** — 맨 위 「준비 상태」가 기능별로 무엇이 안 되고 왜인지 말하고, `/settings` 의 기동 설정에서 나머지를 고친다(다시 시작해야 반영).
 
 화면에서 넣은 기동 설정은 `memory.db` 의 `boot_config` 에 **환경변수 이름 그대로** 있다. 우선순위는 `명령줄 · 시스템 속성 > 환경변수(.env) > 화면 > 기본값` 이라 `.env` 로 운영하던 배포는 바뀌지 않는다. 화면 값으로 꼬였으면 같은 이름의 환경변수로 덮어 띄우고 화면에서 고친다. 표를 통째로 비우려면 앱을 멈추고 `sqlite3 data/memory.db "DELETE FROM boot_config;"`.
 
@@ -1912,7 +1912,7 @@ app.llm.providers[3].concurrency=4
 - **폴백 없음**(전형적으로 단일 LOCAL 프로바이더만 등록된 배포) — 전체 시간 차단은 다음 요청부터 만료 시각까지 서비스 전체를 다운시킬 뿐이므로 **30초로 단축 차단**합니다. 동시성 게이트(§5.7)가 이미 프로바이더에 걸리는 부하를 억제하고 있어 짧게 재시도해도 안전합니다.
 - 서버가 명시적으로 `Retry-After`를 보낸 경우는 폴백 유무와 무관하게 항상 그대로 존중됩니다.
 
-- `app.llm.circuit-breaker-minutes`(`LLM_CIRCUIT_BREAKER_MINUTES`, 기본 `4`) — 기본 차단 시간 (분). `/settings` 「기동 설정」 카드에서도 넣을 수 있다(1~60, 재기동 뒤 반영)
+- `app.llm.circuit-breaker-minutes`(`LLM_CIRCUIT_BREAKER_MINUTES`, 기본 `4`) — 기본 차단 시간 (분). `/settings` 의 기동 설정에서도 넣을 수 있다(1~60, 재기동 뒤 반영)
 - 차단 상태는 인메모리(`ConcurrentHashMap`) 유지 — 서버 재시작 시 초기화
 - 모든 프로바이더 소진 시 → `LlmProviderExhaustedException` (503 응답, `RAG-LLM-001` — 차단 때문이면 `Retry-After` 동반. 컨텍스트 초과로 온 하위 타입 `LlmContextOverflowException` 만 500/`RAG-LLM-003`, [ERROR_CODES.md](design/ERROR_CODES.md))
 - `/llm-usage` 대시보드에서 차단 중인 프로바이더를 빨간 카드 + MM:SS 카운트다운으로 확인 가능
@@ -2034,7 +2034,7 @@ app.llm.providers[3].concurrency=4
 | 인덱스 레지스트리 | `doc_registry` 테이블 — 앱의 유일한 SQLite 파일 `DATA_DIR/memory.db`([§6.2.1](#621-sqlite-파일별-테이블-구성)) | SHA-256 기반 변경 감지. 문서 저장소는 사용자별 격리 없이 공유됨(`DocRegistry.SHARED`) — `userId` 파라미터는 API 시그니처상 존재하나 실제로는 무시됨 |
 | 벡터 임베딩 | chroma: Chroma 서버(로컬 `data/chroma/`, Docker Compose `chroma_data` 볼륨) / sqlite-vec: 같은 SQLite 파일 `DATA_DIR/memory.db` | 백엔드 전환 시 벡터 공유 안 됨(§3.1) |
 | 대화 이력 + LLM 사용량 | 같은 SQLite 파일 `DATA_DIR/memory.db` | WAL 모드; 메시지 메타데이터(토큰·시간·프로바이더) 포함. 파일별 테이블 구성은 아래 [§6.2.1](#621-sqlite-파일별-테이블-구성) |
-| 비밀 값의 암호화 키 | `DATA_DIR/secret.key` | 「기동 설정」 카드에서 넣은 API 키(`boot_config`)를 푸는 키. **DB 백업에 들어가지 않습니다** — 다른 서버로 옮기거나 복원할 때 이 파일이 없으면 화면에서 키를 다시 넣어야 합니다 |
+| 비밀 값의 암호화 키 | `DATA_DIR/secret.key` | `/settings` 의 기동 설정에서 넣은 API 키(`boot_config`)를 푸는 키. **DB 백업에 들어가지 않습니다** — 다른 서버로 옮기거나 복원할 때 이 파일이 없으면 화면에서 키를 다시 넣어야 합니다 |
 | 감사 로그 | `DATA_DIR/audit/audit.log` | JSON Lines; 롤링 압축본 `audit.YYYY-MM-DD.N.log.gz` 포함(날짜는 `APP_TIME_ZONE` 기준, 각 줄의 `ts` 는 UTC) |
 | DB 백업 | `DATA_DIR/db-backups/memory-yyyyMMdd-HHmmss.db` (`DB_BACKUP_DIR` 로 변경) | `memory.db` 의 검사를 통과한 사본, 매일 03:30(`APP_TIME_ZONE`)·최근 7개 + 최근 7일은 하루에 하나씩 — [§6.2.2](#622-db-백업과-복구) |
 
@@ -2093,7 +2093,7 @@ Rename-Item data/vector.db memory.db
 | `change_proposal` | 유지보수 수정안 검토 대기열(청크별 before/after·해시·맥락/키워드, 상태 `pending`·`approved`·`rejected`·`applied`·`stale`·`failed`, `md_status`). **행을 만드는 것은 코퍼스를 바꾸지 않는다** | Flyway V13 |
 | `settings_override` | `/settings` 핫 수정 오버라이드 | Flyway V4 |
 | `llm_provider_override` | `/settings` LLM 라우팅 표에서 고친 프로바이더 정의(§8) | Flyway V10 |
-| `boot_config` | `/settings` 「기동 설정」 카드와 첫 실행 마법사에서 넣은 값(키 = 환경변수 이름, 비밀 값은 암호문 — §4.0) | Flyway V21 |
+| `boot_config` | `/settings` 의 기동 설정과 첫 실행 마법사에서 넣은 값(키 = 환경변수 이름, 비밀 값은 암호문 — §4.0) | Flyway V21 |
 | `thread_follow_up` | 대화마다 마지막 답변의 추가 질문 제안 | Flyway V8 |
 | `document_image` | DB 에 두기로 한 문서 그림(`IMAGE_STORAGE=db`) | Flyway V19 |
 | `document_edit` | 문서 편집 화면의 저장 기록(마지막 저장 취소용, 문서마다 최근 10건) | Flyway V20 |
@@ -2137,7 +2137,7 @@ Rename-Item data/vector.db memory.db
 | `app.backup.keep` | `DB_BACKUP_KEEP` | `7` | 남길 최근 사본 수(최소 1). 이 수만큼의 최근 날짜는 하루에 하나씩 더 남깁니다(많아야 두 배). 디스크는 DB 크기 × 두 배 수로 잡으세요 |
 | `app.backup.dir` | `DB_BACKUP_DIR` | (빈 값 = `DATA_DIR/db-backups`) | 사본 위치 |
 
-`app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron 은 「기동 설정」 카드에서 넣을 수 있고(재기동 뒤 반영, 틀린 식은 저장되지 않습니다), 폴더는 환경변수로만 정합니다.
+`app.backup.enabled`·`app.backup.keep` 은 `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있습니다(다음 정기 실행·다음 정리부터, 저장한 값이 환경변수를 이깁니다). cron 은 `/settings` 의 기동 설정에서 넣을 수 있고(재기동 뒤 반영, 틀린 식은 저장되지 않습니다), 폴더는 환경변수로만 정합니다.
 
 **문서 유지보수가 뜨는 사본** — 수정안을 적용하기 직전(관리자 매뉴얼 §10.2)에도 같은 방식으로 사본을 뜹니다. **작업당 한 번**, 그 작업의 첫 적용 직전에만 뜨고 이름을 작업에 남깁니다(`change_job.backup_name`) — 검토 화면에서 청크를 수십 번 확인해도 사본은 하나입니다(정기 백업과 보존 개수 `keep` 을 함께 쓰므로, 확인마다 뜨면 정기 백업이 밀려납니다). 그 사본이 보존 정리로 지워졌으면 다음 적용 때 새로 뜹니다. **되돌릴 때 주의**: 그 사본은 "그 작업의 첫 적용 직전" 시점이라, 작업이 여러 날에 걸쳤다면 그 사이의 다른 변경(대화·업로드·다른 수정)까지 함께 되돌아갑니다. 한두 청크만 되돌리려면 복원 대신 `/admin` 청크 화면에서 다시 고치세요.
 
@@ -2925,7 +2925,7 @@ grep -E "threw |blocked for |NO-FALLBACK|REPEATED-FAILURE|LLM_PING" logs/rag-age
 | 접속 주소 · 모델 · type · role · 우선순위 | **재기동 뒤** | 그동안 이름 옆에 `재기동 후 적용: …` 배지. 라우터가 기동 때 프로바이더를 만들어 고정해 두기 때문입니다 |
 | 추가 · 삭제 | **재기동 뒤** | 추가는 **LOCAL 만** 됩니다. 저장할 때 서버의 모델 목록을 확인하고, 모델이 없으면 저장하지 않습니다(닿지 않으면 저장하되 알려 줍니다) |
 
-- **이 편집 폼은 API 키를 받지 않습니다** — OpenAI·Gemini 키는 `.env` 나 `/settings` 「기동 설정」 카드에서, 로컬 서버의 키(`LOCAL_LLM_KEY` 등)는 `.env` 에서 정합니다. 그래서 키가 있는 프로바이더는 접속 주소의 **호스트·포트를 바꿀 수 없습니다**(키가 새 주소로 나갑니다). 같은 호스트 안의 경로만 바꿀 수 있습니다.
+- **이 편집 폼은 API 키를 받지 않습니다** — OpenAI·Gemini 키는 `.env` 나 `/settings` 의 기동 설정에서, 로컬 서버의 키(`LOCAL_LLM_KEY` 등)는 `.env` 에서 정합니다. 그래서 키가 있는 프로바이더는 접속 주소의 **호스트·포트를 바꿀 수 없습니다**(키가 새 주소로 나갑니다). 같은 호스트 안의 경로만 바꿀 수 있습니다.
 - **[되돌리기]** 는 화면에서 남긴 것을 지웁니다 — 컨텍스트는 즉시, 나머지는 재기동 뒤 설정 파일 값으로 돌아갑니다.
 - **화면 값 때문에 기동이 멈추지는 않습니다.** 화면에서 고친 LOCAL 프로바이더가 기동 때 모델 검증에 실패하면, 그 실행은 설정 파일 값으로 뜨고(추가한 것이면 등록하지 않습니다) 로그에 `[LLM STARTUP CHECK] provider=[…] /settings 에서 고친 값(…)으로 검증에 실패했다` ERROR 가, 표에 `기동 검증 실패` 배지가 남습니다. 고친 값은 그대로 남아 있으니 고치거나 되돌리고 다시 기동하세요.
 - 재기동 뒤 등록될 프로바이더가 하나도 남지 않는 편집(LOCAL_ONLY 배포에서는 LOCAL 이 하나도 남지 않는 편집)은 거절됩니다.
@@ -3442,7 +3442,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 
 **어떤 Tool 도 코퍼스를 직접 바꾸지 않는다** — 승인·임베딩·재색인은 Tool 이 아니고, 수정안은 관리자가 `/admin/change-jobs` 에서 확인한 뒤에만 적용된다(관리자 매뉴얼 §10.1). MCP 로 만든 작업도 같은 화면에서 검토하며, `proposeChunkEdit` 로 만든 작업은 목록에 `MCP: <사유>` 로 보인다([AGENT_MCP_DESIGN](design/AGENT_MCP_DESIGN.md) §3 · §10.9).
 
-**켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다 — `.env` 나 `/settings` 「기동 설정」 카드에서(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
+**켜기.** `MCP_SERVER_ENABLED=true` 와 키를 준다 — `.env` 나 `/settings` 의 기동 설정에서(키는 16자 이상, 읽기와 관리자가 달라야 한다). 재기동하면 `POST /api/v1/mcp`(STATELESS streamable HTTP)가 생긴다. 로그에 `[MCP] 서버가 켜져 있다 …` 가 한 줄 찍힌다. 키를 하나도 안 주면 켜져 있어도 모든 요청이 401 이다(`[MCP] … API 키가 없다` 경고).
 
 **인증.** `Authorization: Bearer <키>` 또는 `X-API-Key: <키>`. 어느 **보안 모드**(전체 인증 · management-only · 평문 no-auth)에서도, 그리고 `/setup` 으로 관리자를 만들기 전에도 같다 — 이 경로는 모드별 체인이 아니라 전용 체인이 받는다. 세션·쿠키·CSRF 토큰은 쓰지 않는다. 키가 없거나 틀리면 401(`WWW-Authenticate: Bearer`), IP 별 분당 `RATE_LIMIT_MCP_PER_MINUTE` 회를 넘으면 429 다.
 
@@ -3457,4 +3457,4 @@ curl -s -X POST http://localhost:8080/api/v1/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-**주의.** `.env` 의 키는 평문 비밀이다 — 저장소에 올리지 말 것(「기동 설정」 카드에서 넣은 키는 암호화해 DB 에 둔다). 어느 쪽이든 키를 바꾸면 재기동해야 반영된다. 외부에 공개할 때는 HTTPS 로 종단하고(리버스 프록시) `RATE_LIMIT_MCP_PER_MINUTE` 를 환경에 맞춘다. 이 서버의 Tool 은 문서를 바꾸지 않지만 `searchKnowledge`·`getChunkContext` 는 **문서 본문**을 돌려주므로, 읽기 키를 가진 사람은 게스트가 채팅으로 볼 수 있는 범위와 같은 내용을 볼 수 있다고 생각하면 된다.
+**주의.** `.env` 의 키는 평문 비밀이다 — 저장소에 올리지 말 것(`/settings` 의 기동 설정에서 넣은 키는 암호화해 DB 에 둔다). 어느 쪽이든 키를 바꾸면 재기동해야 반영된다. 외부에 공개할 때는 HTTPS 로 종단하고(리버스 프록시) `RATE_LIMIT_MCP_PER_MINUTE` 를 환경에 맞춘다. 이 서버의 Tool 은 문서를 바꾸지 않지만 `searchKnowledge`·`getChunkContext` 는 **문서 본문**을 돌려주므로, 읽기 키를 가진 사람은 게스트가 채팅으로 볼 수 있는 범위와 같은 내용을 볼 수 있다고 생각하면 된다.

@@ -73,7 +73,7 @@ The built JAR is generated at `target/rag-agent-*.jar`.
 
 ### Local Run
 
-> **Vector store backend** — defaults to ChromaDB. Set `VECTORSTORE_TYPE=sqlite-vec` to store vectors in the SQLite file instead and **skip the "Start Chroma" step** below (the `vec0` native extension is bundled in the jar — Windows x64, macOS arm64/x64, Linux x64/arm64 on glibc; other platforms, Docker/Alpine: provide your own, see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md)). For a fully offline, no-Docker setup (sqlite-vec + local llama-server), see [OPERATOR_MANUAL.md §4.5](docs/OPERATOR_MANUAL.md#45-폐쇄망air-gapped--노-도커-실행).
+> **Vector store backend** — defaults to sqlite-vec: vectors are stored in the SQLite file, so **skip the "Start Chroma" step** below. Set `VECTORSTORE_TYPE=chroma` (or choose it in the "Vector DB" card of `/settings`) to use a ChromaDB server instead (the `vec0` native extension is bundled in the jar — Windows x64, macOS arm64/x64, Linux x64/arm64 on glibc; other platforms, Docker/Alpine: provide your own, see [OPERATOR_MANUAL.md](docs/OPERATOR_MANUAL.md)). For a fully offline, no-Docker setup (sqlite-vec + local llama-server), see [OPERATOR_MANUAL.md §4.5](docs/OPERATOR_MANUAL.md#45-폐쇄망air-gapped--노-도커-실행).
 
 > **Chroma version — v2 API required.** Spring AI 2.1's `ChromaApi` calls only `/api/v2/tenants/{tenant}/databases/{database}/…`, and tenants/databases don't exist in Chroma's v1 API, so a v1-era server (0.5.x and earlier) is **not** compatible. The commands below and `docker-compose.yml` pin `chromadb/chroma:1.0.21` rather than `:latest`, since Chroma has changed its HTTP API across major versions before. Bump the pin deliberately, not implicitly.
 
@@ -189,7 +189,7 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `EMBED_USAGE_FALLBACK_ENABLED` | — | `true` | When the embedding server doesn't report token usage, approximate input tokens as chars/4 for the `/llm-usage` dashboard instead of recording 0 |
 | `EMBED_MAX_CHUNK_CHARS` | — | `0` (off) | Hard per-chunk character ceiling to fit the embedding server's batch/token limit. Set (e.g. `450`) when you hit `input (N tokens) is too large ... (batch size: 512)`; oversized chunks are force-split at line boundaries. Prefer raising the server batch (`llama-server -b/-ub`) first — see [OPERATOR_MANUAL §8](docs/OPERATOR_MANUAL.md#8-문제-해결) |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — parallel sub-batch embeds within one document's indexing (`1` = serial, default → zero regression). Set to ~(endpoints × per-endpoint parallel) to fill the E1 endpoints from a single large file |
-| `VECTORSTORE_TYPE` | — | `chroma` | Vector store backend — `chroma` or `sqlite-vec` |
+| `VECTORSTORE_TYPE` | — | `sqlite-vec` | Vector store backend — `chroma` or `sqlite-vec` |
 | `SQLITE_VEC_EXTENSION_PATH` | — | — | sqlite-vec only, optional — path to your own `vec0` loadable extension (always wins). Blank = the extension bundled in the jar (version = `sqlite-vec.version` in `pom.xml`; the build downloads and checksum-verifies it). Required for Docker/Alpine, unsupported platforms, or a jar built with `-Dsqlite-vec.skip=true` |
 | `CHROMA_HOST` | — | `http://localhost` | Chroma server host (chroma backend) |
 | `CHROMA_PORT` | — | `8001` | Chroma server port (chroma backend) |

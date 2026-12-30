@@ -87,7 +87,7 @@
 - sqlite-vec: `VecExtension.extractTo()` 뒤 메모리 DB 에서 `SELECT vec_version()`.
 - Chroma: `/api/v2/heartbeat`.
 
-새 설치에서는 7번이 `VECTORSTORE_TYPE` 을 **언제나 명시적으로** 저장한다. 속성 기본값(`chroma`)은 바꾸지 않는다 — 기본값에 기대는 기존 Chroma 배포가 빈 sqlite-vec 로 넘어가면 안 되기 때문이다.
+새 설치에서는 7번이 `VECTORSTORE_TYPE` 을 **언제나 명시적으로** 저장한다. 속성 기본값은 2026-12-30 에 `chroma` 에서 `sqlite-vec` 로 바꿨다. 기본값에 기대는 기존 Chroma 배포가 빈 sqlite-vec 로 넘어가지 않게, 저장소를 정하지 않았고 색인한 문서가 있는데 sqlite-vec 의 청크가 없는 DB 는 계속 `chroma` 로 띄우고 로그로 알린다(`BootConfigEnvironmentPostProcessor`).
 
 ### 4.4 묻지 않는 것
 
@@ -409,7 +409,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | LLM 프로바이더(주소·모델·추가·삭제) | LLM 라우팅 표 — 지금 그대로 |
 | 원격 API 키 | LLM 라우팅 표의 키 칸(D1) |
 | 임베딩 · 리랭커의 주소·모델 | LLM 라우팅 카드 아래 표(지금 주소별 상태 배지가 있는 곳) |
-| 벡터 저장소 | 인덱싱 카드 — 첫 문서 뒤에는 "전체 재인덱싱이 필요합니다" 확인을 받는다 |
+| 벡터 저장소 | 벡터 DB 카드(LLM 라우팅 아래) — 첫 문서 뒤에는 "전체 재인덱싱이 필요합니다" 확인을 받는다 |
 | 시간대 · 백업 일정 | 운영 카드 |
 | OCR 경로 | 문서 변환 카드 |
 
@@ -542,7 +542,7 @@ Docker(compose)로 설치했다면 사정이 다르다. 앱은 `127.0.0.1:8080` 
 | 허용 목록 | `config/boot/BootSettingCatalog`(처음 18개 — 접속·보안 5 · 문서 검색 8 · 운영 5. 뒤에 임베딩·Chroma·리랭커 타임아웃 6 · `LLM_CIRCUIT_BREAKER_MINUTES`, 그 뒤 조회 전용이던 13개(LLM 연결·동시성 3 · 리랭크 2 · 질문 임베딩 캐시 3 · 임베딩 사용량 추정 · 이미지 설명 · EMF/WMF · `DB_BACKUP_CRON`)를 더하고 묶음을 답변 LLM·문서 변환으로 나눴다) + `BootSetting.normalize()`(선택지·숫자 범위·http(s) 주소 목록·시간대·줄바꿈 금지). `PROPERTY_OF` 가 이름 → 받는 속성. `BootSettingCatalogTest` 가 이름마다 `application.properties` 의 그 속성이 `${이름` 을 담는지, 라벨·설명이 두 번들에 있는지 본다 |
 | 기동 전 읽기 | `BootConfigEnvironmentPostProcessor`(`META-INF/spring.factories`, `ConfigDataEnvironmentPostProcessor.ORDER + 1`) — 읽기 전용 연결, 허용 목록 밖·틀린 값·비밀 값(4단계 전)은 버리고 WARN, `systemEnvironment` 바로 뒤 |
 | 출처·대기 | `BootSettingSources` — 기동 때 값과 출처(ENV/SCREEN/DEFAULT)를 떠 두고 저장값과 비교해 줄마다 재시작 대기·잠김·가려짐 |
-| 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다 |
+| 화면 | **설계와 다른 점**: 값을 그 값이 보이는 기존 카드마다 고치게 하지 않고 **「기동 설정」 카드 하나**(`fragments/boot-settings :: card`, `GET /admin/boot-settings` · `POST …/save` · `…/reset`)로 모았다. 기존 보안·연결 카드의 조회 줄은 그대로라 "한 값은 한 곳에서만 고친다"는 지켜진다. 카드마다 편집 줄을 넣는 것은 그 카드의 `SettingItem` 모델을 바꾸는 큰 일이라 미뤘다. **2026-12-30 에 §7 대로 고쳤다** — 46줄 중 36줄이 다른 카드와 겹쳐 있었다. `SettingItem` 을 바꾸는 대신 묶음 조각(`boot-settings :: section`)을 카드마다 불러오고, 겹치던 조회 줄과 조회 전용 카드 셋은 지웠다. 벡터 저장소는 인덱싱 카드가 아니라 LLM 라우팅 아래의 「벡터 DB」 카드에 두었다 |
 | D2 | `BootSettingsController.checkAuthChange()` — 로그인 없음으로 가면 확인 체크, 로그인 없음에서 로그인 방식으로 가면 관리자 비밀번호 |
 | 재시작 | `restart/AppRestarter`(런처 `OK` → 감독 실행 `RAG_AGENT_SUPERVISED=1` → 안내) · `POST /admin/boot/restart` · `/api/v1/health` 의 `bootId` · 카드의 [다시 시작] 이 새 `bootId` 를 기다렸다 새로 고침 |
 | 준비 상태 | 임베딩 주소·차원이 저장돼 재시작을 기다리면 "재시작 후 반영", 관리자 알림줄에 "재시작하면 반영되는 변경 N개" |

@@ -65,9 +65,9 @@ RAG Agent 의 관리자 화면(`/admin`·`/settings`)과 관리자 전용 기능
 
 > **"화면 표시" 카드는 서버 설정이 아닙니다** — 채팅 글자 크기(최소 12 · 작게 14 · 보통 16 · 크게 18px)를 고르는 곳으로, 값은 각 사용자의 **브라우저에만** 저장되고 누구나 바꿀 수 있습니다. 서버·다른 사용자에게는 영향이 없고 운영자가 기본값을 정하는 설정도 없습니다(기본은 보통). 자세한 동작은 [UI.md §9.4](design/UI.md#94-채팅-글자-크기-최소작게보통크게).
 
-**카드 순서**: 준비 상태(관리자에게만) → 기동 설정(관리자에게만) → 화면 표시 → LLM 라우팅 → LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영(로그·백업·저장 공간) → 보안·접속(관리자에게만) → 생각(추론) 수준(관리자에게만) → 조회 전용 카드(외부 서버 연결(관리자에게만) · 검색 · 쿼리 임베딩 캐시) → 앱 관리(관리자에게만) → 정보.
+**카드 순서**: 준비 상태(관리자에게만) → 화면 표시 → LLM 라우팅 → 벡터 DB(관리자에게만) → LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 → 문서 변환 → 운영(로그·백업·저장 공간) → 보안·접속(관리자에게만) → 생각(추론) 수준(관리자에게만) → 앱 관리(관리자에게만) → 정보.
 
-**관리자에게만 보이는 카드**: 준비 상태 · 기동 설정 · 앱 관리 · 인덱싱/청킹 · 문서 변환 · 운영 · 외부 서버 연결 · 보안·접속 · 생각(추론) 수준. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들은 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
+**관리자에게만 보이는 카드**: 준비 상태 · 벡터 DB · 앱 관리 · 인덱싱/청킹 · 문서 변환 · 운영 · 보안·접속 · 생각(추론) 수준, 그리고 카드마다 놓인 기동 설정 묶음. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들은 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
 
 **「준비 상태」 카드**(화면 맨 위, **관리자에게만**): 기능마다 지금 쓸 수 있는지와, 못 쓰면 무엇이 빠졌는지를 한 줄로 보여 줍니다. 핵심 셋(일반 답변 · 문서 기반 답변 · 문서 올리기)과 부가 기능(그림 설명 · 스캔 PDF 글자 인식 · 정밀 재정렬 · 대화 요약 분담 · 지식 제안 등록 · 영향도 분석·수정안 · 외부 에이전트 연결 · 새 버전 알림)으로 나뉩니다.
 
@@ -97,8 +97,8 @@ RAG Agent 의 관리자 화면(`/admin`·`/settings`)과 관리자 전용 기능
 - **LLM 라우팅**: 등록 프로바이더·역할(role)·우선순위·모델·API 키 설정 여부·서킷브레이커 상태·**활성화 여부**(아래 참조), 기본 라우팅 모드. 일반 temperature와 **출력 상한(max-tokens)**은 아래 "LLM 튜닝" 핫 수정 그룹으로 옮겨졌습니다. **`app.llm.default-routing-mode`(`LLM_ROUTING_MODE`)가 `LOCAL_ONLY`인 배포에서는 이 표에 `LOCAL` 역할 프로바이더만 표시됩니다** — 이 모드에서는 라우팅이 NORMAL/PREMIUM을 절대 선택하지 않으므로, `application.properties`에 여전히 등록돼 있더라도(예: 나중에 모드를 바꿀 때를 대비해 남겨둔 설정) 표에서는 숨겨져 혼동을 줄입니다. 표 위에 이 사실을 알리는 안내 문구가 함께 표시됩니다. 숨겨진 프로바이더는 `POST /admin/settings/provider/toggle`로도 조작할 수 없습니다(알 수 없는 프로바이더로 거부).
 - **실제 모델명 풍선**: LLM 라우팅 표와 그 아래 임베딩·리랭커 줄의 **모델** 칸은 설정한 이름(환경 변수·화면 편집)을 보여 줍니다. 서버에 접속이 확인되면 이름에 점선 밑줄이 생기고, 마우스를 올리면 서버가 모델 목록 API(`/v1/models`)로 보고한 **실제 모델명**이 풍선으로 뜹니다 (예: 설정 `gemma-4-e2b` → 실제 `.\gemma-4-E2B-it-Q4_K_M.gguf`). 설정 이름이 서버 목록에서 하나로 풀릴 때만 보이고, 목록에 없으면 "실제 모델명을 알 수 없다"고 적습니다(서버에 다른 모델이 하나 떠 있어도 그것으로 넘겨짚지 않습니다 — 상태 칸이 "모델없음"으로 알립니다). 미설정·접속 불가인 행에는 풍선이 없습니다.
 - **성능 측정(관리자)**: LLM 라우팅 카드 제목 줄의 **「성능 측정」** 버튼이 새 창(`/admin/settings/benchmark`)을 엽니다. 등록된 LLM 프로바이더·임베딩 주소·리랭커 주소가 표로 나오고, 전체나 일부를 골라 **테스트 수행**을 누르면 정해진 입력을 보내 응답 시간과 처리량(TPS, 최소/평균/최대)을 잽니다 — LLM 은 프롬프트 6개를 **생각 끔/켬** 각각으로(생각 제어를 받지 않는 프로바이더는 '서버 기본값' 한 번), 임베딩은 텍스트 8개, 리랭커는 질의 7개(50자 이상 긴 질문 2개 포함) × 문서 8개(문서마다 100~300자)를 고른 반복 횟수(1~5)만큼. 임베딩·리랭커는 창을 열 때 주소마다 접속을 확인해 **지금 측정할 수 있는 것만** 표에 나오고, 닿지 않거나 설정한 모델이 서버에 없는 주소는 표 아래에 사유와 함께 따로 적힙니다. 요청은 하나씩 보내고 대상마다 첫 요청은 워밍업이라 세지 않습니다. **라우터를 거치지 않고 채팅과 같은 서버로 직접** 보내므로 측정 중에는 채팅이 느려질 수 있고, 원격 프로바이더는 과금될 수 있어 기본으로 선택되지 않습니다. E2E TPS 는 출력 토큰(생각 토큰 포함) ÷ 요청 전체 시간이고, 디코드·프리필 TPS 는 서버가 `timings` 를 줄 때(llama.cpp)만 나옵니다. 결과는 메모리에만 있어 재기동하면 사라집니다.
-- **임베딩 / 벡터 스토어**: 임베딩 모델·차원, 벡터 스토어 백엔드(chroma/sqlite-vec).
-- **검색 튜닝 / 인덱싱 / 캐시**: 아래 핫 수정 항목 + 조회 전용 항목.
+- **벡터 DB (관리자)**: 문서의 벡터를 두는 곳. 기본은 앱에 든 sqlite-vec 이고 Chroma 를 고를 수 있습니다(아래 「기동 설정」).
+- **검색 튜닝 / 인덱싱**: 아래 핫 수정 항목.
 
 **프로바이더 활성화/비활성화 토글 (재기동 시 초기화)**:
 
@@ -176,7 +176,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | DOCX 그림·도형 합성 (실험적) | `app.docx-image.merge-annotated-shapes` (`DOCX_IMAGE_MERGE_ANNOTATED_SHAPES`) | true/false |
 | 코드 블록 기본 언어 | `app.md-correction.default-code-language` (`MD_CORRECTION_DEFAULT_CODE_LANGUAGE`) | java / bash / sql |
 
-> 같은 카드 아래쪽에 **조회 전용** 줄이 있습니다: 이미지 설명(`IMAGE_DESCRIPTION_ENABLED`) · 스캔 PDF OCR(`IMAGE_OCR_ENABLED`) · DOCX EMF/WMF 그림 변환(`DOCX_EMF_CONVERT`·`DOCX_WMF_CONVERT`). 그 기능의 빈 자체를 켜고 끄는 값이라 바꾸는 곳은 「기동 설정」 카드이고 다시 시작해야 반영됩니다.
+> 이미지 설명 · 스캔 PDF OCR · DOCX EMF/WMF 그림 변환은 기능 자체를 켜고 끄는 값이라 이 카드 아래의 기동 설정 묶음에 있고, 다시 시작해야 반영됩니다.
 
 **운영 카드 (로그·백업·저장 공간)** — 고칠 수 있는 줄과 조회 전용 줄이 한 카드에 섞여 있습니다.
 
@@ -188,14 +188,13 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 문서 저장 사용량 | (측정값) | 조회 전용 |
 | 저장 상한 | `app.upload.max-total-size` (`UPLOAD_MAX_TOTAL_SIZE`) | `20GB` 처럼 단위(MB · GB · TB)를 붙여서, 0 = 무제한 — 다음 업로드부터. 지금 사용량보다 낮추면 지울 때까지 새 업로드가 모두 거절됩니다(이미 있는 문서는 지워지지 않습니다) |
 | 문서 백업 총 용량 상한 | `app.upload.backup-max-size` (`BACKUP_MAX_SIZE`) | 위와 같은 모양 — 다음 문서 삭제 때나 재기동할 때의 정리부터(줄이면 오래된 원본이 지워집니다) |
-| DB 백업 시각 | `app.backup.cron` (`DB_BACKUP_CRON`) — 시간대(`APP_TIME_ZONE`)와 함께 | 조회 전용 — 바꾸는 곳은 「기동 설정」 카드 |
 | 문서 백업 보관 일수 | `app.upload.backup-retention-days` (`BACKUP_RETENTION_DAYS`) | 0(기간으로는 지우지 않음) ~ 3650 — 다음 문서 삭제 때나 재기동할 때의 정리부터 |
 | app-launcher 연동 · app-launcher API · 런처의 앱 id · 런처 앱 토큰 | `app-launcher.*` (`LAUNCHER_ENABLED` · 나머지 셋은 app-launcher 가 넘긴다 — 토큰은 앞뒤 세 글자만, 관리자에게만) | 조회 전용 |
 | 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | true/false — 다음 이벤트부터. **끈 사실 자체는 누가 언제 했는지와 함께 마지막으로 남습니다.** 파일 크기·보관(`AUDIT_MAX_*`)은 화면에 없습니다(재기동) |
 
 > **로그 수준**은 `LOGGING_LEVEL` 과 같은 두 로거(앱 패키지 `com.example.ragagent` · `org.springframework.ai.openai`)에 한꺼번에 걸립니다. [기본값]을 누르면 각 로거가 설정 파일의 값으로 돌아갑니다(앱 INFO · Spring AI WARN — `LOGGING_LEVEL` 을 줬으면 그 값). 저장한 수준은 재기동 뒤에도 이깁니다. `/actuator/loggers` 로 그 두 로거를 따로 바꿨다면 여기서 저장할 때 덮입니다. `DEBUG`·`TRACE` 는 프롬프트 원문·검색 문서가 로그에 남으니 짧게만 켜십시오. DB 백업의 시각(`DB_BACKUP_CRON`)·폴더(`DB_BACKUP_DIR`)는 스케줄러·경로가 기동 때 굳어 여기에 없습니다(재기동 필요). `/admin` 의 「DB 백업」 카드는 여기서 고친 값을 보여 줍니다.
 
-**보안·접속 카드 — 요청 제한 (재기동 불필요, 다음 요청부터 반영)** — 넘으면 `429` 와 `Retry-After` 를 돌려줍니다. 한도를 바꾸면 모든 사용자의 남은 횟수가 새 한도로 다시 시작합니다. 같은 카드의 인증·MCP 줄은 조회 전용이고, 고치는 곳은 「기동 설정」 카드입니다.
+**보안·접속 카드 — 요청 제한 (재기동 불필요, 다음 요청부터 반영)** — 넘으면 `429` 와 `Retry-After` 를 돌려줍니다. 한도를 바꾸면 모든 사용자의 남은 횟수가 새 한도로 다시 시작합니다. 로그인 방식과 MCP 는 이 카드 아래의 기동 설정 묶음에서 고칩니다.
 
 | 항목 | 키 | 범위 |
 |------|----|------|
@@ -244,7 +243,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 요약 최대 글자 수 | `app.summary.max-summary-chars` (`SUMMARY_MAX_SUMMARY_CHARS`) | 500 ~ 5000 — 다음에 만드는 요약부터 |
 | 요약 뒤 원문 턴 수 | `app.summary.recent-raw-turns` (`SUMMARY_RECENT_RAW_TURNS`) | 1 ~ 5 — 다음에 만드는 요약부터 |
 
-같은 카드 아래쪽에는 **조회 전용** 줄이 하나 있습니다: Tool 선택(`AGENT_ENABLED`) — 바꾸는 곳은 「기동 설정」 카드입니다.
+Tool 선택(`AGENT_ENABLED`)은 이 카드 아래의 기동 설정 묶음에서 켭니다.
 
 > **답변 뒤 질문 다듬기·추가 질문**은 답변이 끝날 때마다 소형 모델 계층(`MICRO_TEXT`)으로 LLM 을 **한 번 더** 부릅니다. 둘 다 켜져 있으면 **한 번의 호출**로 다듬은 질문과 추가 질문(`llm.follow-up-questions-count` 개, 기본 3)을 함께 받고(JSON), 추가 질문만 켜져 있으면 같은 호출에서 추가 질문만 쓰며, 질문 다듬기만 켜져 있으면 재사용될 수 있는 턴(문서를 검색한 N 답변)에서만 한 줄을 받습니다. 다듬은 질문은 `conversation_turns.clarified_question` 에 저장되고 질문 추천·재사용이 그 문장을 씁니다(§8) — 원문으로 충분했거나 결과를 버린 턴은 원문 사본을 저장하지 않고 **빈 문자열**("시도함" 표시)만 남깁니다 — 추가 질문이 켜져 있으면 S·C·Direct 턴에도 저장되지만 화면 표시용이고 재사용 후보가 되지는 않습니다. **추가 질문은 대화마다 마지막 답변의 것만 DB(`thread_follow_up`)에 저장합니다** — 채팅 화면이 가장 최근 답변 아래에 칩으로 보여 주고, 대화를 다시 열면 다시 붙습니다. 새 답변이 덮어쓰고, 제안을 만들지 않은 답변(대상 아님·꺼짐·호출 실패)은 지난 제안을 지웁니다. 끄면 저장된 제안도 내보내지 않습니다. 검색 0건 정형 답변·인사 뒤에는 부르지 않습니다. 사용량은 `/llm-usage` 에 `postanswer` 카드로 따로 잡힙니다. 출력이 짧아 **모델의 생각(thinking)을 끄고** 부르며, llama.cpp + gemma-4-E2B 실측으로 다듬기만은 턴마다 1초 안팎, 추가 질문까지 받으면 3~4초입니다. 응답을 JSON 으로 읽지 못하면 그 턴은 아무것도 저장하지 않으며(다듬은 질문은 NULL 로 남아 다시 시도할 수 있다) Spring AI 가 `BeanOutputConverter` ERROR 한 줄을 남깁니다. 다만 이 스위치는 **LOCAL 프로바이더에만** 실리고(아래 "추론 모델의 생각 끄기"), LM Studio 의 OpenAI 호환 경로처럼 스위치를 모르는 서버에서는 모델이 여전히 생각합니다 — 켠 채로는 턴마다 400~700 토큰, 10~17초의 백그라운드 생성이었습니다. 그 사이에 보낸 다음 질문은 같은 서버를 나눠 쓰므로(병렬 1 이면 기다리므로) 답이 그만큼 늦어질 수 있습니다. 소형 모델을 `type=MICRO_TEXT` 로 따로 등록하면 답변 모델에는 영향이 없고, 부담되면 끄십시오. 끄면 다음 턴부터 호출하지 않습니다(이미 다듬은 질문은 그대로 쓰입니다).
 
@@ -275,7 +274,7 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 
 **임베딩·리랭커 서버의 상태** — 같은 카드 하단(라우팅 모드 아래)에 `역할 · 모델 · 주소 · 기타` 표가 있고, **주소마다 한 줄**에 자기 접속 상태 배지(**미설정 · 접속불가 · 정상**)가 붙습니다(`,` 로 여러 주소를 적으면 줄이 여러 개, 접속불가 배지의 말풍선에 사유 · 서버는 응답하는데 설정한 모델이 `/v1/models` 목록에 없으면 정상 대신 노란 **모델없음** 배지). 기타 칸에는 임베딩 차원이 있습니다. 임베딩(`EMBED_BASE_URLS`)과 리랭커(`RERANK_BASE_URLS`)는 LLM 프로바이더가 아니라 라우터 밖이라 프로바이더 표에 행이 없고, 이 표가 유일한 확인 자리입니다. 방식은 프로바이더와 같습니다 — 화면을 열면 "확인 중"으로 시작해 `{주소}/v1/models` 에 접속해 본 결과로 바뀌고(주소 끝의 `/v1` 은 있어도 없어도 됩니다), 연결 3초·읽기 5초 제한, 3초 안의 새로 고침은 결과를 재사용하며, 서킷 브레이커 등 검색 동작은 건드리지 않습니다. `RERANK_BASE_URLS` 가 비면 리랭커 줄은 `-` 와 **미설정**(= 교차 인코더 꺼짐)입니다. 서버가 `/v1/models` 를 제공하지 않으면 정상이어도 **접속불가** 로 보일 수 있습니다(llama-server 는 제공). 검색 중 리랭커 연결 실패로 건너뛰는 상태는 이 배지에 따로 나오지 않습니다. **기동 때 임베딩·리랭커 서버가 꺼져 있으면 WARN 로그**(`[EMBED STARTUP]`·`[RERANK STARTUP] … is not reachable`)가 주소마다 남습니다 — 앱은 그대로 뜹니다. 설정한 모델(`EMBED_MODEL`·`RERANK_MODEL`)이 서버의 `/v1/models` 목록에 없을 때도 경고합니다(정확히 같거나, 설정값을 포함하는 서버 id 가 하나뿐이면 있는 것으로 봅니다). llama-server 는 요청의 모델명을 무시하므로 리랭커의 이 경고는 호출 실패가 아니라 "설정값과 서버가 가진 모델이 다르다"는 알림입니다 — 이름이 달라도 정상이면 `RERANK_MODEL` 을 서버 목록의 이름에 맞추세요. `RERANK_BASE_URLS` 가 비어 있으면 리랭커는 아무 말도 하지 않습니다. **모델명 해석**: 설정한 `EMBED_MODEL`·`RERANK_MODEL` 이 서버 `/v1/models` 의 id 에 (대소문자 무시) 부분 문자열로 들어 있으면 **요청 본문의 모델명에 그 서버 id 를 실습니다**(예: 설정 `bge-m3` → 서버 `text-embedding-bge-m3-q8_0`). **일치는 완전 일치가 아니라 부분 일치**입니다 — 정확히 같은 id 가 있으면 그것이 우선이고, 아니면 설정값을 포함하는 id 가 하나든 여럿이든 일치로 봅니다(여럿이면 가장 짧은 id). 조회는 **백그라운드**(기동 직후 한 번, 이후 요청이 들어올 때 간격이 지났으면)에서 하고 요청은 기다리지 않습니다. **서버별 상태에 따른 요청 규칙**: 정상(아직 모르면 포함) → 접속불가(목록을 못 읽음, 30초 뒤 재조회) 순으로 쓰고, **모델없음(어떤 id 에도 설정값이 포함되지 않음, 5분 뒤 재조회) 서버로는 요청을 보내지 않습니다** — 다른 주소가 있으면 그쪽으로, 모든 주소가 모델없음이면 임베딩은 `model … is not available … the request was not sent` 오류, 리랭커는 그 턴이 RRF 순서로 물러납니다(`리랭커 모델 … 서버의 모델 목록에 없어 요청을 보내지 않는다`). 서버에 모델을 올렸다면 최대 5분 안에 풀립니다(재기동하면 즉시). 주소마다 따로 풉니다. 따로 풉니다. `SEARCH_RERANK_ENABLED`(LLM 리랭크)는 교차 인코더와 별개이고, `RERANK_BASE_URLS` 가 있으면 `/settings` 검색 카드에서 `false` 로 보이는 것이 정상입니다 — LLM 리랭크를 쓰려면 `RERANK_BASE_URLS` 를 비우고 `SEARCH_RERANK_ENABLED=true` 로 재기동합니다(둘은 동시에 쓰이지 않습니다). **LLM 리랭크는 권장하지 않습니다** — 켜면 답변 전 시간이 p50 약 15.7초(생각을 켜면 60초 이상)나 늘고 순서 품질의 이득은 작거나 불확실하며, 점수가 없어 재검색 판단에도 쓰이지 않습니다(리랭크 없음 ≈ 1초, 교차 인코더 ≈ 2.4초). 리랭커 서버를 둘 수 있으면 교차 인코더를, 없으면 리랭크 없이 두세요. LLM 리랭크를 고려할 만한 때는 **리랭커 서버를 둘 수 없고**, 응답이 느려져도 괜찮고, 순서 품질이 꼭 필요한 경우뿐입니다 — 그때도 이 프로바이더의 생각을 끄고 빠른 모델로 라우팅하세요([운영 매뉴얼 환경변수](OPERATOR_MANUAL.md) `SEARCH_RERANK_ENABLED`).
 
-**생각(추론) 수준 카드 (PLAN §6.29 ⑦, 관리자 전용 — 조회까지)** — `/settings` 의 보안·접속 카드 아래(조회 전용 카드들 위)에 호출 지점(21곳)별 표가 있습니다. 채팅 답변 / 응답 검증 / 질문 처리 / 답변 뒤 / 인덱싱 / 관리자 도구 여섯 묶음이고, 한 행이 한 호출 지점입니다. **수준을 고르기 전에** "이걸 고르면 이 호출에서 무엇이 얼마나 바뀌는가"가 숫자로 보입니다 — 값 → [기본값] → [저장] 은 다른 설정 항목과 같은 모양이고, 저장한 수준은 다음 호출부터 적용됩니다(재기동 불필요, 오버라이드는 재기동 뒤에도 유지).
+**생각(추론) 수준 카드 (PLAN §6.29 ⑦, 관리자 전용 — 조회까지)** — `/settings` 의 보안·접속 카드 아래에 호출 지점(21곳)별 표가 있습니다. 채팅 답변 / 응답 검증 / 질문 처리 / 답변 뒤 / 인덱싱 / 관리자 도구 여섯 묶음이고, 한 행이 한 호출 지점입니다. **수준을 고르기 전에** "이걸 고르면 이 호출에서 무엇이 얼마나 바뀌는가"가 숫자로 보입니다 — 값 → [기본값] → [저장] 은 다른 설정 항목과 같은 모양이고, 저장한 수준은 다음 호출부터 적용됩니다(재기동 불필요, 오버라이드는 재기동 뒤에도 유지).
 
 | 칸 | 뜻 |
 |----|----|
@@ -292,27 +291,26 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 
 **권한 — 이 카드만 조회까지 관리자 전용입니다.** 프로바이더 이름·창 크기·관측값이 드러나는데 게스트가 그 값으로 할 수 있는 일이 없어서, 다른 `/settings` 항목(조회는 누구나)과 달리 비관리자에게는 읽기 전용으로도 그려지지 않습니다. 화면에서 감추는 것이 아니라 서버가 막습니다(카드의 엔드포인트가 전부 `/admin/settings/**` — 전체 인증과 관리 전용 인증에서 `ROLE_ADMIN` 요구). **평문 no-auth 모드는 모든 방문자가 관리자**이므로 게스트가 있는 배포는 관리 전용 인증(`AUTH_MANAGEMENT_ONLY=true`)을 켜십시오.
 
-**「기동 설정」 카드 (관리자에게만, 저장한 뒤 다시 시작해야 반영)** — 기동할 때 굳는 값 가운데 화면에서 넣을 수 있는 것입니다. 환경변수(`.env`)로 정해진 줄은 🔒 로 잠기고 환경변수가 언제나 이깁니다.
+**기동 설정 (관리자에게만, 저장한 뒤 다시 시작해야 반영)** — 기동할 때 굳는 값입니다. 따로 모아 두지 않고 **그 값이 속한 카드 안에** 묶음으로 놓았습니다. 한 값은 한 곳에만 있습니다. 줄마다 지금 쓰는 값과 출처(🔒 환경변수 · 화면 · 기본값)가 보이고, **[고치기]** 를 누르면 입력칸이 열립니다. 바꾼 것이 있으면 화면 위에 "재시작하면 반영되는 변경 N개"와 **[다시 시작]** 이 나옵니다. 환경변수(`.env`)로 정해진 줄은 잠기고 환경변수가 언제나 이깁니다.
 
-| 묶음 | 항목 |
-|------|----|
-| 접속·보안 | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` · `AUTH_GUEST_IDENTITY` · `TRUST_FORWARDED_FOR` · `USE_CADDY_REVERSE_PROXY_HTTPS` |
-| 답변 LLM | 기본 답변 전략(`LLM_ROUTING_MODE`) · 연결 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS` 1~120초) · 응답 타임아웃(`LLM_READ_TIMEOUT_SECONDS` 10~3600초) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY` 1~64) · 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) · Tool 선택(`AGENT_ENABLED`) |
-| 문서 검색 | 임베딩(`EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_DIMENSIONS` · 연결 타임아웃 `EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · 응답 타임아웃 `EMBED_READ_TIMEOUT_SECONDS` 10~3600) · 벡터 저장소(`VECTORSTORE_TYPE` · `CHROMA_HOST` · `CHROMA_PORT` · `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600) · 리랭커(`RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600 · 동시 호출 수 `RERANK_MAX_CONCURRENT` 1~64) · LLM 리랭크(`SEARCH_RERANK_ENABLED` — 리랭커 서버가 있으면 쓰이지 않습니다) · 질문 임베딩 캐시(`SEARCH_QUERY_EMBED_CACHE_ENABLED` · `_MAX_SIZE` 1~100000 · `_TTL_SECONDS` 1~86400) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) |
-| 문서 변환·그림 | 이미지 설명(`IMAGE_DESCRIPTION_ENABLED`) · 스캔 PDF OCR(`IMAGE_OCR_ENABLED` · `IMAGE_OCR_TESSDATA_PATH`) · DOCX EMF 변환(`DOCX_EMF_CONVERT`) · DOCX WMF 변환(`DOCX_WMF_CONVERT` — 서버에 LibreOffice 의 `soffice` 명령이 있어야 합니다) |
-| 운영 | `APP_TIME_ZONE` · DB 백업 시각(`DB_BACKUP_CRON` — 초 분 시 일 월 요일 여섯 칸, 틀린 식은 저장되지 않습니다) |
-| 키·비밀 값 | `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `GEMINI_API_KEY2` · `EMBED_API_KEY` · `RERANK_API_KEY` · `MCP_SERVER_ENABLED` · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY` — 암호화해 두고 다시 보이지 않습니다 |
+| 카드 | 항목 | 고급(접혀 있음) |
+|------|----|----|
+| LLM 라우팅 — 기본 전략 · 원격 API 키 | `LLM_ROUTING_MODE` · `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `GEMINI_API_KEY2` | |
+| LLM 라우팅 — 임베딩 · 리랭커 서버 | `EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_API_KEY` · `RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_API_KEY` | 연결·응답 타임아웃(`EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · `EMBED_READ_TIMEOUT_SECONDS` 10~3600 · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600) · 리랭커 동시 호출(`RERANK_MAX_CONCURRENT` 1~64) · 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) |
+| **벡터 DB** | `VECTORSTORE_TYPE`(sqlite-vec · chroma). sqlite-vec 면 `EMBED_DIMENSIONS`, Chroma 면 `CHROMA_HOST` · `CHROMA_PORT` 가 나옵니다 | Chroma 일 때 `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600 |
+| LLM 튜닝 | Tool 선택(`AGENT_ENABLED`) | `LLM_CONNECT_TIMEOUT_SECONDS` 1~120 · `LLM_READ_TIMEOUT_SECONDS` 10~3600 · 프로바이더 기본 동시 호출(`LLM_DEFAULT_PROVIDER_CONCURRENCY` 1~64) · 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) |
+| 검색 튜닝 | LLM 리랭크(`SEARCH_RERANK_ENABLED` — 리랭커 서버가 있으면 쓰이지 않습니다) · 질문 임베딩 캐시(`SEARCH_QUERY_EMBED_CACHE_ENABLED`) | 캐시 크기 1~100000 · 유지 시간 1~86400초(`SEARCH_QUERY_EMBED_CACHE_MAX_SIZE` · `_TTL_SECONDS`) |
+| 문서 변환 | `IMAGE_DESCRIPTION_ENABLED` · `IMAGE_OCR_ENABLED`(켜면 `IMAGE_OCR_TESSDATA_PATH` 가 나옵니다) · `DOCX_EMF_CONVERT` · `DOCX_WMF_CONVERT`(서버에 LibreOffice 의 `soffice` 명령이 있어야 합니다) | |
+| 운영 | `DB_BACKUP_CRON`(초 분 시 일 월 요일 여섯 칸, 틀린 식은 저장되지 않습니다) · `APP_TIME_ZONE` | |
+| 보안·접속 | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` · `AUTH_GUEST_IDENTITY` · `TRUST_FORWARDED_FOR` · `USE_CADDY_REVERSE_PROXY_HTTPS` · `MCP_SERVER_ENABLED` · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY` | |
 
-**조회 전용** — 그 카드에서 고칠 수 없는 값입니다. 바꾸는 곳은 위 「기동 설정」 카드이고, 거기에도 없는 것(sqlite-vec 진입점 · 런처 연동)은 `.env` 나 런처가 정합니다. 고칠 수 없는 줄에는 **재기동 필요** 배지를 달지 않습니다 — 그 배지는 LLM 라우팅 표의 프로바이더 편집에만 붙습니다.
+> **벡터 DB 를 바꾸면 이미 넣은 문서가 검색되지 않습니다.** 두 저장소는 벡터를 나눠 갖지 않으므로, 다시 시작한 뒤 모든 문서를 재인덱싱해야 합니다. 저장하기 전에 한 번 더 묻습니다.
+>
+> 기본값은 sqlite-vec 입니다(2026-12-30 부터). 그 전에 저장소를 정하지 않고 Chroma 를 쓰던 서버는 계속 Chroma 로 시작하고, 로그가 저장소를 정해 두라고 알려 줍니다.
 
-| 카드 | 항목 (환경변수) |
-|------|----|
-| 외부 서버 연결 (관리자에게만) | LLM 연결·읽기 타임아웃(`LLM_CONNECT_TIMEOUT_SECONDS`·`LLM_READ_TIMEOUT_SECONDS`) · 프로바이더 기본 동시 호출 수(`LLM_DEFAULT_PROVIDER_CONCURRENCY`) · 임베딩 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) · 리랭커 동시 호출 수(`RERANK_MAX_CONCURRENT`) · 임베딩·리랭커 API 키(`EMBED_API_KEY`·`RERANK_API_KEY`) · sqlite-vec 진입점(`SQLITE_VEC_ENTRYPOINT`) · Chroma 호스트·포트(`CHROMA_HOST`·`CHROMA_PORT`) |
-| 보안·접속 (관리자에게만) | 로그인 인증(`AUTH_ENABLED`) · 관리 기능만 로그인(`AUTH_MANAGEMENT_ONLY`) · 게스트 식별 방식(`AUTH_GUEST_IDENTITY`) · X-Forwarded-For 신뢰(`TRUST_FORWARDED_FOR`) · 세션 쿠키 Secure(`USE_CADDY_REVERSE_PROXY_HTTPS`) · MCP 서버(`MCP_SERVER_ENABLED`) · MCP 읽기·관리자 키(`MCP_READ_API_KEY`·`MCP_ADMIN_API_KEY`) |
+> **키 값의 표시**: API 키는 암호화해 두고 **앞뒤 3글자만** 보입니다(예: `abc***xyz`). 키에 관한 줄과 LLM 라우팅 표의 **API 키** 칸은 관리자에게만 보입니다.
 
-> **키 값의 표시**: API 키(임베딩 · 리랭커 · MCP 둘)는 **앞뒤 3글자만** 보이고 가운데는 `***` 입니다(예: `abc***xyz`, 6글자 이하는 `***` 만, 없으면 "미설정"). 키에 관한 줄과 LLM 라우팅 표의 **API 키** 칸은 관리자에게만 보입니다 — 이 화면은 게스트도 열 수 있습니다.
-
-그 밖의 조회 전용 값: LLM 리랭크·쿼리 임베딩 캐시·임베딩 차원·벡터 스토어 백엔드·기본 라우팅 모드 — 모두 「기동 설정」 카드에서 바꿉니다(대화별 라우팅은 채팅 화면에서). 일반 temperature 는 핫이지만 프레임워크 내부 호출(예: 멀티쿼리 확장)에는 기동 때의 값이 계속 적용됩니다.
+화면에 없는 값(sqlite-vec 진입점 `SQLITE_VEC_ENTRYPOINT` 등)은 `.env` 로 정합니다. 일반 temperature 는 핫이지만 프레임워크 내부 호출(예: 멀티쿼리 확장)에는 기동 때의 값이 계속 적용됩니다.
 
 **권장 프로파일 (PLAN §6.29 6단계 실측)** — 아래 표의 "실측 권고" 열은 **실측이 권하는 값**이고, 실제 출하값은 21곳 전부 `off` 입니다(검증·응용 답변을 `off` 로 둔 것은 속도를 택한 의도적인 선택 — 아래 "빠르게" 프로파일이 출하 상태입니다). llama.cpp b11433 + gemma-4-E2B-it(창 32,768)에서 같은 입력을 호출 지점마다 끔/낮게로 번갈아 부른 결과이고, 모델이 크거나 서버가 다르면 몫이 달라질 수 있습니다 — 소스의 `ThinkingLevelEvaluationTest`(기본 skip, 스크래치 DB 복사본 필요)와 `scripts/thinking_eval_summary.py` 로 같은 방식으로 다시 잴 수 있습니다. 측정의 환경·표·재현 방법 전체는 [THINKING_EVALUATION.md](test/THINKING_EVALUATION.md) 에 있습니다.
 

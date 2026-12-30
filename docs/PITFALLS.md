@@ -1471,6 +1471,8 @@ DB·API 의 값은 UTC(`DbTimestamp`), 사람이 읽는 서버의 시계는 `app
 - **서로 맞물리는 두 계산이 같은 핫 값을 다른 때에 읽으면 틈이 생긴다.** 대화 요약은 뒤쪽 `recent-raw-turns` 개를 빼고 만들어지고 나중에 `buildContext()` 가 그 개수를 원문으로 싣는다 — 그 사이에 값이 바뀌면 그 차이만큼의 턴이 어디에도 없거나 두 번 실린다. 그래서 요약이 **자기가 뺀 수를 함께 들고 있다**(`CachedSummary.rawTurns`). 재시도 상한은 반대로 `AgentGraph` 와 `AnswerService` 가 **판정할 때마다** 읽는다(둘 중 하나만 값을 쥐면 "소진"의 뜻이 갈려 PROGRESSIVE 업그레이드가 빠진다).
 - **캐시 상한을 줄이는 것은 `removeEldestEntry` 로 되지 않는다** — 넣을 때마다 하나만 지워 옛 크기에 머문다. 넘치는 만큼 지운다(`ConversationSummarizerService.cacheSummary`).
 - **용량 칸(`Kind.SIZE`)은 단위 없는 숫자를 거절한다.** 설정 파일에서는 바이트로 읽히는 값이라 `20` 을 넣은 관리자가 20바이트 상한을 만들어 모든 업로드를 막는다. 0 만 단위 없이 받는다(무제한).
+- **기동 설정을 화면의 다른 카드에 조회 줄로 되풀이하지 말 것.** 고치는 자리(카드 하나에 46줄)와 보는 자리를 따로 두었더니 36줄이 겹쳤고, 무엇을 어디서 고치는지 알 수 없었다. 지금은 묶음마다 자리가 하나다(`SettingsServiceTest.everyBootGroupHasExactlyOnePlace`).
+- **벡터 저장소의 기본값을 바꾸면 정하지 않은 배포가 조용히 빈 저장소로 뜬다.** 그래서 이미 Chroma 에 색인한 DB 를 알아보고 `chroma` 를 이어 준다. 다시 바꿀 일이 있으면 같은 장치를 함께 둘 것.
 - **기동 설정에 넣는 값은 틀려도 앱이 떠야 한다.** `DB_BACKUP_CRON` 은 틀린 식이면 `@Scheduled` 가 기동을 멈추므로 `BootSetting.normalize()` 가 저장할 때와 기동 전에 같은 파서(`CronExpression`)로 거른다. `SQLITE_VEC_ENTRYPOINT` 를 목록에 넣지 않은 이유도 이것이다 — 틀리면 이 설정이 든 DB 자체가 열리지 않는다.
 - **정적 오버라이드를 읽는 테스트는 읽기 잠금을 건다**(`@ResourceLock(value = "global-state", mode = READ)`) — 실제 `AppProperties` 접근자를 쓰는 테스트가 오버라이드를 거는 테스트와 동시에 돌면 남의 값을 읽는다.
 - **감사 로그를 끄는 변경은 `AuditLogger.logAlways()` 로 남긴다.** `update()` 는 값을 바꾼 뒤에 기록하므로 `log()` 로는 "누가 껐는가"만 사라진다.
