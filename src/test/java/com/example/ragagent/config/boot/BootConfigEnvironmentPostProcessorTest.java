@@ -37,7 +37,8 @@ class BootConfigEnvironmentPostProcessorTest {
     @DisplayName("읽기 — 허용 목록 밖·틀린 값·비밀 값은 버리고 사유를 남긴다")
     void read() throws Exception {
         Path f = db("('EMBED_BASE_URLS', 'http://e:1/v1', 0, 'x')", "('SERVER_PORT', '9999', 0, 'x')",
-                "('EMBED_DIMENSIONS', 'abc', 0, 'x')", "('OPENAI_API_KEY', 'cipher', 1, 'x')");
+                "('EMBED_DIMENSIONS', 'abc', 0, 'x')", "('EMBED_API_KEY', 'cipher', 1, 'x')",
+                "('OPENAI_API_KEY', 'cipher', 1, 'x')");   // V26 이 옮길 키 — 말없이 지나간다
         var r = BootConfigEnvironmentPostProcessor.read(f);
         assertThat(r.values()).containsExactly(Map.entry("EMBED_BASE_URLS", "http://e:1/v1"));
         assertThat(r.problems()).hasSize(3);

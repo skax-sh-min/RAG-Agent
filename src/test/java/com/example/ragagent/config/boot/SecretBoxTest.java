@@ -49,14 +49,14 @@ class SecretBoxTest {
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + db); Statement st = c.createStatement()) {
             st.execute("CREATE TABLE boot_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, secret INTEGER NOT NULL DEFAULT 0,"
                     + " updated_at TEXT NOT NULL, updated_by TEXT)");
-            st.execute("INSERT INTO boot_config VALUES ('OPENAI_API_KEY', '" + cipher + "', 1, 'x', null)");
+            st.execute("INSERT INTO boot_config VALUES ('EMBED_API_KEY', '" + cipher + "', 1, 'x', null)");
         }
         var ok = BootConfigEnvironmentPostProcessor.read(db, dir);
-        assertThat(ok.values()).containsEntry("OPENAI_API_KEY", "sk-live-abcdefgh");
+        assertThat(ok.values()).containsEntry("EMBED_API_KEY", "sk-live-abcdefgh");
 
         var missingKey = BootConfigEnvironmentPostProcessor.read(db, noKey);
         assertThat(missingKey.values()).isEmpty();
-        assertThat(missingKey.problems()).singleElement().asString().contains("OPENAI_API_KEY").doesNotContain("sk-live");
+        assertThat(missingKey.problems()).singleElement().asString().contains("EMBED_API_KEY").doesNotContain("sk-live");
     }
 
     @Test
@@ -64,7 +64,7 @@ class SecretBoxTest {
     void secretRules() {
         assertThatThrownBy(() -> BootSettingCatalog.find("MCP_READ_API_KEY").get().normalize("short"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> BootSettingCatalog.find("OPENAI_API_KEY").get().normalize("sk with space"))
+        assertThatThrownBy(() -> BootSettingCatalog.find("EMBED_API_KEY").get().normalize("sk with space"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(BootSettingCatalog.find("MCP_READ_API_KEY").get().normalize("0123456789abcdef")).hasSize(16);
     }

@@ -133,6 +133,7 @@ public class BootConfigEnvironmentPostProcessor implements EnvironmentPostProces
                     String value = rs.getString(2);
                     boolean secret = rs.getInt(3) != 0;
                     var setting = BootSettingCatalog.find(key);
+                    if (BootSettingCatalog.MOVED_LLM_KEYS.contains(key)) continue;
                     if (setting.isEmpty()) {
                         problems.add("허용 목록에 없는 키라 무시한다: " + key);
                         continue;

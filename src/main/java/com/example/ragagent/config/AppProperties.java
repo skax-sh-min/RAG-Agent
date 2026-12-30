@@ -367,6 +367,11 @@ public record AppProperties(
             return (hasKey || isLocal()) && hasBaseUrl;
         }
 
+        /** 키만 바꾼 사본. */
+        public ProviderConfig withApiKey(String key) {
+            return new ProviderConfig(name, baseUrl, key, model, type, role, priority, stream, concurrency, contextSize, maxTokens, thinkingDialect);
+        }
+
         /** LOCAL 역할인가 — 키 면제({@link #isEnabled()})와 컨텍스트 탐지 대상 판정에 함께 쓰인다. */
         public boolean isLocal() {
             return role != null && "LOCAL".equalsIgnoreCase(role.trim());

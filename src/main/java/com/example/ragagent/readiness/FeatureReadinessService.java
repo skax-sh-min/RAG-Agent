@@ -95,6 +95,14 @@ public class FeatureReadinessService {
     private com.example.ragagent.config.boot.BootSettingSources bootSources;
 
     @Autowired(required = false)
+    public void setProviderCatalog(com.example.ragagent.service.ProviderCatalog providerCatalog) {
+        this.providerCatalog = providerCatalog;
+    }
+
+    /** 프로바이더 편집·API 키의 "재시작 후 반영" — 세터 주입(생성자를 테스트가 직접 부른다). */
+    private com.example.ragagent.service.ProviderCatalog providerCatalog;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setBootSources(com.example.ragagent.config.boot.BootSettingSources bootSources) {
         this.bootSources = bootSources;
     }
@@ -220,7 +228,7 @@ public class FeatureReadinessService {
         long pending = 0;
         if (bootSources != null) {
             try {
-                pending = bootSources.pendingCount();
+                pending = bootSources.pendingCount() + (providerCatalog == null ? 0 : providerCatalog.pendingCount());
             } catch (RuntimeException ignored) {
                 // 표를 읽지 못하면 0 — 알림이 화면을 깨뜨리면 안 된다
             }
@@ -236,9 +244,8 @@ public class FeatureReadinessService {
                 .filter(p -> p.supports(TaskType.TEXT) || p.supports(TaskType.LIGHT_TEXT))
                 .toList();
         if (answering.isEmpty() || !(router.hasEnabledProviderFor(TaskType.TEXT) || router.hasEnabledProviderFor(TaskType.LIGHT_TEXT))) {
-            // 화면에서 넣은 원격 키가 재시작을 기다리면 "재시작 후 반영"(D1)
-            boolean pending = pendingValue("OPENAI_API_KEY") || pendingValue("GEMINI_API_KEY1")
-                    || pendingValue("GEMINI_API_KEY2");
+            // 화면에서 넣은 키·프로바이더가 재시작을 기다리면 "재시작 후 반영"(D1)
+            boolean pending = providerCatalog != null && providerCatalog.gainsProviderAfterRestart();
             return new RequirementState(Requirement.LLM, false, null, pending, "답변을 맡을 LLM 프로바이더가 없다");
         }
         ProviderConnectivity c = connectivity.getIfAvailable();

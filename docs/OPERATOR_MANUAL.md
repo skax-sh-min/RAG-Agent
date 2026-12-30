@@ -149,7 +149,7 @@ rag_java/
     ├── java/db/migration/      # Java 로 쓴 Flyway 마이그레이션 (V4 · V9)
     └── resources/
         ├── application.properties
-        ├── db/migration/              # SQL Flyway 마이그레이션 (V1 ~ V21)
+        ├── db/migration/              # SQL Flyway 마이그레이션 (V1 ~ V26)
         ├── messages.properties        # UI 문자열 — English (기본)
         ├── messages_ko.properties     # UI 문자열 — 한국어
         ├── static/
@@ -252,7 +252,7 @@ copy .env.example .env
 | `LOCAL_FAST_LLM_KEY` | — | `no-key` | `providers[0]` API 키. `LOCAL_LLM_KEY`와 마찬가지로 로컬 엔드포인트는 보통 불필요 — 비워도(URL만 설정돼 있다면) `no-key`가 치환되어 등록됨 |
 | `LOCAL_FAST_LLM_MODEL` | `LOCAL_FAST_LLM_URL` 사용 시 ✅ | — (기본값 없음) | `providers[0]` 모델 식별자. 주소를 정했으면 그 서버의 소형 모델명도 적는다(예: `Qwen3.5-0.8B-Q4_K_M.gguf`) |
 | `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`) — `COST_FIRST`/`QUALITY_FIRST`/`PROGRESSIVE`/`LOCAL_ONLY`.<br>**폐쇄망·로컬 전용은 `LOCAL_ONLY`** 로 외부 프로바이더 호출을 원천 차단 — 클라우드 키가 있어도 등록하지 않고, 로컬 서버가 막혀도 밖으로 넘기지 않는다(그때는 오류로 답한다). 임베딩·리랭커 주소는 이 설정과 별개라 `EMBED_BASE_URL`·`RERANK_BASE_URLS` 에 외부 주소를 적으면 그리로 나간다. 모르는 값이면 기동 로그에 ERROR 를 남기고 `COST_FIRST` 로 동작한다. `LOCAL_ONLY`로 설정하면 채팅 화면 사이드바의 라우팅 전략 드롭다운 자체가 사라진다(어떤 모드를 골라도 결과가 같으므로) — 상세는 [LLM_ROUTING.md §8](design/LLM_ROUTING.md#8-제약-및-주의사항) 참고 |
-| `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. 미설정 또는 빈 값이면 해당 providers 자동 비활성화. providers 설정에서 `${OPENAI_API_KEY}` 형태로 참조 |
+| `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. `/settings` 의 API 키 목록에 같은 이름으로 등록해도 됩니다. 둘 다 없으면 해당 providers 자동 비활성화. providers 설정에서 `${OPENAI_API_KEY}` 형태로 참조 |
 | `OPENAI_BASE_URL` | — | `https://api.openai.com` | OpenAI 호환 엔드포인트 기본 URL. providers 설정에서 `${OPENAI_BASE_URL}` 형태로 참조. Azure OpenAI 등 호환 엔드포인트로 교체 가능 |
 | `GEMINI_API_KEY1` | — | — | Gemini 1번 API 키 — `providers[3]`(gemini-flash-lite, NORMAL), `providers[6]`(gemma-4-31b, PREMIUM) 공유. 미설정 시 해당 providers 자동 비활성화. providers 설정에서 `${GEMINI_API_KEY1}` 형태로 참조 |
 | `GEMINI_API_KEY2` | — | — | Gemini 2번 API 키 — `providers[4]`(gemini-flash, NORMAL), `providers[7]`(gemma-4-31b-2, PREMIUM) 공유. 미설정 시 해당 providers 자동 비활성화. providers 설정에서 `${GEMINI_API_KEY2}` 형태로 참조. `providers[6]`·`[7]`은 모델·role·priority(4)가 동일한 gemma-4-31b 2대로(이름은 `gemma-4-31b-1`/`-2` 로 **반드시 달라야** 한다 — 세마포어·서킷브레이커·토글이 이름을 키로 쓴다), 서로 다른 키를 씀으로써 PREMIUM 티어의 실질 처리량/쿼터를 두 배로 늘리는 로드밸런싱 쌍이다(§5.7 동일 우선순위 로드밸런싱) |
@@ -2127,6 +2127,7 @@ Rename-Item data/vector.db memory.db
 | `settings_override` | `/settings` 핫 수정 오버라이드 | Flyway V4 |
 | `llm_provider_override` | `/settings` LLM 라우팅 표에서 고친 프로바이더 정의(§8) | Flyway V10 |
 | `boot_config` | `/settings` 의 기동 설정과 첫 실행 마법사에서 넣은 값(키 = 환경변수 이름, 비밀 값은 암호문 — §4.0) | Flyway V21 |
+| `llm_api_key` | `/settings` 에서 이름을 붙여 등록한 LLM API 키(값은 암호문) | Flyway V26 |
 | `thread_follow_up` | 대화마다 마지막 답변의 추가 질문 제안 | Flyway V8 |
 | `document_image` | DB 에 두기로 한 문서 그림(`IMAGE_STORAGE=db`) | Flyway V19 |
 | `document_edit` | 문서 편집 화면의 저장 기록(마지막 저장 취소용, 문서마다 최근 10건) | Flyway V20 |
@@ -2980,17 +2981,21 @@ grep -E "threw |blocked for |NO-FALLBACK|REPEATED-FAILURE|LLM_PING" logs/rag-age
 >
 > **단, 컨텍스트 초과가 나면 그 프로바이더의 창을 한 번 자동으로 다시 잽니다.** 초과 자체가 "기록된 창이 실제보다 크다"는 서버의 증언이라 근거가 있기 때문입니다. 채팅 화면(스트리밍)과 블로킹 호출 모두에 걸리고(채팅 화면은 2026-10-19 부터), 버튼과 같은 규칙을 따릅니다 — `context-size` 선언 프로바이더는 묻지 않고(화면의 수동 컨텍스트는 탐지가 되면 덮입니다), 탐지에 실패하면 알던 값을 지우지 않으며, LOCAL 만 대상입니다. 초과는 연달아 오므로 프로바이더마다 1분에 한 번만 묻고, 실패한 요청을 더 늦추지 않도록 백그라운드에서 돕니다. **창이 커진 경우는 초과가 나지 않아 잡히지 않으므로** 그때는 위 버튼을 누르십시오.
 
-#### 화면에서 프로바이더 고치기 — [편집] · [로컬 프로바이더 추가]
+#### 화면에서 프로바이더 고치기 — [편집] · [프로바이더 추가] · API 키
 
-`/settings` 의 **LLM 라우팅** 표에서 관리자는 행마다 [편집], 제목 줄의 [로컬 프로바이더 추가]로 프로바이더를 고칠 수 있습니다. 고친 값은 DB(`llm_provider_override`)에 남고 `.env`/`application.properties` 위에 얹힙니다.
+`/settings` 의 **LLM 라우팅** 표에서 관리자는 행마다 [편집], 제목 줄의 [프로바이더 추가]로 프로바이더를 고칠 수 있습니다. 로컬 서버와 원격 서비스(OpenAI 호환)를 모두 추가할 수 있습니다. 고친 값은 DB(`llm_provider_override`)에 남고 `.env`/`application.properties` 위에 얹힙니다.
 
 | 무엇을 | 언제 반영 | 비고 |
 |---|---|---|
 | **컨텍스트**(토큰) | **저장 즉시** | **자동 탐지가 안 될 때만** 넣을 수 있습니다(vLLM·Ollama 등, 원격 프로바이더, 탐지가 실패한 로컬 서버) — 탐지값이 있거나 `context-size` 가 선언됐으면 칸이 잠깁니다. "수동 입력"으로 표시되며, 나중에 탐지(기동·재탐지 버튼·컨텍스트 초과 뒤 자동 재탐지)가 성공하면 탐지값으로 바뀌고, 탐지가 실패하면 넣은 값이 유지됩니다. 비우면 (LOCAL 이면) 지금 다시 탐지 → 모름 순으로 돌아갑니다 |
-| 접속 주소 · 모델 · type · role · 우선순위 | **재기동 뒤** | 그동안 이름 옆에 `재기동 후 적용: …` 배지. 라우터가 기동 때 프로바이더를 만들어 고정해 두기 때문입니다 |
-| 추가 · 삭제 | **재기동 뒤** | 추가는 **LOCAL 만** 됩니다. 저장할 때 서버의 모델 목록을 확인하고, 모델이 없으면 저장하지 않습니다(닿지 않으면 저장하되 알려 줍니다) |
+| 접속 주소 · 모델 · type · role · 우선순위 · API 키 | **재기동 뒤** | 그동안 이름 옆에 `재기동 후 적용: …` 배지. 라우터가 기동 때 프로바이더를 만들어 고정해 두기 때문입니다 |
+| 추가 · 삭제 | **재기동 뒤** | 저장할 때 서버의 모델 목록을 확인합니다. LOCAL 은 모델이 없으면 저장하지 않고(기동 검증에 실패합니다), 원격은 저장하되 알려 줍니다. 닿지 않으면 어느 쪽이든 저장하고 알려 줍니다. 원격(NORMAL·PREMIUM)은 API 키가 있어야 등록됩니다 |
 
-- **이 편집 폼은 API 키를 받지 않습니다** — OpenAI·Gemini 키는 `.env` 나 `/settings` 의 기동 설정에서, 로컬 서버의 키(`LOCAL_LLM_KEY` 등)는 `.env` 에서 정합니다. 그래서 키가 있는 프로바이더는 접속 주소의 **호스트·포트를 바꿀 수 없습니다**(키가 새 주소로 나갑니다). 같은 호스트 안의 경로만 바꿀 수 있습니다.
+- **API 키는 이름을 붙여 등록하고 골라 씁니다.** 표 아래 **API 키** 목록의 [키 추가]에서 이름(예: `MY_OPENAI_KEY`)과 값을 등록하고, 프로바이더의 [편집]에서 그 이름을 고릅니다. 값은 암호화해 DB(`llm_api_key`)에 두고 다시 보이지 않습니다(암호 키는 DB 밖의 `{DATA_DIR}/secret.key`).
+  - 고르지 않으면 "설정 파일 값 그대로"입니다. 설정 파일의 원격 프로바이더는 자기 줄에 적힌 이름(`OPENAI_API_KEY`·`GEMINI_API_KEY1`·`GEMINI_API_KEY2`)의 키를 찾으므로, **그 이름으로 등록하면 고르지 않아도 씁니다**. 값이 없는 이름도 목록에 "없음"으로 보입니다.
+  - `.env` 의 값이 언제나 이깁니다. 그 키는 🔒 로 보이고 화면에서 바꿀 수 없지만, 다른 프로바이더에 골라 쓸 수는 있습니다.
+  - 편집에서 고른 프로바이더가 있는 키는 지울 수 없습니다 — 먼저 다른 키로 바꾸세요.
+- **쓰던 키가 새 호스트로 나가게 되는 저장은 확인을 받습니다** — 키가 있는 프로바이더의 호스트·포트를 바꾸거나, 다른 서버에 쓰던 키를 새 주소의 프로바이더에 고를 때입니다. 폼에 나온 칸을 체크하고 다시 저장합니다.
 - **[되돌리기]** 는 화면에서 남긴 것을 지웁니다 — 컨텍스트는 즉시, 나머지는 재기동 뒤 설정 파일 값으로 돌아갑니다.
 - **화면 값 때문에 기동이 멈추지는 않습니다.** 화면에서 고친 LOCAL 프로바이더가 기동 때 모델 검증에 실패하면, 그 실행은 설정 파일 값으로 뜨고(추가한 것이면 등록하지 않습니다) 로그에 `[LLM STARTUP CHECK] provider=[…] /settings 에서 고친 값(…)으로 검증에 실패했다` ERROR 가, 표에 `기동 검증 실패` 배지가 남습니다. 고친 값은 그대로 남아 있으니 고치거나 되돌리고 다시 기동하세요.
 - 재기동 뒤 등록될 프로바이더가 하나도 남지 않는 편집(LOCAL_ONLY 배포에서는 LOCAL 이 하나도 남지 않는 편집)은 거절됩니다.

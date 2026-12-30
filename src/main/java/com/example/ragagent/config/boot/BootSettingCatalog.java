@@ -12,7 +12,7 @@ import static com.example.ragagent.config.boot.BootSetting.*;
 /**
  * 화면에서 고칠 수 있는 기동 설정의 <b>허용 목록</b> — FIRST_RUN_SETUP_DESIGN §5.3. 여기 없는 이름은 저장하지도 읽지도 않는다
  * ({@code SERVER_PORT}·{@code DATA_DIR}·{@code spring.*} 는 넣을 수 없다 — 마법사가 이미 그 포트·폴더에서 돌고 있다).
- * LLM 프로바이더는 여기가 아니라 기존 프로바이더 편집({@code ProviderCatalog})에 쓴다.
+ * LLM 프로바이더와 그 API 키는 여기가 아니라 프로바이더 편집({@code ProviderCatalog} · {@code ApiKeyStore})에 쓴다.
  */
 public final class BootSettingCatalog {
 
@@ -22,9 +22,6 @@ public final class BootSettingCatalog {
     public static final List<BootSetting> ALL = List.of(
             // LLM 라우팅 카드 — 프로바이더 표 아래
             choice("LLM_ROUTING_MODE", "providers", "COST_FIRST", "QUALITY_FIRST", "PROGRESSIVE", "LOCAL_ONLY"),
-            secret("OPENAI_API_KEY", "providers", 8),
-            secret("GEMINI_API_KEY1", "providers", 8),
-            secret("GEMINI_API_KEY2", "providers", 8),
             // LLM 라우팅 카드 — 임베딩·리랭커 표 아래
             urls("EMBED_BASE_URLS", "embedding"),
             text("EMBED_MODEL", "embedding"),
@@ -104,6 +101,9 @@ public final class BootSettingCatalog {
         return ONLY_WHEN.entrySet().stream().filter(e -> name.startsWith(e.getKey())).map(Map.Entry::getValue).findFirst();
     }
 
+    /** 예전에 여기 있던 키 — V26 이 {@code llm_api_key} 로 옮긴다. 올린 뒤 첫 기동은 옮기기 전에 표를 읽으므로 모르는 키라고 경고하지 않는다. */
+    static final java.util.Set<String> MOVED_LLM_KEYS = java.util.Set.of("OPENAI_API_KEY", "GEMINI_API_KEY1", "GEMINI_API_KEY2");
+
     private static final Map<String, BootSetting> BY_NAME =
             ALL.stream().collect(Collectors.toUnmodifiableMap(BootSetting::name, Function.identity()));
 
@@ -154,9 +154,6 @@ public final class BootSettingCatalog {
             Map.entry("IMAGE_OCR_ENABLED", "app.image-description.ocr-enabled"),
             Map.entry("IMAGE_OCR_TESSDATA_PATH", "app.image-description.tessdata-path"),
             Map.entry("AGENT_ENABLED", "app.agent.enabled"),
-            Map.entry("OPENAI_API_KEY", "app.llm.providers[5].api-key"),
-            Map.entry("GEMINI_API_KEY1", "app.llm.providers[3].api-key"),
-            Map.entry("GEMINI_API_KEY2", "app.llm.providers[4].api-key"),
             Map.entry("EMBED_API_KEY", "app.embedding.api-key"),
             Map.entry("RERANK_API_KEY", "app.reranker.api-key"),
             Map.entry("MCP_SERVER_ENABLED", "spring.ai.mcp.server.enabled"),

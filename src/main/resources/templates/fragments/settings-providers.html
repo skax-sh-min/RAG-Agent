@@ -118,7 +118,10 @@
             <td class="small text-truncate d-inline-block" style="max-width:180px;" tabindex="0"
                 th:text="${p.baseUrl}" th:title="${p.baseUrl}">http://localhost:1234/v1</td>
             <td th:if="${showSecrets ?: isAdmin}">
-                <th:block th:unless="${p.notRunning()}">
+                <!--/* 이름이 있으면 이름을(값은 아래 API 키 목록), 없으면 "설정됨"·"없음" 만 */-->
+                <span th:if="${p.edit.keyName != null}" class="small font-monospace" th:classappend="${!p.configured and !p.notRunning()} ? 'text-muted'"
+                      th:text="${p.edit.keyName}">OPENAI_API_KEY</span>
+                <th:block th:unless="${p.notRunning() or (p.edit.keyName != null and p.configured)}">
                 <span th:if="${p.configured}" class="badge bg-success"
                       th:text="#{settings.key.set}">set</span>
                 <span th:unless="${p.configured}" class="badge bg-light text-dark border"
@@ -207,8 +210,73 @@
         </tbody>
     </table>
     </div>
+
+    <!--/* API 키(관리자) — 이름을 붙여 등록하고 편집 창에서 프로바이더마다 고른다(ApiKeyStore). 값은 받기만 하고 다시 보이지 않는다.
+         설정 파일의 프로바이더가 찾는 이름은 값이 없어도 줄이 있다. 거절된 사유는 #api-key-message 에 뜬다. */-->
+    <div th:if="${apiKeys != null and (showSecrets ?: isAdmin)}" id="api-keys" class="border-top px-3 py-2 small">
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <span class="fw-semibold" th:text="#{settings.api-key.title}">API keys</span>
+            <span class="text-muted" th:text="#{settings.api-key.subtitle}">Register by name and pick one per provider</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 ms-auto" data-bs-toggle="collapse" data-bs-target="#api-key-add"
+                    aria-expanded="false"><i class="bi bi-plus-lg me-1"></i><span th:text="#{settings.api-key.add}">Add key</span></button>
+        </div>
+        <div id="api-key-message"></div>
+        <form id="api-key-add" class="collapse" hx-post="/admin/settings/api-key/save" hx-target="#llm-providers" hx-swap="outerHTML">
+            <div class="d-flex flex-wrap gap-2 align-items-center pt-2">
+                <input type="hidden" name="create" value="true"/>
+                <input type="text" name="keyName" class="form-control form-control-sm font-monospace" style="max-width:16rem" maxlength="60" required
+                       autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*"
+                       th:placeholder="#{settings.api-key.name.placeholder}" th:aria-label="#{settings.api-key.name}"/>
+                <input type="password" name="keyValue" class="form-control form-control-sm" style="max-width:24rem" required
+                       autocomplete="new-password" th:placeholder="#{settings.api-key.value.placeholder}" th:aria-label="#{settings.api-key.value}"/>
+                <button type="submit" class="btn btn-sm btn-primary" th:text="#{settings.api-key.save}">Save</button>
+            </div>
+        </form>
+        <div th:each="k, iter : ${apiKeys}" class="row g-2 align-items-center py-1 border-bottom" th:classappend="${k.pending} ? 'bg-info-subtle'">
+            <div class="col-12 col-md-4 text-break"><span class="fw-semibold font-monospace" th:text="${k.name}">OPENAI_API_KEY</span></div>
+            <div class="col-12 col-md text-break">
+                <span th:if="${k.hint != null}" class="font-monospace me-1" th:text="${k.hint}">sk-•••abcd</span>
+                <span th:switch="${k.state.name()}">
+                    <span th:case="'ENV'" class="badge text-bg-secondary" data-bs-toggle="tooltip" th:title="#{boot.locked(${k.name})}" th:text="#{boot.source.ENV}">env</span>
+                    <span th:case="'STORED'" class="badge text-bg-primary" th:text="#{settings.api-key.state.stored}">registered</span>
+                    <span th:case="'BROKEN'" class="badge bg-danger" data-bs-toggle="tooltip" data-bs-custom-class="tooltip-wide"
+                          th:title="#{settings.api-key.state.broken.hint}" th:text="#{settings.api-key.state.broken}">unreadable</span>
+                    <span th:case="*" class="badge bg-light text-dark border" th:text="#{settings.key.none}">none</span>
+                </span>
+                <span class="text-muted ms-1" th:text="${k.usedBy.isEmpty()} ? #{settings.api-key.unused} : #{settings.api-key.used-by(${#strings.listJoin(k.usedBy, ', ')})}">used by</span>
+                <div th:if="${k.shadowed}" class="text-warning" th:text="#{boot.shadowed}">hidden by the environment</div>
+                <div th:if="${k.pending}" class="text-primary" th:text="#{settings.provider.pending.change}">after restart</div>
+            </div>
+            <div class="col-auto text-nowrap">
+                <button th:if="${k.editable()}" type="button" class="btn btn-sm btn-outline-secondary py-0" data-bs-toggle="collapse"
+                        th:attr="data-bs-target='#api-key-edit-' + ${iter.index}" aria-expanded="false"
+                        th:text="${k.state.name() == 'MISSING'} ? #{settings.api-key.enter} : #{settings.api-key.replace}">Replace</button>
+                <form th:if="${k.state.name() == 'STORED' or k.state.name() == 'BROKEN' or k.shadowed}" class="d-inline"
+                      hx-post="/admin/settings/api-key/delete" hx-target="#llm-providers" hx-swap="outerHTML"
+                      th:attr="hx-confirm=${k.usedBy.isEmpty() or k.shadowed} ? #{settings.api-key.confirm.delete(${k.name})}
+                              : #{settings.api-key.confirm.delete-used(${k.name}, ${#strings.listJoin(k.usedBy, ', ')})}">
+                    <input type="hidden" name="keyName" th:value="${k.name}"/>
+                    <button type="submit" class="btn btn-sm btn-link px-1 py-0" th:text="#{settings.btn.provider-delete}">Delete</button>
+                </form>
+            </div>
+            <form th:if="${k.editable()}" class="col-12 collapse" th:id="'api-key-edit-' + ${iter.index}"
+                  hx-post="/admin/settings/api-key/save" hx-target="#llm-providers" hx-swap="outerHTML">
+                <div class="d-flex flex-wrap gap-2 align-items-center pb-1">
+                    <input type="hidden" name="create" th:value="${k.state.name() == 'MISSING'}"/>
+                    <input type="hidden" name="keyName" th:value="${k.name}"/>
+                    <input type="password" name="keyValue" class="form-control form-control-sm" style="max-width:24rem" required
+                           autocomplete="new-password" th:placeholder="#{settings.api-key.value.placeholder}" th:aria-label="#{settings.api-key.value}"/>
+                    <button type="submit" class="btn btn-sm btn-primary" th:text="#{settings.api-key.save}">Save</button>
+                </div>
+            </form>
+        </div>
+        <div class="text-muted pt-1" th:text="#{settings.api-key.note}">Stored encrypted.</div>
+    </div>
 </div>
 
+
+<!-- ── 키 등록·삭제가 거절됐을 때 — 사유만 키 목록 위에 ─────────────────────────────────────── -->
+<div th:fragment="key-error" class="alert alert-danger py-2 my-2" th:text="${keyError}">error</div>
 
 <!-- ── 모델 이름 칸 ───────────────────────────────────────────────────────────────────────────
      설정한 이름(환경 변수 · /settings 편집)을 그대로 보이고, 서버에 물어본 실제 모델 id 를 풍선으로 붙인다. 실제 id 는 상태 칸과
@@ -266,7 +334,7 @@
 <!-- ── 프로바이더 편집 폼 (ProviderCatalog) ─────────────────────────────────────────────────────────
      GET /admin/settings/provider/editor 가 #provider-editor 안에 그린다. 저장이 성공하면 표 조각 전체가 바뀌어 폼이 닫히고 결과
      안내가 남는다. 실패하면 서버가 응답을 이 자리로 돌려(HX-Retarget) 입력한 값과 사유를 그대로 보여 준다.
-     API 키 칸은 일부러 없다 — 키는 .env 로만 받는다. 이름은 새 프로바이더일 때만 바꿀 수 있다(편집의 키다). -->
+     API 키는 값이 아니라 이름을 고른다(값은 표 아래 API 키 목록에서 등록). 이름은 새 프로바이더일 때만 바꿀 수 있다(편집의 키다). -->
 <div th:fragment="editor" class="border rounded p-3 my-3 bg-body-tertiary small">
     <form hx-post="/admin/settings/provider/save" hx-target="#llm-providers" hx-swap="outerHTML">
         <input type="hidden" name="create" th:value="${form.create}"/>
@@ -288,7 +356,7 @@
                 <label class="form-label mb-0" for="pe-role" th:text="#{settings.provider.field.role}">Role</label>
                 <select id="pe-role" name="role" class="form-select form-select-sm">
                     <option th:each="r : ${formRoles}" th:value="${r}" th:text="${r}"
-                            th:selected="${r == form.role}" th:disabled="${form.create and r != 'LOCAL'}">LOCAL</option>
+                            th:selected="${r == form.role}">LOCAL</option>
                 </select>
             </div>
             <div class="col-6 col-md-2">
@@ -311,24 +379,35 @@
                                    ? #{settings.provider.context.placeholder.declared(${#numbers.formatInteger(formDeclaredContext, 1, 'COMMA')})}
                                    : #{settings.provider.context.placeholder})"/>
             </div>
-            <div class="col-12 col-md-5">
+            <div class="col-12 col-md-4">
                 <label class="form-label mb-0" for="pe-model" th:text="#{settings.provider.field.model}">Model</label>
                 <input id="pe-model" type="text" name="model" maxlength="200" required autocomplete="off"
                        class="form-control form-control-sm" th:value="${form.model}"/>
             </div>
-            <div class="col-12 col-md-7">
+            <div class="col-12 col-md-5">
                 <label class="form-label mb-0" for="pe-base-url" th:text="#{settings.provider.field.base-url}">Endpoint URL</label>
                 <input id="pe-base-url" type="url" name="baseUrl" required autocomplete="off"
                        placeholder="http://127.0.0.1:1234/v1"
                        class="form-control form-control-sm font-monospace" th:value="${form.baseUrl}"/>
             </div>
+            <div class="col-12 col-md-3">
+                <label class="form-label mb-0" for="pe-key" th:text="#{settings.provider.field.api-key}">API key</label>
+                <select id="pe-key" name="apiKeyName" class="form-select form-select-sm">
+                    <option value="" th:text="${form.create or formAdded} ? #{settings.provider.key.none}
+                            : (${formFileKeyName != null} ? #{settings.provider.key.file-named(${formFileKeyName})} : #{settings.provider.key.file})">none</option>
+                    <option th:each="k : ${formKeys}" th:value="${k}" th:text="${k}" th:selected="${k == form.apiKeyName}">MY_KEY</option>
+                </select>
+            </div>
+        </div>
+        <div th:if="${formConfirmKeyHost}" class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="pe-key-host" name="confirmKeyHost" value="true"/>
+            <label class="form-check-label" for="pe-key-host" th:text="#{settings.provider.key.confirm-host}">Send the key to this host</label>
         </div>
         <ul class="text-secondary mt-2 mb-2 ps-3">
             <li th:text="#{settings.provider.apply-note}">Context applies immediately; everything else after a restart.</li>
             <li th:text="#{settings.provider.context-note}">Manual context is only for when detection fails.</li>
-            <li th:text="#{settings.provider.key-note}">API keys are set in .env only.</li>
-            <li th:if="${formHasApiKey}" th:text="#{settings.provider.key-host-note}">The host cannot change.</li>
-            <li th:if="${form.create}" th:text="#{settings.provider.add-local-note}">Only LOCAL can be added here.</li>
+            <li th:text="#{settings.provider.role-note}">LOCAL needs no key; NORMAL and PREMIUM do.</li>
+            <li th:text="#{settings.provider.key-note}">Register keys in the API key list below.</li>
         </ul>
         <div class="d-flex gap-2">
             <button type="submit" class="btn btn-sm btn-primary" th:text="#{settings.btn.provider-save}">Save</button>

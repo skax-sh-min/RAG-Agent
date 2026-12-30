@@ -156,9 +156,15 @@ public record SettingsView(
      * @param pendingFields  바뀌는 칸({@code pending == CHANGE}) — {@code base-url}·{@code model}·{@code type}·{@code role}·{@code priority}
      * @param startupFailure 지난 기동에서 화면 값으로 검증에 실패해 properties 값으로 떨어졌다면 그 사유, 아니면 {@code null}
      * @param manualContext  화면에서 넣은 컨텍스트(토큰, 저장 즉시 반영 중) — 없으면 {@code null}
+     * @param keyName        쓰는 API 키의 이름(다음 기동 기준) — 관리자에게만 그린다. 키를 쓰지 않으면 {@code null}
      */
     public record ProviderEdit(Origin origin, Pending pending, List<String> pendingFields, String startupFailure,
-                               Integer manualContext) {
+                               Integer manualContext, String keyName) {
+
+        public ProviderEdit(Origin origin, Pending pending, List<String> pendingFields, String startupFailure,
+                            Integer manualContext) {
+            this(origin, pending, pendingFields, startupFailure, manualContext, null);
+        }
 
         public enum Origin { PROPERTIES, EDITED, ADDED }
 

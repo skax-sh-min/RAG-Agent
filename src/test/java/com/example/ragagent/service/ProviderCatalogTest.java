@@ -190,8 +190,8 @@ class ProviderCatalogTest {
     }
 
     @Test
-    @DisplayName("키가 있는 프로바이더는 호스트를 바꿀 수 없다(키가 새 호스트로 나간다) — 같은 호스트의 경로는 된다")
-    void keyedProviderCannotMoveToAnotherHost() {
+    @DisplayName("키가 있는 프로바이더의 호스트를 바꾸려면 확인이 있어야 한다(키가 새 호스트로 나간다) — 같은 호스트의 경로는 묻지 않는다")
+    void keyedProviderMovesToAnotherHostOnlyWhenConfirmed() {
         ProviderCatalog c = catalog(local("local", "http://a:1/v1", "m", null), remote("gpt", "https://api.x.com/v1"));
 
         assertThatThrownBy(() -> c.save(edit("gpt", "https://evil.example/v1", "gpt", "TEXT", "NORMAL", 3, null)))
@@ -209,18 +209,15 @@ class ProviderCatalogTest {
         ProviderCatalog c = catalog(new AppProperties.ProviderConfig("local", "http://a:1/v1", "no-key", "m", "BOTH", "LOCAL",
                 1, true, null, null, null));
 
-        assertThat(c.hasApiKey("local")).isFalse();
         c.save(edit("local", "http://b:2/v1", "m", "BOTH", "LOCAL", 1, null));
         assertThat(repo.findAll().get("local").baseUrl()).isEqualTo("http://b:2/v1");
     }
 
     @Test
-    @DisplayName("새 프로바이더는 LOCAL 만, 이름 규칙과 중복을 지킨다 — 저장하면 재기동 뒤 추가될 행이 된다")
+    @DisplayName("새 프로바이더는 이름 규칙과 중복을 지킨다 — 저장하면 재기동 뒤 추가될 행이 된다")
     void addingAProvider() {
         ProviderCatalog c = catalog(local("local", "http://a:1/v1", "m", null));
 
-        assertThatThrownBy(() -> c.save(new ProviderCatalog.Edit("cloud", "https://c/v1", "m", "TEXT", "NORMAL", 2, null, true)))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("LOCAL");
         assertThatThrownBy(() -> c.save(new ProviderCatalog.Edit("local", "http://b/v1", "m", "BOTH", "LOCAL", 2, null, true)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("이미 있는");
         assertThatThrownBy(() -> c.save(new ProviderCatalog.Edit("bad name", "http://b/v1", "m", "BOTH", "LOCAL", 2, null, true)))

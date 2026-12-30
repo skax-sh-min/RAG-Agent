@@ -205,12 +205,13 @@ class SettingsControllerRenderTest {
     }
 
     @Test
-    @DisplayName("GET /admin/settings/provider/editor — 폼이 현재 값으로 그려지고, 이름은 바꿀 수 없으며 API 키 칸은 없다")
+    @DisplayName("GET /admin/settings/provider/editor — 폼이 현재 값으로 그려지고, 이름은 바꿀 수 없으며 API 키는 이름으로 고른다")
     void providerEditorRenders() throws Exception {
         when(providerCatalog.formFor("local")).thenReturn(new com.example.ragagent.service.ProviderCatalog.Edit(
                 "local", "http://x:1/v1", "qwen", "BOTH", "LOCAL", 1, 32_768, false));
         when(providerCatalog.declaredContext("local")).thenReturn(java.util.Optional.of(16_384));
-        when(providerCatalog.hasApiKey("local")).thenReturn(false);
+        when(providerCatalog.keyChoices(null)).thenReturn(List.of("MY_KEY", "OPENAI_API_KEY"));
+        when(providerCatalog.fileKeyName("local")).thenReturn(java.util.Optional.of("LOCAL_LLM_KEY"));
 
         String html = mvc.perform(get("/admin/settings/provider/editor").param("name", "local").locale(Locale.KOREAN))
                 .andExpect(status().isOk())
@@ -218,8 +219,8 @@ class SettingsControllerRenderTest {
 
         assertThat(html).contains("/admin/settings/provider/save", "value=\"http://x:1/v1\"", "value=\"qwen\"",
                 "value=\"32768\"", "16,384 (설정값)", "readonly", "/admin/settings/provider/delete",
-                "API 키는 화면에서 받지 않습니다");
-        assertThat(html).doesNotContain("name=\"apiKey\"");
+                "name=\"apiKeyName\"", "설정 파일 값 그대로 (LOCAL_LLM_KEY)", "<option value=\"MY_KEY\">MY_KEY</option>");
+        assertThat(html).doesNotContain("name=\"confirmKeyHost\"", "disabled=\"disabled\">NORMAL");
     }
 
     @Test
@@ -254,13 +255,53 @@ class SettingsControllerRenderTest {
                         .with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
-                        .string("HX-Trigger", SettingsController.THINKING_STALE_EVENT))
+                        .string("HX-Trigger", SettingsController.THINKING_STALE_EVENT + ", " + SettingsController.RESTART_BAR_EVENT))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"llm-providers\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("재기동하면 적용됩니다.")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("컨텍스트는 바로 반영됐습니다.")));
 
         verify(providerCatalog).save(new com.example.ragagent.service.ProviderCatalog.Edit(
                 "local", "http://x:1/v1", "qwen", "BOTH", "LOCAL", 1, 32_768, false));
+    }
+
+    @Test
+    @DisplayName("키가 새 호스트로 나가는 저장이면 확인 칸이 있는 폼이 돌아온다")
+    void keyHostConfirmationIsAskedInTheForm() throws Exception {
+        var refused = org.mockito.Mockito.mock(com.example.ragagent.service.ProviderCatalog.KeyHostNotConfirmed.class);
+        when(refused.getMessage()).thenReturn("키가 새 호스트로도 전송됩니다");
+        when(providerCatalog.save(org.mockito.ArgumentMatchers.any())).thenThrow(refused);
+
+        String html = mvc.perform(post("/admin/settings/provider/save").locale(Locale.KOREAN).param("name", "c").param("baseUrl", "https://x/v1")
+                        .param("model", "m").param("type", "TEXT").param("role", "NORMAL").param("priority", "2").param("create", "true")
+                        .param("apiKeyName", "MY_KEY").with(csrf()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("name=\"confirmKeyHost\"", "이 키를 새 호스트로도 보냅니다", "새 호스트로도 전송됩니다", "value=\"c\"");
+    }
+
+    @Test
+    @DisplayName("API 키 — 저장하면 표와 키 목록이 함께 오고 값은 어디에도 없다. 거절되면 사유만 키 목록 위에")
+    void apiKeysRender() throws Exception {
+        var State = com.example.ragagent.service.ProviderCatalog.ApiKeyRow.State.class;
+        when(settingsService.providerRows()).thenReturn(List.of(new ProviderRow("mini", "NORMAL", 1, "gpt", "https://x/v1", true, false, null, true, "-")));
+        when(providerCatalog.apiKeys()).thenReturn(java.util.Arrays.stream(State.getEnumConstants())
+                .map(s -> new com.example.ragagent.service.ProviderCatalog.ApiKeyRow("KEY_" + s, s, "sk-•••wxyz",
+                        s.name().equals("STORED") ? List.of("mini", "big") : List.of(), s.name().equals("STORED"), s.name().equals("ENV"))).toList());
+        for (Locale locale : List.of(Locale.KOREAN, Locale.ENGLISH)) {
+            String html = mvc.perform(post("/admin/settings/api-key/save").locale(locale).param("keyName", "KEY_STORED")
+                            .param("keyValue", "sk-plain-value-0001").param("create", "true").with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("HX-Trigger", SettingsController.RESTART_BAR_EVENT))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(html).contains("id=\"llm-providers\"", "id=\"api-keys\"", "KEY_ENV", "KEY_STORED", "KEY_BROKEN", "KEY_MISSING", "mini, big", "sk-•••wxyz")
+                    .doesNotContain("sk-plain-value-0001", "??");
+            assertThat(html.split("name=\"keyValue\"")).as("환경변수로 정한 키에는 입력 칸이 없다 — 추가 폼 + 셋").hasSize(5);
+        }
+
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("이미 등록된 키 이름입니다: K")).when(providerCatalog)
+                .saveKey(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any());
+        mvc.perform(post("/admin/settings/api-key/save").param("keyName", "K").param("keyValue", "sk-plain-value-0001").with(csrf()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("HX-Retarget", "#api-key-message"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("이미 등록된")));
     }
 
     @Test

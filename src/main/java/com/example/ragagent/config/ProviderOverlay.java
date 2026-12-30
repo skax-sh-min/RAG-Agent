@@ -47,7 +47,7 @@ public final class ProviderOverlay {
         return List.copyOf(out);
     }
 
-    /** 고친 칸만 바꾼다 — 키·stream·동시성·출력 상한·생각 dialect 는 properties 값 그대로다. */
+    /** 고친 칸만 바꾼다 — 키는 여기서 정하지 않고({@code ProviderCatalog.withKeys}) stream·동시성·출력 상한·생각 dialect 는 properties 값 그대로다. */
     static AppProperties.ProviderConfig merge(AppProperties.ProviderConfig cfg, ProviderOverride o) {
         return new AppProperties.ProviderConfig(
                 cfg.name(),
@@ -62,7 +62,7 @@ public final class ProviderOverlay {
                 cfg.maxTokens(), cfg.thinkingDialect());
     }
 
-    /** 화면에서 만든 프로바이더 — 키가 없다(LOCAL 만 만들 수 있는 이유). 나머지 칸은 기본값(stream 켬 · 전역 동시성·상한 · auto). */
+    /** 화면에서 만든 프로바이더 — 고른 키는 {@code ProviderCatalog.withKeys} 가 채운다. 나머지 칸은 기본값(stream 켬 · 전역 동시성·상한 · auto). */
     static AppProperties.ProviderConfig create(ProviderOverride o) {
         return new AppProperties.ProviderConfig(o.name(), o.baseUrl(), null, o.model(), o.type(), o.role(),
                 o.priority() != null ? o.priority() : 0, null, null, o.contextSize(), null, null);

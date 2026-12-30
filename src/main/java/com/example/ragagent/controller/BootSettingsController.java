@@ -53,6 +53,14 @@ public class BootSettingsController {
         this.secrets = secrets;
     }
 
+    /** 프로바이더 편집·API 키의 "재시작 후 반영" 도 같은 막대에 센다 — 세터 주입(위와 같은 이유). */
+    private com.example.ragagent.service.ProviderCatalog providers;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProviders(com.example.ragagent.service.ProviderCatalog providers) {
+        this.providers = providers;
+    }
+
     public BootSettingsController(BootConfigRepository repo, BootSettingSources sources, AppRestarter restarter,
                                   AuditLogger audit, ObjectProvider<FeatureReadinessService> readiness,
                                   ObjectProvider<SqliteUserDetailsService> users, ObjectProvider<PasswordEncoder> encoder) {
@@ -210,7 +218,8 @@ public class BootSettingsController {
     }
 
     private void bar(Model model, List<BootSettingSources.Row> rows) {
-        model.addAttribute("bootPending", rows.stream().filter(BootSettingSources.Row::pending).count());
+        model.addAttribute("bootPending", rows.stream().filter(BootSettingSources.Row::pending).count()
+                + (providers == null ? 0 : providers.pendingCount()));
         model.addAttribute("restartMethod", restarter.available().name());
     }
 }

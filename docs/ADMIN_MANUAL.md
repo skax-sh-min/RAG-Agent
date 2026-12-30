@@ -328,7 +328,7 @@ Tool 선택(`AGENT_ENABLED`)은 이 카드 아래의 기동 설정 묶음에서 
 
 | 카드 | 항목 | 고급(접혀 있음) |
 |------|----|----|
-| LLM 라우팅 — 기본 전략 · 원격 API 키 | `LLM_ROUTING_MODE` · `OPENAI_API_KEY` · `GEMINI_API_KEY1` · `GEMINI_API_KEY2` | |
+| LLM 라우팅 — 기본 전략 | `LLM_ROUTING_MODE`. LLM 의 API 키는 같은 카드의 **API 키** 목록에서 이름을 붙여 등록합니다([운영자 매뉴얼](OPERATOR_MANUAL.md)의 "화면에서 프로바이더 고치기") | |
 | LLM 라우팅 — 임베딩 · 리랭커 서버 | `EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_API_KEY` · `RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_API_KEY` | 연결·응답 타임아웃(`EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · `EMBED_READ_TIMEOUT_SECONDS` 10~3600 · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600) · 리랭커 동시 호출(`RERANK_MAX_CONCURRENT` 1~64) · 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) |
 | **벡터 DB** | `VECTORSTORE_TYPE`(sqlite-vec · chroma). sqlite-vec 면 `EMBED_DIMENSIONS`, Chroma 면 `CHROMA_HOST` · `CHROMA_PORT` 가 나옵니다 | Chroma 일 때 `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600 |
 | LLM 튜닝 | Tool 선택(`AGENT_ENABLED`) | `LLM_CONNECT_TIMEOUT_SECONDS` 1~120 · `LLM_READ_TIMEOUT_SECONDS` 10~3600 · 프로바이더 기본 동시 호출(`LLM_DEFAULT_PROVIDER_CONCURRENCY` 1~64) · 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) |

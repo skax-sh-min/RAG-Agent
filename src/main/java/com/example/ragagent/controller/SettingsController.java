@@ -1,7 +1,9 @@
 package com.example.ragagent.controller;
 
+import com.example.ragagent.context.ThreadContext;
 import com.example.ragagent.llm.TaskType;
 import com.example.ragagent.llm.ThinkingSite;
+import com.example.ragagent.model.SettingsView.ProviderRow;
 import com.example.ragagent.service.AboutService;
 import com.example.ragagent.service.ProviderCatalog;
 import com.example.ragagent.service.SettingsService;
@@ -36,6 +38,8 @@ public class SettingsController {
 
     /** 컨텍스트 창이 바뀌면(재탐지) 예산 숫자가 전부 바뀐다 — 카드가 이 이벤트를 듣고 스스로 다시 불러온다. */
     static final String THINKING_STALE_EVENT = "thinking-preview-stale";
+    /** 화면 위 "재시작하면 반영되는 변경" 막대를 다시 읽게 한다. */
+    static final String RESTART_BAR_EVENT = "restart-bar-stale";
 
     private final SettingsService settingsService;
     private final ThinkingPreviewService thinkingPreview;
@@ -79,6 +83,7 @@ public class SettingsController {
         model.addAttribute("settings", settingsService.buildView().forViewer(admin));
         // 프로바이더 표의 API 키 칸 — 키에 관한 것은 관리자에게만(다른 엔드포인트가 그리는 표는 관리자 전용이라 isAdmin 으로 충분하다)
         model.addAttribute("showSecrets", admin);
+        if (admin) model.addAttribute("apiKeys", providerCatalog.apiKeys());
         // 「앱 관리」 카드(업데이트 확인 · 재시작) — 실제 관리자에게만 그린다. 엔드포인트(/admin/update/**)는 서버가 따로 막는다
         model.addAttribute("viewerAdmin", admin);
         if (aboutService != null) model.addAttribute("about", aboutService.info());
@@ -167,9 +172,7 @@ public class SettingsController {
      */
     @PostMapping("/admin/settings/provider/toggle")
     public String toggleProvider(@RequestParam String name, @RequestParam boolean enabled, Model model) {
-        model.addAttribute("providers", settingsService.setProviderEnabled(name, enabled));
-        model.addAttribute("probeResult", null);
-        return "fragments/settings-providers :: providers";
+        return providersTable(settingsService.setProviderEnabled(name, enabled), null, model);
     }
 
     /**
@@ -188,20 +191,27 @@ public class SettingsController {
      */
     @PostMapping("/admin/settings/context-window/reprobe")
     public String reprobeContextWindows(Model model, HttpServletResponse response) {
-        model.addAttribute("probeResult", settingsService.reprobeContextWindows());
-        model.addAttribute("providers", settingsService.providerRows());
+        SettingsService.ReprobeResult probed = settingsService.reprobeContextWindows();
         // 창이 바뀌면 생각 수준 카드의 예산 숫자가 전부 달라진다 — 카드가 이 이벤트를 듣고 다시 불러온다.
         response.setHeader("HX-Trigger", THINKING_STALE_EVENT);
+        return providersTable(settingsService.providerRows(), probed, model);
+    }
+
+    /** 표 조각 전체 — 프로바이더 표와 그 아래 API 키 목록(관리자 전용 엔드포인트만 부른다). */
+    private String providersTable(List<ProviderRow> rows, SettingsService.ReprobeResult probed, Model ui) {
+        ui.addAttribute("providers", rows);
+        ui.addAttribute("probeResult", probed);
+        ui.addAttribute("apiKeys", providerCatalog.apiKeys());
         return "fragments/settings-providers :: providers";
     }
 
     // ── 프로바이더 편집 (ProviderCatalog) ─────────────────────────────────────
     //
-    // 주소·모델·type·role·우선순위·추가·삭제는 저장만 하고 다음 기동에, 컨텍스트는 저장 즉시 반영된다. API 키는 받지 않는다.
+    // 주소·모델·type·role·우선순위·추가·삭제는 저장만 하고 다음 기동에, 컨텍스트는 저장 즉시 반영된다. API 키는 이름으로 고른다.
     // 성공하면 표 조각 전체(#llm-providers)를 돌려주고, 실패하면 편집 칸(#provider-editor)에 사유와 함께 폼을 다시 그린다 —
     // 400 으로 돌려주면 화면에는 "요청 실패(400)" 토스트만 남아 무엇을 고칠지 알 수 없다.
 
-    /** 편집 폼 — {@code name} 이 없으면 새 프로바이더(LOCAL). */
+    /** 편집 폼 — {@code name} 이 없으면 새 프로바이더. */
     @GetMapping("/admin/settings/provider/editor")
     public String providerEditor(@RequestParam(required = false) String name, Model ui) {
         fillEditor(ui, providerCatalog.formFor(name), null);
@@ -216,18 +226,21 @@ public class SettingsController {
                                @RequestParam(required = false) String role,
                                @RequestParam(required = false) String priority,
                                @RequestParam(required = false) String contextSize,
+                               @RequestParam(required = false) String apiKeyName,
+                               @RequestParam(defaultValue = "false") boolean confirmKeyHost,
                                @RequestParam(defaultValue = "false") boolean create,
                                Model ui, HttpServletResponse response) {
         ProviderCatalog.Edit edit = null;
         try {
             edit = new ProviderCatalog.Edit(name, baseUrl, model, type, role,
-                    parseInt(priority, "우선순위"), parseInt(contextSize, "컨텍스트"), create);
+                    parseInt(priority, "우선순위"), parseInt(contextSize, "컨텍스트"), create, apiKeyName, confirmKeyHost);
             ProviderCatalog.SaveResult result = providerCatalog.save(edit);
             return providersWith(result, ui, response);
         } catch (IllegalArgumentException e) {
             ProviderCatalog.Edit shown = edit != null ? edit
-                    : new ProviderCatalog.Edit(name, baseUrl, model, type, role, null, null, create);
+                    : new ProviderCatalog.Edit(name, baseUrl, model, type, role, null, null, create, apiKeyName, confirmKeyHost);
             fillEditor(ui, shown, e.getMessage());
+            ui.addAttribute("formConfirmKeyHost", e instanceof ProviderCatalog.KeyHostNotConfirmed);
             retargetToEditor(response);
             return "fragments/settings-providers :: editor";
         }
@@ -254,12 +267,40 @@ public class SettingsController {
     }
 
     private String providersWith(ProviderCatalog.SaveResult result, Model ui, HttpServletResponse response) {
-        ui.addAttribute("providers", settingsService.providerRows());
-        ui.addAttribute("probeResult", null);
         ui.addAttribute("providerEditResult", result);
         // 컨텍스트가 바뀌면 생각 수준 카드의 예산 숫자가 달라진다 — 재탐지와 같은 이벤트.
-        if (result.contextChanged()) response.setHeader("HX-Trigger", THINKING_STALE_EVENT);
-        return "fragments/settings-providers :: providers";
+        response.setHeader("HX-Trigger", result.contextChanged() ? THINKING_STALE_EVENT + ", " + RESTART_BAR_EVENT : RESTART_BAR_EVENT);
+        return providersTable(settingsService.providerRows(), null, ui);
+    }
+
+    // ── API 키 — 이름을 붙여 등록하고 프로바이더 편집에서 고른다 ──────────────────────
+    //
+    // 값은 받기만 한다: 암호화해 저장하고(ApiKeyStore) 화면·로그·감사 기록에는 이름과 가린 값만 나간다.
+
+    /** 등록({@code create=true}) 또는 값 바꾸기. */
+    @PostMapping("/admin/settings/api-key/save")
+    public String saveApiKey(ThreadContext ctx, @RequestParam(required = false) String keyName,
+                             @RequestParam(required = false) String keyValue,
+                             @RequestParam(defaultValue = "false") boolean create, Model ui, HttpServletResponse response) {
+        return changeKeys(() -> providerCatalog.saveKey(keyName, keyValue, create, ctx == null ? null : ctx.userId()), ui, response);
+    }
+
+    @PostMapping("/admin/settings/api-key/delete")
+    public String deleteApiKey(@RequestParam String keyName, Model ui, HttpServletResponse response) {
+        return changeKeys(() -> providerCatalog.deleteKey(keyName), ui, response);
+    }
+
+    private String changeKeys(Runnable change, Model ui, HttpServletResponse response) {
+        try {
+            change.run();
+        } catch (IllegalArgumentException e) {
+            ui.addAttribute("keyError", e.getMessage());
+            response.setHeader("HX-Retarget", "#api-key-message");
+            response.setHeader("HX-Reswap", "innerHTML");
+            return "fragments/settings-providers :: key-error";
+        }
+        response.setHeader("HX-Trigger", RESTART_BAR_EVENT);
+        return providersTable(settingsService.providerRows(), null, ui);
     }
 
     private void fillEditor(Model ui, ProviderCatalog.Edit form, String error) {
@@ -268,7 +309,9 @@ public class SettingsController {
         String name = form.name();
         ui.addAttribute("formDeclaredContext",
                 form.create() || name == null ? null : providerCatalog.declaredContext(name).orElse(null));
-        ui.addAttribute("formHasApiKey", !form.create() && name != null && providerCatalog.hasApiKey(name));
+        ui.addAttribute("formKeys", providerCatalog.keyChoices(form.apiKeyName()));
+        ui.addAttribute("formAdded", !form.create() && name != null && providerCatalog.isAdded(name));
+        ui.addAttribute("formFileKeyName", form.create() ? null : providerCatalog.fileKeyName(name).orElse(null));
         // 수동 컨텍스트는 탐지가 안 될 때만 — 선언됐거나 탐지값이 있으면 칸을 잠근다(declared / probed).
         ui.addAttribute("formContextLock",
                 form.create() || name == null ? null : providerCatalog.contextLock(name).orElse(null));

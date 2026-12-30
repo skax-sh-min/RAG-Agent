@@ -5,10 +5,12 @@ import com.example.ragagent.config.ProviderOverride;
 import com.example.ragagent.config.boot.BootConfigRepository;
 import com.example.ragagent.config.boot.BootSettingCatalog;
 import com.example.ragagent.config.boot.BootSettingSources;
+import com.example.ragagent.repository.ApiKeyRepository;
 import com.example.ragagent.repository.ProviderOverrideRepository;
 import com.example.ragagent.restart.AppRestarter;
 import com.example.ragagent.security.AccountRules;
 import com.example.ragagent.security.SqliteUserDetailsService;
+import com.example.ragagent.service.ApiKeyStore;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +63,7 @@ public class SetupWizardController {
     private final DataSource dataSource;
     private final String dataDir;
     private final org.springframework.core.env.Environment env;
+    private final ApiKeyRepository apiKeys;
 
     public SetupWizardController(SetupCode code, SqliteUserDetailsService users, PasswordEncoder encoder,
                                  BootConfigRepository bootRepo, BootSettingSources sources,
@@ -77,6 +80,7 @@ public class SetupWizardController {
         this.restarter = restarter;
         this.audit = audit;
         this.dataSource = dataSource;
+        this.apiKeys = new ApiKeyRepository(new org.springframework.jdbc.core.JdbcTemplate(dataSource));
         this.dataDir = dataDir;
         this.env = env;
     }
@@ -140,7 +144,7 @@ public class SetupWizardController {
         return secrets != null ? secrets : com.example.ragagent.config.boot.SecretBox.forDataDir(Path.of(dataDir));
     }
 
-    /** 원격 API 키 → 그 환경변수 이름과 값. 원격을 고르지 않았으면 {@code null}. */
+    /** 원격 API 키 → 등록할 이름(설정 파일의 프로바이더가 찾는 이름)과 값. 원격을 고르지 않았으면 {@code null}. */
     static Map.Entry<String, String> remoteKey(Map<String, Object> body) {
         if (!"remote".equals(str(body, "llmKind"))) return null;
         String name = switch (str(body, "remoteService").toLowerCase(Locale.ROOT)) {
@@ -148,7 +152,7 @@ public class SetupWizardController {
             case "gemini" -> "GEMINI_API_KEY1";
             default -> throw new IllegalArgumentException("원격 서비스는 openai 또는 gemini 입니다");
         };
-        String value = BootSettingCatalog.find(name).orElseThrow().normalize(str(body, "remoteKey"));
+        String value = ApiKeyStore.normalizeValue(str(body, "remoteKey"));
         return Map.entry(name, value);
     }
 
@@ -206,7 +210,7 @@ public class SetupWizardController {
             if (users.adminExists()) return false;            // 동시에 둘이 저장하면 한쪽만 이긴다(pool=1 이 직렬로 만든다)
             users.createAdminUser(adminId, email, hash, displayName.isEmpty() ? null : displayName);
             boot.forEach((k, v) -> bootRepo.upsert(k, v, false, adminId));
-            if (remote != null) bootRepo.upsert(remote.getKey(), remoteCipher, true, adminId);
+            if (remote != null) apiKeys.upsert(remote.getKey(), remoteCipher, adminId);
             if (llm != null) providerRepo.upsert(llm);
             return true;
         });

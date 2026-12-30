@@ -75,7 +75,7 @@ public class LlmConfig {
         llmCfg.providers().stream()
                 .filter(cfg -> (cfg.apiKey() == null || cfg.apiKey().isBlank()) && !cfg.isLocal())
                 .forEach(cfg -> log.warn(
-                        "Provider [{}] disabled — api-key is empty (set the corresponding env var)", cfg.name()));
+                        "Provider [{}] disabled — api-key is empty (set the env var, or register the key in /settings)", cfg.name()));
         // G2: ANY provider (LOCAL included) with no base-url configured is disabled. LOCAL providers
         // are exempt from the api-key check above (G1) but not from this one — with multiple optional
         // LOCAL slots (small/local 1/local 2, §6.21), each can be turned off by blanking its env var
