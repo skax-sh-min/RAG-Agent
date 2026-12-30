@@ -317,26 +317,23 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("buildView — llm_hot/ui_hot/search_hot/indexing/conversion/operations/connection/security/search_fixed/cache 10그룹, 모든 핫 키가 편집 가능 항목으로 노출")
+    @DisplayName("buildView — llm_hot/ui_hot/search_hot/indexing/conversion/operations/security 7그룹(기동 설정과 겹치는 조회 전용 그룹은 없다), 모든 핫 키가 편집 가능 항목으로 노출")
     void buildView_structure() {
         SettingsView view = service.buildView();
 
-        assertThat(view.groups()).hasSize(10);
+        assertThat(view.groups()).hasSize(7);
         // 화면 순서 — 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹), 그 뒤 조회 전용(템플릿이 사이에 생각 수준 카드를 끼운다)
         assertThat(view.groups()).extracting(SettingsView.SettingGroup::id).containsExactly(
-                "llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "connection", "security", "search_fixed", "cache");
-        assertThat(view.editableGroups()).extracting(SettingsView.SettingGroup::id)
-                .containsExactly("llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "security");
-        assertThat(view.readOnlyGroups()).extracting(SettingsView.SettingGroup::id)
-                .containsExactly("connection", "search_fixed", "cache");
+                "llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "security");
+        assertThat(view.groups()).allMatch(SettingsView.SettingGroup::editable);
         // indexing + llm_hot groups exist (chunk/file-concurrency + direct-temperature knobs live here)
         assertThat(view.groups()).anyMatch(g -> g.id().equals("indexing"));
         assertThat(view.groups()).anyMatch(g -> g.id().equals("llm_hot"));
         assertThat(view.groups()).anyMatch(g -> g.id().equals("ui_hot"));
-        // 운영 카드의 조회 전용 행 — 상한 둘은 고칠 수 있는 줄이고 사용량·백업 시각·런처만 남는다
+        // 운영 카드의 조회 전용 행 — 상한 둘은 고칠 수 있는 줄이고 사용량·런처만 남는다
         assertThat(view.groups()).filteredOn(g -> g.id().equals("operations")).singleElement()
                 .satisfies(g -> assertThat(g.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
-                        .containsExactly("settings.item.db-backup-cron", "settings.item.storage-used",
+                        .containsExactly("settings.item.storage-used",
                                 "settings.item.launcher-enabled", "settings.item.launcher-url",
                                 "settings.item.launcher-app-id", "settings.item.launcher-token"));
         // every hot-editable key is rendered as an editable row somewhere (search_hot + indexing + llm_hot + ui_hot)
@@ -643,34 +640,23 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("buildView — 연결 카드와 보안 카드의 인증·MCP 줄은 조회 전용이고(요청 제한만 편집 가능), MCP 키는 가린 값만 보인다")
-    void buildView_connectionAndSecurityRows() {
-        service.setEnvironment(new org.springframework.mock.env.MockEnvironment()
-                .withProperty("app.mcp.read-api-key", "secret-read-key-0123456789")
-                .withProperty("app.trust-forwarded-for", "true"));
+    @DisplayName("buildView — 보안 카드에는 요청 제한만 있다. 인증·MCP 는 카드 아래의 기동 설정 묶음에만 있고 키가 모델에 실리지 않는다")
+    void buildView_securityHasOnlyRateLimits() {
+        service.setEnvironment(new org.springframework.mock.env.MockEnvironment().withProperty("app.mcp.read-api-key", "secret-read-key-0123456789"));
         SettingsView view = service.buildView();
-        Map<String, String> security = new LinkedHashMap<>();
-        view.groups().stream().filter(g -> g.id().equals("security")).findFirst().orElseThrow()
-                .items().forEach(i -> security.put(i.label(), i.value()));
-
-        assertThat(security).containsEntry("settings.item.mcp-read-api-key", "sec***789")
-                .containsEntry("settings.item.mcp-admin-api-key", "미설정")
-                .containsEntry("settings.item.trust-forwarded-for", "true")
-                .containsEntry("settings.item.auth-enabled", Boolean.toString(props.authSafe().enabled()));
-        assertThat(security.values()).noneMatch(v -> v.contains("secret-read-key"));
-        assertThat(security).containsEntry("settings.item.rate-limit-enabled", Boolean.toString(props.rateLimitSafe().enabled()));
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("connection")).singleElement()
-                .satisfies(g -> assertThat(g.items()).noneMatch(SettingsView.SettingItem::editable));
         assertThat(view.groups()).filteredOn(g -> g.id().equals("security")).singleElement()
-                .satisfies(g -> assertThat(g.items()).filteredOn(SettingsView.SettingItem::editable)
-                        .hasSize(7).allMatch(i -> i.key().startsWith("rate-limit.")));
-        assertThat(view.groups()).filteredOn(g -> g.id().equals("connection")).singleElement()
-                .satisfies(g -> assertThat(g.items()).extracting(SettingsView.SettingItem::label).containsExactly(
-                        "settings.item.llm-connect-timeout", "settings.item.llm-read-timeout",
-                        "settings.item.llm-default-provider-concurrency",
-                        "settings.item.embed-usage-fallback",
-                        "settings.item.rerank-max-concurrent", "settings.item.embed-api-key", "settings.item.rerank-api-key",
-                        "settings.item.sqlite-vec-entrypoint", "settings.item.chroma-host", "settings.item.chroma-port"));
+                .satisfies(g -> assertThat(g.items()).hasSize(7).allMatch(i -> i.editable() && i.key().startsWith("rate-limit.")));
+        assertThat(view.groups().stream().flatMap(g -> g.items().stream())).noneMatch(i -> String.valueOf(i.value()).contains("sec***"));
+    }
+
+    @Test
+    @DisplayName("기동 설정의 묶음은 빠짐없이 화면의 한 자리에만 놓인다 — 라우팅 카드 둘 · 벡터 DB 카드 · 주제가 같은 카드의 아래")
+    void everyBootGroupHasExactlyOnePlace() throws Exception {
+        String html = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/templates/settings.html"));
+        List<String> placed = new java.util.ArrayList<>(java.util.regex.Pattern.compile("boot-settings\\?section=(\\w+)").matcher(html).results().map(m -> m.group(1)).toList());
+        service.buildView().groups().stream().map(SettingsView.SettingGroup::bootSection).filter(java.util.Objects::nonNull).forEach(placed::add);
+        assertThat(placed).containsExactlyInAnyOrderElementsOf(com.example.ragagent.config.boot.BootSettingCatalog.GROUPS);
+        assertThat(html.indexOf("id=\"vector-db-card\"")).as("벡터 DB 는 LLM 라우팅 카드 바로 아래").isGreaterThan(html.indexOf("section=embedding")).isLessThan(html.indexOf("settings.editableGroups()"));
     }
 
     @Test
@@ -744,9 +730,7 @@ class SettingsServiceTest {
         SettingsView.SettingGroup llm = service.buildView().groups().stream()
                 .filter(g -> g.id().equals("llm_hot")).findFirst().orElseThrow();
 
-        // 조회 전용 행은 기동 때 굳는 Tool 선택 하나뿐이다(배지 없음 — 바꾸는 곳은 「기동 설정」 카드)
-        assertThat(llm.items()).filteredOn(i -> !i.editable()).extracting(SettingsView.SettingItem::label)
-                .containsExactly("settings.item.agent-enabled");
+        assertThat(llm.items()).allMatch(SettingsView.SettingItem::editable);
         assertThat(llm.items()).extracting(SettingsView.SettingItem::label)
                 .noneMatch(label -> label.contains("mode-budget"));
     }
@@ -941,23 +925,22 @@ class SettingsServiceTest {
     }
 
     @Test
-    @DisplayName("forViewer — 비관리자에게는 관리자 전용 그룹(외부 서버 연결 포함)과 키 줄이 빠진다")
+    @DisplayName("forViewer — 비관리자에게는 관리자 전용 그룹과 키 줄이 빠진다")
     void forViewer_dropsKeyRowsForNonAdmins() {
         service.setEnvironment(new org.springframework.mock.env.MockEnvironment()
-                .withProperty("app.embedding.api-key", "embed-key-123456"));
+                .withProperty("app-launcher.token", "launcher-token-123456"));
         SettingsView full = service.buildView();
         SettingsView guest = full.forViewer(false);
 
         assertThat(full.forViewer(true)).isSameAs(full);
         assertThat(guest.groups()).extracting(SettingsView.SettingGroup::id)
-                .doesNotContain("indexing", "conversion", "operations", "connection", "security")
-                .contains("search_fixed", "cache");
+                .doesNotContain("indexing", "conversion", "operations", "security").contains("llm_hot", "search_hot");
         assertThat(guest.groups().stream().flatMap(g -> g.items().stream()))
                 .extracting(SettingsView.SettingItem::label)
-                .doesNotContain("settings.item.embed-api-key", "settings.item.rerank-api-key", "settings.item.chroma-host");
+                .doesNotContain("settings.item.launcher-token");
         assertThat(full.groups().stream().flatMap(g -> g.items().stream())
-                .filter(i -> i.label().equals("settings.item.embed-api-key")).findFirst().orElseThrow().value())
-                .isEqualTo("emb***456");
+                .filter(i -> i.label().equals("settings.item.launcher-token")).findFirst().orElseThrow().value())
+                .isEqualTo("lau***456");
     }
 
     @Test

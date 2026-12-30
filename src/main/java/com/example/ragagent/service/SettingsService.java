@@ -521,8 +521,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     public SettingsView buildView() {
         List<ProviderRow> providers = providerRows(true);
 
-        // 화면 순서 그대로다: 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹)이 먼저, 조회 전용(재기동 필요)
-        // 그룹이 나중이다(운영·보안처럼 고칠 수 있는 줄이 하나라도 있으면 앞). 템플릿은 두 무리 사이에 생각 수준 카드를 끼운다(SettingsView.editableGroups()/readOnlyGroups()).
+        // 화면 순서 그대로다. 기동 설정과 겹치는 조회 줄은 두지 않는다 — 한 값은 한 곳에만 보인다(SettingGroup.bootSection())
         List<SettingGroup> groups = List.of(
                 new SettingGroup("llm_hot", "settings.group.llm_hot", llmHotItems()),
                 new SettingGroup("ui_hot", "settings.group.ui_hot", uiHotItems()),
@@ -530,10 +529,7 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                 new SettingGroup("indexing", "settings.group.indexing", indexingItems()),
                 new SettingGroup("conversion", "settings.group.conversion", conversionItems()),
                 new SettingGroup("operations", "settings.group.operations", operationsItems()),
-                new SettingGroup("connection", "settings.group.connection", connectionItems()),
-                new SettingGroup("security", "settings.group.security", securityItems()),
-                new SettingGroup("search_fixed", "settings.group.search_fixed", fixedSearchItems()),
-                new SettingGroup("cache", "settings.group.cache", cacheItems())
+                new SettingGroup("security", "settings.group.security", securityItems())
         );
 
         AppProperties.LlmConfig llm = props.llmSafe();
@@ -978,15 +974,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
         this.crossEncoder = crossEncoder;
     }
 
-    /** Only rerank-enabled remains read-only here — it's an {@code @ConditionalOnProperty} bean that
-     *  can't be hot-swapped (topK / multiquery / hybrid moved to the hot group). */
-    private List<SettingItem> fixedSearchItems() {
-        return List.of(
-                readOnly("settings.item.rerank-enabled", Boolean.toString(props.searchRerankEnabled()), null,
-                        "settings.desc.rerank-enabled")
-        );
-    }
-
     /** Chunking + indexing concurrency: hot-editable but they apply on the NEXT indexing / ↺ re-index,
      *  not the next search (existing chunks are not re-split), hence a distinct group + note. */
     private List<SettingItem> indexingItems() {
@@ -997,18 +984,8 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
 
     /** PPTX/DOCX conversion knobs — apply on the next upload; already-converted documents are untouched. */
     private List<SettingItem> conversionItems() {
-        List<SettingItem> items = new ArrayList<>(CONVERSION_HOT_SPECS.size() + 4);
+        List<SettingItem> items = new ArrayList<>(CONVERSION_HOT_SPECS.size());
         for (Spec s : CONVERSION_HOT_SPECS) items.add(editableItem(s.key()));
-        // 조회 전용 — 이미지 설명·OCR·EMF/WMF 는 빈 자체를 켜고 끄는 값(@ConditionalOnProperty)이라 고치는 자리가 「기동 설정」 카드다
-        AppProperties.ImageDescriptionProperties image = props.imageDescriptionSafe();
-        items.add(readOnly("settings.item.image-description-enabled", Boolean.toString(image.enabled()), null,
-                "settings.desc.image-description-enabled"));
-        items.add(readOnly("settings.item.image-ocr-enabled", Boolean.toString(image.ocrEnabled()), null,
-                "settings.desc.image-ocr-enabled"));
-        items.add(readOnly("settings.item.docx-emf-convert", Boolean.toString(image.docxEmfConvert()), null,
-                "settings.desc.docx-emf-convert"));
-        items.add(readOnly("settings.item.docx-wmf-convert", Boolean.toString(image.docxWmfConvert()), null,
-                "settings.desc.docx-wmf-convert"));
         return items;
     }
 
@@ -1025,74 +1002,15 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
      *  (§6.26 A6); only each provider bean's defaultOptions still needs a restart, and that is just
      *  the fallback for callers that attach no options of their own. */
     private List<SettingItem> llmHotItems() {
-        List<SettingItem> items = new ArrayList<>(LLM_HOT_SPECS.size() + 1);
+        List<SettingItem> items = new ArrayList<>(LLM_HOT_SPECS.size());
         for (Spec s : LLM_HOT_SPECS) items.add(editableItem(s.key()));
-        // Tool 선택은 기동 때 굳는다(ToolPlanService 가 받는 app.agent.enabled) — 고치는 자리는 「기동 설정」 카드
-        items.add(readOnly("settings.item.agent-enabled", Boolean.toString(envBool("app.agent.enabled", false)), null,
-                "settings.desc.agent-enabled"));
         return items;
     }
 
-    /**
-     * LLM·임베딩·리랭커 서버와의 연결 — 전부 기동 때 클라이언트·게이트·검증에 굳는 값이라 조회 전용이다. 소비자와 같은 접근자에서 읽는다
-     * ({@code llmSafe()} · {@code embeddingSafe()} · {@code rerankerSafe()}).
-     */
-    private List<SettingItem> connectionItems() {
-        AppProperties.LlmConfig llm = props.llmSafe();
-        AppProperties.RerankerConfig reranker = props.rerankerSafe();
-        return List.of(
-                readOnly("settings.item.llm-connect-timeout", llm.connectTimeoutSeconds() + "s", null,
-                        "settings.desc.llm-connect-timeout"),
-                readOnly("settings.item.llm-read-timeout", llm.readTimeoutSeconds() + "s", null,
-                        "settings.desc.llm-read-timeout"),
-                readOnly("settings.item.llm-default-provider-concurrency", Integer.toString(llm.defaultProviderConcurrency()),
-                        null, "settings.desc.llm-default-provider-concurrency"),
-                readOnly("settings.item.embed-usage-fallback",
-                        Boolean.toString(props.embeddingSafe().usageFallbackEnabled() == null
-                                || props.embeddingSafe().usageFallbackEnabled()), null,
-                        "settings.desc.embed-usage-fallback"),
-                readOnly("settings.item.rerank-max-concurrent",
-                        reranker == null || reranker.maxConcurrent() == null ? "2" : Integer.toString(reranker.maxConcurrent()),
-                        null, "settings.desc.rerank-max-concurrent"),
-                // 키 둘은 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS) — 이 카드 자체도 관리자 전용(ADMIN_ONLY_GROUPS)
-                readOnly("settings.item.embed-api-key", maskSecret(envString("app.embedding.api-key", null)), null,
-                        "settings.desc.embed-api-key"),
-                readOnly("settings.item.rerank-api-key", maskSecret(envString("app.reranker.api-key", null)), null,
-                        "settings.desc.rerank-api-key"),
-                readOnly("settings.item.sqlite-vec-entrypoint", envString("app.vectorstore.sqlite-vec.entrypoint", "(자동)"), null,
-                        "settings.desc.sqlite-vec-entrypoint"),
-                readOnly("settings.item.chroma-host", envString("spring.ai.vectorstore.chroma.client.host", "http://localhost"),
-                        null, "settings.desc.chroma-host"),
-                readOnly("settings.item.chroma-port", envString("spring.ai.vectorstore.chroma.client.port", "8001"), null,
-                        "settings.desc.chroma-port"));
-    }
-
-    /**
-     * 요청 제한(고칠 수 있다 — 다음 요청부터)과 인증·접속 경로·MCP(보안 체인이 기동 때 굳히는 값이라 여기서는 조회 전용 — 고치는 자리는
-     * 「기동 설정」 카드). <b>비밀은 보이지 않는다</b>: MCP API 키는 가린 값만 보인다. 인증 셋은 {@code authSafe()}(모드 정규화 뒤의 값),
-     * 나머지는 보안 설정이 읽는 그 속성이다.
-     */
+    /** 요청 제한 — 다음 요청부터. 인증 · 접속 경로 · MCP 는 기동 때 굳어 이 카드 아래의 기동 설정 묶음에 있다({@code SettingGroup.bootSection()}). */
     private List<SettingItem> securityItems() {
-        AppProperties.AuthConfig auth = props.authSafe();
-        List<SettingItem> items = new ArrayList<>(SECURITY_HOT_SPECS.size() + 8);
+        List<SettingItem> items = new ArrayList<>(SECURITY_HOT_SPECS.size());
         for (Spec s : SECURITY_HOT_SPECS) items.add(editableItem(s.key()));
-        items.addAll(List.of(
-                readOnly("settings.item.auth-enabled", Boolean.toString(auth.enabled()), null, "settings.desc.auth-enabled"),
-                readOnly("settings.item.auth-management-only", Boolean.toString(auth.managementOnly()), null,
-                        "settings.desc.auth-management-only"),
-                readOnly("settings.item.auth-guest-identity", auth.guestIdentity(), null, "settings.desc.auth-guest-identity"),
-                readOnly("settings.item.trust-forwarded-for", Boolean.toString(envBool("app.trust-forwarded-for", false)), null,
-                        "settings.desc.trust-forwarded-for"),
-                readOnly("settings.item.secure-cookie",
-                        com.example.ragagent.web.AutoSecureCookieProcessor.parse(envString("app.session-cookie-secure", "auto"))
-                                .name().toLowerCase(java.util.Locale.ROOT), null,
-                        "settings.desc.secure-cookie"),
-                readOnly("settings.item.mcp-server-enabled", Boolean.toString(envBool("spring.ai.mcp.server.enabled", false)),
-                        null, "settings.desc.mcp-server-enabled"),
-                readOnly("settings.item.mcp-read-api-key", maskSecret(envString("app.mcp.read-api-key", null)), null,
-                        "settings.desc.mcp-read-api-key"),
-                readOnly("settings.item.mcp-admin-api-key", maskSecret(envString("app.mcp.admin-api-key", null)), null,
-                        "settings.desc.mcp-admin-api-key")));
         return items;
     }
 
@@ -1108,15 +1026,12 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
     }
 
     /**
-     * 운영 카드 — 고칠 수 있는 줄(로그 수준 · DB 백업 켜기 · 남길 개수 · 문서 백업 보관 일수·용량 · 저장 상한 · 감사 로그)과 조회 전용(백업 시각 —
-     * 고치는 자리는 「기동 설정」 카드 · 문서 저장 사용량 · 런처 연동)이 한 카드에 섞인다. 감사 로그 파일의 크기·보관은 화면에 두지 않는다.
+     * 운영 카드 — 고칠 수 있는 줄(로그 수준 · DB 백업 켜기 · 남길 개수 · 문서 백업 보관 일수·용량 · 저장 상한 · 감사 로그)과 조회 전용(문서 저장 사용량 ·
+     * 런처 연동)이 한 카드에 섞인다. 백업 시각과 시간대는 이 카드 아래의 기동 설정 묶음에 있다. 감사 로그 파일의 크기·보관은 화면에 두지 않는다.
      */
     private List<SettingItem> operationsItems() {
         List<SettingItem> items = new ArrayList<>(OPERATIONS_HOT_SPECS.size() + 10);
         for (Spec s : OPERATIONS_HOT_SPECS) items.add(editableItem(s.key()));
-        String zone = envString("app.time-zone", "Asia/Seoul");
-        items.add(readOnly("settings.item.db-backup-cron",
-                envString("app.backup.cron", "0 30 3 * * *") + " (" + zone + ")", null, "settings.desc.db-backup-cron"));
         items.add(storageUsedItem());
         // app-launcher 연동 — 새 버전 확인·적용은 런처가 한다(app-launcher-integration 의 LauncherClient). 토큰은 앞뒤 3글자만, 관리자에게만(SettingsView.ADMIN_ONLY_ITEMS)
         items.add(readOnly("settings.item.launcher-enabled", Boolean.toString(envBool("app-launcher.enabled", true)), null,
@@ -1304,17 +1219,6 @@ public class SettingsService implements AppProperties.OverrideSource, Environmen
                         StorageQuotaService.formatBytes(limit), Math.round(used * 100.0 / limit))
                 : StorageQuotaService.formatBytes(used);
         return readOnly("settings.item.storage-used", usage, null, "settings.tooltip.storage-used");
-    }
-
-    private List<SettingItem> cacheItems() {
-        return List.of(
-                readOnly("settings.item.query-embed-cache-enabled",
-                        Boolean.toString(props.searchQueryEmbedCacheEnabledSafe()), null),
-                readOnly("settings.item.query-embed-cache-max-size",
-                        Integer.toString(props.searchQueryEmbedCacheMaxSizeSafe()), null),
-                readOnly("settings.item.query-embed-cache-ttl",
-                        Integer.toString(props.searchQueryEmbedCacheTtlSecondsSafe()), null)
-        );
     }
 
     private static SettingItem readOnly(String labelKey, String value, String note) {

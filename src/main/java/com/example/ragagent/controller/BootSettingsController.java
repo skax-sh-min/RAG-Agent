@@ -21,13 +21,13 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
- * 설정 화면의 「기동 설정」 카드 — FIRST_RUN_SETUP_DESIGN §7. 전부 {@code /admin/**}(관리자 전용).
+ * 설정 화면의 기동 설정 — FIRST_RUN_SETUP_DESIGN §7. 카드 하나로 모으지 않고 그 값이 속한 카드마다 묶음 하나씩 놓는다. 전부 {@code /admin/**}(관리자 전용).
  *
  * <ul>
- *   <li>{@code GET /admin/boot-settings} — 카드 조각</li>
+ *   <li>{@code GET /admin/boot-settings?section=} — 묶음 하나({@code BootSettingCatalog.GROUPS})</li>
+ *   <li>{@code GET /admin/boot-settings/restart-bar} — 화면 위의 "재시작하면 반영되는 변경 N개". 저장·지우기의 응답에도 함께 실린다(oob)</li>
  *   <li>{@code POST /admin/boot-settings/save} — 한 줄 저장(검증 · 접속 방식 규칙 D2 · 감사 로그에는 키 이름만)</li>
  *   <li>{@code POST /admin/boot-settings/reset} — 화면 값 지우기(기본값·환경변수로 돌아간다)</li>
  *   <li>{@code POST /admin/boot/restart} — {@link AppRestarter}</li>
@@ -66,8 +66,16 @@ public class BootSettingsController {
     }
 
     @GetMapping("/admin/boot-settings")
-    public String card(Model model) {
-        return render(model, null, null);
+    public String section(@RequestParam String section, Model model) {
+        if (!BootSettingCatalog.GROUPS.contains(section)) throw new IllegalArgumentException("없는 묶음입니다: " + section);
+        fill(model, section, null, null);
+        return "fragments/boot-settings :: section";
+    }
+
+    @GetMapping("/admin/boot-settings/restart-bar")
+    public String restartBar(Model model) {
+        bar(model, sources.rows());
+        return "fragments/boot-settings :: bar";
     }
 
     @PostMapping("/admin/boot-settings/save")
@@ -174,17 +182,35 @@ public class BootSettingsController {
         if (r != null) r.invalidate();
     }
 
+    /** 저장·지우기의 응답 — 그 줄이 든 묶음과 재시작 막대. */
     private String render(Model model, String focus, String errorKey) {
-        List<BootSettingSources.Row> rows = sources.rows();
-        Map<String, List<BootSettingSources.Row>> groups = new LinkedHashMap<>();
-        for (String g : BootSettingCatalog.GROUPS) {
-            groups.put(g, rows.stream().filter(r -> Objects.equals(r.setting().group(), g)).toList());
-        }
-        model.addAttribute("bootGroups", groups);
-        model.addAttribute("bootPending", rows.stream().filter(BootSettingSources.Row::pending).count());
-        model.addAttribute("restartMethod", restarter.available().name());
+        fill(model, BootSettingCatalog.find(focus).map(BootSetting::group).orElse(BootSettingCatalog.GROUPS.getFirst()), focus, errorKey);
+        return "fragments/boot-settings :: saved";
+    }
+
+    private void fill(Model model, String section, String focus, String errorKey) {
+        List<BootSettingSources.Row> all = sources.rows();
+        List<BootSettingSources.Row> rows = all.stream().filter(r -> r.setting().group().equals(section)).filter(r -> relevant(r, all)).toList();
+        model.addAttribute("bootSection", section);
+        model.addAttribute("bootRows", rows.stream().filter(r -> !BootSettingCatalog.advanced(r.setting().name())).toList());
+        model.addAttribute("bootAdvanced", rows.stream().filter(r -> BootSettingCatalog.advanced(r.setting().name())).toList());
+        model.addAttribute("bootAdvancedOpen", focus != null && BootSettingCatalog.advanced(focus)
+                || rows.stream().anyMatch(r -> r.pending() && BootSettingCatalog.advanced(r.setting().name())));
+        model.addAttribute("bootShownAbove", rows.stream().map(r -> r.setting().name()).filter(BootSettingCatalog::shownAbove).toList());
         model.addAttribute("bootFocus", focus);
         model.addAttribute("bootError", errorKey);
-        return "fragments/boot-settings :: card";
+        bar(model, all);
+    }
+
+    /** 다른 값에 기대는 줄은 그 값일 때만 — 저장해 두고 재시작을 기다리는 값으로 본다. 바꿔 둔 줄은 감추지 않는다. */
+    private static boolean relevant(BootSettingSources.Row row, List<BootSettingSources.Row> all) {
+        return row.pending() || BootSettingCatalog.onlyWhen(row.setting().name()).map(need -> all.stream()
+                .filter(r -> r.setting().name().equals(need.getKey())).map(r -> r.stored() != null && !r.locked() ? r.stored() : r.effective())
+                .anyMatch(need.getValue()::equalsIgnoreCase)).orElse(true);
+    }
+
+    private void bar(Model model, List<BootSettingSources.Row> rows) {
+        model.addAttribute("bootPending", rows.stream().filter(BootSettingSources.Row::pending).count());
+        model.addAttribute("restartMethod", restarter.available().name());
     }
 }

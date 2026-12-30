@@ -37,15 +37,13 @@ public record SettingsView(
      * {@link #forViewer(boolean)} 로 <b>모델에서 뺀다</b> — 그래야 HTML 에도 실리지 않는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_GROUPS =
-            java.util.Set.of("indexing", "conversion", "operations", "connection", "security");
+            java.util.Set.of("indexing", "conversion", "operations", "security");
 
     /**
-     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(외부 서버 연결 · 보안·접속 · 운영)에 있지만
+     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(운영)에 있지만
      * 그 그룹이 바뀌어도 새지 않게 줄 단위로도 적는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_ITEMS = java.util.Set.of(
-            "settings.item.embed-api-key", "settings.item.rerank-api-key",
-            "settings.item.mcp-read-api-key", "settings.item.mcp-admin-api-key",
             "settings.item.launcher-token");
 
     /** 보는 사람에게 맞춘 화면 — 관리자면 그대로, 아니면 {@link #ADMIN_ONLY_GROUPS} 와 {@link #ADMIN_ONLY_ITEMS} 를 뺀 사본. */
@@ -67,11 +65,6 @@ public record SettingsView(
     /** 편집할 수 있는 항목이 하나라도 있는 그룹 — 화면에서 생각 수준 카드보다 앞에 온다. 순서는 {@link #groups()} 그대로. */
     public List<SettingGroup> editableGroups() {
         return groups.stream().filter(SettingGroup::editable).toList();
-    }
-
-    /** 조회 전용 그룹(재기동 필요 등) — 화면 맨 뒤. */
-    public List<SettingGroup> readOnlyGroups() {
-        return groups.stream().filter(g -> !g.editable()).toList();
     }
 
     /**
@@ -309,6 +302,16 @@ public record SettingsView(
     public record SettingGroup(String id, String title, List<SettingItem> items, String note) {
         public SettingGroup(String id, String title, List<SettingItem> items) {
             this(id, title, items, null);
+        }
+
+        /** 이 카드 아래에 놓을 기동 설정 묶음({@code BootSettingCatalog.GROUPS}) — 없으면 {@code null}. */
+        public String bootSection() {
+            return switch (id) {
+                case "llm_hot" -> "llm";
+                case "search_hot" -> "search";
+                case "conversion", "operations", "security" -> id;
+                default -> null;
+            };
         }
 
         /** 편집할 수 있는 항목이 하나라도 있는가 — 검색 튜닝처럼 조회 전용 항목(리랭크)이 섞여 있어도 편집 그룹이다. */

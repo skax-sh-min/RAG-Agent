@@ -33,8 +33,8 @@
 
     <!-- ── 준비 상태 — FIRST_RUN_SETUP_DESIGN §6.5 ①, 실제 관리자에게만(GET /admin/readiness 가 카드로 바꾼다) ── -->
     <div th:if="${viewerAdmin}" id="readiness-card" hx-get="/admin/readiness" hx-trigger="load" hx-swap="outerHTML"></div>
-    <!-- ── 기동 설정 — FIRST_RUN_SETUP_DESIGN §7, 실제 관리자에게만(GET /admin/boot-settings) ── -->
-    <div th:if="${viewerAdmin}" id="boot-settings-card" hx-get="/admin/boot-settings" hx-trigger="load" hx-swap="outerHTML"></div>
+    <!--/* ── 재시작을 기다리는 변경 — 기동 설정은 카드마다 묶음으로 놓이고(FIRST_RUN_SETUP_DESIGN §7) 다시 시작은 여기 한 곳에서 한다. 실제 관리자에게만 */-->
+    <div th:if="${viewerAdmin}" id="boot-restart" hx-get="/admin/boot-settings/restart-bar" hx-trigger="load" hx-swap="outerHTML"></div>
 
     <!-- ── 화면 표시 — 이 브라우저에만 저장되고 누구나 바꾼다(아래 서버 설정과 달리 관리자 권한과 무관하다).
          적용·저장은 base.html 의 setChatFontSize(), 단계별 크기는 app.css '채팅 글자 크기'. ─────────────── -->
@@ -142,6 +142,7 @@
         </div>
         <div class="card-body p-0">
             <div th:replace="~{fragments/settings-providers :: providers(${settings.providers}, null)}"></div>
+            <div th:if="${viewerAdmin}" class="border-top px-3" hx-get="/admin/boot-settings?section=providers" hx-trigger="load" hx-swap="innerHTML"></div>
             <!--/* 임베딩·리랭커 — LLM 라우터 밖의 서버. 위 프로바이더 표와 같은 모양(table-sm · 연한 머리글 · 같은 글자 크기)으로
                  바로 아래에 둔다. 주소가 여럿이면(A,B) 주소마다 한 줄에 접속 상태 배지가 붙고, 배지는 GET /settings/llm-status 가
                  id(embed-status-N · rerank-status-N)로 채운다. 주소 칸을 넓게, 기타 칸을 좁게. */-->
@@ -168,8 +169,8 @@
                                 <span th:replace="~{fragments/settings-providers :: auxStatus('embed-status-' + ${iter.index}, ${e.connection}, false)}"></span>
                             </div>
                         </td>
-                        <td class="pe-3"><span class="text-secondary" th:text="#{settings.item.embedding-dimensions}">Embedding dimensions</span>:
-                            <span th:text="${settings.embeddingDimensions}">1024</span></td>
+                        <td class="pe-3"><th:block th:unless="${viewerAdmin}"><span class="text-secondary" th:text="#{settings.item.embedding-dimensions}">Embedding dimensions</span>:
+                            <span th:text="${settings.embeddingDimensions}">1024</span></th:block></td>
                     </tr>
                     <tr>
                         <td class="ps-3 text-center" th:text="#{settings.endpoint.type.reranker}">Reranker</td>
@@ -185,8 +186,10 @@
                     </tbody>
                 </table>
             </div>
+            <div th:if="${viewerAdmin}" class="border-top px-3" hx-get="/admin/boot-settings?section=embedding" hx-trigger="load" hx-swap="innerHTML"></div>
         </div>
-        <div class="card-footer small">
+        <!--/* 관리자는 위 묶음에서 보고 고친다 */-->
+        <div th:unless="${viewerAdmin}" class="card-footer small">
             <div class="row g-2">
                 <div class="col-12 col-md-4">
                     <span class="text-secondary" th:text="#{settings.item.default-routing-mode}">Routing mode</span>:
@@ -194,6 +197,15 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!--/* ── 벡터 DB — 관리자에게만. 기본은 앱에 든 sqlite-vec, 고르면 Chroma. 다른 저장소가 생기면 선택지와 그 저장소의 줄을 여기 더한다 ── */-->
+    <div th:if="${viewerAdmin}" id="vector-db-card" class="card mb-4">
+        <div class="card-header">
+            <span class="fw-semibold" th:text="#{settings.vector-db.title}">Vector DB</span>
+            <span class="ms-2 small text-muted" th:text="#{settings.vector-db.hint}">Where the vectors live</span>
+        </div>
+        <div class="card-body py-0 px-3" hx-get="/admin/boot-settings?section=vectorstore" hx-trigger="load" hx-swap="innerHTML"></div>
     </div>
 
     <!-- ── 편집 가능한 그룹 — LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹 (SettingsService.buildView() 의 순서) ── -->
@@ -216,11 +228,6 @@
             <span class="text-secondary small" th:text="#{settings.thinking.loading}">Loading…</span>
         </div>
     </div>
-
-    <!-- ── 조회 전용 그룹 — 맨 뒤 ─────────────────────────────────────────── -->
-    <th:block th:each="group : ${settings.readOnlyGroups()}">
-        <div th:replace="~{fragments/settings-group :: group(${group})}"></div>
-    </th:block>
 
     <!--/* ── 앱 관리 (app-launcher) — 실제 관리자에게만(viewerAdmin: isAdmin 은 정식 인증에서 누구에게나 참이다).
          업데이트 확인과 이 앱의 재시작을 런처에 요청한다. 브라우저는 이 앱의 /admin/update/** 만 부르고 런처 토큰은 나가지 않는다.

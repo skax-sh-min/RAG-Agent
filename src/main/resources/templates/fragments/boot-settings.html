@@ -2,86 +2,95 @@
 <html xmlns:th="http://www.thymeleaf.org" lang="ko">
 <body>
 
-<!--/* 「기동 설정」 카드 — FIRST_RUN_SETUP_DESIGN §7. 관리자 전용(GET /admin/boot-settings). 저장한 값은 다시 시작해야 반영된다.
-       줄마다: 지금 쓰는 값 · 출처(🔒 환경변수 / 화면 / 기본값) · 저장된 값 · 고치기 · 지우기. 다시 시작 버튼은 settings.html 의 스크립트가 받는다
-       ([data-boot-restart]). */-->
-<div th:fragment="card" id="boot-settings-card" class="card mb-4">
-    <div class="card-header d-flex align-items-center gap-2">
-        <span class="fw-semibold" th:text="#{boot.title}">기동 설정</span>
-        <span class="small text-muted" th:text="#{boot.subtitle}">저장하면 다시 시작한 뒤 반영됩니다</span>
+<!--/* 기동 설정 — FIRST_RUN_SETUP_DESIGN §7. 관리자 전용(GET /admin/boot-settings?section=). 값이 속한 카드마다 묶음 하나씩 놓인다.
+       저장한 값은 다시 시작해야 반영된다. 줄마다: 지금 쓰는 값 · 출처(🔒 환경변수 / 화면 / 기본값) · 저장된 값, [고치기]를 눌러야 입력칸이 열린다. */-->
+<div th:fragment="section" th:id="${'boot-section-' + bootSection}" class="boot-section small">
+    <div class="d-flex align-items-baseline flex-wrap gap-2 pt-2">
+        <span class="fw-semibold" th:text="#{${'boot.group.' + bootSection}}">묶음</span>
+        <span class="text-muted" th:text="#{boot.subtitle}">저장하면 다시 시작한 뒤 반영됩니다</span>
     </div>
-    <div class="card-body">
-        <div th:if="${bootPending > 0}" id="boot-restart-bar"
-             class="alert alert-info py-2 small d-flex align-items-center gap-2 mb-3">
-            <span th:text="#{boot.pending(${bootPending})}">재시작하면 반영되는 변경 1개</span>
-            <!--/* 런처가 다시 띄울 때의 진행(기다리는 사유 등) — 취소 버튼이 있는 「앱 관리」 카드로 간다 */-->
-            <a id="boot-restart-note" href="#app-manage-card" class="d-none"></a>
-            <button th:if="${restartMethod != 'MANUAL'}" type="button" class="btn btn-sm btn-primary ms-auto"
-                    data-boot-restart th:text="#{boot.restart}">다시 시작</button>
-            <span th:if="${restartMethod == 'MANUAL'}" class="ms-auto text-muted" th:text="#{boot.restart.manual}">앱을 직접 다시 시작하세요</span>
-        </div>
-        <div th:if="${bootError != null}" class="alert alert-danger py-2 small mb-3" id="boot-error">
-            <code th:text="${bootFocus}">NAME</code>:
-            <span th:text="#{${bootError}}">저장하지 못했습니다</span>
-            <span th:if="${bootErrorDetail != null}" th:text="'— ' + ${bootErrorDetail}"></span>
-        </div>
-        <th:block th:each="g : ${bootGroups}">
-            <div class="small fw-semibold text-muted mt-2 mb-1" th:text="#{${'boot.group.' + g.key}}">보안</div>
-            <table class="table table-sm align-middle small mb-2">
-                <tbody>
-                <tr th:each="r : ${g.value}" th:id="${'boot-row-' + r.setting().name()}"
-                    th:classappend="${r.pending()} ? 'table-info'">
-                    <td style="width:16rem">
-                        <div th:text="#{${r.setting().labelKey()}}">접속 방식</div>
-                        <code class="text-muted" th:text="${r.setting().name()}">AUTH_ENABLED</code>
-                        <i class="bi bi-info-circle ms-1 text-muted" data-bs-toggle="tooltip"
-                           th:title="#{${r.setting().descKey()}}"></i>
-                    </td>
-                    <td style="width:16rem">
-                        <span th:text="${r.effective() == null or r.effective().isBlank()} ? #{boot.value.empty} : ${r.effective()}">값</span>
-                        <span th:switch="${r.source().name()}" class="ms-1">
-                            <span th:case="'ENV'" class="badge text-bg-secondary" th:text="#{boot.source.ENV}">🔒 환경변수</span>
-                            <span th:case="'SCREEN'" class="badge text-bg-primary" th:text="#{boot.source.SCREEN}">화면</span>
-                            <span th:case="*" class="badge text-bg-light" th:text="#{boot.source.DEFAULT}">기본값</span>
-                        </span>
-                        <div th:if="${r.locked() and r.stored() != null}" class="text-warning" th:text="#{boot.shadowed}">가려짐 — 환경변수가 우선</div>
-                        <div th:if="${r.pending()}" class="text-primary"
-                             th:text="${r.stored() == null} ? #{boot.pending.cleared} : #{boot.pending.value(${r.stored()})}">재시작 후 반영</div>
-                    </td>
-                    <td>
-                        <div th:if="${r.locked()}" class="text-muted" th:text="#{boot.locked(${r.setting().name()})}">환경변수로 정해짐</div>
-                        <form th:unless="${r.locked()}" class="d-flex flex-wrap gap-1 align-items-center"
-                              hx-post="/admin/boot-settings/save" hx-target="#boot-settings-card" hx-swap="outerHTML">
-                            <input type="hidden" name="name" th:value="${r.setting().name()}"/>
-                            <select th:if="${!r.setting().choices().isEmpty()}" name="value" class="form-select form-select-sm w-auto">
-                                <option th:each="c : ${r.setting().choices()}" th:value="${c}" th:text="${c}"
-                                        th:selected="${c == (r.stored() != null ? r.stored() : r.effective())}">c</option>
-                            </select>
-                            <input th:if="${r.setting().choices().isEmpty() and !r.setting().secret()}" name="value" class="form-control form-control-sm"
-                                   style="max-width:22rem" th:value="${r.stored() != null ? r.stored() : r.effective()}"/>
-                            <!--/* 비밀 값은 다시 보이지 않는다(D1) — 새 값을 넣을 때만 */-->
-                            <input th:if="${r.setting().secret()}" type="password" name="value" class="form-control form-control-sm"
-                                   style="max-width:22rem" autocomplete="new-password" th:placeholder="#{boot.secret.placeholder}"/>
-                            <th:block th:if="${r.setting().name() == 'AUTH_ENABLED' or r.setting().name() == 'AUTH_MANAGEMENT_ONLY'}">
-                                <label class="form-check-label small ms-1">
-                                    <input type="checkbox" class="form-check-input" name="confirmNoLogin" value="true"/>
-                                    <span th:text="#{boot.auth.confirm-no-login}">로그인 없음의 위험을 알고 있습니다</span>
-                                </label>
-                                <input type="password" name="adminPassword" class="form-control form-control-sm" style="max-width:12rem"
-                                       autocomplete="current-password" th:placeholder="#{boot.auth.admin-password}"/>
-                            </th:block>
-                            <button type="submit" class="btn btn-sm btn-outline-primary" th:text="#{boot.save}">저장</button>
-                        </form>
-                        <form th:if="${!r.locked() and r.stored() != null}" class="d-inline"
-                              hx-post="/admin/boot-settings/reset" hx-target="#boot-settings-card" hx-swap="outerHTML">
-                            <input type="hidden" name="name" th:value="${r.setting().name()}"/>
-                            <button type="submit" class="btn btn-sm btn-link px-0" th:text="#{boot.reset}">화면 값 지우기</button>
-                        </form>
-                    </td>
-                </tr>
-                </tbody>
-            </table>
-        </th:block>
+    <div th:if="${bootError != null}" class="alert alert-danger py-2 my-2" id="boot-error">
+        <code th:text="${bootFocus}">NAME</code>:
+        <span th:text="#{${bootError}}">저장하지 못했습니다</span>
+        <span th:if="${bootErrorDetail != null}" th:text="'— ' + ${bootErrorDetail}"></span>
+    </div>
+    <th:block th:each="r : ${bootRows}"><div th:replace="~{fragments/boot-settings :: row(${r})}"></div></th:block>
+    <details th:unless="${bootAdvanced.isEmpty()}" th:open="${bootAdvancedOpen}" class="py-1">
+        <summary class="text-secondary" th:text="#{boot.advanced(${bootAdvanced.size()})}">고급</summary>
+        <th:block th:each="r : ${bootAdvanced}"><div th:replace="~{fragments/boot-settings :: row(${r})}"></div></th:block>
+    </details>
+</div>
+
+<div th:fragment="row(r)" th:id="${'boot-row-' + r.setting().name()}" class="row g-2 align-items-center py-1 border-bottom"
+     th:classappend="${r.pending()} ? 'bg-info-subtle'"
+     th:with="name=${r.setting().name()},failed=${bootError != null and bootFocus == r.setting().name()}">
+    <div class="col-12 col-md-4">
+        <span class="fw-semibold" th:text="#{${r.setting().labelKey()}}">접속 방식</span>
+        <i class="bi bi-info-circle ms-1 text-muted" data-bs-toggle="tooltip" data-bs-custom-class="tooltip-wide" th:title="#{${r.setting().descKey()}}"></i>
+        <code class="d-block text-muted" th:text="${name}">AUTH_ENABLED</code>
+    </div>
+    <div class="col-12 col-md text-break">
+        <span th:unless="${bootShownAbove.contains(name)}"
+              th:text="${r.effective() == null or r.effective().isBlank()} ? #{boot.value.empty} : (${#messages.msgOrNull('boot.choice.' + name + '.' + r.effective())} ?: ${r.effective()})">값</span>
+        <span th:switch="${r.source().name()}" class="ms-1">
+            <span th:case="'ENV'" class="badge text-bg-secondary" data-bs-toggle="tooltip" th:title="#{boot.locked(${name})}" th:text="#{boot.source.ENV}">🔒 환경변수</span>
+            <span th:case="'SCREEN'" class="badge text-bg-primary" th:text="#{boot.source.SCREEN}">화면</span>
+            <span th:case="*" class="badge text-bg-light" th:text="#{boot.source.DEFAULT}">기본값</span>
+        </span>
+        <div th:if="${r.locked() and r.stored() != null}" class="text-warning" th:text="#{boot.shadowed}">가려짐 — 환경변수가 우선</div>
+        <div th:if="${r.pending()}" class="text-primary"
+             th:text="${r.stored() == null} ? #{boot.pending.cleared} : #{boot.pending.value(${r.stored()})}">재시작 후 반영</div>
+    </div>
+    <div th:unless="${r.locked()}" class="col-auto text-nowrap">
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0" data-bs-toggle="collapse" th:attr="data-bs-target='#boot-edit-' + ${name},aria-expanded=${failed}"
+                th:text="#{boot.edit}">고치기</button>
+        <form th:if="${r.stored() != null}" class="d-inline" hx-post="/admin/boot-settings/reset" hx-target="closest .boot-section" hx-swap="outerHTML">
+            <input type="hidden" name="name" th:value="${name}"/>
+            <button type="submit" class="btn btn-sm btn-link px-1 py-0" th:text="#{boot.reset}">화면 값 지우기</button>
+        </form>
+    </div>
+    <div th:unless="${r.locked()}" class="col-12 collapse" th:classappend="${failed} ? 'show'" th:id="${'boot-edit-' + name}">
+        <form class="d-flex flex-wrap gap-2 align-items-center pb-1"
+              hx-post="/admin/boot-settings/save" hx-target="closest .boot-section" hx-swap="outerHTML"
+              th:attr="hx-confirm=${name == 'VECTORSTORE_TYPE'} ? #{boot.confirm.vectorstore} : null">
+            <input type="hidden" name="name" th:value="${name}"/>
+            <select th:if="${!r.setting().choices().isEmpty()}" name="value" class="form-select form-select-sm w-auto" th:aria-label="#{${r.setting().labelKey()}}">
+                <option th:each="c : ${r.setting().choices()}" th:value="${c}" th:text="${#messages.msgOrNull('boot.choice.' + name + '.' + c)} ?: ${c}"
+                        th:selected="${c == (r.stored() != null ? r.stored() : r.effective())}">c</option>
+            </select>
+            <input th:if="${r.setting().choices().isEmpty() and !r.setting().secret()}" name="value" class="form-control form-control-sm"
+                   style="max-width:28rem" th:value="${r.stored() != null ? r.stored() : r.effective()}" th:aria-label="#{${r.setting().labelKey()}}"/>
+            <!--/* 비밀 값은 다시 보이지 않는다(D1) — 새 값을 넣을 때만 */-->
+            <input th:if="${r.setting().secret()}" type="password" name="value" class="form-control form-control-sm"
+                   style="max-width:28rem" autocomplete="new-password" th:placeholder="#{boot.secret.placeholder}" th:aria-label="#{${r.setting().labelKey()}}"/>
+            <th:block th:if="${name == 'AUTH_ENABLED' or name == 'AUTH_MANAGEMENT_ONLY'}">
+                <label class="form-check-label">
+                    <input type="checkbox" class="form-check-input" name="confirmNoLogin" value="true"/>
+                    <span th:text="#{boot.auth.confirm-no-login}">로그인 없음의 위험을 알고 있습니다</span>
+                </label>
+                <input type="password" name="adminPassword" class="form-control form-control-sm" style="max-width:12rem"
+                       autocomplete="current-password" th:placeholder="#{boot.auth.admin-password}" th:aria-label="#{boot.auth.admin-password}"/>
+            </th:block>
+            <button type="submit" class="btn btn-sm btn-primary" th:text="#{boot.save}">저장</button>
+        </form>
+    </div>
+</div>
+
+<!--/* 저장·지우기의 응답 — 묶음은 제자리에, 재시작 막대는 화면 위에(oob) */-->
+<th:block th:fragment="saved">
+    <div th:replace="~{fragments/boot-settings :: section}"></div>
+    <div th:replace="~{fragments/boot-settings :: bar}"></div>
+</th:block>
+
+<!--/* 다시 시작 버튼은 settings.html 의 스크립트가 받는다([data-boot-restart]) */-->
+<div th:fragment="bar" id="boot-restart" hx-swap-oob="true" class="sticky-top">
+    <div th:if="${bootPending > 0}" class="alert alert-info py-2 small d-flex align-items-center gap-2 mb-3 shadow-sm">
+        <span th:text="#{boot.pending(${bootPending})}">재시작하면 반영되는 변경 1개</span>
+        <!--/* 런처가 다시 띄울 때의 진행(기다리는 사유 등) — 취소 버튼이 있는 「앱 관리」 카드로 간다 */-->
+        <a id="boot-restart-note" href="#app-manage-card" class="d-none"></a>
+        <button th:if="${restartMethod != 'MANUAL'}" type="button" class="btn btn-sm btn-primary ms-auto"
+                data-boot-restart th:text="#{boot.restart}">다시 시작</button>
+        <span th:if="${restartMethod == 'MANUAL'}" class="ms-auto text-muted" th:text="#{boot.restart.manual}">앱을 직접 다시 시작하세요</span>
     </div>
 </div>
 
