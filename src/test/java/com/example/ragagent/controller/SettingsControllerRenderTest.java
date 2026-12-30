@@ -356,7 +356,8 @@ class SettingsControllerRenderTest {
         // 관리자 안내("관리자만 값을 변경할 수 있습니다")는 서버 설정에만 해당한다 — 화면 표시 카드보다 앞에 오면
         // 누구나 바꿀 수 있는 글자 크기까지 막힌 것처럼 읽힌다.
         assertThat(html).contains("alert alert-secondary");
-        assertThat(html.indexOf("id=\"display-settings\"")).isLessThan(html.indexOf("alert alert-secondary"));
+        String screen = html.substring(html.indexOf("id=\"pane-screen\""));
+        assertThat(screen.indexOf("id=\"display-settings\"")).isPositive().isLessThan(screen.indexOf("alert alert-secondary"));
     }
 
     @Test
@@ -553,6 +554,8 @@ class SettingsControllerRenderTest {
         for (String section : List.of("providers", "embedding", "vectorstore", "search", "conversion", "operations", "security")) {
             assertThat(forAdmin).as(section).containsOnlyOnce("/admin/boot-settings?section=" + section + "\"");
         }
+        assertThat(menusOf(forAdmin)).containsExactly("status", "llm", "vector", "search", "documents", "security", "operations", "screen");
+        assertThat(forAdmin).contains("data-first=\"status\"");
         assertThat(forAdmin).as("프로바이더 표의 API 키 칸은 관리자에게 보인다").contains(">API 키<");
 
         // 정식 인증(기본 스텁) 의 일반 사용자 — isAdmin 모델 값은 참이지만 실제 역할이 없다
@@ -560,6 +563,8 @@ class SettingsControllerRenderTest {
         String forUser = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(user)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(forUser).doesNotContain(adminOnly.toArray(String[]::new)).doesNotContain("/admin/boot-settings", "vector-db-card").contains("검색 튜닝");
+        assertThat(menusOf(forUser)).as("볼 것이 없는 메뉴는 나오지 않는다").containsExactly("status", "llm", "search", "screen");
+        assertThat(forUser).contains("data-first=\"llm\"");
         assertThat(forUser).as("키에 관한 칸은 관리자에게만").doesNotContain(">API 키<");
 
         // 관리 전용 모드의 비관리자
@@ -575,6 +580,13 @@ class SettingsControllerRenderTest {
         assertThat(plain).contains(adminOnly);
     }
 
+    /** 메뉴의 이름 — 메뉴마다 칸이 정확히 하나 있어야 한다. */
+    private static List<String> menusOf(String html) {
+        List<String> links = Pattern.compile("href=\"#pane-(\\w+)\" data-menu").matcher(html).results().map(m -> m.group(1)).toList();
+        assertThat(Pattern.compile("<section id=\"pane-(\\w+)\"").matcher(html).results().map(m -> m.group(1)).toList()).isEqualTo(links);
+        return links;
+    }
+
     private void stubMinimalView() {
         SettingItem hot = new SettingItem(SettingsKeys.SEARCH_RRF_K, "settings.item.rrf-k", "60",
                 "number", true, false, null, 1.0, 1000.0, 1.0);
@@ -585,7 +597,7 @@ class SettingsControllerRenderTest {
     }
 
     @Test
-    @DisplayName("GET /settings — 맨 아래 정보 카드: 버전·빌드 시각·라이선스는 누구나, 실행 환경(Java·Spring Boot)은 관리자에게만")
+    @DisplayName("GET /settings — 정보 카드: 버전·빌드 시각·라이선스는 누구나, 실행 환경(Java·Spring Boot)은 관리자에게만")
     void aboutCardShowsVersionToEveryoneAndRuntimeOnlyToAdmins() throws Exception {
         stubMinimalView();
         when(aboutService.info()).thenReturn(new com.example.ragagent.model.AboutInfo("RAG Agent", "0.5.5-SNAPSHOT",
@@ -602,7 +614,7 @@ class SettingsControllerRenderTest {
         assertThat(forAdmin).contains(">애플리케이션 버전<", ">빌드 일시<", ">라이선스<", ">저작권<");
         // 애플리케이션 이름과 버전은 한 칸 — 「애플리케이션 버전 : RAG Agent 0.5.5-SNAPSHOT」, 네 항목은 2 x 2(col-md-6)
         assertThat(forAdmin.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ")).contains("애플리케이션 버전 : RAG Agent 0.5.5-SNAPSHOT");
-        assertThat(forAdmin.substring(forAdmin.indexOf("id=\"about-card\"")).split("col-md-6", -1).length - 1).isEqualTo(4);
+        assertThat(forAdmin.substring(forAdmin.indexOf("id=\"about-card\""), forAdmin.indexOf("id=\"pane-llm\"")).split("col-md-6", -1).length - 1).isEqualTo(4);
         assertThat(forAdmin).contains("Java <span>21.0.5</span>", "Spring Boot <span>4.1.2</span>");
 
         when(props.authSafe()).thenReturn(new AppProperties.AuthConfig(false, true));

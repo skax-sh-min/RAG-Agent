@@ -318,14 +318,17 @@ class SettingsServiceTest {
 
     @Test
     @DisplayName("buildView — llm_hot/ui_hot/search_hot/indexing/conversion/operations/security 7그룹(기동 설정과 겹치는 조회 전용 그룹은 없다), 모든 핫 키가 편집 가능 항목으로 노출")
-    void buildView_structure() {
+    void buildView_structure() throws Exception {
         SettingsView view = service.buildView();
 
         assertThat(view.groups()).hasSize(7);
         // 화면 순서 — 편집 가능한 그룹(LLM 튜닝 → UI → 검색 튜닝 → 인덱싱/청킹), 그 뒤 조회 전용(템플릿이 사이에 생각 수준 카드를 끼운다)
         assertThat(view.groups()).extracting(SettingsView.SettingGroup::id).containsExactly(
                 "llm_hot", "ui_hot", "search_hot", "indexing", "conversion", "operations", "security");
-        assertThat(view.groups()).allMatch(SettingsView.SettingGroup::editable);
+        assertThat(view.groups()).allMatch(g -> g.items().stream().anyMatch(SettingsView.SettingItem::editable));
+        // 메뉴를 모르는 그룹은 화면에서 사라진다
+        String html = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/templates/settings.html"));
+        assertThat(view.groups()).allSatisfy(g -> assertThat(html).as(g.id()).contains("id=\"pane-" + g.menu() + "\"", "settings.groupsIn('" + g.menu() + "')}\">"));
         // indexing + llm_hot groups exist (chunk/file-concurrency + direct-temperature knobs live here)
         assertThat(view.groups()).anyMatch(g -> g.id().equals("indexing"));
         assertThat(view.groups()).anyMatch(g -> g.id().equals("llm_hot"));
@@ -656,7 +659,7 @@ class SettingsServiceTest {
         List<String> placed = new java.util.ArrayList<>(java.util.regex.Pattern.compile("boot-settings\\?section=(\\w+)").matcher(html).results().map(m -> m.group(1)).toList());
         service.buildView().groups().stream().map(SettingsView.SettingGroup::bootSection).filter(java.util.Objects::nonNull).forEach(placed::add);
         assertThat(placed).containsExactlyInAnyOrderElementsOf(com.example.ragagent.config.boot.BootSettingCatalog.GROUPS);
-        assertThat(html.indexOf("id=\"vector-db-card\"")).as("벡터 DB 는 LLM 라우팅 카드 바로 아래").isGreaterThan(html.indexOf("section=embedding")).isLessThan(html.indexOf("settings.editableGroups()"));
+        assertThat(html.indexOf("id=\"vector-db-card\"")).as("벡터 DB 는 LLM 다음").isGreaterThan(html.indexOf("section=embedding")).isLessThan(html.indexOf("settings.groupsIn('search')}\">"));
     }
 
     @Test

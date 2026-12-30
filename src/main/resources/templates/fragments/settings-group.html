@@ -23,5 +23,11 @@
          th:attr="hx-get=@{/admin/boot-settings(section=${group.bootSection()})}" hx-trigger="load" hx-swap="innerHTML"></div>
 </div>
 
+<!--/* 관리자가 아니면 볼 수만 있다 — 서버 설정이 있는 칸마다 맨 위에 */-->
+<div th:fragment="readonly" th:unless="${isAdmin}" class="alert alert-secondary py-2 small" role="alert">
+    <i class="bi bi-info-circle me-1"></i>
+    <span th:text="#{settings.readonly.hint}">Only administrators can change these values.</span>
+</div>
+
 </body>
 </html>

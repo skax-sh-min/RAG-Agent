@@ -62,9 +62,9 @@ public record SettingsView(
     /** 임베딩·리랭커 표의 주소 한 줄 — 주소와 그 주소의 마지막 접속 확인. */
     public record EndpointRow(String url, ProviderConnection connection) {}
 
-    /** 편집할 수 있는 항목이 하나라도 있는 그룹 — 화면에서 생각 수준 카드보다 앞에 온다. 순서는 {@link #groups()} 그대로. */
-    public List<SettingGroup> editableGroups() {
-        return groups.stream().filter(SettingGroup::editable).toList();
+    /** 이 메뉴에 놓이는 그룹 — 순서는 {@link #groups()} 그대로. 비관리자의 사본({@link #forViewer})에서는 빌 수 있고, 그러면 메뉴도 나오지 않는다. */
+    public List<SettingGroup> groupsIn(String menu) {
+        return groups.stream().filter(g -> menu.equals(g.menu())).toList();
     }
 
     /**
@@ -304,6 +304,18 @@ public record SettingsView(
             this(id, title, items, null);
         }
 
+        /** 이 그룹이 놓이는 메뉴({@code settings.html} 의 {@code data-menu}). 모르는 그룹은 어디에도 그려지지 않는다. */
+        public String menu() {
+            return switch (id) {
+                case "llm_hot" -> "llm";
+                case "search_hot" -> "search";
+                case "indexing", "conversion" -> "documents";
+                case "security", "operations" -> id;
+                case "ui_hot" -> "screen";
+                default -> "";
+            };
+        }
+
         /** 이 카드 아래에 놓을 기동 설정 묶음({@code BootSettingCatalog.GROUPS}) — 없으면 {@code null}. */
         public String bootSection() {
             return switch (id) {
@@ -314,10 +326,6 @@ public record SettingsView(
             };
         }
 
-        /** 편집할 수 있는 항목이 하나라도 있는가 — 검색 튜닝처럼 조회 전용 항목(리랭크)이 섞여 있어도 편집 그룹이다. */
-        public boolean editable() {
-            return items.stream().anyMatch(SettingItem::editable);
-        }
     }
 
     /**
