@@ -23,7 +23,7 @@ class AboutServiceTest {
     }
 
     @Test
-    @DisplayName("빌드 정보가 있으면 버전·빌드 시각을 그대로 싣는다 — 라이선스·저작권은 상수, 실행 환경은 지금 JVM 의 값")
+    @DisplayName("빌드 정보가 있으면 버전·빌드 시각을 그대로 싣는다 — 라이선스·소스 주소는 상수, 실행 환경은 지금 JVM 의 값")
     void carriesTheBuildInfo() {
         Properties p = new Properties();
         p.setProperty("version", "1.2.3");
@@ -37,7 +37,7 @@ class AboutServiceTest {
         assertThat(info.name()).isEqualTo("RAG Agent");
         assertThat(info.licenseName()).isEqualTo("Apache License 2.0");
         assertThat(info.licenseUrl()).startsWith("https://www.apache.org/licenses/");
-        assertThat(info.copyright()).contains("RAG Agent Authors");
+        assertThat(info.sourceUrl()).isEqualTo("https://github.com/skax-sh-min/RAG-Agent");
         assertThat(info.javaVersion()).isEqualTo(System.getProperty("java.version"));
         assertThat(info.bootVersion()).isNotBlank();
     }
@@ -54,13 +54,14 @@ class AboutServiceTest {
     }
 
     @Test
-    @DisplayName("라이선스 상수는 저장소의 LICENSE·NOTICE 와 같다 — 한쪽만 바뀌면 화면이 거짓말을 한다")
+    @DisplayName("화면의 라이선스는 저장소의 LICENSE 와 같다 — 저작권 표시는 화면이 아니라 LICENSE·NOTICE 에 있어야 한다")
     void licenseConstantsMatchTheRepositoryFiles() throws Exception {
         java.nio.file.Path root = java.nio.file.Path.of("");
         String license = java.nio.file.Files.readString(root.resolve("LICENSE"));
         String notice = java.nio.file.Files.readString(root.resolve("NOTICE"));
 
         assertThat(license).contains("Apache License").contains("Version 2.0");
-        assertThat(notice).contains(AboutService.COPYRIGHT);
+        assertThat(license).containsPattern("Copyright \\d{4} \\S");
+        assertThat(notice).containsPattern("Copyright \\d{4} \\S");
     }
 }

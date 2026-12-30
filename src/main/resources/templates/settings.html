@@ -344,8 +344,8 @@
                     <a th:href="${about.licenseUrl}" th:text="${about.licenseName}" target="_blank" rel="noopener noreferrer">Apache License 2.0</a>
                 </div>
                 <div class="col-md-6">
-                    <span class="fw-semibold" th:text="#{settings.about.copyright}">Copyright</span> :
-                    <span th:text="${about.copyright}">Copyright</span>
+                    <span class="fw-semibold" th:text="#{settings.about.source}">Source code</span> :
+                    <a th:href="${about.sourceUrl}" th:text="${about.sourceUrl}" class="text-break" target="_blank" rel="noopener noreferrer">https://github.com</a>
                 </div>
                 <div class="col-12" th:if="${isAdmin}">
                     <span class="fw-semibold" th:text="#{settings.about.runtime}">Runtime</span> :
