@@ -145,7 +145,7 @@
 |---|---|---|
 | `LlmConfig.primaryChatModel()` | 프로바이더 0개면 `IllegalStateException` | "미설정" 모델을 돌려준다 — 부르면 `FeatureNotConfiguredException(LLM)` |
 | `LlmRouter` 의 고르기 | 후보가 없으면 `LlmProviderExhaustedException` → 화면에는 "AI 서버가 일시적으로 응답하지 않아…" | **후보가 처음부터 0개**면 `FeatureNotConfiguredException`, 후보가 있었는데 모두 차단·실패했으면 지금처럼 소진 — "설정 안 됨"과 "장애"를 가른다 |
-| 임베딩 주소 | 마지막 대체값 `http://localhost:1234/v1` | 대체값을 없앤다(`${EMBED_BASE_URLS:${EMBED_BASE_URL:${LOCAL_LLM_URL:}}}`). 비면 "미설정" 임베딩 모델(D6) |
+| 임베딩 주소 | 마지막 대체값 `http://localhost:1234/v1` | 대체값을 없앤다(`${EMBED_BASE_URLS:${EMBED_BASE_URL:${LOCAL_LLM_URL:}}}`). 비면 "미설정" 임베딩 모델(D6). 「구현:」 2026-12-30 부터 기본 주소가 있다 — 임베딩 `http://localhost:28091/v1`, 로컬 LLM `http://localhost:8090/v1` · `http://localhost:1234/v1`, 리랭커 `http://localhost:28095`. 정하지 않은 배포는 "설정 필요"가 아니라 "연결 안 됨"으로 보인다 |
 | 화면에서 넣은 LOCAL 프로바이더(`ProviderCatalog`) | 기동 때 검증이 **어떤 이유로든** 실패하면 properties 정의로 되돌린다 — LLM 서버를 앱보다 늦게 켜면 다음 재시작까지 채팅이 안 된다 | **닿지 않음**은 차단된 채 등록한다(복제본 예외와 같은 처리 — 서버가 뜨면 저절로 쓴다). **모델 없음·모호함**만 되돌린다 |
 | sqlite-vec 차원 없음 | `resolveDimension()` 이 던져 기동 실패 | 표를 만들지 않고 벡터 저장소를 "설정 필요"로 둔다 |
 | sqlite-vec 확장 로드 실패 | 모든 커넥션의 init SQL 이 실패 → DB 전체 불통 → 기동 실패 | 기동 때 따로 한 번 로드해 보고, 실패하면 **확장 없이** 풀을 만들고 사유를 남긴다. 벡터 기능만 "연결 안 됨: 확장을 올리지 못함" |

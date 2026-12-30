@@ -207,7 +207,7 @@ Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw 
 
 1. **jar 에 든 확장을 쓰는 경우**(Windows x64 · macOS arm64/x64 · Linux x64/arm64 **glibc**): `SQLITE_VEC_EXTENSION_PATH` 를 비워 두면 됩니다. 앱이 이 플랫폼용 파일을 `{DATA_DIR}/native/sqlite-vec-<버전>/` 로 꺼내 로드합니다 — 쓰기 가능하고 `noexec` 가 아닌 경로여야 합니다.
 2. **직접 지정이 필요한 경우**: **Docker 이미지**(Alpine = musl 이라 jar 의 Linux 파일은 로드되지 않습니다 — 비워 두면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그와 설정 화면의 「준비 상태」가 그 이유를 말합니다) · 위 목록에 없는 플랫폼(32비트 OS/JVM, Windows ARM 등) · `-Dsqlite-vec.skip=true` 로 빌드한 jar · 직접 검증한 바이너리를 쓰고 싶을 때. [sqlite-vec 릴리스](https://github.com/asg017/sqlite-vec/releases)에서 받아(컨테이너는 `...-loadable-linux-{x86_64|aarch64}`, musl 용은 직접 빌드) Docker 는 `docker-compose.yml`의 `app.volumes`에서 마운트 주석을 해제하고 `SQLITE_VEC_EXTENSION_PATH=/opt/sqlite-vec/vec0`(suffix 생략)로, 로컬 실행은 호스트 절대경로로 지정합니다. **경로를 주면 언제나 그 파일이 이깁니다.**
-3. `EMBED_*` 임베딩 모델의 **벡터 차원수**를 `app.embedding.dimensions`(`EMBED_DIMENSIONS`, 예: 1536)로 반드시 설정합니다 — 미설정이면 앱은 뜨지만 벡터 테이블을 만들지 않고, 문서 검색이 "설정 필요"로 남습니다(업로드와 문서 검색 질문은 `RAG-CFG-001` 로 거절).
+3. `EMBED_*` 임베딩 모델의 **벡터 차원수**를 `app.embedding.dimensions`(`EMBED_DIMENSIONS`, 기본 1024 = `bge-m3`)에 맞춥니다 — 다른 모델을 쓰면 그 모델의 차원으로 바꿔야 합니다. 다르면 앱은 뜨지만 색인과 검색이 실패합니다.
 
 **jar 에 든 sqlite-vec** (빌드 쪽): 버전은 `pom.xml` 의 **`sqlite-vec.version` 한 곳**(현재 0.1.9)이 정합니다 — 빌드(`maven-antrun-plugin`, `generate-resources`)가 그 버전의 릴리즈 파일 다섯 개(`windows-x86_64` · `macos-aarch64` · `macos-x86_64` · `linux-x86_64` · `linux-aarch64`)를 GitHub 에서 받아 jar 의 `native/sqlite-vec/<플랫폼>/` 에 넣고 같은 버전을 `native/sqlite-vec/VERSION` 으로 씁니다. 받은 파일은 `~/.m2/sqlite-vec/<버전>/` 에 남아 다음 빌드는 네트워크를 쓰지 않고, 각 파일은 `pom.xml` 의 `sqlite-vec.sha256.<플랫폼>` 과 SHA-256 이 맞아야 합니다(맞지 않으면 빌드가 멈춥니다 — 실행될 네이티브 코드라서). **버전을 올릴 때**: ① `sqlite-vec.version` 을 바꾸고 ② 릴리즈 페이지의 각 파일 digest(또는 받은 파일에 `sha256sum`)로 `sqlite-vec.sha256.*` 다섯 개를 바꿉니다. **네트워크 없이 빌드**해야 하면 `-Dsqlite-vec.skip=true`(jar 에 확장이 들어가지 않으니 실행할 때 `SQLITE_VEC_EXTENSION_PATH` 가 필요합니다) — 또는 캐시 폴더에 파일을 미리 두세요. 사내 프록시 뒤라면 `MAVEN_OPTS=-Dhttps.proxyHost=… -Dhttps.proxyPort=…`(Ant 의 다운로드는 Maven 의 `settings.xml` 프록시를 쓰지 않습니다). 라이선스: sqlite-vec 는 MIT 또는 Apache-2.0 이중 라이선스이며 두 라이선스 파일이 jar 의 같은 폴더에 들어 갑니다(`NOTICE`).
 
@@ -239,17 +239,17 @@ copy .env.example .env
 | 변수 | 필수 | 기본값 | 설명 |
 |------|------|--------|------|
 | `SERVER_PORT` | — | `8080` | 애플리케이션이 리스닝할 포트 (`server.port`). 다른 서비스와 충돌할 때만 변경 — Docker Compose 사용 시 `docker-compose.yml`의 포트 매핑(`127.0.0.1:8080:8080`)과 Caddy `reverse_proxy app:8080`도 함께 맞춰야 함 |
-| `LOCAL_LLM_URL` | 이 provider 사용 시 ✅ | — (기본값 없음) | `providers[1]`(`local`, 로컬 LLM 1) 엔드포인트. **미설정·공백이면 이 provider가 통째로 비활성화된다** (`LlmConfig` G2 — 예전처럼 `http://localhost:1234/v1`로 조용히 폴백하지 않음). 값을 설정하면 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다, [§5.2 프로바이더 활성화 게이트](#52-프로바이더-속성) 참고. 임베딩 설정(`EMBED_BASE_URLS`)의 폴백으로도 별도 사용됨(그쪽은 기존처럼 자체 기본값 보유, G3 대상 아님) |
-| `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API 키. **로컬 엔드포인트(llama-server 등)는 키가 불필요** — 비우거나 미설정해도(URL만 설정돼 있다면) LOCAL provider는 등록됨(미설정 시 내부적으로 `no-key` 치환, G1). 완전히 제외하려면 `LOCAL_LLM_URL`을 비우거나(G2) `application.properties`의 `providers[1]`를 주석 처리 |
-| `LOCAL_LLM_MODEL` | — | `google/gemma-4-e4b` | `providers[1]` 모델 식별자. 사용 중인 로컬 모델명으로 변경 — 서버 `/v1/models` 의 id 를 그대로 적거나, **다른 모델과 겹치지 않는 그 일부**만 적어도 된다(예: LM Studio 가 `google/gemma-4-e4b` 로 보고하면 `gemma-4-e4b`; 대소문자 무시). G3 가 기동 시 서버의 전체 id 로 해석해 요청에 싣는다(INFO 로그 `is part of server model '…'; using the server's id`) |
+| `LOCAL_LLM_URL` | — | `http://localhost:8090/v1` | `providers[1]`(`local`, 로컬 LLM 1) 엔드포인트. 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다, [§5.2 프로바이더 활성화 게이트](#52-프로바이더-속성) 참고. **값이 빈 문자열이면 이 provider가 등록되지 않는다**(`LlmConfig` G2) — 끄는 방법은 [§5.2 「기본 주소가 있는 서버 끄기」](#기본-주소가-있는-서버-끄기) |
+| `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API 키. **로컬 엔드포인트(llama-server 등)는 키가 불필요** — 비우거나 미설정해도 LOCAL provider는 등록됨(미설정 시 내부적으로 `no-key` 치환, G1). 완전히 제외하는 방법은 [§5.2](#기본-주소가-있는-서버-끄기) |
+| `LOCAL_LLM_MODEL` | — | `gemma-4-e2b` | `providers[1]` 모델 식별자. 사용 중인 로컬 모델명으로 변경 — 서버 `/v1/models` 의 id 를 그대로 적거나, **다른 모델과 겹치지 않는 그 일부**만 적어도 된다(예: LM Studio 가 `google/gemma-4-e4b` 로 보고하면 `gemma-4-e4b`; 대소문자 무시). G3 가 기동 시 서버의 전체 id 로 해석해 요청에 싣는다(INFO 로그 `is part of server model '…'; using the server's id`) |
 | `LOCAL_LLM_TYPE` | — | `BOTH` | `providers[1]`(로컬 LLM 1) 작업 유형 (`app.llm.providers[1].type`) — `MICRO_TEXT`/`LIGHT_TEXT`/`TEXT`/`VISION`/`LIGHT_BOTH`/`BOTH` 중 하나. 기본 `BOTH`(모든 작업 처리). **텍스트 3종은 사다리라 `TEXT`는 채팅 답변뿐 아니라 `LIGHT_TEXT`·`MICRO_TEXT` 잡무까지 함께 받는다** — "채팅 전용으로 한정"하는 값이 아니다(§5.2). 이미지를 뺀 텍스트 전용 모델도 `BOTH`로 두는 것이 권장 — Vision 호출 1회만 실패한 뒤 기억되어 이후 이미지 작업에서 제외되고 텍스트 작업은 영향을 받지 않는다. 이미지 설명 자체를 끄려면 `IMAGE_DESCRIPTION_ENABLED=false`를 쓴다 |
-| `LOCAL_LLM_URL_2` | 사용 시 ✅ | — (기본값 없음) | `providers[2]`(`local-2`, 로컬 LLM 2) 엔드포인트. `local`과 **동일한 role(LOCAL)·동일한 priority(1)**로 등록되어 두 번째 물리 서버로 로드밸런싱된다(least-in-flight — [§5.4 예제 5/7](#예제-5--로컬-llm-2대-로드밸런싱-처리량-확장) 참고). **미설정·공백이면 이 provider가 통째로 비활성화된다**(G2) — 2대째 로컬 서버가 없다면 그냥 비워두면 됨(회귀 0, `local` 단독으로 동작). 값을 설정하면 기동 시 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다 |
+| `LOCAL_LLM_URL_2` | — | `http://localhost:1234/v1` | `providers[2]`(`local-2`, 로컬 LLM 2) 엔드포인트. `local`과 **동일한 role(LOCAL)·동일한 priority(1)**로 등록되어 두 번째 물리 서버로 로드밸런싱된다(least-in-flight — [§5.4 예제 5/7](#예제-5--로컬-llm-2대-로드밸런싱-처리량-확장) 참고). **값이 빈 문자열이면 이 provider가 등록되지 않는다**(G2, `local` 단독으로 동작) — 끄는 방법은 [§5.2 「기본 주소가 있는 서버 끄기」](#기본-주소가-있는-서버-끄기). `LOCAL_LLM_URL` 을 `http://localhost:1234/v1` 로 바꾸면 두 provider 가 **같은 서버**를 가리키므로 이 값도 함께 바꾸거나 꺼야 한다. 기동 시 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다 |
 | `LOCAL_LLM_KEY_2` | — | `no-key` | `providers[2]` API 키. 로컬 엔드포인트는 키가 불필요 — 미설정 시 `no-key`가 치환되어 등록됨(`LOCAL_LLM_KEY`를 상속하지 않음). 모델명(`LOCAL_LLM_MODEL_2`)은 여전히 `LOCAL_LLM_MODEL`로 폴백 |
-| `LOCAL_LLM_MODEL_2` | — | `LOCAL_LLM_MODEL` 폴백 | `providers[2]` 모델 식별자. 미설정 시 `LOCAL_LLM_MODEL`과 동일한 모델명을 사용(로컬 LLM 1과 동일 모델을 다른 서버에 복제하는 것이 일반적인 사용 사례) |
+| `LOCAL_LLM_MODEL_2` | — | `LOCAL_LLM_MODEL` 폴백(둘 다 없으면 `gemma-4-e2b`) | `providers[2]` 모델 식별자. 미설정 시 `LOCAL_LLM_MODEL`과 동일한 모델명을 사용(로컬 LLM 1과 동일 모델을 다른 서버에 복제하는 것이 일반적인 사용 사례) |
 | `LOCAL_LLM_TYPE_2` | — | `BOTH` | `providers[2]`(로컬 LLM 2) 작업 유형 (`app.llm.providers[2].type`). 값 집합은 `LOCAL_LLM_TYPE`과 동일. 보통 로컬 LLM 1과 같은 `BOTH`를 사용 |
 | `LOCAL_FAST_LLM_URL` | 사용 시 ✅ | — (기본값 없음) | §6.21 — `providers[0]`(`local-fast`, 소형 로컬 LLM 1) 엔드포인트. 잡무 전용 소형(~500MB) 모델을 `providers[1]`(`local`)과 **다른 포트/장비**에 띄우고 가리킨다.<br>**미설정·공백이면 이 provider가 통째로 비활성화된다**(G2) — 소형 모델 서버가 없다면 그냥 비워두면 됨(`MICRO_TEXT`는 `local`이 흡수. 단 **대화 요약만은 흡수하지 않고 생략**되어 채팅이 원본 history 폴백으로 동작한다 — 부가 기능인 요약이 답변용 모델의 동시성 슬롯을 잠식하지 않게 하려는 의도적 게이팅). 값을 설정하면 기동 시 접속 가능·모델명 일치 여부를 검증한다(G3) — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 그 서버만 차단된 채 기동해 서버가 답하면 쓴다 — 예제는 [§5.4 예제 6](#예제-6--소형경량-llm-분리로-잡무-오프로딩-plan-621) 참고 |
 | `LOCAL_FAST_LLM_KEY` | — | `no-key` | `providers[0]` API 키. `LOCAL_LLM_KEY`와 마찬가지로 로컬 엔드포인트는 보통 불필요 — 비워도(URL만 설정돼 있다면) `no-key`가 치환되어 등록됨 |
-| `LOCAL_FAST_LLM_MODEL` | — | `Qwen3.5-0.8B-Q4_K_M.gguf` | `providers[0]` 모델 식별자. 사용 중인 소형 모델명으로 변경 |
+| `LOCAL_FAST_LLM_MODEL` | `LOCAL_FAST_LLM_URL` 사용 시 ✅ | — (기본값 없음) | `providers[0]` 모델 식별자. 주소를 정했으면 그 서버의 소형 모델명도 적는다(예: `Qwen3.5-0.8B-Q4_K_M.gguf`) |
 | `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`) — `COST_FIRST`/`QUALITY_FIRST`/`PROGRESSIVE`/`LOCAL_ONLY`.<br>**폐쇄망·로컬 전용은 `LOCAL_ONLY`** 로 외부 프로바이더 호출을 원천 차단 — 클라우드 키가 있어도 등록하지 않고, 로컬 서버가 막혀도 밖으로 넘기지 않는다(그때는 오류로 답한다). 임베딩·리랭커 주소는 이 설정과 별개라 `EMBED_BASE_URL`·`RERANK_BASE_URLS` 에 외부 주소를 적으면 그리로 나간다. 모르는 값이면 기동 로그에 ERROR 를 남기고 `COST_FIRST` 로 동작한다. `LOCAL_ONLY`로 설정하면 채팅 화면 사이드바의 라우팅 전략 드롭다운 자체가 사라진다(어떤 모드를 골라도 결과가 같으므로) — 상세는 [LLM_ROUTING.md §8](design/LLM_ROUTING.md#8-제약-및-주의사항) 참고 |
 | `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. 미설정 또는 빈 값이면 해당 providers 자동 비활성화. providers 설정에서 `${OPENAI_API_KEY}` 형태로 참조 |
 | `OPENAI_BASE_URL` | — | `https://api.openai.com` | OpenAI 호환 엔드포인트 기본 URL. providers 설정에서 `${OPENAI_BASE_URL}` 형태로 참조. Azure OpenAI 등 호환 엔드포인트로 교체 가능 |
@@ -257,10 +257,10 @@ copy .env.example .env
 | `GEMINI_API_KEY2` | — | — | Gemini 2번 API 키 — `providers[4]`(gemini-flash, NORMAL), `providers[7]`(gemma-4-31b-2, PREMIUM) 공유. 미설정 시 해당 providers 자동 비활성화. providers 설정에서 `${GEMINI_API_KEY2}` 형태로 참조. `providers[6]`·`[7]`은 모델·role·priority(4)가 동일한 gemma-4-31b 2대로(이름은 `gemma-4-31b-1`/`-2` 로 **반드시 달라야** 한다 — 세마포어·서킷브레이커·토글이 이름을 키로 쓴다), 서로 다른 키를 씀으로써 PREMIUM 티어의 실질 처리량/쿼터를 두 배로 늘리는 로드밸런싱 쌍이다(§5.7 동일 우선순위 로드밸런싱) |
 | `GEMINI_BASE_URL` | — | `https://generativelanguage.googleapis.com/v1beta/openai/` | Gemini API 엔드포인트 URL. 모든 Gemini providers가 `${GEMINI_BASE_URL}` 형태로 참조하므로 이 값 하나로 Gemini 전체 엔드포인트를 일괄 변경 가능 |
 | `GEMINI_MODEL` | — | `gemini-3.5-flash-lite` | `providers[3]`(gemini-flash-lite)·`providers[4]`(gemini-flash)의 모델명 오버라이드 (`app.llm.providers[3]/[4].model`). 두 provider는 **기본값까지 같은 모델**(`gemini-3.5-flash-lite`)을 서로 다른 키(`GEMINI_API_KEY1`/`2`)로 부르는 로드밸런싱 쌍이라(둘 다 priority 2), 이 변수 하나로 둘을 함께 바꾼다. 서로 다른 모델을 쓰려면 이 변수 대신 `application.properties`에서 각 `providers[N].model` 줄을 직접 지정할 것 — 그러면 같은 priority 안에서 두 모델이 least-in-flight 로 번갈아 뽑힌다 |
-| `EMBED_BASE_URLS` | — | `LOCAL_LLM_URL` 폴백 | 임베딩 전용 엔드포인트. **`,` 로 여러 주소**를 적을 수 있다 — **`,` 를 권장합니다**: `;` 도 받지만 Linux·macOS 실행 스크립트는 `.env` 를 셸로 읽어 `;` 에서 명령이 끊기므로, Windows·Linux·macOS·Docker 에서 같은 `.env` 를 쓰려면 `,` 로 적으세요(`http://gpu-a:1234/v1,http://gpu-b:1234/v1` — §6.21 E1: 같은 모델·차원의 복제본에 least-in-flight 로드밸런싱 + **장애 전환**, 닿지 않는 주소는 30초 건너뛰고 같은 호출을 다음 주소로. **모두 `EMBED_MODEL` 을 같은 차원으로 서빙해야 함** — 섞이면 벡터 인덱스 손상. 상세는 아래 "임베딩 병렬화"). 미설정 시 `LOCAL_LLM_URL` 사용. OpenAI 임베딩 사용 시 `https://api.openai.com` 등으로 독립 설정. 예전 이름 `EMBED_BASE_URL`(단일 주소)도 이 변수가 없을 때는 읽는다 |
+| `EMBED_BASE_URLS` | — | `http://localhost:28091/v1` | 임베딩 전용 엔드포인트. **`,` 로 여러 주소**를 적을 수 있다 — **`,` 를 권장합니다**: `;` 도 받지만 Linux·macOS 실행 스크립트는 `.env` 를 셸로 읽어 `;` 에서 명령이 끊기므로, Windows·Linux·macOS·Docker 에서 같은 `.env` 를 쓰려면 `,` 로 적으세요(`http://gpu-a:1234/v1,http://gpu-b:1234/v1` — §6.21 E1: 같은 모델·차원의 복제본에 least-in-flight 로드밸런싱 + **장애 전환**, 닿지 않는 주소는 30초 건너뛰고 같은 호출을 다음 주소로. **모두 `EMBED_MODEL` 을 같은 차원으로 서빙해야 함** — 섞이면 벡터 인덱스 손상. 상세는 아래 "임베딩 병렬화"). 채팅용 `LOCAL_LLM_URL` 과는 무관하다 — 임베딩을 같은 서버에서 돌리면 여기에도 그 주소를 적는다. OpenAI 임베딩 사용 시 `https://api.openai.com` 등으로 독립 설정. 예전 이름 `EMBED_BASE_URL`(단일 주소)도 이 변수가 없을 때는 읽는다 |
 | `EMBED_API_KEY` | — | `LOCAL_LLM_KEY` 폴백 | 임베딩 전용 API 키. 미설정 시 `LOCAL_LLM_KEY` 사용 |
-| `EMBED_MODEL` | — | `text-embedding-nomic-embed-text-v1.5` | 임베딩 모델 식별자. **인덱싱 후 그냥 바꾸지 마세요** — 벡터 차원이 달라지면 기존 검색이 깨지고, 차원이 같아도 옛 벡터와 새 벡터는 서로 비교할 수 없습니다. 바꾸려면 **전체를 다시 임베딩**해야 합니다 (chroma: 컬렉션 삭제 / sqlite-vec: `vec_embeddings` 만 DROP — 차원이 DDL에 고정되며 `EMBED_DIMENSIONS`도 함께 변경). **sqlite-vec 은 `/admin` 의 「임베딩 재생성」 카드로 앱 안에서 합니다(백업 → 설정 변경·재기동 → 카드 → 검증 → 롤백 — [§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec))** — 디렉터리 동기화·재업로드로는 다시 임베딩되지 않습니다 |
-| `EMBED_DIMENSIONS` | sqlite-vec 시 ✅ | — | **sqlite-vec 전용** — 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). vec0 테이블이 `FLOAT[dim]`이라 DDL에 고정 → 모델 실제 차원과 **정확히 일치**해야 함 (nomic-embed-text=768, bge-m3=1024, text-embedding-3-small=1536). chroma 모드에선 무시(빈값→null). sqlite-vec 모드에서 미설정이면 앱은 뜨지만 벡터 테이블을 만들지 않고 문서 검색이 "설정 필요"로 남습니다. **이미 만들어진 `vec_embeddings` 의 차원과 다르면** 기동 로그에 ERROR 가 남고(앱은 뜹니다) 벡터 색인·검색이 실패합니다 — 모델을 바꿨다면 `/admin` 의 「임베딩 재생성」 카드로 다시 만드세요([§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec)) |
+| `EMBED_MODEL` | — | `bge-m3` | 임베딩 모델 식별자. **인덱싱 후 그냥 바꾸지 마세요** — 벡터 차원이 달라지면 기존 검색이 깨지고, 차원이 같아도 옛 벡터와 새 벡터는 서로 비교할 수 없습니다. 바꾸려면 **전체를 다시 임베딩**해야 합니다 (chroma: 컬렉션 삭제 / sqlite-vec: `vec_embeddings` 만 DROP — 차원이 DDL에 고정되며 `EMBED_DIMENSIONS`도 함께 변경). **sqlite-vec 은 `/admin` 의 「임베딩 재생성」 카드로 앱 안에서 합니다(백업 → 설정 변경·재기동 → 카드 → 검증 → 롤백 — [§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec))** — 디렉터리 동기화·재업로드로는 다시 임베딩되지 않습니다 |
+| `EMBED_DIMENSIONS` | 다른 모델을 쓰면 ✅ | `1024` | **sqlite-vec 전용** — 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). vec0 테이블이 `FLOAT[dim]`이라 DDL에 고정 → 모델 실제 차원과 **정확히 일치**해야 함 (nomic-embed-text=768, bge-m3=1024, text-embedding-3-small=1536). chroma 모드에선 무시(빈값→null). 기본값은 기본 모델 `bge-m3` 의 차원이라 `EMBED_MODEL` 을 바꾸면 **함께 바꿔야** 합니다. **이미 만들어진 `vec_embeddings` 의 차원과 다르면** 기동 로그에 ERROR 가 남고(앱은 뜹니다) 벡터 색인·검색이 실패합니다 — 모델을 바꿨다면 `/admin` 의 「임베딩 재생성」 카드로 다시 만드세요([§7.3](#73-임베딩-모델-교체--기존-데이터가-있을-때-sqlite-vec)) |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — 단일 문서 인덱싱 시 서브배치 병렬 임베딩 수(1=직렬, 기본 → 회귀 0). 대략 (엔드포인트 수 × 엔드포인트별 병렬)로 설정.<br>Chroma는 임베딩만 병렬(버퍼 후 1회 upsert), sqlite-vec는 병렬 임베딩 후 직렬 삽입(pool=1, §10.9.3 스트리밍 메모리 상한을 속도와 맞바꿈). 여러 파일 대량 인덱싱은 `INDEXING_MAX_FILES`로 이미 분산 |
 | `VECTORSTORE_TYPE` | — | `sqlite-vec` | 벡터 스토어 백엔드 — `sqlite-vec`(앱에 내장) 또는 `chroma`(별도 서버). 2026-12-30 전에 정하지 않고 Chroma 를 쓰던 DB 는 계속 `chroma` 로 시작한다 (§3.1 "벡터 스토어 백엔드 선택" 참조) |
 | `SQLITE_VEC_EXTENSION_PATH` | — | — | **sqlite-vec 전용, 선택** — 직접 준 `vec0` 로더블 확장 절대경로 (suffix 생략 가능). **주면 언제나 그 파일이 이깁니다.** **비우면 jar 에 든 확장**(빌드가 `pom.xml` 의 `sqlite-vec.version` 으로 받아 넣은 것)을 `{DATA_DIR}/native/` 로 꺼내 씁니다 — Docker(Alpine/musl)·번들하지 않는 플랫폼·`-Dsqlite-vec.skip=true` 빌드에서는 직접 지정해야 합니다(비우면 앱은 뜨지만 벡터 기능을 쓸 수 없고, 로그의 `[SQLITE-VEC]` ERROR 와 「준비 상태」가 이유를 말합니다) |
@@ -270,7 +270,7 @@ copy .env.example .env
 | `DATA_DIR` | — | `./data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함, 예: `2026-10-14 13:52:03.905+09:00`)·감사 로그 파일 회전·정기 백업 시각(`DB_BACKUP_CRON`)·백업 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 입니다. `TZ`/`-Duser.timezone`(JVM 시간대)과도 무관해서, TZ 설정 없는 컨테이너(UTC)에서도 이 시계로 찍고 돕니다. 틀린 값이면 기동이 멈춥니다. 재기동 필요 |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있음 — 상세는 아래 "업로드 크기 제한" |
-| `AUTH_ENABLED` | — | `true` | `false`로 설정하면 로그인 없이 실행 (no-auth 모드). 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
+| `AUTH_ENABLED` | — | `false` | `true` 면 모든 화면에 로그인이 필요합니다. 기본값 `false` 는 `AUTH_MANAGEMENT_ONLY` 의 기본값 `true` 와 함께 **관리 전용 인증**(채팅·조회는 게스트, 관리 화면과 문서 쓰기는 로그인)이 됩니다. 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
 | `AUTH_SETUP_TOKEN` | — | — (앱이 만듦) | 첫 실행 마법사(`/setup`)의 **확인 코드**를 직접 정할 때 씁니다(`app.auth.setup-token`, **32자 이상** — 예: `openssl rand -hex 24` 의 출력). 비우거나 32자보다 짧으면 앱이 코드를 만들어 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남깁니다. 어느 인증 모드든 관리자가 생길 때까지 모든 화면이 `/setup` 으로 갑니다. 관리자를 만든 뒤에는 지워도 됩니다 ([§4.0](#40-첫-실행--설정-없이-띄우기)) |
 | `DOMAIN` | — | `localhost` | Docker Compose의 `caddy` 컨테이너가 사용하는 도메인명. `localhost`이면 Caddy 로컬 CA 인증서 자동 생성. 운영 시 실제 도메인(예: `myrag.duckdns.org`)으로 변경 |
 | `USE_CADDY_REVERSE_PROXY_HTTPS` | — | `auto` | 세션 쿠키 `Secure` 플래그 (`app.session-cookie-secure`) — `auto`(기본) · `true` · `false`. `auto` 는 요청이 HTTPS 로 왔을 때만 붙인다(직접 TLS 또는 프록시의 `X-Forwarded-Proto: https`) — 그래서 Caddy 뒤에서는 지금처럼 붙고, 다른 PC 에서 `http://IP:포트` 로 열어도 로그인이 된다. `true` 는 언제나(HTTP 로 열면 로그인 불가), `false` 는 붙이지 않는다. 모르는 값은 WARN 뒤 `auto` |
@@ -293,7 +293,7 @@ copy .env.example .env
 | `SEARCH_RETRY_ESCALATE` | `true` | true/false | **재검색** 에스컬레이션 두 축을 한 플래그로 제어. ① 후보 풀 `candidateK = min(round(topK×(1+0.5×재검색횟수)), topK×3)` — 예전 ×2에서 낮췄다(재시도가 이제 자리를 비우므로). ② 최종 컷 `effectiveTopK = topK + 재검색횟수`, **단 검증 호출에 여유가 있을 때만** — 발췌가 잘리면 근거 판정이 `null`로 떨어져 재시도를 거듭할수록 판정을 잃는다. 세는 것은 재시도가 아니라 **재검색** 횟수다(근거 이탈 재시도는 검색을 건너뛴다). 이와 별개로 **응용(C) 모드는 최종 컷에 +3** 을 더한다(코드 상수 `ResponseMode.retrievalBoost`) — 컨텍스트 창을 알 때만, 검증 발췌 예산(발췌 글자 상한 32,000자 · 창에 들어가는 문서 수) 안에서만 들어가고 검색 뒤에는 꼬리부터 덜어낸다(창을 모르거나 작으면 0). N·S 는 0 재시도는 근거로 쓰이지 않은 하위 청크를 최대 1/3 **교체**하기도 한다 — PIPELINE.md §5.1 |
 | `SEARCH_RERANK_ENABLED` | `false` | true/false | RRF 후 LLM 리랭킹 단계 (opt-in). **턴당 LLM 1콜 추가** → 정밀도↑/레이턴시 트레이드오프. **권장하지 않는다** — 이득이 작고 느리다: 답변 전 지연이 p50 약 15.7초(생각 끔), 생각을 낮게로 올리면 p50 60.7초·p95 123초이고 점수가 없어 재검색 판단에도 못 쓴다(리랭크 없음 ≈ 1초, 교차 인코더 ≈ 2.4초 — SEARCH_EVALUATION §7.5·7.6, THINKING_EVALUATION §3). 순서: ① `RERANK_BASE_URLS`(교차 인코더) ② 리랭크 없이 RRF 만 ③ LLM 리랭크는 **리랭커 서버를 둘 수 없고, 지연이 늘어도 되며, 순서 품질이 꼭 필요할 때만**(그때는 `llm.thinking.rerank` 를 `off` 로 두고 빠른 모델로 라우팅 — 작은 모델은 순서 판단 품질이 떨어질 수 있다). 교차 인코더가 설정돼 있으면 이 값은 쓰이지 않는다 |
 | `SEARCH_CANDIDATE_MULTIPLIER` | `3` | 2 ~ 5 | LLM 리랭킹 전 후보 풀 크기. `topK × N`개 가져와 리랭킹 후 topK로 축소 |
-| `RERANK_BASE_URLS` | _(비면 꺼짐)_ | URL | **교차 인코더 리랭커** 서버 주소 — **`,` 로 여러 주소**(권장 — `;` 도 받지만 셸 실행 스크립트에서 깨진다)를 적으면(같은 리랭커의 복제본) 호출을 진행 중인 호출이 가장 적은 주소로 나누고, 닿지 못한 주소는 30초 건너뛰며 같은 호출이 다음 주소로 간다(예전 이름 `RERANK_BASE_URL` 도 이 변수가 없을 때는 읽는다)(`llama-server -m bge-reranker-v2-m3-Q8_0.gguf --reranking -b 2048 -ub 2048 …` — **`-ub 2048` 필수**: 기본 512 면 (질의+문서) 한 쌍이 512토큰을 넘는 호출이 500 으로 실패한다, 예: `http://localhost:28095`). 값이 있으면 `SEARCH_TOP_K × 2` 개 후보를 점수로 재순위하고 최종 컷은 `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` — 둘 다 `SEARCH_TOP_K` 에서 파생하며 `/settings` 에 조회 전용으로 보인다(기본 10 이면 후보 20 · 최종 컷 7 — 컷이 5 로 너무 작아 2/3 로 올렸다). LLM 리랭킹(`SEARCH_RERANK_ENABLED`)을 대신한다. **재기동 필요.** 서버가 죽으면 리랭크를 건너뛰고 RRF 순서로 `SEARCH_TOP_K` 만큼 자른다. `/settings` LLM 라우팅 카드 하단의 리랭커 줄에 모델·주소와 접속 상태 배지가 보인다(관리자 매뉴얼 §2) |
+| `RERANK_BASE_URLS` | `http://localhost:28095` | URL | **교차 인코더 리랭커** 서버 주소 — **`,` 로 여러 주소**(권장 — `;` 도 받지만 셸 실행 스크립트에서 깨진다)를 적으면(같은 리랭커의 복제본) 호출을 진행 중인 호출이 가장 적은 주소로 나누고, 닿지 못한 주소는 30초 건너뛰며 같은 호출이 다음 주소로 간다(예전 이름 `RERANK_BASE_URL` 도 이 변수가 없을 때는 읽는다)(`llama-server -m bge-reranker-v2-m3-Q8_0.gguf --reranking -b 2048 -ub 2048 …` — **`-ub 2048` 필수**: 기본 512 면 (질의+문서) 한 쌍이 512토큰을 넘는 호출이 500 으로 실패한다). 값이 빈 문자열이면 리랭커가 꺼진다 — 끄는 방법은 [§5.2 「기본 주소가 있는 서버 끄기」](#기본-주소가-있는-서버-끄기). 켜져 있으면 `SEARCH_TOP_K × 2` 개 후보를 점수로 재순위하고 최종 컷은 `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` — 둘 다 `SEARCH_TOP_K` 에서 파생하며 `/settings` 에 조회 전용으로 보인다(기본 10 이면 후보 20 · 최종 컷 7 — 컷이 5 로 너무 작아 2/3 로 올렸다). LLM 리랭킹(`SEARCH_RERANK_ENABLED`)을 대신한다. **재기동 필요.** 서버가 죽으면 리랭크를 건너뛰고 RRF 순서로 `SEARCH_TOP_K` 만큼 자른다. `/settings` LLM 라우팅 카드 하단의 리랭커 줄에 모델·주소와 접속 상태 배지가 보인다(관리자 매뉴얼 §2) |
 | `RERANK_API_KEY` | _(비어 있음)_ | 비밀 | 선택. 리랭커로 `Authorization: Bearer <키>` 를 보낸다(`llama-server --api-key`, 원격 리랭크 API). 임베딩의 `EMBED_API_KEY` 와 같은 역할이며 비면 헤더를 싣지 않는다 |
 | `RERANK_MODEL` | `bge-reranker-v2-m3` | 이름 | 재순위 요청의 `model` (llama-server 는 무시한다) |
 | `RERANK_CONNECT_TIMEOUT_SECONDS` / `RERANK_TIMEOUT_SECONDS` / `RERANK_MAX_CONCURRENT` | `5` / `15` / `2` | 초 / 초 / 개 | 연결 타임아웃 / 한 호출의 읽기 타임아웃 / 동시에 나가는 호출 수 |
@@ -376,7 +376,7 @@ copy .env.example .env
 
 - **E1 — 다중 엔드포인트 로드밸런싱** (`EMBED_BASE_URLS` 에 `,` 로 나열): 같은 임베딩 모델을 여러 서버/포트(예: N개 GPU)에 띄우고 `A,B,C` 로 나열하면 `LoadBalancingEmbeddingModel`이 요청마다 잔여 in-flight가 가장 적은(least-in-flight) 엔드포인트로 보낸다(LLM의 [§5.7](#57-동시성-제어-및-백프레셔) 로드밸런서와 동일 개념). **모든 엔드포인트는 `EMBED_MODEL`을 동일 차원으로 서빙해야 한다** — 다른 모델을 섞으면 벡터가 비교 불가라 인덱스가 깨진다.
   - **장애 전환**: 엔드포인트에 **닿지 못하면**(연결 거부·연결 타임아웃·DNS·경로 없음) 그 엔드포인트를 30초 후보에서 빼고 같은 호출을 다음 엔드포인트로 다시 보낸다(로그 `[EMBED-FAILOVER]`). 전부 막혔으면 가장 먼저 풀리는 하나만 한 번 시도한다 — 서버가 돌아오면 차단을 기다리지 않고 바로 낫는다. HTTP 5xx(예: llama.cpp 의 "input is too large")·읽기 타임아웃은 **넘기지 않는다** — 요청 자체의 문제라 다른 엔드포인트도 같은 이유로 거절하고, 넘기면 멀쩡한 서버를 차례로 막는다.
-  - **채팅 로컬 서버를 두 대(`LOCAL_LLM_URL_2`)로 이중화했다면 여기에도 다른 서버를 적을 것** — 임베딩은 LLM 라우터 밖이라 채팅의 장애 전환을 받지 못한다. `EMBED_BASE_URLS` 이 비어 `LOCAL_LLM_URL` 로 떨어진 채 그 서버가 죽으면, 채팅 모델은 넘어가도 RAG 질문은 질문 임베딩에서 실패한다. 이 구성을 보면 기동 로그가 `[EMBED CONFIG]` 경고를 남긴다(앱이 `LOCAL_LLM_URL_2` 에서 자동으로 만들지 않는 이유: 두 서버가 같은 임베딩 모델·차원을 띄웠다는 보장이 없다).
+  - **채팅 로컬 서버를 두 대(`LOCAL_LLM_URL_2`)로 이중화했다면 여기에도 다른 서버를 적을 것** — 임베딩은 LLM 라우터 밖이라 채팅의 장애 전환을 받지 못한다. `EMBED_BASE_URLS` 에 채팅 서버 한 대만 적은 채 그 서버가 죽으면, 채팅 모델은 넘어가도 RAG 질문은 질문 임베딩에서 실패한다. 이 구성을 보면 기동 로그가 `[EMBED CONFIG]` 경고를 남긴다(앱이 `LOCAL_LLM_URL_2` 에서 자동으로 만들지 않는 이유: 두 서버가 같은 임베딩 모델·차원을 띄웠다는 보장이 없다).
 - **E2 — 병렬 서브배치 임베딩** (`EMBED_MAX_CONCURRENT_BATCHES`, 기본 1): 한 문서를 인덱싱할 때 토큰 단위 서브배치들을 동시에 임베딩한다. E1과 결합하면 **단일 대용량 문서**도 여러 엔드포인트를 동시에 채운다. 대략 `(엔드포인트 수 × 엔드포인트별 --parallel)`로 설정.
   - **chroma**: 임베딩만 병렬화하고 원래대로 마지막에 1회 upsert → 메모리 프로파일 불변, 저위험.
   - **sqlite-vec**: 병렬 임베딩 후 삽입은 직렬(SQLite `pool=1`). §10.9.3 스트리밍 삽입(서브배치 단위 메모리 상한)을 포기하고 문서 전체 임베딩을 잠깐 메모리에 들고 있게 되는 속도↔메모리 트레이드오프를 아는 상태에서만 켠다(임베딩 벡터는 청크당 수 KB라 실무 부담은 작음).
@@ -387,7 +387,7 @@ copy .env.example .env
 ```properties
 # 같은 nomic-embed 모델을 2대(다른 포트/장비)에 서빙
 app.embedding.base-url=http://gpu-a:1234/v1,http://gpu-b:1234/v1
-app.embedding.model=text-embedding-nomic-embed-text-v1.5
+app.embedding.model=bge-m3
 # 단일 문서도 두 서버를 동시에 쓰도록 병렬 서브배치(2대 × 서버별 병렬 2 = 4)
 app.embedding.max-concurrent-batches=4
 ```
@@ -486,9 +486,13 @@ app.embedding.max-concurrent-batches=4
 ```env
 LOCAL_LLM_URL=http://localhost:1234/v1
 LOCAL_LLM_KEY=lm-studio
-LOCAL_LLM_MODEL=google/gemma-4-e4b
-EMBED_MODEL=text-embedding-nomic-embed-text-v1.5
-# EMBED_BASE_URLS, EMBED_API_KEY 미설정 시 LOCAL_LLM_URL/KEY 자동 사용
+LOCAL_LLM_MODEL=gemma-4-e2b
+# local-2 의 기본 주소도 1234 라 끈다 (Windows 는 §5.2 「기본 주소가 있는 서버 끄기」)
+LOCAL_LLM_URL_2=
+# 임베딩도 같은 LM Studio 에서 (EMBED_API_KEY 미설정 시 LOCAL_LLM_KEY 사용)
+EMBED_BASE_URLS=http://localhost:1234/v1
+EMBED_MODEL=bge-m3
+EMBED_DIMENSIONS=1024
 ```
 
 **OpenAI 전용 (로컬 LLM 없음)**:
@@ -498,7 +502,10 @@ EMBED_BASE_URLS=https://api.openai.com
 # 임베딩은 OPENAI_API_KEY 를 읽지 않습니다 — 같은 키라도 따로 적습니다
 EMBED_API_KEY=sk-proj-...
 EMBED_MODEL=text-embedding-3-large
-# LOCAL_LLM_URL 을 비워 두면 로컬 프로바이더는 등록되지 않습니다(§5.2 G2).
+EMBED_DIMENSIONS=3072
+# 로컬 프로바이더 둘은 기본 주소가 있어 빈 값으로 끕니다 (Windows 는 §5.2 「기본 주소가 있는 서버 끄기」)
+LOCAL_LLM_URL=
+LOCAL_LLM_URL_2=
 # 기본 COST_FIRST 는 저비용(gpt-4o-mini)부터 씁니다. 고성능 모델을 먼저 쓰려면:
 # LLM_ROUTING_MODE=QUALITY_FIRST
 ```
@@ -724,7 +731,7 @@ EMBED_MODEL=text-embedding-3-large
 
 | 속성 | 환경변수 | 기본값 | 설명 |
 |------|----------|--------|------|
-| `app.audit.enabled` | `AUDIT_ENABLED` | `true` | `false`로 설정하면 감사 로그 미기록 (핫 — `/settings` 운영 카드, 다음 이벤트부터). 화면에서 끄는 변경 자체는 `settings.update` 로 마지막에 남습니다 |
+| `app.audit.enabled` | `AUDIT_ENABLED` | `false` | 감사 로그를 남길지. **기본은 꺼짐**이라 누가 무엇을 고쳤는지 기록이 필요한 배포는 `true` 로 켭니다 (핫 — `/settings` 운영 카드, 다음 이벤트부터). 화면에서 끄는 변경 자체는 `settings.update` 로 마지막에 남습니다 |
 | `app.audit.max-file-size` | `AUDIT_MAX_FILE_SIZE` | `10MB` | 롤링 전 최대 파일 크기 (Logback SizeAndTimeBasedRolling) |
 | `app.audit.max-history-days` | `AUDIT_MAX_HISTORY_DAYS` | `7` | 압축 파일 보관 일수. 초과된 파일 자동 삭제 |
 | `app.audit.total-size-cap` | `AUDIT_TOTAL_SIZE_CAP` | `100MB` | `data/audit/` 디렉터리 전체 상한. 초과 시 오래된 파일 삭제 |
@@ -741,8 +748,8 @@ EMBED_MODEL=text-embedding-3-large
 
 | 속성 | 기본값 | 설명 |
 |------|--------|------|
-| `app.auth.enabled` | `true` | `false`로 설정하면 로그인 없이 실행 (no-auth 모드). `AUTH_ENABLED` 환경변수로도 주입 가능. 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
-| `app.auth.management-only` | `false` | `app.auth.enabled=false`일 때만 의미 있는 서브모드. `true`이면 채팅·조회는 게스트에 열어두고 `/admin/**`·문서 관리 쓰기만 로그인을 요구한다. `AUTH_MANAGEMENT_ONLY` 환경변수로도 주입 가능. `app.auth.enabled=true`와 동시 설정 시 자동으로 `false`로 정규화됨. 자세한 내용은 [§9.4.2](#942-관리-전용-인증-management-only) 참조 |
+| `app.auth.enabled` | `false` | `true` 면 모든 화면에 로그인 필요(전체 인증), `false` 면 no-auth 모드. `AUTH_ENABLED` 환경변수로도 주입 가능. 자세한 내용은 [§9.4](#94-인증-토글-no-auth-모드) 참조 |
+| `app.auth.management-only` | `true` | `app.auth.enabled=false`일 때만 의미 있는 서브모드. `true`이면 채팅·조회는 게스트에 열어두고 `/admin/**`·문서 관리 쓰기만 로그인을 요구한다. `AUTH_MANAGEMENT_ONLY` 환경변수로도 주입 가능. `app.auth.enabled=true`와 동시 설정 시 자동으로 `false`로 정규화됨. 자세한 내용은 [§9.4.2](#942-관리-전용-인증-management-only) 참조 |
 
 #### 서버 및 기타
 
@@ -831,7 +838,7 @@ docker compose down
 ```bash
 # 1. sqlite-vec 예시 환경파일 복사
 cp .env.example.sqlite .env
-# .env 파일에서 EMBED_DIMENSIONS 수정 (SQLITE_VEC_EXTENSION_PATH 는 직접 준 바이너리를 쓸 때만)
+# .env 파일에서 임베딩 모델·차원(EMBED_MODEL / EMBED_DIMENSIONS)을 환경에 맞게 수정 (SQLITE_VEC_EXTENSION_PATH 는 직접 준 바이너리를 쓸 때만)
 
 # 2. 실행 (외부 Chroma 컨테이너 불필요)
 docker compose up --build -d
@@ -1225,11 +1232,13 @@ export VECTORSTORE_TYPE=sqlite-vec
 # 로컬 LLM (llama-server) — LOCAL_LLM_KEY 불필요(비워도 등록됨)
 export LOCAL_LLM_URL=http://127.0.0.1:8080/v1
 export LOCAL_LLM_MODEL=<채팅 모델명>
+export LOCAL_LLM_URL_2=               # 두 번째 서버가 없으면 빈 값으로 끈다 (기본 http://localhost:1234/v1)
+export RERANK_BASE_URLS=              # 리랭커 서버가 없으면 빈 값으로 끈다 (기본 http://localhost:28095)
 
 # 임베딩 (별도 인스턴스)
 export EMBED_BASE_URLS=http://127.0.0.1:8081/v1
 export EMBED_MODEL=<임베딩 모델명>
-export EMBED_DIMENSIONS=768          # ★ sqlite-vec 필수: 임베딩 모델 실제 차원과 일치 (nomic=768, bge-m3=1024)
+export EMBED_DIMENSIONS=1024         # ★ 임베딩 모델 실제 차원과 일치 (bge-m3=1024 가 기본값, nomic=768)
 
 # 외부 호출 차단(권장) + 비-TLS HTTP 직노출
 export LLM_ROUTING_MODE=LOCAL_ONLY
@@ -1293,9 +1302,9 @@ export TRUST_FORWARDED_FOR=true             # ★ 프록시 뒤에서는 필수 
 
 ```bash
 # ── 방문자별 채팅 분리 ─────────────────────────────────────────────
-export AUTH_ENABLED=false            # 필수: 이 값이 false여야 게스트 식별이 동작
+export AUTH_ENABLED=false            # 기본값. 이 값이 false여야 게스트 식별이 동작
 export AUTH_GUEST_IDENTITY=hybrid    # ★ 실제 분리 스위치 (기본 shared = 전원 공유)
-#export AUTH_MANAGEMENT_ONLY=true    # 선택: 채팅은 열되 /admin·문서 관리만 로그인 요구
+#export AUTH_MANAGEMENT_ONLY=true    # 기본값: 채팅은 열되 /admin·문서 관리만 로그인 요구
 
 # ── TLS를 Caddy에서 종료하는 구성 ──────────────────────────────────
 export USE_CADDY_REVERSE_PROXY_HTTPS=true   # 세션 쿠키 Secure 활성화
@@ -1339,7 +1348,7 @@ export VECTORSTORE_TYPE=sqlite-vec
 
 - [ ] 로그에 `Provider [local] disabled …` 경고 **없음** (있으면 LOCAL 미등록 — `LOCAL_LLM_URL` 확인)
 - [ ] `SqliteVecVerifier`가 `vec_version()` 출력 (vec0 로드 성공)
-- [ ] `EMBED_DIMENSIONS` 미설정 시 sqlite-vec 모드는 기동은 하지만 벡터 표를 만들지 않아 문서 검색이 "설정 필요"로 남는다 → 값 설정(환경변수 또는 `/settings` 기동 설정 카드) 후 재기동
+- [ ] `EMBED_DIMENSIONS`(기본 1024)가 임베딩 모델의 실제 차원과 같은지 확인 — 다르면 색인·검색이 실패한다 → 값 수정(환경변수 또는 `/settings` 「벡터 DB」 메뉴) 후 재기동
 - [ ] 외부(인터넷) 소켓 시도 없음 — `LLM_ROUTING_MODE=LOCAL_ONLY` + 외부 프로바이더 키 전부 미설정
 - [ ] `http://<host>:8080/api/v1/health` → `{"status":"ok"}`
 
@@ -1459,7 +1468,7 @@ LLM 호출은 두 레이어가 담당합니다.
 
 > 임베딩과 추론은 완전히 분리되어 있습니다. 로컬 임베딩 모델(Ollama 등)과 외부 추론 모델을 독립적으로 조합할 수 있습니다.
 
-기본값으로 소형 로컬 LLM(`providers[0]`, MICRO_TEXT 전담) + 로컬 LLM 1·2(`providers[1]`·`[2]`, LOCAL — 2번은 `LOCAL_LLM_URL_2` 가 있을 때만 활성) + 외부 NORMAL 3종·PREMIUM 3종(`providers[3]`~`[8]`)이 함께 등록되어 있습니다(§5.4 예제 6 참고).  
+기본값으로 소형 로컬 LLM(`providers[0]`, MICRO_TEXT 전담 — `LOCAL_FAST_LLM_URL` 이 있을 때만 활성) + 로컬 LLM 1·2(`providers[1]`·`[2]`, LOCAL — 기본 주소는 각각 `localhost:8090` · `localhost:1234`) + 외부 NORMAL 3종·PREMIUM 3종(`providers[3]`~`[8]`)이 함께 등록되어 있습니다(§5.4 예제 6 참고).  
 Vision 전용 모델을 쓰려면 `application.properties`에 providers 블록(`[9]`, 주석 예시)을 추가/수정하세요.
 
 모든 프로바이더는 **OpenAI 호환 REST API**를 통해 호출됩니다.  
@@ -1496,7 +1505,18 @@ Gemini도 `https://generativelanguage.googleapis.com/v1beta/openai/` 엔드포�
 
 G1·G2는 "이 프로바이더를 조용히 빼고 계속 진행"이지만, **G3는 다르다** — LOCAL 프로바이더의 `base-url`이 설정돼 있는데 모델명이 틀리면 앱이 아예 뜨지 않는다. 모델명 오타를 배포 직후 채팅 중 발견하는 대신 기동 시점에 바로 잡기 위함이다. **서버가 닿지 않는 것은 기동을 막지 않는다** — 아래 「닿지 않는 서버」 참고. 모델명은 **서버 id 의 일부**여도 통과한다 — 같은 모델을 서버마다 다르게 부르기 때문이다(LM Studio `google/gemma-4-e4b`, llama-server 의 `-a` 별칭이나 파일명, Ollama 의 `:latest` 접미사). 그때는 설정값이 아니라 **서버의 전체 id 가 모든 요청에 실리고**, 기동 로그에 `configured model 'x' is part of server model 'y' … using the server's id` 로 남는다. 정확히 같은 id 가 있으면 언제나 그것이 이기고(다른 id 가 그 이름을 포함해도 모호해지지 않는다), 설정값이 **둘 이상의 id 에 걸리면** 없는 것과 같이 기동 실패다 — 후보를 로그에 나열하니 전체 id 로 고쳐 적으면 된다(앱이 대신 고르지 않는 이유: 어느 모델과 대화 중인지 로그를 뒤져야 알게 되면 G3 의 존재 이유가 사라진다). `NORMAL`/`PREMIUM`(클라우드) 프로바이더는 G3 대상이 아니다.
 
-**닿지 않는 서버** — 서버가 **닿지 않으면**(연결 거부·타임아웃·DNS, 응답 없음, 5xx — 예: 모델을 올리는 중인 llama-server 의 503) 기동을 멈추지 않고 그 서버를 **차단된 채** 등록한다: 같은 `type`·`priority` 의 다른 LOCAL 서버(복제본 — 예: `local` + `local-2`, [§5.4 예제 5](#54-시나리오별-설정-예제))가 검증을 통과했으면 `[LLM STARTUP CHECK] provider=[x] is unreachable … but its replica(s) [y] answered` WARN 과 함께 **30초**, 복제본이 없으면 `… is unreachable at … — starting anyway with [x] blocked` WARN 과 함께 **5초** 차단하고, 차단이 풀리면 평소처럼 다시 시도한다 — 서버가 앱보다 늦게 떠도 앱은 뜨고, 서버가 답하는 순간부터 쓰인다(그동안 설정 화면의 준비 상태는 "연결 안 됨"). 예전에는 복제본이 없는 서버가 닿지 않으면 기동을 멈췄고, 그것을 피하려고 검증을 통째로 끄는 `LLM_VERIFY_LOCAL_MODELS_ON_STARTUP` 이 있었다 — 둘 다 없앴다(그 변수는 이제 읽지 않는다). 이 서버는 모델명을 해석하지 못했으므로 **설정값 그대로** 실리고(서버가 다른 id 로 부르면 돌아온 뒤 "없는 모델"이 될 수 있다 — 전체 id 로 적어 둘 것), 컨텍스트 창은 서버가 돌아온 뒤 컨텍스트 초과(자동 재탐지)나 `/settings` 의 창 재탐지 버튼이 채울 때까지 "모름"이다. 너그러운 것은 **장애 모양의 실패뿐**이다 — 서버가 **답을 했는데** 그것이 4xx(경로·인증 오류)이거나 모델 목록이 아닌 응답(다른 서비스의 HTML 등)이면, 또는 닿은 서버에 모델이 없거나 모호하면 기동 실패다(장애가 아니라 설정 오류 — 로그는 `got no model list`). 다만 **주소·포트 오타는 서버가 꺼진 것과 구분할 수 없어**(둘 다 연결 거부) WARN 한 줄로 넘어가므로, 기동 로그의 `[LLM STARTUP CHECK]` 를 확인할 것.
+**닿지 않는 서버** — 서버가 **닿지 않으면**(연결 거부·타임아웃·DNS, 응답 없음, 5xx — 예: 모델을 올리는 중인 llama-server 의 503) 기동을 멈추지 않고 그 서버를 **차단된 채** 등록한다: 같은 `type`·`priority` 의 다른 LOCAL 서버(복제본 — 예: `local` + `local-2`, [§5.4 예제 5](#54-시나리오별-설정-예제))가 검증을 통과했으면 `[LLM STARTUP CHECK] provider=[x] is unreachable … but its replica(s) [y] answered` WARN 과 함께 **30초**, 복제본이 없으면 `… is unreachable at … — starting anyway with [x] blocked` WARN 과 함께 **5초** 차단하고, 차단이 풀리면 평소처럼 다시 시도한다 — 서버가 앱보다 늦게 떠도 앱은 뜨고, 서버가 답하는 순간부터 쓰인다(그동안 설정 화면의 준비 상태는 "연결 안 됨"). 이 서버는 모델명을 해석하지 못했으므로 **설정값 그대로** 실리고(서버가 다른 id 로 부르면 돌아온 뒤 "없는 모델"이 될 수 있다 — 전체 id 로 적어 둘 것), 컨텍스트 창은 서버가 돌아온 뒤 컨텍스트 초과(자동 재탐지)나 `/settings` 의 창 재탐지 버튼이 채울 때까지 "모름"이다. 너그러운 것은 **장애 모양의 실패뿐**이다 — 서버가 **답을 했는데** 그것이 4xx(경로·인증 오류)이거나 모델 목록이 아닌 응답(다른 서비스의 HTML 등)이면, 또는 닿은 서버에 모델이 없거나 모호하면 기동 실패다(장애가 아니라 설정 오류 — 로그는 `got no model list`). 다만 **주소·포트 오타는 서버가 꺼진 것과 구분할 수 없어**(둘 다 연결 거부) WARN 한 줄로 넘어가므로, 기동 로그의 `[LLM STARTUP CHECK]` 를 확인할 것.
+
+#### 기본 주소가 있는 서버 끄기
+
+`LOCAL_LLM_URL`(`localhost:8090`) · `LOCAL_LLM_URL_2`(`localhost:1234`) · `RERANK_BASE_URLS`(`localhost:28095`)는 정하지 않으면 **기본 주소를 씁니다**. 그 서버가 없으면 변수를 지우는 것이 아니라 꺼야 합니다.
+
+| 실행 방법 | 끄는 방법 |
+|---|---|
+| Linux · macOS · Docker (`.env`) | 빈 값을 적습니다 — `LOCAL_LLM_URL_2=` |
+| Windows 실행 스크립트(`run_by_*.cmd`) | `.env` 의 빈 값은 변수가 지워져 **기본 주소로 돌아갑니다**. LLM 은 `/settings` 의 「LLM」 메뉴에서 그 프로바이더를 삭제하고(재시작 후 반영), 리랭커는 `=` 뒤에 **공백 한 칸**을 적거나 `application.properties` 의 기본값을 비웁니다 |
+
+끄지 않아도 서버가 없으면 앱은 뜹니다(그 서버만 차단된 채 시작, 리랭커는 RRF 순서로 물러남). **다만 그 포트에 다른 모델을 올린 서버가 있으면** G3 가 설정 오류로 보고 기동을 멈춥니다 — 예를 들어 LM Studio(1234)에 `gemma-4-e2b` 가 아닌 모델만 있으면 `[LLM STARTUP CHECK FAILED] provider=[local-2]` 가 나옵니다. `LOCAL_LLM_MODEL_2`(또는 `LOCAL_LLM_MODEL`)를 그 모델로 적거나 위 방법으로 끄세요.
 
 #### stream 플래그
 
@@ -1582,15 +1602,18 @@ Web UI 채팅 화면 드롭다운에서 대화별로 변경 가능.
 #### 예제 1 — 로컬 LLM 전용 (LM Studio / Ollama)
 
 `application.properties` 변경 없이 환경변수만 설정합니다.  
-`providers[1]`(로컬 LLM 1)이 `LOCAL_LLM_*` 값을 사용합니다 — **`LOCAL_LLM_URL`은 반드시 설정해야 합니다**(비어 있으면 이 provider가 통째로 비활성화됨, 더 이상 `http://localhost:1234/v1`로 자동 폴백하지 않음). (`providers[0]`은 잡무 전담 소형 모델 — `LOCAL_FAST_LLM_*`, §5.4 예제 6. `LOCAL_FAST_LLM_URL`을 비워두면 그냥 비활성화되고 `local`이 잡무까지 흡수함)
+`providers[1]`(로컬 LLM 1)이 `LOCAL_LLM_*` 값을 사용합니다 — `LOCAL_LLM_URL`의 기본값은 `http://localhost:8090/v1` 입니다. `providers[2]`(로컬 LLM 2)의 기본 주소가 `http://localhost:1234/v1` 이라, 아래처럼 1234 포트의 서버 한 대만 쓰면 `LOCAL_LLM_URL_2`를 꺼서 같은 서버가 두 번 등록되지 않게 합니다. (`providers[0]`은 잡무 전담 소형 모델 — `LOCAL_FAST_LLM_*`, §5.4 예제 6. `LOCAL_FAST_LLM_URL`을 비워두면 그냥 비활성화되고 `local`이 잡무까지 흡수함)
 
 `.env`:
 ```env
 EMBED_BASE_URLS=http://localhost:1234/v1
 EMBED_MODEL=nomic-embed-text
+EMBED_DIMENSIONS=768
 LOCAL_LLM_URL=http://localhost:1234/v1
 LOCAL_LLM_KEY=lm-studio
 LOCAL_LLM_MODEL=gemma-4-27b-it
+# Windows 실행 스크립트에서는 빈 값이 무시됩니다 — §5.2 「기본 주소가 있는 서버 끄기」
+LOCAL_LLM_URL_2=
 ```
 
 외부 API 호출을 완전히 차단하려면 `application.properties`에 추가:
@@ -1602,7 +1625,7 @@ app.llm.default-routing-mode=LOCAL_ONLY
 
 #### 예제 2 — OpenAI 전용 (로컬 LLM 없음)
 
-로컬 LLM 없이 OpenAI를 NORMAL + PREMIUM으로 등록합니다. 아래처럼 `application.properties`의 providers 블록을 통째로 바꾸면 기본 파일의 LOCAL 프로바이더(`local-fast`/`local`/`local-2`)는 애초에 존재하지 않습니다. 기본 파일을 그대로 두는 경우에는 `LOCAL_LLM_URL`(및 `_2`, `LOCAL_FAST_LLM_URL`)을 **비워** 두면 그 프로바이더가 등록되지 않습니다(G2) — `LOCAL_LLM_KEY`를 비우는 것으로는 비활성화되지 않습니다(LOCAL 은 키 없이도 등록됩니다, G1).
+로컬 LLM 없이 OpenAI를 NORMAL + PREMIUM으로 등록합니다. 아래처럼 `application.properties`의 providers 블록을 통째로 바꾸면 기본 파일의 LOCAL 프로바이더(`local-fast`/`local`/`local-2`)는 애초에 존재하지 않습니다. 기본 파일을 그대로 두는 경우에는 `LOCAL_LLM_URL`·`LOCAL_LLM_URL_2`에 기본 주소가 있으므로 **빈 값을 적어** 꺼야 합니다(G2, [「기본 주소가 있는 서버 끄기」](#기본-주소가-있는-서버-끄기)) — `LOCAL_LLM_KEY`를 비우는 것으로는 비활성화되지 않습니다(LOCAL 은 키 없이도 등록됩니다, G1).
 
 `.env`:
 ```env
@@ -1610,7 +1633,10 @@ OPENAI_API_KEY=sk-proj-...
 EMBED_BASE_URLS=https://api.openai.com
 EMBED_API_KEY=sk-proj-...
 EMBED_MODEL=text-embedding-3-large
-# LOCAL_LLM_URL 은 설정하지 않는다 — 기본 providers 블록을 그대로 쓸 때 LOCAL 을 빼는 스위치는 URL 이다(G2)
+EMBED_DIMENSIONS=3072
+# 기본 providers 블록을 그대로 쓴다면 LOCAL 을 빼는 스위치는 URL 이다(G2) — 기본 주소가 있어 빈 값을 적는다
+LOCAL_LLM_URL=
+LOCAL_LLM_URL_2=
 ```
 
 `application.properties`:
@@ -1647,7 +1673,8 @@ GEMINI_API_KEY=AIza...
 EMBED_BASE_URLS=https://api.openai.com
 EMBED_API_KEY=sk-proj-...
 EMBED_MODEL=text-embedding-3-large
-# 로컬 LLM 없음 — 아래 providers 블록에 LOCAL 항목이 없고, 기본 블록을 쓴다면 LOCAL_LLM_URL 을 비워 둔다(G2)
+EMBED_DIMENSIONS=3072
+# 로컬 LLM 없음 — 아래 providers 블록에 LOCAL 항목이 없다. 기본 블록을 쓴다면 LOCAL_LLM_URL= 과 LOCAL_LLM_URL_2= 를 빈 값으로 적는다(G2)
 ```
 
 `application.properties`:
@@ -1698,7 +1725,7 @@ app.llm.default-routing-mode=COST_FIRST
 app.llm.circuit-breaker-minutes=4
 
 # LOCAL — 무료, 분류·키워드·경량 태스크 처리
-# base-url에 폴백 기본값을 두지 않는다 — LOCAL_LLM_URL이 비면 이 프로바이더는 기동 시 제외된다(LlmConfig G2)
+# LOCAL_LLM_URL이 비면 이 프로바이더는 기동 시 제외된다(LlmConfig G2)
 app.llm.providers[0].name=local
 app.llm.providers[0].base-url=${LOCAL_LLM_URL:}
 app.llm.providers[0].api-key=${LOCAL_LLM_KEY:no-key}
@@ -2708,7 +2735,7 @@ Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000} | Where-Object M
 
 ```bash
 # 임베딩 서버 확인
-curl ${EMBED_BASE_URLS:-$LOCAL_LLM_URL}/models -H "Authorization: Bearer ${EMBED_API_KEY:-$LOCAL_LLM_KEY}"
+curl ${EMBED_BASE_URLS:-http://localhost:28091/v1}/models -H "Authorization: Bearer ${EMBED_API_KEY:-$LOCAL_LLM_KEY}"
 
 # LOCAL 프로바이더 확인 — 앱이 실제로 쓰는 base-url·모델 id 로, 세 단계를 따로 답한다 (아래 "로컬 LLM 생사 확인")
 curl -f http://localhost:8080/api/v1/llm/ping?deep=true
@@ -2736,7 +2763,7 @@ curl -f http://localhost:8080/api/v1/llm/ping?deep=true
 | `OPENAI_BASE_URL` 오탈자 | 끝에 `/v1` 포함 여부 확인 |
 | API 키 만료/권한 없음 | 키 재발급 후 재시작 |
 | LOCAL LLM 서버 미실행 | LM Studio / Ollama 실행 확인 |
-| 로컬 LLM 없이 실행 | `LOCAL_LLM_URL`(및 `LOCAL_LLM_URL_2`·`LOCAL_FAST_LLM_URL`)을 **비워** LOCAL 을 등록 자체에서 빼고(G2 — 키를 비우는 것으로는 비활성화되지 않는다, G1) NORMAL/PREMIUM 등록 |
+| 로컬 LLM 없이 실행 | `LOCAL_LLM_URL`·`LOCAL_LLM_URL_2` 에 **빈 값을 적어**([방법](#기본-주소가-있는-서버-끄기)) LOCAL 을 등록 자체에서 빼고(G2 — 키를 비우는 것으로는 비활성화되지 않는다, G1) NORMAL/PREMIUM 등록 |
 | 모든 프로바이더 소진 | `GET /api/v1/llm/ping?deep=true` 로 서버 상태부터(위 표); `/llm-usage`에서 차단 상태 확인; 차단은 시간이 지나면 자동 해제됩니다(폴백 있음 30초 또는 `circuit-breaker-minutes`, **폴백 없는 유일 프로바이더는 5초**). **이 메시지는 원인이 아니라 결과입니다** — LOCAL 프로바이더가 하나뿐인 배포에서는 그 하나가 한 번 실패하기만 해도 이 문구가 나옵니다. 진짜 원인은 바로 앞 로그 줄(`Provider [x] threw ...`)에 있습니다 |
 
 ---
@@ -3206,13 +3233,13 @@ LLM 응답이 20,000자를 초과하면 자동으로 잘리고 말줄임 메시�
 
 **최초 관리자 설정(모든 인증 모드):** 관리자가 하나도 없는 동안 모든 화면은 첫 실행 마법사(`/setup`)로 가고 API 는 `503 RAG-CFG-002` 를 돌려줍니다. 마법사의 첫 칸은 **확인 코드**입니다 — 앱이 만들어 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남기며, 환경변수 `AUTH_SETUP_TOKEN`(32자 이상)을 정했으면 그 값입니다. 서버의 콘솔이나 파일에 닿는 사람만 관리자를 만들 수 있게 하는 장치입니다. 관리자가 생기면 코드 파일은 지워지고 마법사는 스스로 닫힙니다. 순서와 화면은 [§4.0](#40-첫-실행--설정-없이-띄우기). 프록시가 있을 때도 가급적 초기화가 끝날 때까지 `/setup`을 관리망에만 노출하세요.
 
-`app.auth.enabled=false`로 설정하면 로그인 없이 사용할 수 있습니다 (로컬·단일 사용자 환경에 적합). 여기에는 두 서브모드가 있습니다 — **평문 no-auth**(기본, 아래 §9.4.1)는 모든 경로가 열려 있고, **관리 전용 인증**(§6.17 B안, 아래 §9.4.2)은 채팅·조회는 열어두되 문서 관리 쓰기와 `/admin`만 로그인을 요구합니다.
+`app.auth.enabled=false`로 설정하면 로그인 없이 사용할 수 있습니다 (로컬·단일 사용자 환경에 적합). 여기에는 두 서브모드가 있습니다 — **평문 no-auth**(아래 §9.4.1)는 모든 경로가 열려 있고, **관리 전용 인증**(**기본값**, §6.17 B안, 아래 §9.4.2)은 채팅·조회는 열어두되 문서 관리 쓰기와 `/admin`만 로그인을 요구합니다.
 
 | 모드 | `app.auth.enabled` | `app.auth.management-only` | 요약 |
 |------|--------------------|-----------------------------|------|
 | 전체 인증 | `true` | (무의미 — `authSafe()`가 자동으로 `false` 정규화) | 모든 경로 로그인 필요 |
-| 평문 no-auth (기본) | `false` | `false` | 모든 경로 게스트 자동 인증, `/admin`도 자동 |
-| 관리 전용 인증 | `false` | `true` | 채팅·조회는 게스트 자동 인증, 문서 관리 쓰기·`/admin`만 로그인 필요 |
+| 평문 no-auth | `false` | `false` | 모든 경로 게스트 자동 인증, `/admin`도 자동 |
+| 관리 전용 인증 **(기본)** | `false` | `true` | 채팅·조회는 게스트 자동 인증, 문서 관리 쓰기·`/admin`만 로그인 필요 |
 
 #### 9.4.1 평문 no-auth 모드
 
@@ -3233,10 +3260,12 @@ LLM 응답이 20,000자를 초과하면 자동으로 잘리고 말줄임 메시�
 ```env
 # .env (권장 — 재빌드 없이 전환 가능)
 AUTH_ENABLED=false
+AUTH_MANAGEMENT_ONLY=false
 ```
 ```properties
 # application.properties (직접 편집 방식)
 app.auth.enabled=false
+app.auth.management-only=false
 ```
 
 > **주의**: 이 모드에서는 모든 사용자가 guest 파티션을 공유하고 `/admin`도 자동 인증됩니다. 문서 관리·`/admin`만이라도 잠그려면 아래 §9.4.2를 사용하세요.
@@ -3247,7 +3276,7 @@ app.auth.enabled=false
 
 **설정 예시**:
 ```env
-# .env
+# .env (둘 다 기본값이라 적지 않아도 같습니다)
 AUTH_ENABLED=false
 AUTH_MANAGEMENT_ONLY=true
 ```
@@ -3355,10 +3384,10 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 **초기 설정**:
 - [ ] `sh scripts/install-hooks.sh` — pre-commit 훅 설치 (팀원 각자 1회)
 - [ ] (Windows) `run_by_*.cmd` 없이 띄운다면(`java -jar` · app-launcher · IDE) JVM 옵션 `-XX:StackShadowPages=38` 확인 (§8)
-- [ ] 인증 모드 설정 확인 — `.env`의 `AUTH_ENABLED` 또는 `application.properties`의 `app.auth.enabled` (기본 `true` = 로그인 필요 / `false` = no-auth 모드)
+- [ ] 인증 모드 설정 확인 — `.env`의 `AUTH_ENABLED` 또는 `application.properties`의 `app.auth.enabled` (`true` = 전체 로그인 / 기본 `false` = no-auth 모드, 관리 기능만 로그인)
 - [ ] 첫 실행 마법사(`/setup`)를 끝냈는지 확인 — 확인 코드는 콘솔이나 `{DATA_DIR}/setup-code.txt` (§4.0). 관리자를 만들기 전에는 외부에 공개하지 않습니다
-- [ ] (no-auth 모드) 문서 관리·`/admin`도 로그인 없이 열어둘지, 관리 전용으로 잠글지 결정 — 잠그려면 `AUTH_MANAGEMENT_ONLY=true` (§9.4.2)
-- [ ] (no-auth 모드) 여러 사람이 접속한다면 채팅을 방문자별로 나눌지 결정 — 나누려면 `AUTH_GUEST_IDENTITY=hybrid` (§9.4.3)
+- [ ] (no-auth 모드) 문서 관리·`/admin`도 로그인 없이 열어둘지, 관리 전용으로 잠글지 결정 — 기본은 잠금(`AUTH_MANAGEMENT_ONLY=true`, §9.4.2), 열어 두려면 `false`
+- [ ] (no-auth 모드 — 기본) 여러 사람이 접속한다면 채팅을 방문자별로 나눌지 결정 — 나누려면 `AUTH_GUEST_IDENTITY=hybrid` (§9.4.3)
 - [ ] 리버스 프록시(Caddy) 뒤라면 `TRUST_FORWARDED_FOR=true`, 직접 노출이면 `false` 확인 (§9.4.3) — 잘못 설정하면 속도 제한·방문자 식별이 모두 어긋남
 - [ ] (관리 전용 인증 모드) `/setup` 계정 생성 후 `/login`으로 별도 로그인 확인(자동 로그인되지 않음)
 - [ ] (auth 모드) `/setup`에서 관리자 계정을 먼저 만든 뒤, `/signup`으로 일반 계정 생성 → `/login` 접속 확인(`/signup`은 `ROLE_USER`만 만듭니다)

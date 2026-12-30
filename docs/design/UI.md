@@ -856,7 +856,7 @@ done 이벤트    (답변 완료 후)   → attribution {chunkId: 0.0~1.0} → �
 
 | 데이터 | 저장 위치 | 생명주기 |
 |--------|----------|---------|
-| `threadId` (현재 선택) | HTTP 세션 (`HttpSession`) — **페이지 라우트만 만든다**(`ChatController` 의 `/`·`/chat/{id}`). `ThreadContextResolver` 는 `getSession(false)` 로 읽기만 하므로 REST 호출은 세션을 만들지 않는다(예전에는 쿠키 없는 스크립트 호출 하나마다 8시간짜리 세션이 남았다) | 브라우저 세션 |
+| `threadId` (현재 선택) | HTTP 세션 (`HttpSession`) — **페이지 라우트만 만든다**(`ChatController` 의 `/`·`/chat/{id}`). `ThreadContextResolver` 는 `getSession(false)` 로 읽기만 하므로 REST 호출은 세션을 만들지 않는다(만들면 쿠키 없는 스크립트 호출 하나마다 12시간짜리 세션이 남는다) | 브라우저 세션 |
 | 대화 이력 텍스트 | SQLite `conversation_turns` | 영속 |
 | 대화 제목·버전·라우팅 모드·태그 | SQLite `thread_meta` | 영속 |
 | turn별 응답 모드·검색 스코프 태그 | SQLite `conversation_turns` (`response_mode`, `selected_tags`) | 영속 — 좋아요 승격 시 재사용(§4) |

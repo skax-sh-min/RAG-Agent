@@ -159,21 +159,21 @@ container system stop
 | 변수 | 필수 | 기본값 | 설명 |
 |------|------|--------|------|
 | `SERVER_PORT` | — | `8080` | 애플리케이션이 리스닝할 포트. 다른 로컬 서비스와 충돌할 때만 변경 |
-| `AUTH_ENABLED` | — | `true` | Spring Security 폼 로그인 on/off(`app.auth.enabled`). `false`면 no-login 배포 — CSRF 끄고 stateless 세션, `NoAuthAutoLoginFilter`가 게스트/관리자 신원을 주입하며 관리자가 생기기 전까지 `/setup`으로 보냅니다 — [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) 참고 |
+| `AUTH_ENABLED` | — | `false` | Spring Security 폼 로그인 on/off(`app.auth.enabled`). 기본값은 아래 `AUTH_MANAGEMENT_ONLY=true` 와 함께 관리 기능만 로그인을 요구한다. `false`면 no-login 배포 — CSRF 끄고 stateless 세션, `NoAuthAutoLoginFilter`가 게스트/관리자 신원을 주입하며 관리자가 생기기 전까지 `/setup`으로 보냅니다 — [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) 참고 |
 | `AUTH_SETUP_TOKEN` | — | 없음(앱이 만듦) | 첫 실행 마법사(`/setup`)의 확인 코드를 직접 정할 때 씁니다(`app.auth.setup-token`, **32자 이상**). 비우거나 짧으면 앱이 코드를 만들어 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남깁니다. 관리자가 생긴 뒤에는 지워도 됩니다 |
-| `AUTH_MANAGEMENT_ONLY` | — | `false` | `AUTH_ENABLED=false`일 때만 의미 있음(`app.auth.management-only`). 채팅·조회는 게스트에 열어두고 `/admin/**`과 문서 쓰기 라우트만 실제 로그인을 요구합니다(게이트는 `hasRole("ADMIN")`이지 단순 인증이 아닙니다) |
+| `AUTH_MANAGEMENT_ONLY` | — | `true` | `AUTH_ENABLED=false`일 때만 의미 있음(`app.auth.management-only`). 채팅·조회는 게스트에 열어두고 `/admin/**`과 문서 쓰기 라우트만 실제 로그인을 요구합니다(게이트는 `hasRole("ADMIN")`이지 단순 인증이 아닙니다) |
 | `AUTH_GUEST_IDENTITY` | — | `shared` | no-auth 방문자에게 `userId`를 주는 방식(`app.auth.guest-identity`): `shared`(전원 한 게스트, 기존 동작) / `ip` / `cookie` / `hybrid`(권장 — 장수 `rag_visitor` 쿠키, 없으면 IP). 알 수 없는 값·공백은 `shared`로 정규화됩니다 |
-| `LOCAL_LLM_URL` | 이 provider 사용 시 ✅ | 없음 | `providers[1]`(`local`) 엔드포인트 (임베딩 폴백으로도 사용, 아래 G3 검증 대상 아님). **미설정·공백이면 이 provider가 통째로 비활성화됨** — 더 이상 `http://localhost:1234/v1`로 조용히 폴백하지 않음. 값을 설정하면 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증한다 — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 차단된 채 기동해 서버가 답하면 쓴다(G3, [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성) 참고) |
+| `LOCAL_LLM_URL` | — | `http://localhost:8090/v1` | `providers[1]`(`local`) 엔드포인트. 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증한다 — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 차단된 채 기동해 서버가 답하면 쓴다(G3, [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성) 참고). **빈 값이면 이 provider가 등록되지 않는다** — [끄는 방법](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기) |
 | `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API 키. **로컬 엔드포인트(llama-server)는 키 불필요** — `LOCAL_LLM_URL`만 설정돼 있다면 키가 비어도 LOCAL provider는 등록됨(`no-key` 치환) |
-| `LOCAL_LLM_MODEL` | — | `google/gemma-4-e4b` | `providers[1]` 모델명 — 서버 `/v1/models` 의 id, **또는 다른 모델과 겹치지 않는 그 일부**(예: LM Studio 가 `google/gemma-4-e4b` 를 보고할 때 `gemma-4-e4b`; 대소문자 무시). G3 가 기동 시 서버의 전체 id 로 해석하고, 모든 요청에는 그 id 가 실린다 |
+| `LOCAL_LLM_MODEL` | — | `gemma-4-e2b` | `providers[1]` 모델명 — 서버 `/v1/models` 의 id, **또는 다른 모델과 겹치지 않는 그 일부**(예: LM Studio 가 `google/gemma-4-e4b` 를 보고할 때 `gemma-4-e4b`; 대소문자 무시). G3 가 기동 시 서버의 전체 id 로 해석하고, 모든 요청에는 그 id 가 실린다 |
 | `LOCAL_LLM_TYPE` | — | `BOTH` | `providers[1]` 작업 유형(`app.llm.providers[1].type`): `MICRO_TEXT`/`LIGHT_TEXT`/`TEXT`/`VISION`/`LIGHT_BOTH`/`BOTH`. 기본 `BOTH`(전 작업 처리); 예: 로컬 모델을 채팅 텍스트 전용으로 한정하려면 `TEXT` |
-| `LOCAL_LLM_URL_2` | 사용 시 ✅ | 없음 | `providers[2]`(`local-2`) 엔드포인트 — `providers[1]`(`local`)과 동일 role·priority로 등록되는 두 번째 로컬 LLM 인스턴스로, 요청이 둘 사이에 least-in-flight로 로드밸런싱됨 — [OPERATOR_MANUAL.md §5.4 예제 5/7](docs/OPERATOR_MANUAL.md) 참고. **미설정·공백이면 이 provider가 통째로 비활성화됨**(회귀 0 — 2대째가 없으면 그냥 비워두면 `local` 단독으로 동작). **값을 설정하면 기동 시 검증한다**(G3): 모델 이름이 없거나 여럿에 걸리면 **기동이 멈추고**, 서버가 닿지 않으면 기동은 하고 그 서버만 차단된 채 등록돼 서버가 답하면 쓴다 |
+| `LOCAL_LLM_URL_2` | — | `http://localhost:1234/v1` | `providers[2]`(`local-2`) 엔드포인트 — `providers[1]`(`local`)과 동일 role·priority로 등록되는 두 번째 로컬 LLM 인스턴스로, 요청이 둘 사이에 least-in-flight로 로드밸런싱됨 — [OPERATOR_MANUAL.md §5.4 예제 5/7](docs/OPERATOR_MANUAL.md) 참고. **빈 값이면 이 provider가 등록되지 않고** `local` 단독으로 동작한다([끄는 방법](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기)). `LOCAL_LLM_URL` 을 1234 포트로 바꾸면 같은 서버가 두 번 등록되므로 이 값도 바꾸거나 끈다. **기동 시 검증한다**(G3): 모델 이름이 없거나 여럿에 걸리면 **기동이 멈추고**, 서버가 닿지 않으면 기동은 하고 그 서버만 차단된 채 등록돼 서버가 답하면 쓴다 |
 | `LOCAL_LLM_KEY_2` | — | `no-key` | `providers[2]` API 키 (로컬 엔드포인트는 무시 — 비우면 `no-key` 치환, `LOCAL_LLM_KEY`를 상속하지 않음) |
-| `LOCAL_LLM_MODEL_2` | — | `LOCAL_LLM_MODEL` 폴백 | `providers[2]` 모델명 — 보통 `providers[1]`과 동일 모델을 다른 서버에 복제 |
+| `LOCAL_LLM_MODEL_2` | — | `LOCAL_LLM_MODEL` 폴백(둘 다 없으면 `gemma-4-e2b`) | `providers[2]` 모델명 — 보통 `providers[1]`과 동일 모델을 다른 서버에 복제 |
 | `LOCAL_LLM_TYPE_2` | — | `BOTH` | `providers[2]` 작업 유형(`app.llm.providers[2].type`). 값 집합은 `LOCAL_LLM_TYPE`과 동일. 보통 `BOTH` |
 | `LOCAL_FAST_LLM_URL` | 사용 시 ✅ | 없음 | §6.21 태스크별 모델 오프로딩 — `providers[0]`(`local-fast`) 엔드포인트. **미설정·공백이면 이 provider가 통째로 비활성화됨** — `MICRO_TEXT`는 `local`이 흡수하되, **대화 요약만은 흡수하지 않고 생략**(채팅은 원본 history 폴백). **값을 설정하면 기동 시 검증한다**(G3): 모델 이름이 없거나 여럿에 걸리면 **기동이 멈추고**, 서버가 닿지 않으면 기동은 하고 그 서버만 차단된 채 등록돼 서버가 답하면 쓴다 — [OPERATOR_MANUAL.md §5.4 예제 6](docs/OPERATOR_MANUAL.md) 참고 |
 | `LOCAL_FAST_LLM_KEY` | — | `no-key` | `providers[0]` API 키. `LOCAL_LLM_KEY`와 마찬가지로 로컬 엔드포인트는 보통 불필요 |
-| `LOCAL_FAST_LLM_MODEL` | — | `Qwen3.5-0.8B-Q4_K_M.gguf` | `providers[0]` 모델명 |
+| `LOCAL_FAST_LLM_MODEL` | `LOCAL_FAST_LLM_URL` 사용 시 ✅ | 없음 | `providers[0]` 모델명(예: `Qwen3.5-0.8B-Q4_K_M.gguf`) |
 | `LLM_ROUTING_MODE` | — | `COST_FIRST` | 기본 라우팅 모드 (`app.llm.default-routing-mode`). 폐쇄망/로컬 전용은 `LOCAL_ONLY`로 외부 프로바이더 호출 차단 — `LOCAL_ONLY`로 설정하면 채팅 사이드바의 라우팅 전략 드롭다운 자체가 사라짐(어떤 모드를 골라도 결과가 같으므로) |
 | `LLM_DEFAULT_PROVIDER_CONCURRENCY` | — | `3` | 질의 경로 프로바이더별 동시성 게이트(`app.llm.default-provider-concurrency`) — 앱이 한 프로바이더에 보내는 동시 요청이 이 값을 절대 넘지 않음(LLM 서버의 실제 `--parallel` 값에 맞춤). 프로바이더별 오버라이드: `app.llm.providers[N].concurrency` |
 | `LLM_PERMIT_WAIT_TIMEOUT_SECONDS` | — | `60` | 동시성 슬롯 대기 상한(`app.llm.permit-wait-timeout-seconds`) — 초과 시 read timeout까지 기다리지 않고 즉시 HTTP 429 + `Retry-After` 응답. 인덱싱/백그라운드 LLM 호출에는 적용되지 않음 |
@@ -187,10 +187,10 @@ container system stop
 | `OPENAI_API_KEY` | — | — | OpenAI providers 사용 시 필요. 미설정 시 해당 providers 자동 비활성화 |
 | `GEMINI_API_KEY1` / `GEMINI_API_KEY2` | — | — | Gemini providers 사용 시 필요(NORMAL/PREMIUM 쌍마다 키 1개 — [OPERATOR_MANUAL.md §5](docs/OPERATOR_MANUAL.md#5-llm-프로바이더-설정) 참고). 미설정 시 해당 providers 자동 비활성화 |
 | `GEMINI_MODEL` | — | `gemini-3.5-flash-lite` | Gemini NORMAL 티어 두 provider(`providers[3]` gemini-flash-lite, `providers[4]` gemini-flash) 모델명 오버라이드. 두 provider는 **기본값부터 같은 모델**을 서로 다른 API 키로 부르는 로드밸런싱 쌍(같은 priority)이라 이 변수 하나가 둘을 함께 바꾼다 — 서로 다른 모델을 쓰려면 `application.properties` 의 각 `providers[N].model` 줄을 직접 지정할 것 |
-| `EMBED_BASE_URLS` | — | `LOCAL_LLM_URL` | 임베딩 전용 엔드포인트, `,` 로 여럿(**`,` 권장** — `;` 도 받지만 셸로 `.env` 를 읽는 실행 스크립트에서 깨진다. `A,B,C` = 같은 모델·차원의 복제본: least-in-flight 분산, 닿지 못한 주소는 30초 건너뜀). 미설정 시 `LOCAL_LLM_URL` 사용(예전 단일 이름 `EMBED_BASE_URL` 도 읽는다) |
+| `EMBED_BASE_URLS` | — | `http://localhost:28091/v1` | 임베딩 전용 엔드포인트, `,` 로 여럿(**`,` 권장** — `;` 도 받지만 셸로 `.env` 를 읽는 실행 스크립트에서 깨진다. `A,B,C` = 같은 모델·차원의 복제본: least-in-flight 분산, 닿지 못한 주소는 30초 건너뜀). `LOCAL_LLM_URL` 과는 무관하다(예전 단일 이름 `EMBED_BASE_URL` 도 읽는다) |
 | `EMBED_API_KEY` | — | `LOCAL_LLM_KEY` | 임베딩 API 키. 미설정 시 `LOCAL_LLM_KEY` 사용 |
-| `EMBED_MODEL` | — | `text-embedding-nomic-embed-text-v1.5` | 임베딩 모델명 |
-| `EMBED_DIMENSIONS` | sqlite-vec 시 | — | 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). `sqlite-vec` 필수 (vec0 DDL에 고정 — 모델 실제 차원과 일치: nomic=768, bge-m3=1024). chroma는 무시 |
+| `EMBED_MODEL` | — | `bge-m3` | 임베딩 모델명 |
+| `EMBED_DIMENSIONS` | 다른 모델을 쓰면 | `1024` | 임베딩 모델의 실제 출력 차원 (`app.embedding.dimensions`). `sqlite-vec` 필수 (vec0 DDL에 고정 — 모델 실제 차원과 일치: nomic=768, bge-m3=1024). chroma는 무시 |
 | `EMBED_USAGE_FALLBACK_ENABLED` | — | `true` | 임베딩 서버가 토큰 사용량을 반환하지 않을 때 `/llm-usage` 대시보드에 0 대신 입력 텍스트 길이 근사(chars/4)로 기록 |
 | `EMBED_MAX_CHUNK_CHARS` | — | `0` (비활성) | 임베딩 서버 배치/토큰 한계에 맞추는 청크 문자 수 하드 상한. `input (N tokens) is too large ... (batch size: 512)` 에러 시 설정(예: `450`). 초과 청크는 줄 경계에서 강제 재분할. 먼저 서버 배치를 키우는 것(`llama-server -b/-ub`)을 권장 — [OPERATOR_MANUAL §8](docs/OPERATOR_MANUAL.md#8-문제-해결) 참조 |
 | `EMBED_MAX_CONCURRENT_BATCHES` | — | `1` | §6.21 E2 — 단일 문서 인덱싱 시 서브배치 병렬 임베딩 수(`1`=직렬, 기본 → 회귀 0). 대략 (엔드포인트 수 × 엔드포인트별 병렬)로 설정해 단일 대용량 파일이 E1 엔드포인트를 채우게 |
@@ -219,7 +219,7 @@ container system stop
 | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | 폴더 동기화 분당 요청 수 |
 | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` 분당 요청 수 |
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | 그 외 경로 기본값 |
-| `AUDIT_ENABLED` | `true` | 감사 이벤트를 `data/audit/audit.log`에 기록 (`app.audit.*`) |
+| `AUDIT_ENABLED` | `false` | 감사 이벤트를 `data/audit/audit.log`에 기록 (`app.audit.*`) |
 | `AUDIT_MAX_FILE_SIZE` | `10MB` | 롤링 크기 기준 — Logback `AUDIT_FILE` appender의 롤오버 기준이기도 함 |
 | `AUDIT_MAX_HISTORY_DAYS` | `7` | 압축된 감사 파일 보관 일수 |
 | `AUDIT_TOTAL_SIZE_CAP` | `100MB` | `data/audit/` 전체 크기 상한 |
@@ -241,7 +241,7 @@ container system stop
 | `SEARCH_RETRY_ESCALATE` | `true` | true/false | **재검색** 에스컬레이션 — 플래그 하나로 두 축: 후보 풀 `round(topK × (1 + 0.5 × 재검색횟수))`(상한 `×3`) **및** 최종 컷 `topK + 재검색횟수`(검증 호출에 여유가 있을 때만 적용). 후보 풀만 키우면 같은 topK 자리를 놓고 경쟁하는 문서만 바뀌어, 컷 바로 뒤의 근거는 매 시도 계속 밖에 머문다. 재시도는 직전 컷에서 **근거로 쓰이지 않은 하위 청크를 최대 1/3 밀어내기도** 하므로, 후보 풀을 예전처럼 2배로 키울 필요가 없어졌다 |
 | `SEARCH_RERANK_ENABLED` | `false` | true/false | RRF 후 LLM 리랭킹 단계 (턴당 LLM 1콜 추가) |
 | `SEARCH_CANDIDATE_MULTIPLIER` | `3` | 2 ~ 5 | LLM 리랭킹 후보 풀 크기 — `topK × N` |
-| `RERANK_BASE_URLS` | _(비면 꺼짐)_ | URL(들) | 교차 인코더 리랭커 서버, 복제본은 `,` 로 여럿(**`,` 권장**, least-in-flight, 닿지 못한 주소는 30초 건너뜀, 예전 `RERANK_BASE_URL` 도 읽음) (`llama-server --reranking`, 예: `http://localhost:28095`). 값이 있으면 `SEARCH_TOP_K × 2` 개 후보를 점수로 재순위하고 최종 컷은 `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` (파생값, `/settings` 조회 전용 — 기본 10 이면 후보 20 · 컷 7). LLM 리랭킹을 대신한다 |
+| `RERANK_BASE_URLS` | `http://localhost:28095` | URL(들) | 교차 인코더 리랭커 서버, 복제본은 `,` 로 여럿(**`,` 권장**, least-in-flight, 닿지 못한 주소는 30초 건너뜀, 예전 `RERANK_BASE_URL` 도 읽음) (`llama-server --reranking`). 빈 값이면 꺼진다([방법](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기)). 켜져 있으면 `SEARCH_TOP_K × 2` 개 후보를 점수로 재순위하고 최종 컷은 `max(5, ⌈SEARCH_TOP_K × 2/3⌉)` (파생값, `/settings` 조회 전용 — 기본 10 이면 후보 20 · 컷 7). LLM 리랭킹을 대신한다 |
 | `RERANK_API_KEY` | _(비어 있음)_ | 비밀 | 선택. 리랭커로 `Authorization: Bearer <키>` 를 보낸다(임베딩의 `EMBED_API_KEY` 와 같은 역할). 비면 헤더를 싣지 않는다 |
 | `RERANK_MODEL` | `bge-reranker-v2-m3` | 이름 | 재순위 요청의 `model` |
 | `RERANK_TIMEOUT_SECONDS` | `15` | 초 | 재순위 한 번의 읽기 타임아웃 (`RERANK_CONNECT_TIMEOUT_SECONDS` 5, `RERANK_MAX_CONCURRENT` 2) |
@@ -283,8 +283,13 @@ container system stop
 LOCAL_LLM_URL=http://localhost:1234/v1
 # LOCAL_LLM_KEY는 로컬 엔드포인트에선 선택 (비우면 no-key 치환)
 LOCAL_LLM_KEY=
-LOCAL_LLM_MODEL=google/gemma-4-e4b
-EMBED_MODEL=text-embedding-nomic-embed-text-v1.5
+LOCAL_LLM_MODEL=gemma-4-e2b
+# local-2 의 기본 주소도 1234 라 끈다 (Windows 는 운영자 매뉴얼 §5.2 참고)
+LOCAL_LLM_URL_2=
+# 임베딩도 같은 서버에서 — 다른 모델이면 차원도 함께 바꾼다
+EMBED_BASE_URLS=http://localhost:1234/v1
+EMBED_MODEL=bge-m3
+EMBED_DIMENSIONS=1024
 ```
 
 ## 구성

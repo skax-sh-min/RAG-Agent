@@ -295,7 +295,7 @@ G3(기동 시 `/v1/models` 검증)는 LOCAL 서버가 하나라도 안 닿으면
 - **닿지 않은 서버는 30초 차단된 채 시작한다** — 아니면 먼저 등록된 쪽이 죽어 있을 때 첫 사용자가 그 서버의 연결 타임아웃을 문다. 대가로 헤더 표시기가 그동안 `차단 중 Ns` 를 띄운다.
 - **모델명은 설정값 그대로다**(서버에 못 물었다). 살아 있는 복제본의 해석 결과를 빌려 쓰지 않는다 — 두 서버의 종류가 같다는 보장이 없고 추측은 검증이 아니다. 경고가 "다른 id 로 부르면 전체 id 로 적으라"고 말한다. 컨텍스트 창도 탐지하지 않고 서버가 돌아온 뒤 초과의 자동 재탐지나 재탐지 버튼이 채운다.
 - 로그: 닿지 않음은 WARN 한 줄이다(복제본 덕이면 `… but its replica(s) [y] answered`, 아니면 `… starting anyway with [x] blocked`). `[LLM STARTUP CHECK FAILED]` ERROR 는 기동을 멈추는 설정 오류에만 남는다. 4xx·모델 목록이 아닌 응답은 `got no model list` 로 찍힌다(고칠 곳이 주소가 아니라 경로·키).
-- **2026-12-28 — 복제본이 없어도 닿지 않는 서버는 기동을 막지 않는다.** 예전에는 복제본이 없는 서버가 닿지 않으면 기동을 멈췄고, "LLM 서버가 앱보다 늦게 뜬다"를 피하려고 검증 전체를 끄는 `LLM_VERIFY_LOCAL_MODELS_ON_STARTUP` 이 있었다 — 그 옵션을 끄면 모델명 오타 검사까지 함께 꺼졌다. 첫 실행 설계의 원칙(FIRST_RUN_SETUP_DESIGN R4: 장애는 기동을 막지 않고 준비 상태로 알린다)에 맞춰 닿지 않는 서버는 언제나 차단된 채 등록하고(복제본 없으면 5초 — 라우터의 폴백 없는 차단과 같은 길이), 옵션은 없앴다. 설정 오류(모델 없음·모호함·4xx·목록 아님)는 그대로 기동을 멈춘다. 옛 `.env` 에 남은 그 변수는 읽히지 않을 뿐 해가 없다.
+- **2026-12-28 — 복제본이 없어도 닿지 않는 서버는 기동을 막지 않는다.** 첫 실행 설계의 원칙(FIRST_RUN_SETUP_DESIGN R4: 장애는 기동을 막지 않고 준비 상태로 알린다)에 맞춰 닿지 않는 서버는 언제나 차단된 채 등록한다(복제본 없으면 5초 — 라우터의 폴백 없는 차단과 같은 길이). 설정 오류(모델 없음·모호함·4xx·목록 아님)는 그대로 기동을 멈춘다.
 
 ### `llm/EmbeddingConcurrencyTracker.java`
 
@@ -475,7 +475,7 @@ Direct 도 사전 예산(`withFittedHistory`)이 **추정 위에 서 있고 창�
 - **설정은 임베딩과 같은 모양의 자기 절이다**(`app.reranker.*` — `base-url` · `api-key` · `model` · 타임아웃 둘 · `max-concurrent`; `.env.example` 에도 임베딩 절 바로 뒤에 "리랭커 모델" 절). `api-key` 는 선택이고 있으면 `Authorization: Bearer` 로 싣는다(`CrossEncoderRerankerTest.apiKeyIsSentAsBearerOnlyWhenConfigured`). 임베딩과 달리 `LOCAL_LLM_URL` 같은 폴백은 **없다** — 다른 서버·다른 모델이라 주소를 따로 적어야 하고 비면 꺼진다. 재검색 문턱·횟수(`SEARCH_RERANK_MIN_SCORE`·`SEARCH_MAX_ATTEMPTS`)도 같은 절에 모았다(키 이름은 그대로).
 - **입력 크기.** 서버는 (질의 + 문서) 한 쌍이 `-ub 2048` 토큰 안에 들어가야 한다. 한글은 글자당 1토큰에 가까워 문서는 1,800자, 질의는 400자로 자른다. 서버를 더 작은 `-ub` 로 띄우면 (질의+문서)가 그 크기를 넘는 호출마다 **500**(`input (N tokens) is too large … increase the physical batch size`)이 나고, 건너뛰기 없이 매번 실패해 RRF 순서로 물러난다 — 2026-11-06 `-ub 512` 로 떠 있던 서버에서 호출 대부분이 그랬다. 기동 명령은 반드시 `-b 2048 -ub 2048` 이다.
 - **점수는 모델의 원점수다**(음수가 나온다, 실측 관련 +6.9 · 무관 −8.8~−10.6). 재검색 문턱(0.0)은 이 모델의 값이라 모델을 바꾸면 다시 잰다. 서버는 `results` 를 **입력 순서(index)**로 줄 수 있어(실제로 그랬다) 정렬은 우리 몫이고, 범위 밖 index·점수 없는 항목은 버린다.
-- **빈 조건은 SpEL 이다**(`@ConditionalOnExpression("!'${app.reranker.base-url:}'.isBlank()")`). `RERANK_BASE_URLS` 을 안 주면 `${RERANK_BASE_URLS:}` 가 빈 문자열이 되는데, 속성이 "있다"는 것만 보는 `@ConditionalOnProperty` 는 그것을 켜짐으로 읽는다. `CrossEncoderRerankerBeanConditionTest` 가 미설정 · 빈 문자열 · 공백 · 주소 있음을 고정한다.
+- **빈 조건은 SpEL 이다**(`@ConditionalOnExpression("!'${app.reranker.base-url:}'.isBlank()")`). `RERANK_BASE_URLS` 에 빈 값을 적으면(기본 주소 `http://localhost:28095` 를 끄는 방법) 속성이 빈 문자열이 되는데, 속성이 "있다"는 것만 보는 `@ConditionalOnProperty` 는 그것을 켜짐으로 읽는다. `CrossEncoderRerankerBeanConditionTest` 가 미설정 · 빈 문자열 · 공백 · 주소 있음을 고정한다.
 - **후보 수와 최종 컷은 설정이 아니다.** `search-top-k` 하나에서 파생한다(후보 = ×2, 최종 컷 = `max(5, ⌈top-k × 2/3⌉)`, 후보 수를 넘지 않는다 — `AppPropertiesRerankTest` 가 설계서 §4.3 표를 고정). `search-top-k` 를 핫 편집하면 다음 검색부터 따라 바뀐다.
 - **`AppProperties` 에 컴포넌트가 하나 늘었다**(46개, `reranker`). 기존 호환 생성자(44개)는 새 컴포넌트에 `null` 을 넘기고, 45개 형태를 새로 두었다. 테스트에서 정식 생성자를 직접 부르면 인자 수를 하나만 틀려도 컴파일 오류가 난다.
 - 실제 서버 점검은 `CrossEncoderRerankerLiveTest`(기본 건너뜀, `-Drerank-live.url=…`)가 한다 — 단위 테스트의 응답 모양은 서버 버전이 바뀌면 낡는다.
@@ -1057,7 +1057,7 @@ public class Deep {
 ### 로그·세션에 들어가는 클라이언트 입력은 모양을 검사한다
 
 - **`X-Trace-Id`** (`TraceIdFilter`): 영숫자와 `_-`, 64자 이하일 때만 받고 아니면 새로 발급한다. 이 값은 모든 로그 줄의 `[%X{traceId}]` 자리에 찍히므로 줄바꿈 하나면 가짜 로그 줄이 되고 긴 값은 매 줄에 반복돼 로그를 부풀린다(채팅·제안이 게스트 개방이라 누구나 보낼 수 있다). **거부가 아니라 재발급**이다(추적 id 가 이상하다고 요청을 실패시킬 이유가 없다). UUID 는 하이픈째로 통과한다.
-- **세션은 페이지 라우트만 만든다**(`ThreadContextResolver` 는 `getSession(false)` 로 읽기만). 이 리졸버는 `ThreadContext` 를 받는 **모든** 핸들러(REST 포함)에 걸려서, `getSession()` 이면 쿠키 없는 스크립트 호출마다 8시간짜리 세션이 쌓인다(no-auth 모드는 `STATELESS` 로 선언돼 있는데도). 여기서 만드는 `threadId` 는 아무 컨트롤러도 읽지 않는다.
+- **세션은 페이지 라우트만 만든다**(`ThreadContextResolver` 는 `getSession(false)` 로 읽기만). 이 리졸버는 `ThreadContext` 를 받는 **모든** 핸들러(REST 포함)에 걸려서, `getSession()` 이면 쿠키 없는 스크립트 호출마다 12시간짜리 세션이 쌓인다(no-auth 모드는 `STATELESS` 로 선언돼 있는데도). 여기서 만드는 `threadId` 는 아무 컨트롤러도 읽지 않는다.
 
 ### spring.autoconfigure.exclude must keep the Chroma ex
 

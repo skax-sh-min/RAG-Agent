@@ -48,9 +48,7 @@ public class LlmConfig {
     }
 
     /**
-     * 기동 검증(G3)을 할지 — 운영에서는 늘 한다. 예전에는 {@code LLM_VERIFY_LOCAL_MODELS_ON_STARTUP} 으로 끌 수 있었는데, 끄는 이유가
-     * "LLM 서버가 앱보다 늦게 뜬다" 하나였고 이제 닿지 않는 서버는 기동을 막지 않고 차단된 채 등록되므로 옵션을 없앴다. 남은 것은
-     * 가짜 주소·HTTP 서버로 라우터를 만드는 테스트가 끄는 문뿐이다(같은 패키지에서만).
+     * 기동 검증(G3)을 할지 — 운영에서는 늘 한다. 가짜 주소·HTTP 서버로 라우터를 만드는 테스트만 끈다(같은 패키지에서만).
      */
     private boolean verifyLocalModelsOnStartup = true;
 
@@ -80,9 +78,8 @@ public class LlmConfig {
                         "Provider [{}] disabled — api-key is empty (set the corresponding env var)", cfg.name()));
         // G2: ANY provider (LOCAL included) with no base-url configured is disabled. LOCAL providers
         // are exempt from the api-key check above (G1) but not from this one — with multiple optional
-        // LOCAL slots (small/local 1/local 2, §6.21), each needs its own explicit env var
-        // (LOCAL_FAST_LLM_URL / LOCAL_LLM_URL / LOCAL_LLM_URL_2) or it silently registers a provider
-        // pointing at nothing. Cloud providers already have a real default base-url (GEMINI_BASE_URL /
+        // LOCAL slots (small/local 1/local 2, §6.21), each can be turned off by blanking its env var
+        // (LOCAL_FAST_LLM_URL / LOCAL_LLM_URL / LOCAL_LLM_URL_2; the latter two have a default address). Cloud providers already have a real default base-url (GEMINI_BASE_URL /
         // OPENAI_BASE_URL), so this is a no-op for them in practice.
         llmCfg.providers().stream()
                 .filter(cfg -> cfg.baseUrl() == null || cfg.baseUrl().isBlank())
@@ -443,9 +440,8 @@ public class LlmConfig {
      *
      * <p><b>장애 모양의 실패는 기동을 막지 않는다.</b> 장애 모양 = 연결이 안 되거나(거부·타임아웃·DNS) 응답이 없거나(읽기
      * 타임아웃) 5xx({@link #isOutage}). 그런 서버는 차단된 채 등록하고 서버가 답하면 그때부터 쓴다 — 같은 묶음({@link LocalReplicas})의
-     * 복제본이 살아 있으면 30초, 없으면 5초 차단(서버가 조금 늦게 뜨는 배포). 예전에는 복제본이 없는 서버가 닿지 않으면 기동을 멈췄고
-     * 그것을 피하려고 검증을 통째로 끄는 옵션({@code LLM_VERIFY_LOCAL_MODELS_ON_STARTUP})이 있었다 — 첫 실행 설계의 원칙
-     * "장애는 기동을 막지 않고 알린다"(FIRST_RUN_SETUP_DESIGN R4)에 맞춰 둘 다 없앴다. 앱이 뜨면 준비 상태가 "연결 안 됨"으로 알린다.
+     * 복제본이 살아 있으면 30초, 없으면 5초 차단(서버가 조금 늦게 뜨는 배포). 첫 실행 설계의 원칙
+     * "장애는 기동을 막지 않고 알린다"(FIRST_RUN_SETUP_DESIGN R4)를 따른다. 앱이 뜨면 준비 상태가 "연결 안 됨"으로 알린다.
      * <b>서버가 답을 했는데 그것이 오류(4xx)·모델 목록이 아닌 응답이거나, 모델이 없거나 모호하면</b> 복제본이 있어도
      * 멈춘다 — 그건 장애가 아니라 설정 오류(경로·인증·모델명)이고 이 검증이 잡으려는 바로 그것이다. 게다가 그런 서버를
      * 차단한 채 띄우면 런타임의 채팅 스트리밍은 4xx 를 다른 서버로 넘기지 않으므로({@code LlmRouter.failOver}) 차단이 풀릴

@@ -184,12 +184,12 @@ app.llm.permit-wait-timeout-seconds=${LLM_PERMIT_WAIT_TIMEOUT_SECONDS:60}
 # 키워드+맥락·요약·제목·MultiQuery 쿼리확장을 500MB급 소형 모델로 분리. priority=0 → 아래
 # 로컬 LLM 1/2(priority=1)보다 먼저 선택된다. 없어도 BOTH가 MICRO_TEXT를 흡수하므로 회귀 0 —
 # 비활성화하려면 이 블록을 통째로 주석 처리.
-# base-url에 폴백 기본값이 없다 — LOCAL_FAST_LLM_URL이 비면 이 프로바이더는 기동 시 통째로 제외된다
-# (LlmConfig G2). 예전처럼 localhost로 조용히 등록되지 않는다. 아래 로컬 LLM 1/2도 동일.
+# LOCAL_FAST_LLM_URL이 비면 이 프로바이더는 기동 시 통째로 제외된다(LlmConfig G2) — 기본 주소가 없어
+# 정하지 않으면 꺼진 상태다. 아래 로컬 LLM 1/2 는 기본 주소가 있어 빈 값을 적어야 꺼진다.
 app.llm.providers[0].name=local-fast
 app.llm.providers[0].base-url=${LOCAL_FAST_LLM_URL:}
 app.llm.providers[0].api-key=${LOCAL_FAST_LLM_KEY:no-key}
-app.llm.providers[0].model=${LOCAL_FAST_LLM_MODEL:Qwen3.5-0.8B-Q4_K_M.gguf}
+app.llm.providers[0].model=${LOCAL_FAST_LLM_MODEL:}
 app.llm.providers[0].type=MICRO_TEXT
 app.llm.providers[0].role=LOCAL
 app.llm.providers[0].priority=0
@@ -199,9 +199,9 @@ app.llm.providers[0].stream=true
 # ── [LOCAL] 로컬 LLM 1 — 범용 (TEXT/분류/직답/Vision) ──────────────
 # type=BOTH → 소형이 처리하지 않는 모든 태스크 처리. 없으면 COST_FIRST 시 NORMAL부터 시작.
 app.llm.providers[1].name=local
-app.llm.providers[1].base-url=${LOCAL_LLM_URL:}
+app.llm.providers[1].base-url=${LOCAL_LLM_URL:http://localhost:8090/v1}
 app.llm.providers[1].api-key=${LOCAL_LLM_KEY:no-key}
-app.llm.providers[1].model=${LOCAL_LLM_MODEL:google/gemma-4-e4b}
+app.llm.providers[1].model=${LOCAL_LLM_MODEL:gemma-4-e2b}
 app.llm.providers[1].type=${LOCAL_LLM_TYPE:BOTH}
 app.llm.providers[1].role=LOCAL
 app.llm.providers[1].priority=1
@@ -213,9 +213,9 @@ app.llm.providers[1].stream=true
 # 더 많은(least-in-flight) 쪽으로 자동 분산한다(§5.4 예제 5/7). 총 동시 처리량 = 등록 대수 × concurrency.
 # 서버가 없으면 한 번 실패 후 같은 요청 안에서 로컬 LLM 1로 자동 폴백(사용자에게는 보이지 않음).
 app.llm.providers[2].name=local-2
-app.llm.providers[2].base-url=${LOCAL_LLM_URL_2:}
+app.llm.providers[2].base-url=${LOCAL_LLM_URL_2:http://localhost:1234/v1}
 app.llm.providers[2].api-key=${LOCAL_LLM_KEY_2:no-key}
-app.llm.providers[2].model=${LOCAL_LLM_MODEL_2:${LOCAL_LLM_MODEL:google/gemma-4-e4b}}
+app.llm.providers[2].model=${LOCAL_LLM_MODEL_2:${LOCAL_LLM_MODEL:gemma-4-e2b}}
 app.llm.providers[2].type=${LOCAL_LLM_TYPE_2:BOTH}
 app.llm.providers[2].role=LOCAL
 app.llm.providers[2].priority=1
