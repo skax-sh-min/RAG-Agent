@@ -162,7 +162,7 @@ container system stop
 | `AUTH_ENABLED` | — | `false` | Spring Security 폼 로그인 on/off(`app.auth.enabled`). 기본값은 아래 `AUTH_MANAGEMENT_ONLY=true` 와 함께 관리 기능만 로그인을 요구한다. `false`면 no-login 배포 — CSRF 끄고 stateless 세션, `NoAuthAutoLoginFilter`가 게스트/관리자 신원을 주입하며 관리자가 생기기 전까지 `/setup`으로 보냅니다 — [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) 참고 |
 | `AUTH_SETUP_TOKEN` | — | 없음(앱이 만듦) | 첫 실행 마법사(`/setup`)의 확인 코드를 직접 정할 때 씁니다(`app.auth.setup-token`, **32자 이상**). 비우거나 짧으면 앱이 코드를 만들어 콘솔과 `{DATA_DIR}/setup-code.txt` 에 남깁니다. 관리자가 생긴 뒤에는 지워도 됩니다 |
 | `AUTH_MANAGEMENT_ONLY` | — | `true` | `AUTH_ENABLED=false`일 때만 의미 있음(`app.auth.management-only`). 채팅·조회는 게스트에 열어두고 `/admin/**`과 문서 쓰기 라우트만 실제 로그인을 요구합니다(게이트는 `hasRole("ADMIN")`이지 단순 인증이 아닙니다) |
-| `AUTH_GUEST_IDENTITY` | — | `shared` | no-auth 방문자에게 `userId`를 주는 방식(`app.auth.guest-identity`): `shared`(전원 한 게스트, 기존 동작) / `ip` / `cookie` / `hybrid`(권장 — 장수 `rag_visitor` 쿠키, 없으면 IP). 알 수 없는 값·공백은 `shared`로 정규화됩니다 |
+| `AUTH_GUEST_IDENTITY` | — | `hybrid` | no-auth 방문자에게 `userId`를 주는 방식(`app.auth.guest-identity`): `shared`(전원 한 게스트) / `ip` / `cookie` / `hybrid`(기본, 권장 — 장수 `rag_visitor` 쿠키, 없으면 IP). 알 수 없는 값·공백은 `shared`로 정규화됩니다 |
 | `LOCAL_LLM_URL` | — | `http://localhost:8090/v1` | `providers[1]`(`local`) 엔드포인트. 기동 시 `GET {URL}/models`로 접속 가능·모델명 일치 여부를 검증한다 — 모델 이름이 없거나 여럿에 걸리면 **애플리케이션이 시작되지 않고**, 서버가 닿지 않으면 차단된 채 기동해 서버가 답하면 쓴다(G3, [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성) 참고). **빈 값이면 이 provider가 등록되지 않는다** — [끄는 방법](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기) |
 | `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API 키. **로컬 엔드포인트(llama-server)는 키 불필요** — `LOCAL_LLM_URL`만 설정돼 있다면 키가 비어도 LOCAL provider는 등록됨(`no-key` 치환) |
 | `LOCAL_LLM_MODEL` | — | `gemma-4-e2b` | `providers[1]` 모델명 — 서버 `/v1/models` 의 id, **또는 다른 모델과 겹치지 않는 그 일부**(예: LM Studio 가 `google/gemma-4-e4b` 를 보고할 때 `gemma-4-e4b`; 대소문자 무시). G3 가 기동 시 서버의 전체 id 로 해석하고, 모든 요청에는 그 id 가 실린다 |
@@ -219,7 +219,7 @@ container system stop
 | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | 폴더 동기화 분당 요청 수 |
 | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` 분당 요청 수 |
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | 그 외 경로 기본값 |
-| `AUDIT_ENABLED` | `false` | 감사 이벤트를 `data/audit/audit.log`에 기록 (`app.audit.*`) |
+| `AUDIT_ENABLED` | `true` | 감사 이벤트를 `data/audit/audit.log`에 기록 (`app.audit.*`) |
 | `AUDIT_MAX_FILE_SIZE` | `10MB` | 롤링 크기 기준 — Logback `AUDIT_FILE` appender의 롤오버 기준이기도 함 |
 | `AUDIT_MAX_HISTORY_DAYS` | `7` | 압축된 감사 파일 보관 일수 |
 | `AUDIT_TOTAL_SIZE_CAP` | `100MB` | `data/audit/` 전체 크기 상한 |

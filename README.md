@@ -157,7 +157,7 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `AUTH_ENABLED` | — | `false` | Spring Security form login on/off (`app.auth.enabled`). The default, together with `AUTH_MANAGEMENT_ONLY=true` below, asks for a login only for administration. `false` = no-login deployment: CSRF off, stateless sessions, `NoAuthAutoLoginFilter` injects a guest/admin identity and redirects to `/setup` until an admin exists — see [OPERATOR_MANUAL.md §9.4](docs/OPERATOR_MANUAL.md) |
 | `AUTH_SETUP_TOKEN` | — | none (the app makes one) | Your own setup code for the first-run wizard at `/setup` (`app.auth.setup-token`, **32+ characters**). Unset or shorter: the app creates a code, prints it in the console and keeps it in `{DATA_DIR}/setup-code.txt` until an administrator exists |
 | `AUTH_MANAGEMENT_ONLY` | — | `true` | Only meaningful with `AUTH_ENABLED=false` (`app.auth.management-only`). Chat and browsing stay guest-open while `/admin/**` and the document-write routes require a real login (gated `hasRole("ADMIN")`, not merely authenticated) |
-| `AUTH_GUEST_IDENTITY` | — | `shared` | How a no-auth visitor gets a `userId` (`app.auth.guest-identity`): `shared` (one guest for everyone, the pre-existing behavior) / `ip` / `cookie` / `hybrid` (recommended — long-lived `rag_visitor` cookie, IP otherwise). An unknown or blank value normalizes back to `shared` |
+| `AUTH_GUEST_IDENTITY` | — | `hybrid` | How a no-auth visitor gets a `userId` (`app.auth.guest-identity`): `shared` (one guest for everyone) / `ip` / `cookie` / `hybrid` (default, recommended — long-lived `rag_visitor` cookie, IP otherwise). An unknown or blank value normalizes back to `shared` |
 | `LOCAL_LLM_URL` | — | `http://localhost:8090/v1` | `providers[1]` (`local`) endpoint. Startup calls `GET {URL}/models` to confirm it's reachable and the configured model is in the response — a missing or ambiguous model **stops startup**, an unreachable server starts circuit-broken and is used once it answers (G3, see [OPERATOR_MANUAL.md §5.2](docs/OPERATOR_MANUAL.md#52-프로바이더-속성)). **An empty value turns this provider off** — see [how to turn off a server that has a default address](docs/OPERATOR_MANUAL.md#기본-주소가-있는-서버-끄기) |
 | `LOCAL_LLM_KEY` | — | `no-key` | `providers[1]` API key. **Optional for local endpoints** (llama-server needs none) — as long as `LOCAL_LLM_URL` is set, the provider is kept even when the key is blank (`no-key` is substituted) |
 | `LOCAL_LLM_MODEL` | — | `gemma-4-e2b` | `providers[1]` model name — the id from the server's `/v1/models`, **or any part of it that no other model there shares** (e.g. `gemma-4-e4b` when LM Studio reports `google/gemma-4-e4b`; case-insensitive). G3 resolves it to the server's full id at startup and that is what every request carries |
@@ -214,7 +214,7 @@ Releases are built on this machine with `scripts\release.cmd` (Windows) or `sh s
 | `RATE_LIMIT_SYNC_PER_MINUTE` | `3` | Folder-sync requests per minute |
 | `RATE_LIMIT_IMAGE_PER_MINUTE` | `300` | `/images/` requests per minute |
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `120` | Default for every other path |
-| `AUDIT_ENABLED` | `false` | Write audit events to `data/audit/audit.log` (`app.audit.*`) |
+| `AUDIT_ENABLED` | `true` | Write audit events to `data/audit/audit.log` (`app.audit.*`) |
 | `AUDIT_MAX_FILE_SIZE` | `10MB` | Rolling size threshold — also the Logback `AUDIT_FILE` appender's rollover trigger |
 | `AUDIT_MAX_HISTORY_DAYS` | `7` | Retention for compressed audit files |
 | `AUDIT_TOTAL_SIZE_CAP` | `100MB` | Total size cap for `data/audit/` |

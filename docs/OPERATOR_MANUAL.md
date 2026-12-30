@@ -634,8 +634,8 @@ LOCAL_LLM_URL_2=
 | `spring.servlet.multipart.max-file-size` | — | `200MB` | 단일 파일 최대 크기. 초과 시 413 (`RAG-UP-003`) |
 | `spring.servlet.multipart.max-request-size` | — | `200MB` | 멀티파트 요청 전체 최대 크기 |
 | `app.upload.max-total-size` | `UPLOAD_MAX_TOTAL_SIZE` | `0` (무제한) | **배포 전체 저장 상한** (§6.15). 초과 시 413 (`RAG-UP-002`) |
-| `app.upload.backup-retention-days` | `BACKUP_RETENTION_DAYS` | `30` | `documents/backup/` 보관 일수. `0` = 기간 규칙 해제 (핫 — `/settings` 운영 카드, 다음 정리부터) |
-| `app.upload.backup-max-size` | `BACKUP_MAX_SIZE` | `2GB` | `documents/backup/` 총 용량 상한. 초과 시 오래된 것부터 삭제. `0` = 용량 규칙 해제 (핫 — `/settings` 운영 카드, 다음 정리부터) |
+| `app.upload.backup-retention-days` | `BACKUP_RETENTION_DAYS` | `30` | `documents/backup/` 보관 일수. `0` = 기간 규칙 해제 (핫 — `/settings` 백업 카드, 다음 정리부터) |
+| `app.upload.backup-max-size` | `BACKUP_MAX_SIZE` | `2GB` | `documents/backup/` 총 용량 상한. 초과 시 오래된 것부터 삭제. `0` = 용량 규칙 해제 (핫 — `/settings` 백업 카드, 다음 정리부터) |
 
 > **두 상한은 다른 축입니다.** 위의 per-file 상한은 "이 파일 하나가 너무 크다", `max-total-size`는 "더 넣을
 > 자리가 없다"입니다. 후자는 `20GB`처럼 단위를 붙여 쓸 수 있고, 단위가 없으면 바이트로 읽습니다. `0`(기본)은
@@ -681,7 +681,7 @@ LOCAL_LLM_URL_2=
 #### Rate Limiting (`app.rate-limit.*`)
 
 애플리케이션 레벨 Rate Limiter (Bucket4j + Caffeine). 사용자 인증 시 userId, 미인증 시 IP 기준으로 버킷 분리.
-일곱 값 모두 `/settings` 의 **보안·접속** 카드에서 재기동 없이 고칠 수 있습니다(다음 요청부터, 저장한 값이 환경변수를 이깁니다). 화면이 받는 범위는 관리자 매뉴얼 §2.
+일곱 값 모두 `/settings` 의 **요청 제한** 카드에서 재기동 없이 고칠 수 있습니다(다음 요청부터, 저장한 값이 환경변수를 이깁니다). 화면이 받는 범위는 관리자 매뉴얼 §2.
 
 | 속성 | 환경변수 | 기본값 | 설명 |
 |------|----------|--------|------|
@@ -731,7 +731,7 @@ LOCAL_LLM_URL_2=
 
 | 속성 | 환경변수 | 기본값 | 설명 |
 |------|----------|--------|------|
-| `app.audit.enabled` | `AUDIT_ENABLED` | `false` | 감사 로그를 남길지. **기본은 꺼짐**이라 누가 무엇을 고쳤는지 기록이 필요한 배포는 `true` 로 켭니다 (핫 — `/settings` 운영 카드, 다음 이벤트부터). 화면에서 끄는 변경 자체는 `settings.update` 로 마지막에 남습니다 |
+| `app.audit.enabled` | `AUDIT_ENABLED` | `true` | 감사 로그를 남길지. `false` 면 누가 무엇을 고쳤는지 기록되지 않습니다 (핫 — `/settings` 로그 카드, 다음 이벤트부터). 화면에서 끄는 변경 자체는 `settings.update` 로 마지막에 남습니다 |
 | `app.audit.max-file-size` | `AUDIT_MAX_FILE_SIZE` | `10MB` | 롤링 전 최대 파일 크기 (Logback SizeAndTimeBasedRolling) |
 | `app.audit.max-history-days` | `AUDIT_MAX_HISTORY_DAYS` | `7` | 압축 파일 보관 일수. 초과된 파일 자동 삭제 |
 | `app.audit.total-size-cap` | `AUDIT_TOTAL_SIZE_CAP` | `100MB` | `data/audit/` 디렉터리 전체 상한. 초과 시 오래된 파일 삭제 |
@@ -1298,12 +1298,12 @@ export TRUST_FORWARDED_FOR=true             # ★ 프록시 뒤에서는 필수 
 
 ##### 전체 예시 — 폐쇄망 HTTPS + 접속자별 채팅 분리
 
-여러 사람이 각자의 대화 목록을 갖도록 하려면 **TLS 설정만으로는 부족합니다.** 실제 분리 스위치는 `AUTH_GUEST_IDENTITY`이고, 기본값 `shared`는 전원이 하나의 게스트를 공유합니다. 아래는 두 요구사항을 함께 만족하는 완전한 설정입니다.
+여러 사람이 각자의 대화 목록을 갖도록 하려면 **TLS 설정만으로는 부족합니다.** 실제 분리 스위치는 `AUTH_GUEST_IDENTITY`입니다 — 기본값 `hybrid`는 방문자마다 나누고, `shared`는 전원이 하나의 게스트를 공유합니다. 아래는 두 요구사항을 함께 만족하는 완전한 설정입니다.
 
 ```bash
 # ── 방문자별 채팅 분리 ─────────────────────────────────────────────
 export AUTH_ENABLED=false            # 기본값. 이 값이 false여야 게스트 식별이 동작
-export AUTH_GUEST_IDENTITY=hybrid    # ★ 실제 분리 스위치 (기본 shared = 전원 공유)
+export AUTH_GUEST_IDENTITY=hybrid    # ★ 실제 분리 스위치 (기본값 — shared 면 전원 공유)
 #export AUTH_MANAGEMENT_ONLY=true    # 기본값: 채팅은 열되 /admin·문서 관리만 로그인 요구
 
 # ── TLS를 Caddy에서 종료하는 구성 ──────────────────────────────────
@@ -3336,14 +3336,16 @@ rm -f "$COOKIES"
 
 #### 9.4.3 접속자별 채팅 개인화 (`app.auth.guest-identity`)
 
-`app.auth.enabled=false`일 때만 의미 있습니다. 기본값에서는 **모든 방문자가 하나의 게스트 계정을 공유**하므로 사이드바 스레드 목록·대화 이력이 전부 섞여 보입니다. 이 값을 바꾸면 방문자를 구분해 각자의 채팅 화면을 갖게 할 수 있습니다.
+`app.auth.enabled=false`일 때만 의미 있습니다. 기본값 `hybrid` 는 방문자를 브라우저마다 구분해 각자의 채팅 화면을 줍니다. `shared` 로 두면 **모든 방문자가 하나의 게스트 계정을 공유**해 사이드바 스레드 목록·대화 이력이 전부 섞여 보입니다. 빈 값이나 모르는 값(오타)을 적으면 `shared` 로 동작합니다.
+
+> **`shared` 로 쓰던 배포가 `hybrid` 로 바뀌면** 그동안 공유 게스트로 쌓인 대화가 새 방문자의 목록에 나오지 않습니다. 지워지지는 않으며 관리자는 `/admin` 대화 목록에서 볼 수 있습니다. 예전처럼 쓰려면 `AUTH_GUEST_IDENTITY=shared` 를 적습니다.
 
 | 값 | 방식 | NAT(사무실 공인 IP 공유) | DHCP 갱신 | 쿠키 차단 |
 |---|---|---|---|---|
-| `shared` (기본) | 고정 게스트 1개 | — | — | ✅ |
+| `shared` | 고정 게스트 1개 | — | — | ✅ |
 | `ip` | 접속 IP의 HMAC 해시 | ❌ 전원 뭉침 | ❌ 이력 유실 | ✅ |
 | `cookie` | 장수 HttpOnly 서명 쿠키 | ✅ | ✅ | ❌ 매번 새 방문자 |
-| **`hybrid`** (권장) | 쿠키 우선, 없으면 IP로 유도해 쿠키에 저장 | ✅ | ✅ | ✅ IP로 폴백 |
+| **`hybrid`** (기본, 권장) | 쿠키 우선, 없으면 IP로 유도해 쿠키에 저장 | ✅ | ✅ | ✅ IP로 폴백 |
 
 ```bash
 AUTH_GUEST_IDENTITY=hybrid
@@ -3387,7 +3389,7 @@ TRUST_FORWARDED_FOR=true   # 리버스 프록시(Caddy) 뒤라면 필수 — 아
 - [ ] 인증 모드 설정 확인 — `.env`의 `AUTH_ENABLED` 또는 `application.properties`의 `app.auth.enabled` (`true` = 전체 로그인 / 기본 `false` = no-auth 모드, 관리 기능만 로그인)
 - [ ] 첫 실행 마법사(`/setup`)를 끝냈는지 확인 — 확인 코드는 콘솔이나 `{DATA_DIR}/setup-code.txt` (§4.0). 관리자를 만들기 전에는 외부에 공개하지 않습니다
 - [ ] (no-auth 모드) 문서 관리·`/admin`도 로그인 없이 열어둘지, 관리 전용으로 잠글지 결정 — 기본은 잠금(`AUTH_MANAGEMENT_ONLY=true`, §9.4.2), 열어 두려면 `false`
-- [ ] (no-auth 모드 — 기본) 여러 사람이 접속한다면 채팅을 방문자별로 나눌지 결정 — 나누려면 `AUTH_GUEST_IDENTITY=hybrid` (§9.4.3)
+- [ ] (no-auth 모드 — 기본) 여러 사람이 접속한다면 채팅이 방문자별로 나뉘는지 확인 — 기본값 `AUTH_GUEST_IDENTITY=hybrid` 면 나뉩니다 (§9.4.3)
 - [ ] 리버스 프록시(Caddy) 뒤라면 `TRUST_FORWARDED_FOR=true`, 직접 노출이면 `false` 확인 (§9.4.3) — 잘못 설정하면 속도 제한·방문자 식별이 모두 어긋남
 - [ ] (관리 전용 인증 모드) `/setup` 계정 생성 후 `/login`으로 별도 로그인 확인(자동 로그인되지 않음)
 - [ ] (auth 모드) `/setup`에서 관리자 계정을 먼저 만든 뒤, `/signup`으로 일반 계정 생성 → `/login` 접속 확인(`/signup`은 `ROLE_USER`만 만듭니다)

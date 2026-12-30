@@ -72,14 +72,14 @@ RAG Agent 의 관리자 화면(`/admin`·`/settings`)과 관리자 전용 기능
 | 상태 (관리자) | 준비 상태 · 앱 관리 |
 | LLM | LLM 라우팅(임베딩 · 리랭커 서버 포함) · LLM 튜닝 · 생각(추론) 수준(관리자) |
 | 벡터 DB (관리자) | 벡터 DB |
-| 검색 | 검색 튜닝 |
+| 검색 | 검색 튜닝 · 리랭크 |
 | 문서 처리 (관리자) | 인덱싱/청킹 · 문서 변환 |
-| 접속 · 보안 (관리자) | 보안·접속 |
-| 운영 (관리자) | 운영(로그·백업·저장 공간) |
+| 접속 · 보안 (관리자) | 보안·접속(로그인 · 접속 경로 · MCP) · 요청 제한 |
+| 운영 (관리자) | 백업 · 로그 · 저장 공간 · app-launcher 연동 |
 | 화면 (UI) | 화면 표시(언어 · 글자 크기) · UI |
 | 정보 | 버전 · 라이선스 |
 
-**관리자에게만 보이는 카드**: 준비 상태 · 벡터 DB · 앱 관리 · 인덱싱/청킹 · 문서 변환 · 운영 · 보안·접속 · 생각(추론) 수준, 그리고 카드마다 놓인 기동 설정 묶음. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들과 관리자 메뉴는 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
+**관리자에게만 보이는 카드**: 준비 상태 · 벡터 DB · 앱 관리 · 인덱싱/청킹 · 문서 변환 · 백업 · 로그 · 저장 공간 · app-launcher 연동 · 보안·접속 · 요청 제한 · 생각(추론) 수준, 그리고 카드마다 놓인 기동 설정 묶음. 관리자가 아니면(정식 인증의 일반 사용자, 관리 기능만 로그인 모드의 게스트) 이 카드들과 관리자 메뉴는 화면에 없고 페이지 HTML 에도 실리지 않습니다. 인증을 끈 평문 모드는 단일 운영자 전제라 모두 보입니다.
 
 **「준비 상태」 카드**(「상태」 메뉴, **관리자에게만**): 기능마다 지금 쓸 수 있는지와, 못 쓰면 무엇이 빠졌는지를 한 줄로 보여 줍니다. 핵심 셋(일반 답변 · 문서 기반 답변 · 문서 올리기)과 부가 기능(그림 설명 · 스캔 PDF 글자 인식 · 정밀 재정렬 · 대화 요약 분담 · 지식 제안 등록 · 영향도 분석·수정안 · 외부 에이전트 연결 · 새 버전 알림)으로 나뉩니다.
 
@@ -141,10 +141,10 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 유사도 임계값 | `app.search-similarity-threshold` | 0.0 ~ 1.0 |
 | 키워드 검색 가중치 | `app.search-rrf-keyword-weight` | 0.1 ~ 10.0 (끄려면 하이브리드 검색 끄기) |
 | RRF 상수 k | `app.search-rrf-k` | 1 ~ 1000 |
-| 리랭크 후보 배수 | `app.search-candidate-multiplier` | 1 ~ 20 |
 | 태그 후보 배수 | `app.search-tag-candidate-multiplier` | 1 ~ 20 |
 | 질의 확장 최소 길이 | `app.search-multiquery-min-length` | 0 ~ 1000 |
 | ↳ **이 값은 경계다** — 길이가 이 값 **이상**이면 멀티쿼리 확장, **미만**이면 §10.12 질의 독립화(짧은 후속 질문 재작성)가 돈다. 둘은 여집합이라 한 턴의 질의 전처리 LLM 호출은 어느 쪽이든 최대 1회다. 0 으로 두면 확장만 돌고 독립화는 영영 돌지 않는다 | | |
+| 답변 재시도 상한 | `app.max-retry-count` (`MAX_RETRY_COUNT`) | 0 ~ 4 — 답변이 검증을 통과하지 못했을 때 다시 검색·답변하는 횟수. 다음 질문부터 |
 | 재시도 후보 확대 | `app.search-retry-escalate` | true/false |
 | 검색 문서 수 (topK) | `app.search-top-k` | 1 ~ 50 |
 | 질의 확장 · 독립화 (§10.12) | `app.search-multiquery-enabled` | true/false |
@@ -152,10 +152,16 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 | 큐레이션 검색 (§10.10) | `app.search-curated-qa-enabled` | true/false |
 | 큐레이션 가중치 (§10.10) | `app.search-curated-qa-weight` | 0.1 ~ 10.0 (끄려면 큐레이션 검색 끄기) |
 | 큐레이션 최소 유사도 | `app.search-curated-qa-min-similarity` | 0.0 ~ 1.0 |
+
+**핫 수정 가능 — 리랭크 카드 (재기동 불필요, 다음 검색부터 반영)**:
+
+| 항목 | 키 | 범위 |
+|------|----|------|
+| 리랭크 후보 배수 | `app.search-candidate-multiplier` | 1 ~ 20 — LLM 리랭크를 켰을 때만 쓰입니다 |
 | 재검색 점수 문턱 | `app.search-rerank-min-score` (`SEARCH_RERANK_MIN_SCORE`) | -20.0 ~ 20.0 — 리랭커 1위 점수가 이보다 낮으면 새 검색어로 다시 찾습니다. 리랭커 서버를 연결했을 때만 쓰입니다 |
 | 턴당 최대 검색 횟수 | `app.search-max-attempts` (`SEARCH_MAX_ATTEMPTS`) | 1 ~ 5 — 첫 검색을 포함한 횟수. 1 이면 재검색하지 않습니다 |
 
-`검색 문서 수 (topK)` 아래의 **리랭크 후보 수**와 **리랭크 최종 컷**은 topK 에서 계산되는 값이라 조회만 됩니다(후보 = topK × 2, 최종 컷 = topK 의 2/3 를 올림한 값, 최소 5).
+같은 카드의 **리랭크 후보 수**와 **리랭크 최종 컷**은 검색 튜닝의 `검색 문서 수 (topK)` 에서 계산되는 값이라 조회만 됩니다(후보 = topK × 2, 최종 컷 = topK 의 2/3 를 올림한 값, 최소 5).
 
 **핫 수정 가능 — 인덱싱/청킹 (재기동 불필요, 다음 인덱싱/↺ 재인덱싱부터 반영)** — 검색 튜닝과 달리 즉시가 아니라 **다음 인덱싱**부터 적용되며, 이미 색인된 청크를 소급 재분할하지는 않습니다(값을 바꾼 뒤 재업로드하거나 `/admin` ↺ 재인덱싱을 눌러야 반영):
 
@@ -190,23 +196,38 @@ env-var/application.properties value ({설정값}); the override wins. Reset it 
 
 > 이미지 설명 · 스캔 PDF OCR · DOCX EMF/WMF 그림 변환은 기능 자체를 켜고 끄는 값이라 이 카드 아래의 기동 설정 묶음에 있고, 다시 시작해야 반영됩니다.
 
-**운영 카드 (로그·백업·저장 공간)** — 고칠 수 있는 줄과 조회 전용 줄이 한 카드에 섞여 있습니다.
+**백업 카드** — DB 백업과 지운 문서 원본의 보관. 백업 시각은 카드 아래의 기동 설정에 있습니다.
+
+| 항목 | 키 | 범위 · 반영 |
+|------|----|------|
+| DB 정기 백업 | `app.backup.enabled` (`DB_BACKUP_ENABLED`) | true/false — 다음 정기 실행부터 |
+| DB 백업 보관 개수 | `app.backup.keep` (`DB_BACKUP_KEEP`) | 1 ~ 365 — 다음 백업이 끝날 때 정리부터 |
+| 문서 백업 보관 일수 | `app.upload.backup-retention-days` (`BACKUP_RETENTION_DAYS`) | 0(기간으로는 지우지 않음) ~ 3650 — 다음 문서 삭제 때나 재기동할 때의 정리부터 |
+| 문서 백업 총 용량 상한 | `app.upload.backup-max-size` (`BACKUP_MAX_SIZE`) | `2GB` 처럼 단위를 붙여서, 0 = 용량으로는 지우지 않음 — 다음 문서 삭제 때나 재기동할 때의 정리부터(줄이면 오래된 원본이 지워집니다) |
+
+**저장 공간 카드** — 문서·변환본·그림이 쓰는 공간.
+
+| 항목 | 키 | 범위 · 반영 |
+|------|----|------|
+| 저장 상한 | `app.upload.max-total-size` (`UPLOAD_MAX_TOTAL_SIZE`) | `20GB` 처럼 단위(MB · GB · TB)를 붙여서, 0 = 무제한 — 다음 업로드부터. 지금 사용량보다 낮추면 지울 때까지 새 업로드가 모두 거절됩니다(이미 있는 문서는 지워지지 않습니다) |
+| 문서 저장 사용량 | (측정값) | 조회 전용 |
+
+**app-launcher 연동 카드** — 런처가 이 앱을 띄울 때 넘기는 값이라 조회만 됩니다. 접속·재시작은 「상태」 메뉴의 앱 관리 카드에서 합니다.
+
+| 항목 | 키 | 범위 · 반영 |
+|------|----|------|
+| app-launcher 연동 · app-launcher API · 런처의 앱 id · 런처 앱 토큰 | `app-launcher.*` (`LAUNCHER_ENABLED` · 나머지 셋은 app-launcher 가 넘긴다 — 토큰은 앞뒤 세 글자만, 관리자에게만) | 조회 전용 |
+
+**로그 카드** — 시간대는 카드 아래의 기동 설정에 있습니다.
 
 | 항목 | 키 | 범위 · 반영 |
 |------|----|------|
 | 로그 수준 | `logging.level` (`LOGGING_LEVEL`) | TRACE / DEBUG / INFO / WARN / ERROR — **저장 즉시** |
-| DB 정기 백업 | `app.backup.enabled` (`DB_BACKUP_ENABLED`) | true/false — 다음 정기 실행부터 |
-| DB 백업 보관 개수 | `app.backup.keep` (`DB_BACKUP_KEEP`) | 1 ~ 365 — 다음 백업이 끝날 때 정리부터 |
-| 문서 저장 사용량 | (측정값) | 조회 전용 |
-| 저장 상한 | `app.upload.max-total-size` (`UPLOAD_MAX_TOTAL_SIZE`) | `20GB` 처럼 단위(MB · GB · TB)를 붙여서, 0 = 무제한 — 다음 업로드부터. 지금 사용량보다 낮추면 지울 때까지 새 업로드가 모두 거절됩니다(이미 있는 문서는 지워지지 않습니다) |
-| 문서 백업 총 용량 상한 | `app.upload.backup-max-size` (`BACKUP_MAX_SIZE`) | 위와 같은 모양 — 다음 문서 삭제 때나 재기동할 때의 정리부터(줄이면 오래된 원본이 지워집니다) |
-| 문서 백업 보관 일수 | `app.upload.backup-retention-days` (`BACKUP_RETENTION_DAYS`) | 0(기간으로는 지우지 않음) ~ 3650 — 다음 문서 삭제 때나 재기동할 때의 정리부터 |
-| app-launcher 연동 · app-launcher API · 런처의 앱 id · 런처 앱 토큰 | `app-launcher.*` (`LAUNCHER_ENABLED` · 나머지 셋은 app-launcher 가 넘긴다 — 토큰은 앞뒤 세 글자만, 관리자에게만) | 조회 전용 |
-| 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | true/false(기본 false = 남기지 않음) — 다음 이벤트부터. **끈 사실 자체는 누가 언제 했는지와 함께 마지막으로 남습니다.** 파일 크기·보관(`AUDIT_MAX_*`)은 화면에 없습니다(재기동) |
+| 감사 로그 | `app.audit.enabled` (`AUDIT_ENABLED`) | true/false(기본 true) — 다음 이벤트부터. **끈 사실 자체는 누가 언제 했는지와 함께 마지막으로 남습니다.** 파일 크기·보관(`AUDIT_MAX_*`)은 화면에 없습니다(재기동) |
 
 > **로그 수준**은 `LOGGING_LEVEL` 과 같은 두 로거(앱 패키지 `com.example.ragagent` · `org.springframework.ai.openai`)에 한꺼번에 걸립니다. [기본값]을 누르면 각 로거가 설정 파일의 값으로 돌아갑니다(앱 INFO · Spring AI WARN — `LOGGING_LEVEL` 을 줬으면 그 값). 저장한 수준은 재기동 뒤에도 이깁니다. `/actuator/loggers` 로 그 두 로거를 따로 바꿨다면 여기서 저장할 때 덮입니다. `DEBUG`·`TRACE` 는 프롬프트 원문·검색 문서가 로그에 남으니 짧게만 켜십시오. DB 백업의 시각(`DB_BACKUP_CRON`)·폴더(`DB_BACKUP_DIR`)는 스케줄러·경로가 기동 때 굳어 여기에 없습니다(재기동 필요). `/admin` 의 「DB 백업」 카드는 여기서 고친 값을 보여 줍니다.
 
-**보안·접속 카드 — 요청 제한 (재기동 불필요, 다음 요청부터 반영)** — 넘으면 `429` 와 `Retry-After` 를 돌려줍니다. 한도를 바꾸면 모든 사용자의 남은 횟수가 새 한도로 다시 시작합니다. 로그인 방식과 MCP 는 이 카드 아래의 기동 설정 묶음에서 고칩니다.
+**요청 제한 카드 (재기동 불필요, 다음 요청부터 반영)** — 넘으면 `429` 와 `Retry-After` 를 돌려줍니다. 한도를 바꾸면 모든 사용자의 남은 횟수가 새 한도로 다시 시작합니다. 로그인 방식과 MCP 는 바로 위의 보안·접속 카드에 있고 다시 시작해야 반영됩니다.
 
 | 항목 | 키 | 범위 |
 |------|----|------|
@@ -311,9 +332,11 @@ Tool 선택(`AGENT_ENABLED`)은 이 카드 아래의 기동 설정 묶음에서 
 | LLM 라우팅 — 임베딩 · 리랭커 서버 | `EMBED_BASE_URLS` · `EMBED_MODEL` · `EMBED_API_KEY` · `RERANK_BASE_URLS` · `RERANK_MODEL` · `RERANK_API_KEY` | 연결·응답 타임아웃(`EMBED_CONNECT_TIMEOUT_SECONDS` 1~120 · `EMBED_READ_TIMEOUT_SECONDS` 10~3600 · `RERANK_CONNECT_TIMEOUT_SECONDS` 1~120 · `RERANK_TIMEOUT_SECONDS` 1~600) · 리랭커 동시 호출(`RERANK_MAX_CONCURRENT` 1~64) · 사용량 추정(`EMBED_USAGE_FALLBACK_ENABLED`) |
 | **벡터 DB** | `VECTORSTORE_TYPE`(sqlite-vec · chroma). sqlite-vec 면 `EMBED_DIMENSIONS`, Chroma 면 `CHROMA_HOST` · `CHROMA_PORT` 가 나옵니다 | Chroma 일 때 `CHROMA_CONNECT_TIMEOUT_SECONDS` 1~120 · `CHROMA_READ_TIMEOUT_SECONDS` 10~3600 |
 | LLM 튜닝 | Tool 선택(`AGENT_ENABLED`) | `LLM_CONNECT_TIMEOUT_SECONDS` 1~120 · `LLM_READ_TIMEOUT_SECONDS` 10~3600 · 프로바이더 기본 동시 호출(`LLM_DEFAULT_PROVIDER_CONCURRENCY` 1~64) · 장애 시 쉬는 시간(`LLM_CIRCUIT_BREAKER_MINUTES` 1~60분) |
-| 검색 튜닝 | LLM 리랭크(`SEARCH_RERANK_ENABLED` — 리랭커 서버가 있으면 쓰이지 않습니다) · 질문 임베딩 캐시(`SEARCH_QUERY_EMBED_CACHE_ENABLED`) | 캐시 크기 1~100000 · 유지 시간 1~86400초(`SEARCH_QUERY_EMBED_CACHE_MAX_SIZE` · `_TTL_SECONDS`) |
+| 리랭크 | LLM 리랭크(`SEARCH_RERANK_ENABLED` — 리랭커 서버가 있으면 쓰이지 않습니다) | |
+| 검색 튜닝 | 질문 임베딩 캐시(`SEARCH_QUERY_EMBED_CACHE_ENABLED`) | 캐시 크기 1~100000 · 유지 시간 1~86400초(`SEARCH_QUERY_EMBED_CACHE_MAX_SIZE` · `_TTL_SECONDS`) |
 | 문서 변환 | `IMAGE_DESCRIPTION_ENABLED` · `IMAGE_OCR_ENABLED`(켜면 `IMAGE_OCR_TESSDATA_PATH` 가 나옵니다) · `DOCX_EMF_CONVERT` · `DOCX_WMF_CONVERT`(서버에 LibreOffice 의 `soffice` 명령이 있어야 합니다) | |
-| 운영 | `DB_BACKUP_CRON`(초 분 시 일 월 요일 여섯 칸, 틀린 식은 저장되지 않습니다) · `APP_TIME_ZONE` | |
+| 백업 | `DB_BACKUP_CRON`(초 분 시 일 월 요일 여섯 칸, 틀린 식은 저장되지 않습니다) | |
+| 로그 | `APP_TIME_ZONE`(로그 시각과 정기 백업이 함께 쓰는 시간대) | |
 | 보안·접속 | `AUTH_ENABLED` · `AUTH_MANAGEMENT_ONLY` · `AUTH_GUEST_IDENTITY` · `TRUST_FORWARDED_FOR` · `USE_CADDY_REVERSE_PROXY_HTTPS` · `MCP_SERVER_ENABLED` · `MCP_READ_API_KEY` · `MCP_ADMIN_API_KEY` | |
 
 > **벡터 DB 를 바꾸면 이미 넣은 문서가 검색되지 않습니다.** 두 저장소는 벡터를 나눠 갖지 않으므로, 다시 시작한 뒤 모든 문서를 재인덱싱해야 합니다. 저장하기 전에 한 번 더 묻습니다.
@@ -842,7 +865,7 @@ A가 나머지의 약 2배입니다. 즉 **검색기여가 눈에 띄게 높다 
 
 **요약 스트립**은 배포 전체 기준이라 아래 목록을 걸러도 움직이지 않습니다. 여기 `⚠ 소속 대화 없는 턴 N건`이 뜨면 `thread_meta` 행 없이 남은 턴이 있다는 뜻입니다 — 목록 쿼리가 구조적으로 볼 수 없는 상태라 숫자로만 알립니다. 정상 운영에서는 0이어야 하며, 0이 아니면 과거의 삭제나 쓰기가 중간에 끊겼을 가능성이 있습니다(기능에는 영향이 없고, 검색 진단 수치 패널에는 그 턴들도 계속 나타납니다).
 
-> **`AUTH_GUEST_IDENTITY=shared`(기본)면 목록이 사용자 한 명으로 뭉칩니다** — 전 방문자가 하나의 게스트 id를 공유하기 때문이며, 패널이 그 이유를 배너로 밝힙니다. 방문자별로 나누려면 `hybrid`를 권장합니다(운영자 매뉴얼 §9.4.3).
+> **`AUTH_GUEST_IDENTITY=shared` 면 목록이 사용자 한 명으로 뭉칩니다** — 전 방문자가 하나의 게스트 id를 공유하기 때문이며, 패널이 그 이유를 배너로 밝힙니다. 방문자별로 나누려면 `hybrid`를 권장합니다(운영자 매뉴얼 §9.4.3).
 
 **대화 삭제**
 
@@ -1064,7 +1087,7 @@ A가 나머지의 약 2배입니다. 즉 **검색기여가 눈에 띄게 높다 
 
 **게스트 배포에서의 전제** (`app.auth.enabled=false`):
 
-"내 제안"은 방문자를 구분할 수 있어야 성립합니다. `app.auth.guest-identity`가 기본값 `shared`면 **모든 방문자가 한 사람으로 취급되어 서로의 제안이 함께 보입니다.** 이 기능을 쓰려면 `hybrid`(권장) 등으로 바꾸거나 인증을 켜세요 — 운영자 매뉴얼 §9.4.3 참고. 반대로 스팸 상한(20건)도 그 방문자 id 기준이므로, 쿠키를 지우거나 다른 네트워크에서 접속하면 새 버킷이 됩니다. 외부에 노출된 배포라면 별도의 IP 기준 제한을 앞단(프록시)에 두는 것을 검토하세요.
+"내 제안"은 방문자를 구분할 수 있어야 성립합니다. `app.auth.guest-identity`가 `shared`면(기본값은 `hybrid`) **모든 방문자가 한 사람으로 취급되어 서로의 제안이 함께 보입니다.** 이 기능을 쓰려면 `hybrid`(권장) 등으로 바꾸거나 인증을 켜세요 — 운영자 매뉴얼 §9.4.3 참고. 반대로 스팸 상한(20건)도 그 방문자 id 기준이므로, 쿠키를 지우거나 다른 네트워크에서 접속하면 새 버킷이 됩니다. 외부에 노출된 배포라면 별도의 IP 기준 제한을 앞단(프록시)에 두는 것을 검토하세요.
 
 **감사 로그** (운영자 매뉴얼 §9, `data/audit/audit.log`):
 

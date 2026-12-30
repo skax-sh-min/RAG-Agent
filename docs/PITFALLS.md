@@ -890,7 +890,7 @@ RAG 에서 검색이 비었을 때 문서 없는 프롬프트로 답변을 받�
 - **승인은 두 경로 중 맞는 쪽으로 가야 하고, 틀리면 조용히 깨진다**: 손으로 쓴 제안 → `createFromSubmission()`(미리 나뉜 N개 행), 좋아요 출신 → `createFromLikedTurn()`(turn 을 키로 하는 행 하나, 임베딩 시점에 벡터 N개). 후자를 `insertManual` 로 태우면 `source_turn_id=NULL` 이 되어 `UNIQUE`·대화/턴 삭제 회수·재승인 시 정체성이 한꺼번에 죽는다.
 - **관리자 승인이 사용자 텍스트와 답변 프롬프트의 `[검색된 문서]` 사이의 유일한 관문이다**(`PromptInjectionGuard.wrap()` 은 질문만 감싼다) — 자동·일괄 승인 경로는 어디에도 없고 검토 패널은 본문 전체를 항상 보여 준다.
 - 제목은 `curated_qa.question` 에 들어가고(검색 텍스트가 `질문 + 본문`), **본문 길이 제한이 없다**: `approve()` 가 `splitBody()`(`ChunkSplitter`, 표·코드 경계 보호 포함)로 나눠 **N개** 행을 만들고 제목을 모든 청크에 반복한다 — "임베딩 불가능한 본문" 실패 모드를 입력 거절이 아니라 구조로 없앤다. `chunkSizeForBody()` 는 폼의 "약 N개 청크" 힌트일 뿐이다. 제안↔큐레이션이 **1:N** 이라 `displayStatus()` 는 활성 행 **개수**로 회수됨을 파생한다(전부/전무 — 어느 manual 행을 `forceRemove()` 해도 `forceRemoveBySubmission()` 으로 제안 전체가 내려간다).
-- `MAX_TITLE_LEN`=200(채팅 질문은 기본 10,000자까지라 프리필은 **자른다** — 아니면 폼이 예외로 죽는다). `MAX_PENDING_PER_USER`=20 은 **좋아요 출신에는 적용하지 않는다** — 기본 `guest-identity=shared` 에서 그 한도는 모든 방문자가 나눠 쓰는 카운터이고, 좋아요는 버튼 한 번이라 오류를 그릴 곳이 없다(`findLiveProposalForTurn` — 턴당 살아 있는 제안 하나 — 이 대신 막는다).
+- `MAX_TITLE_LEN`=200(채팅 질문은 기본 10,000자까지라 프리필은 **자른다** — 아니면 폼이 예외로 죽는다). `MAX_PENDING_PER_USER`=20 은 **좋아요 출신에는 적용하지 않는다** — `guest-identity=shared` 에서 그 한도는 모든 방문자가 나눠 쓰는 카운터이고, 좋아요는 버튼 한 번이라 오류를 그릴 곳이 없다(`findLiveProposalForTurn` — 턴당 살아 있는 제안 하나 — 이 대신 막는다).
 - **저자 수정·철회**: 수정하면 출처와 무관하게 `pending` 으로 돌아가되 큐레이션 행은 **그대로 둔다** — 승인된 항목은 새 텍스트가 승인될 때까지 계속 검색에 기여한다(오타 수정 검토 며칠 동안 항목을 잃는 것이 더 나쁜 거래). 새 상태가 필요 없다("pending 인데 활성 행 있음"은 그냥 pending 으로 읽힌다). 교체는 출처별이다: 손글씨 제안은 이전 행을 먼저 내리고(승인마다 새 id — 아니면 같은 제안이 두 번 검색된다), 좋아요 출신은 제자리 upsert(먼저 회수하면 백그라운드 벡터 삭제가 방금 쓴 같은 id 벡터와 경쟁한다). 철회는 승인본도 포함하고 회수까지 한다. `approve()`/`reject()`/`create` 는 감사된다(`curated.submission.*`).
 
 ### `repository/CuratedSubmissionRepository.java`
@@ -1156,7 +1156,7 @@ public class Deep {
 
 ### app.auth.guest-identity unknown/blank → normalized t
 
-`app.auth.guest-identity` 가 모르는 값/빈 값이면 `authSafe()` 가 `shared` 로 정규화한다(오타가 반쯤 적용된 분할이 아니라 기존 단일 게스트 동작으로 degrade). `GuestIdentityResolver` 가 기동 시 유효 전략을 로그(`[GUEST_ID] 방문자 식별 전략: …`)로 남기므로 진단할 때는 프로퍼티가 아니라 그 줄을 본다.
+`app.auth.guest-identity` 가 모르는 값/빈 값이면 `authSafe()` 가 `shared` 로 정규화한다(오타가 반쯤 적용된 분할이 아니라 단일 게스트 동작으로 degrade — 출하 기본값은 `hybrid`). `GuestIdentityResolver` 가 기동 시 유효 전략을 로그(`[GUEST_ID] 방문자 식별 전략: …`)로 남기므로 진단할 때는 프로퍼티가 아니라 그 줄을 본다.
 
 ### app.auth.management-only=true
 
