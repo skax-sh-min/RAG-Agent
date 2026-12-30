@@ -313,7 +313,7 @@ app.llm.providers[8].priority=5
 # clamp 가 없어(<= 0 만 걸러낸다) 환경변수로 더 큰 값을 준 배포는 그대로 동작하되, 설정 화면에서
 # 그 값을 다시 넣을 수는 없다.
 app.indexing.max-concurrent-files=${INDEXING_MAX_FILES:1}
-app.indexing.max-concurrent-llm-calls=${INDEXING_MAX_LLM:3}
+app.indexing.max-concurrent-llm-calls=${INDEXING_MAX_LLM:2}
 # 키워드+맥락 추출 배치 크기(§10.8.2) — 청크 N개를 한 LLM 호출로 묶어 왕복을 ceil(청크수/N)로 절감.
 # 1=배치 없음(청크당 1콜, 이전 동작). 배치가 클수록 응답도 길어지므로 로컬 모델에서 타임아웃이
 # 잦으면 keyword-timeout-seconds도 함께 올린다.

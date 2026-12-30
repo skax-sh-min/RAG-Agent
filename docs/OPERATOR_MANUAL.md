@@ -225,7 +225,7 @@ Windows·linux·macOS 비 Docker 실행 스크립트는 `-b`/`--build`로 `mvnw 
 
 ### 3.2 환경변수 전체 목록
 
-`.env.example`을 복사해 `.env`를 만들고 값을 채웁니다.
+`.env.example`을 복사해 `.env`를 만들고 **바꿀 줄만 주석(`#`)을 풀어** 고칩니다. 모든 줄이 주석이라 그대로 두면 기본값으로 뜹니다. `.env`에서 활성인 값은 `/settings`의 기동 설정보다 우선하므로, 화면에서 바꿀 값은 주석으로 두세요.
 
 ```bash
 # macOS / Linux
@@ -339,8 +339,8 @@ copy .env.example .env
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
 | `INDEXING_MAX_FILES` | `1` | 1 ~ 4 (`/settings` 상한) | 파일 병렬 인덱싱 워커 수. **인덱싱 LLM 동시 호출 피크 ≈ `INDEXING_MAX_FILES` × `INDEXING_MAX_LLM`** 이므로, 기본값 `1`은 피크를 정확히 `INDEXING_MAX_LLM`으로 고정한다(§6.5 주석 참고). 올리면 처리량은 늘지만 피크가 곱으로 커진다 |
-| `INDEXING_MAX_LLM` | `3` | 1 ~ 8 (`/settings` 상한) | 인덱싱 중 LLM 병렬 호출 수 — 키워드 추출뿐 아니라 MD 교정·TXT 구조화·지연 Vision 설명이 모두 사용. 로컬 LLM 서버의 `--parallel` 값에 맞춘다 |
-| `INDEXING_KEYWORD_TIMEOUT_SECONDS` | `600` | 30 ~ 1800 | 청크 키워드 추출 1회당(§10.8.2 배치 시 배치 1회당) 최대 대기 시간. 초과 시 TF fallback |
+| `INDEXING_MAX_LLM` | `2` | 1 ~ 8 (`/settings` 상한) | 인덱싱 중 LLM 병렬 호출 수 — 키워드 추출뿐 아니라 MD 교정·TXT 구조화·지연 Vision 설명이 모두 사용. 로컬 LLM 서버의 `--parallel` 값에 맞춘다 |
+| `INDEXING_KEYWORD_TIMEOUT_SECONDS` | `1800` | 30 ~ 1800 | 청크 키워드 추출 1회당(§10.8.2 배치 시 배치 1회당) 최대 대기 시간. 초과 시 TF fallback |
 | `INDEXING_KEYWORD_BATCH_SIZE` | `2` | 1 ~ 8 | §10.8.2 — 청크 N개를 한 LLM 호출로 묶어 요청(왕복 ≈ ceil(청크수/N)). `1`=배치 없음(청크당 1콜, 이전 동작). 배치가 클수록 응답 길이도 늘어나므로 로컬 모델에서 타임아웃이 잦으면 `INDEXING_KEYWORD_TIMEOUT_SECONDS`를 함께 올리세요 |
 | `MD_CORRECTION_DEFAULT_CODE_LANGUAGE` | `java` | `java` / `bash` / `sql` | MD 교정 LLM 이 **펜스 없는 코드·로그·CLI 출력**을 코드 블록으로 감싸면서 언어를 판단하지 못할 때 쓰라고 지시받는 언어 태그(`app.md-correction.default-code-language`, `MarkdownCorrectionService`). 이 셋 외의 값·빈 값은 `java` 로 떨어진다. 핫 — `/settings` 문서 변환 카드, 다음 업로드부터 |
 
@@ -359,7 +359,7 @@ copy .env.example .env
 
 | 변수 | 기본값 | 권장 범위 | 설명 |
 |------|--------|----------|------|
-| `SSE_IDLE_TIMEOUT_SECONDS` | `300` | 30 ~ 1800 | 에이전트 그래프의 진행 신호(노드 전환·토큰·생각 중 신호·소스 준비)가 이 시간만큼 전혀 없으면 중단 (`app.sse-idle-timeout-seconds`). 매 신호마다 리셋되므로 느리지만 계속 응답 중인 로컬 LLM은 끊기지 않음. **분류·질의 확장·검증처럼 이벤트 없이 응답을 통째로 기다리는 블로킹 호출이 진행 중인 동안도 활동**으로 본다(`InFlightBlockingCalls` — 생각을 켜고 이 값을 낮춘 배포에서 멀쩡한 호출이 끊기던 문제). 진짜 멈춘 호출은 `LLM_READ_TIMEOUT_SECONDS` 가 끊는다 — 실제로 "멈춘" 요청을 감지하는 주 타임아웃 |
+| `SSE_IDLE_TIMEOUT_SECONDS` | `1800` | 30 ~ 1800 | 에이전트 그래프의 진행 신호(노드 전환·토큰·생각 중 신호·소스 준비)가 이 시간만큼 전혀 없으면 중단 (`app.sse-idle-timeout-seconds`). 매 신호마다 리셋되므로 느리지만 계속 응답 중인 로컬 LLM은 끊기지 않음. **분류·질의 확장·검증처럼 이벤트 없이 응답을 통째로 기다리는 블로킹 호출이 진행 중인 동안도 활동**으로 본다(`InFlightBlockingCalls` — 생각을 켜고 이 값을 낮춘 배포에서 멀쩡한 호출이 끊기던 문제). 진짜 멈춘 호출은 `LLM_READ_TIMEOUT_SECONDS` 가 끊는다 — 실제로 "멈춘" 요청을 감지하는 주 타임아웃 |
 | `SSE_TIMEOUT_SECONDS` | `7200` | 600 ~ 14400 | 브라우저 ↔ 서버 SSE 연결의 절대 상한(활동 여부 무관, `app.sse-timeout-seconds`) — 응답이 영원히 끝나지 않는 극단적 상황에 대한 안전장치일 뿐, 평소엔 `SSE_IDLE_TIMEOUT_SECONDS`가 먼저 작동함 |
 | `LLM_CONNECT_TIMEOUT_SECONDS` | `10` | 2 ~ 30 | LLM API 연결 타임아웃 (`app.llm.connect-timeout-seconds`). 이 시간 안에 TCP 연결을 못 맺으면 서버가 떠 있지 않은 것으로 보고 **그 프로바이더를 차단하고 다음 서버(예: `LOCAL_LLM_URL_2`)로 넘어간다**(블로킹 호출은 같은 호출 안에서, 채팅 답변 스트리밍은 첫 토큰 전이면). 꺼진 호스트를 빨리 포기하려면 LAN 서버 기준 3~5초로 낮춘다 |
 | `LLM_READ_TIMEOUT_SECONDS` | `600` | 30 ~ 1800 | LLM API 응답 읽기 타임아웃 (`app.llm.read-timeout-seconds`). 읽기 타임아웃은 서버가 연결을 받았다는 뜻이라 **차단도 전환도 없이** 오류로 끝난다(느린 생성을 기다리다 끊은 서버를 막지 않으려는 의도) — 멈춘 서버가 있으면 이 값만큼 기다린다 |
@@ -805,7 +805,7 @@ Restart=on-failure
 ```bash
 # 1. 환경변수 설정
 cp .env.example .env
-# .env 파일 편집
+# .env 파일 편집 — VECTORSTORE_TYPE 줄의 주석을 풀고 chroma 로 바꾼다 (기본은 sqlite-vec)
 
 # 2. Chroma 프로파일로 실행
 docker compose --profile chroma up --build -d
@@ -843,7 +843,7 @@ docker compose down
 ```bash
 # 1. sqlite-vec 예시 환경파일 복사
 cp .env.example.sqlite .env
-# .env 파일에서 임베딩 모델·차원(EMBED_MODEL / EMBED_DIMENSIONS)을 환경에 맞게 수정 (SQLITE_VEC_EXTENSION_PATH 는 직접 준 바이너리를 쓸 때만)
+# .env 파일에서 임베딩 모델·차원(EMBED_MODEL / EMBED_DIMENSIONS)의 주석을 풀어 환경에 맞게 수정 (기본 bge-m3 / 1024, SQLITE_VEC_EXTENSION_PATH 는 직접 준 바이너리를 쓸 때만)
 
 # 2. 실행 (외부 Chroma 컨테이너 불필요)
 docker compose up --build -d
@@ -2845,7 +2845,7 @@ time curl -m 30 -X POST $LOCAL_LLM_URL/chat/completions -H "Content-Type: applic
 | 위 curl이 수십 초~타임아웃 | LLM 서버가 CPU 추론 중이거나 VRAM 부족으로 스왑 | GPU offload 설정 확인. 모델을 더 작은 양자화로 교체 |
 | 첫 요청만 매우 느리고 이후 정상 | 최초 요청이 모델 로딩(JIT)을 유발 | 기동 후 워밍업 요청을 한 번 보내두기 |
 | 토큰은 오는데 매우 느림(예: 1 tok/s) | 추론 속도 자체가 느림 | 한국어는 대략 1토큰≈1글자라 "약 2,000자" 응답에 30분 이상 걸릴 수 있음 → 응답 모드를 S(간단히)로, 또는 더 빠른 모델 사용 |
-| 로그에 `[TIMEOUT:SSE_IDLE]` | 300초 동안 진행이 없어 유휴 타임아웃 | 위 원인 해소. 느린 모델이 불가피하면 `SSE_IDLE_TIMEOUT_SECONDS` 상향 |
+| 로그에 `[TIMEOUT:SSE_IDLE]` | `SSE_IDLE_TIMEOUT_SECONDS`(기본 1800초) 동안 진행이 없어 유휴 타임아웃 | 위 원인 해소. 느린 모델이 불가피하면 `SSE_IDLE_TIMEOUT_SECONDS` 상향 |
 | 로그에 `[TIMEOUT:LLM_HTTP]` | `LLM_READ_TIMEOUT_SECONDS`(기본 600초) 초과 | 동일. 프로바이더 장애가 아니므로 Circuit Breaker는 차단하지 않음(다른 서버로 넘기지도 않음) |
 | 로그에 `[CONNECT-TIMEOUT]` | `LLM_CONNECT_TIMEOUT_SECONDS`(기본 10초) 안에 연결을 못 맺음 — 호스트가 꺼졌거나 방화벽/네트워크 문제 | 그 서버를 차단하고 같은 호출 안에서 다음 서버로 넘어간 것이다. 서버 상태·주소(`LOCAL_LLM_URL`)를 확인 |
 | 로그에 `[STREAM-FAILOVER]` | 채팅 답변 스트리밍이 첫 토큰 전에 서버 장애(연결 거부·연결 타임아웃·5xx·429/503)를 만나 다음 서버로 다시 열었다 | 사용자에게는 보이지 않는다. 반복되면 해당 서버(`provider=`)를 확인 |
@@ -3056,7 +3056,7 @@ docker-compose logs app
 - `INDEXING_MAX_FILES` / `INDEXING_MAX_LLM` 값 증가 (CPU·API 쿼터 여유 있는 경우)
 - 키워드+맥락 추출(`KeywordExtractor`)이 청크당 LLM 호출 → 문서 수 많을수록 시간 증가 (의도된 동작)
 - DOCX·TXT·PPTX·PDF(스캔 아님)는 LLM 포맷 교정(섹션당 1회 LLM 호출)이 추가되어 스캔 PDF(OCR만 수행, 포맷 교정 없음)보다 인덱싱 시간이 더 길 수 있습니다. 교정 실패 시 원본 MD로 fallback됩니다.
-- 청크 하나하나가 `INDEXING_KEYWORD_TIMEOUT_SECONDS`(기본 600초)에 가깝게 걸리고 있다면, 로컬 LLM 서버가 그 시점에 실제로는 거의 응답하지 못하고(과부하·모델 교체·행) 매 호출이 타임아웃까지 채운 뒤 TF 폴백으로 넘어가고 있다는 신호입니다 — 문서 하나가 수 시간 걸렸다면 먼저 이것부터 의심하세요. `[TIMEOUT:INDEX_KEYWORD]`/`[TIMEOUT:INDEX_KEYWORD_BATCH]` 로그 빈도로 확인 가능(아래 "로컬 LLM 응답 타임아웃"의 로그 키 표 참고).
+- 청크 하나하나가 `INDEXING_KEYWORD_TIMEOUT_SECONDS`(기본 1800초)에 가깝게 걸리고 있다면, 로컬 LLM 서버가 그 시점에 실제로는 거의 응답하지 못하고(과부하·모델 교체·행) 매 호출이 타임아웃까지 채운 뒤 TF 폴백으로 넘어가고 있다는 신호입니다 — 문서 하나가 수 시간 걸렸다면 먼저 이것부터 의심하세요. `[TIMEOUT:INDEX_KEYWORD]`/`[TIMEOUT:INDEX_KEYWORD_BATCH]` 로그 빈도로 확인 가능(아래 "로컬 LLM 응답 타임아웃"의 로그 키 표 참고).
 
 ---
 
@@ -3098,7 +3098,7 @@ srv send_error: ... error: input (706 tokens) is too large to process. increase 
 
 두 가지 다른 원인이 같은 로그 패턴(`SSE worker cancelled`)으로 나타납니다.
 
-- **`[TIMEOUT:SSE_IDLE]`** — 에이전트 그래프가 `app.sse-idle-timeout-seconds`(기본 300초) 동안 노드 전환·토큰·생각 중 신호·소스 준비 신호를 전혀 못 받음(분류·확장·검증 같은 블로킹 LLM 호출이 응답을 기다리는 동안은 활동으로 보므로 세지 않습니다 — 그런 호출이 멈추면 `LLM_READ_TIMEOUT_SECONDS` 가 끊습니다). 로컬 LLM 서버(LM Studio 등)가 요청을 받고도 응답을 전혀 생성하지 못하는(멈춘) 경우가 전형적입니다. **응답이 느리더라도 토큰이 계속 나오고 있다면 이 타임아웃에 걸리지 않습니다** — 매 신호마다 리셋되기 때문입니다.
+- **`[TIMEOUT:SSE_IDLE]`** — 에이전트 그래프가 `app.sse-idle-timeout-seconds`(기본 1800초) 동안 노드 전환·토큰·생각 중 신호·소스 준비 신호를 전혀 못 받음(분류·확장·검증 같은 블로킹 LLM 호출이 응답을 기다리는 동안은 활동으로 보므로 세지 않습니다 — 그런 호출이 멈추면 `LLM_READ_TIMEOUT_SECONDS` 가 끊습니다). 로컬 LLM 서버(LM Studio 등)가 요청을 받고도 응답을 전혀 생성하지 못하는(멈춘) 경우가 전형적입니다. **응답이 느리더라도 토큰이 계속 나오고 있다면 이 타임아웃에 걸리지 않습니다** — 매 신호마다 리셋되기 때문입니다.
 - **`[TIMEOUT:SSE]`** — `app.sse-timeout-seconds`(기본 7200초) 절대 상한 초과. 응답이 활동 중이어도(토큰이 계속 나와도) 총 소요 시간이 이 값을 넘으면 발생 — 극히 드묾, 안전장치 성격.
 
 | 원인 | 확인 방법 | 조치 |
@@ -3108,7 +3108,7 @@ srv send_error: ... error: input (706 tokens) is too large to process. increase 
 
 타임아웃이 반복되면 아래 순서로 조정하세요.
 
-1. `[TIMEOUT:SSE_IDLE]`이 반복되면 `SSE_IDLE_TIMEOUT_SECONDS` 증가 (기본 300, 예: 300 → 600) — LLM이 첫 토큰을 내기까지 오래 걸리는 환경(느린 하드웨어, 큰 모델)에 해당
+1. `[TIMEOUT:SSE_IDLE]`이 반복되면 `SSE_IDLE_TIMEOUT_SECONDS` 증가 (기본 1800, 예: 1800 → 3600. `/settings` 에서는 1800 까지라 그보다 크게는 환경변수로) — LLM이 첫 토큰을 내기까지 오래 걸리는 환경(느린 하드웨어, 큰 모델)에 해당
 2. `[TIMEOUT:SSE]`가 발생하면 `SSE_TIMEOUT_SECONDS` 증가 (기본 7200, 예: 7200 → 14400)
 3. 인덱싱 중 키워드 추출이 자주 timeout이면 `INDEXING_KEYWORD_TIMEOUT_SECONDS` 증가 (§10.8.2로 `INDEXING_KEYWORD_BATCH_SIZE`를 올린 경우 배치 1회의 응답 길이도 함께 늘어나므로 우선 검토 — 안 되면 배치 크기를 낮추는 것도 방법)
 4. 외부 LLM이 느린 경우 `LLM_READ_TIMEOUT_SECONDS` 증가
