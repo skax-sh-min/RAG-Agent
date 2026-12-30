@@ -58,12 +58,14 @@ class RagServiceTest {
         vectorStore = mock(VectorStoreFacade.class);
         keywordRepo = mock(KeywordSearchRepository.class);
         AppProperties props = mock(AppProperties.class);
-        service = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        service = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner(props));
     }
 
-    /** §6.15 백업 보존은 이 테스트의 관심사가 아니다 — 삭제 경로가 호출만 하고 지나가면 된다. */
-    private static DocumentBackupCleaner backupCleaner() {
-        return mock(DocumentBackupCleaner.class);
+    /** §6.15 백업 보존(sweep)은 이 테스트의 관심사가 아니다 — 보관할 자리만 진짜로 답한다. */
+    private static DocumentBackupCleaner backupCleaner(AppProperties props) {
+        DocumentBackupCleaner cleaner = mock(DocumentBackupCleaner.class);
+        when(cleaner.backupDir()).thenAnswer(i -> new DocumentBackupCleaner(props).backupDir());
+        return cleaner;
     }
 
     private static DocRegistry.DocRegistryEntry entry(String sha, String version, String indexedAt, int chunks) {
@@ -145,7 +147,7 @@ class RagServiceTest {
     void deleteDocument_archivesSourceFileToBackupFolder(@TempDir Path tmpDir) throws Exception {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmpDir.toString());
-        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner(props));
 
         Path documentsDir = tmpDir.resolve("documents");
         Files.createDirectories(documentsDir);
@@ -173,7 +175,7 @@ class RagServiceTest {
     void deleteDocument_rejectsUnknownWrongVersionStaleAndMissingSourceBeforeWrites(@TempDir Path tmpDir) throws Exception {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmpDir.toString());
-        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner(props));
 
         Path documentsDir = Files.createDirectories(tmpDir.resolve("documents"));
         Path source = Files.writeString(documentsDir.resolve("manual.pdf"), "original");
@@ -297,7 +299,7 @@ class RagServiceTest {
     void syncAndUploadAreMarkedAsRunningWork(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp) throws Exception {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmp.toString());
-        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner(props));
         RunningWork work = new RunningWork();
         svc.setRunningWork(work);
         List<String> seen = new java.util.ArrayList<>();
@@ -320,7 +322,7 @@ class RagServiceTest {
     void replacingADocument_archivesTheOldSource(@TempDir Path tmp) throws Exception {
         AppProperties props = mock(AppProperties.class);
         when(props.dataDir()).thenReturn(tmp.toString());
-        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner());
+        RagService svc = new RagService(indexer, docRegistry, vectorStore, keywordRepo, props, backupCleaner(props));
         Path docs = Files.createDirectories(tmp.resolve("documents"));
         when(indexer.index(any(), any())).thenAnswer(i -> {
             ((DocumentIndexer.UploadPublication) i.getArgument(1)).publishSource();

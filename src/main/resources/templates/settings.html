@@ -349,6 +349,16 @@
                     <span class="fw-semibold" th:text="#{settings.about.runtime}">Runtime</span> :
                     Java <span th:text="${about.javaVersion}">21</span> · Spring Boot <span th:text="${about.bootVersion}">4</span>
                 </div>
+                <!--/* 폴더의 실제 자리 — 서버의 폴더 구조라 실제 관리자에게만 */-->
+                <div class="col-12" th:if="${viewerAdmin and appPaths != null}" id="app-paths">
+                    <span class="fw-semibold" th:text="#{settings.about.paths}">Folders</span>
+                    <table class="table table-sm mb-0 mt-1">
+                        <tr th:each="e : ${appPaths}">
+                            <td class="text-nowrap pe-3" th:text="#{${e.key}}">Data</td>
+                            <td class="font-monospace text-break" th:text="${e.value}">/home/me/.rag-agent/data</td>
+                        </tr>
+                    </table>
+                </div>
             </div>
         </div>
     </div>

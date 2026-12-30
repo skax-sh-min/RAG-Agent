@@ -334,7 +334,7 @@ public class RagService {
             String base = dot > 0 ? filename.substring(0, dot) : filename;
             String ext  = dot > 0 ? filename.substring(dot) : "";
             if (!DocumentVersion.usesRootFolder(version)) base += "_" + DocumentIndexer.versionKey(version).substring(0, 16);
-            Path backupDir = root.resolve(DocumentBackupCleaner.BACKUP_DIR_NAME);
+            Path backupDir = backupCleaner.backupDir();
             Path dest = backupDir.resolve(base + "_" + BACKUP_TIMESTAMP_FMT.format(Instant.now()) + ext);
             Files.createDirectories(backupDir);
             Files.move(source, dest, StandardCopyOption.REPLACE_EXISTING);

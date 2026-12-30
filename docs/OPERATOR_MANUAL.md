@@ -267,6 +267,10 @@ copy .env.example .env
 | `SQLITE_VEC_ENTRYPOINT` | — | — | sqlite-vec 전용(선택) — `load_extension` 엔트리포인트 강제. 보통 불필요 |
 | `CHROMA_HOST` | — | `http://localhost` | **chroma 전용** — Chroma 서버 호스트 (프로토콜 포함). Docker Compose 환경에서는 서비스명 `chroma`로 자동 지정됨 |
 | `CHROMA_PORT` | — | `8001` | **chroma 전용** — Chroma 서버 포트. Docker Compose 환경에서는 `8000`으로 자동 지정됨 |
+| `RAG_AGENT_HOME` | — | — | **앱 홈 폴더**. 정하면 폴더가 용도별로 갈라집니다 — `data/`(잃으면 안 되는 것, 백업할 폴더) · `backup/`(`db/` DB 백업, `documents/` 지운 문서의 원본) · `logs/`(`rag-agent.log`, `audit/`) · `cache/`(지워도 다시 생김). 정하지 않으면 백업과 로그가 예전처럼 `DATA_DIR` 안에 있습니다. 구조와 까닭은 [APP_HOME_DESIGN](design/APP_HOME_DESIGN.md) |
+| `BACKUP_DIR` | — | `{앱 홈}/backup` | DB 백업과 지운 문서 원본의 자리. `RAG_AGENT_HOME` 없이 이것만 정해도 됩니다(다른 디스크를 권합니다). `DB_BACKUP_DIR` 이 있으면 DB 백업은 그쪽이 이깁니다 |
+| `LOG_DIR` | — | `{앱 홈}/logs` | 앱 로그와 감사 로그의 자리. `RAG_AGENT_HOME` 도 없으면 앱 로그는 `DATA_DIR/logs/`, 감사 로그는 `DATA_DIR/audit/` 입니다 |
+| `LOG_FILE_ENABLED` | — | `true` | 앱 로그를 `rag-agent.log` 파일로도 남길지. 날짜와 10MB 로 나누고 14일 · 합계 200MB 까지 둡니다. 콘솔 출력은 그대로입니다. `DEBUG` 이하에서는 질문과 문서 본문이 파일에 남습니다 |
 | `DATA_DIR` | — | `./data` | 문서 원본·이미지·변환 MD·SQLite DB 저장 루트 경로. 상대 경로는 작업 폴더 기준으로, 맨 앞의 `~/` 는 사용자 폴더로 풀어 기동할 때 절대 경로로 정합니다. **한 폴더는 앱 하나만 씁니다** — 이미 쓰는 앱이 있으면 두 번째 앱은 그 프로세스 번호를 알리고 뜨지 않습니다(`.lock`). Docker 실행 시 `/app/data`(볼륨 마운트 고정값)로 컨테이너 내부에 자동 설정됨 |
 | `APP_TIME_ZONE` | — | `Asia/Seoul` | 사람이 읽는 서버의 시계 — 로그 시각(날짜·오프셋 포함, 예: `2026-10-14 13:52:03.905+09:00`)·감사 로그 파일 회전·정기 백업 시각(`DB_BACKUP_CRON`)·백업 파일 이름. DB·API 의 시각은 이 값과 무관하게 UTC 입니다. `TZ`/`-Duser.timezone`(JVM 시간대)과도 무관해서, TZ 설정 없는 컨테이너(UTC)에서도 이 시계로 찍고 돕니다. 틀린 값이면 기동이 멈춥니다. 재기동 필요 |
 | `UPLOAD_MAX_TOTAL_SIZE` | — | `0` (무제한) | 배포 전체 저장 상한 (§6.15). `20GB`처럼 단위를 붙일 수 있고 단위 없는 숫자는 바이트. `DATA_DIR` 아래 `documents`+`converted`+`images` 합계로 검사하며, 초과 업로드는 413 `RAG-UP-002`. `/settings` 의 **운영** 카드에서 재기동 없이 고칠 수 있음 — 상세는 아래 "업로드 크기 제한" |

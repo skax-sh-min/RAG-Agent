@@ -43,6 +43,10 @@ public class DataSourceConfig {
     @Value("${app.data-dir}")
     private String dataDir;
 
+    /** jar 에 든 sqlite-vec 를 꺼내 두는 곳 — 지워도 다시 생긴다. 비면 데이터 폴더의 {@code native/}. */
+    @Value("${app.paths.native:}")
+    private String nativeDir;
+
     @Value("${spring.datasource.hikari.maximum-pool-size:1}")
     private int maxPoolSize;
 
@@ -210,7 +214,7 @@ public class DataSourceConfig {
         HikariConfig config;
         try {
             config = buildHikariConfig(dbPath, maxPoolSize, vectorStoreType, sqliteVecExtensionPath, sqliteVecEntrypoint,
-                    bundledExtensionDir(dataDir));
+                    bundledExtensionDir(nativeDir, dataDir));
         } catch (IllegalStateException e) {
             if (!isSqliteVec(vectorStoreType)) throw e;
             // 확장을 찾지·꺼내지 못했다 — DB 는 확장 없이 연다(FIRST_RUN_SETUP_DESIGN §5.1).
@@ -280,7 +284,8 @@ public class DataSourceConfig {
     }
 
     /** jar 에 든 sqlite-vec 확장을 꺼내 두는 곳 — {@code {data-dir}/native}. */
-    static Path bundledExtensionDir(String dataDir) {
+    static Path bundledExtensionDir(String nativeDir, String dataDir) {
+        if (nativeDir != null && !nativeDir.isBlank()) return Path.of(nativeDir);
         return Path.of(dataDir).toAbsolutePath().normalize().resolve("native");
     }
 
