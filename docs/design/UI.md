@@ -77,7 +77,7 @@ src/main/resources/
         ├── chat-stream.js                # SSE 스트리밍 클라이언트 (fetch + ReadableStream)
         ├── document-editor.js            # 문서 편집 화면
         ├── admin-task.js                 # 관리 작업의 진행 따라가기 · 로그인 만료 판정
-        ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 다이얼로그
+        ├── document-versions.js          # 「버전」 카드의 이름 바꾸기 · 문서 옮기기 · 복사 다이얼로그
         ├── document-names.js             # 이름 바꾸기 뒤 검색용 글을 다시 만드는 진행
         ├── document-history.js           # 문서 이력 다이얼로그 · 되돌리기의 진행
         ├── document-carry.js             # 올리기 전에 이전 파일과 견주기 · 파일 교체
@@ -132,9 +132,9 @@ src/main/resources/
 | POST | `/admin/document-names/refresh` (`docIds` 없으면 전부) | JSON `{"taskId"}` / `{}` | 옛 이름으로 남은 검색용 글 다시 만들기 — 진행은 `/ui/documents/progress/{taskId}`(`stage=renaming`). 이미 돌고 있으면 그 작업에 더하고 같은 번호를 돌려준다 |
 | GET | `/ui/documents/list` | `fragments/doc-table-body` | 문서 목록 새로고침 |
 | GET | `/admin/versions` | `fragments/doc-versions :: card` | 「버전」 카드(`DocumentVersionController`, 관리자 전용) — 화면은 `viewerAdmin` 일 때만 부른다(`isAdmin` 은 정식 인증에서 누구에게나 참) |
-| GET | `/admin/versions/dialog?action=rename\|move&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |
+| GET | `/admin/versions/dialog?action=rename\|move\|copy&from=&to=` | `fragments/doc-versions :: dialog` | 이름 바꾸기 · 문서 옮기기 · 버전 복사 다이얼로그 본문 — `to` 가 있으면(첫 버전 나누기) 미리보기까지 그려서 준다 |
 | POST | `/admin/versions/plan` | `fragments/doc-versions :: plan` | 미리보기 — 바뀌는 것 또는 막는 까닭. 아무것도 쓰지 않는다 |
-| POST | `/admin/versions/rename` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
+| POST | `/admin/versions/rename` · `/admin/versions/copy` (`from`·`to`) · `/admin/versions/move` (`docIds`·`to`) | `202 {"taskId"}` / `409` ProblemDetail(`detail` = 까닭) | 시작 — 진행은 업로드와 같은 `/ui/documents/progress/{taskId}`(`stage=version`, `message` 가 단계 문구) |
 | POST | `/admin/versions/default` · `/admin/versions/delete` (`name`) | `204` + `HX-Refresh: true` / `409` | 기본 버전 바꾸기 · 빈 버전 지우기 — 버전 이름이 화면 여러 곳에 있어 페이지를 새로 그린다 |
 | GET | `/admin/versions/check?name=` | `fragments/doc-links :: check` | [기본으로]를 누르면 여는 점검 — 바꾸면 기본 검색에서 빠지는 것. 바꾸기는 그 안의 버튼이 `POST /admin/versions/default` 로 한다 |
 | GET / POST | `/admin/versions/links?left=&right=` | `fragments/doc-links :: dialog` | 두 버전의 같은 문서 잇기(`DocumentFamilyController`) — POST 는 `pair`(`왼쪽 id/오른쪽 id`, 여러 개) 또는 `manualLeft`·`manualRight`, `fill`. `HX-Trigger: doc-links-changed` 로 목록과 카드를 새로 읽게 하고, 이름을 채웠으면 `doc-name-task` 도 싣는다 |
