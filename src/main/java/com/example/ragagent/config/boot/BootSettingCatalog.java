@@ -51,8 +51,9 @@ public final class BootSettingCatalog {
             integer("LLM_READ_TIMEOUT_SECONDS", "llm", 10, 3600),
             integer("LLM_DEFAULT_PROVIDER_CONCURRENCY", "llm", 1, 64),
             integer("LLM_CIRCUIT_BREAKER_MINUTES", "llm", 1, 60),
+            // 리랭크 카드
+            bool("SEARCH_RERANK_ENABLED", "rerank"),
             // 검색 튜닝 카드
-            bool("SEARCH_RERANK_ENABLED", "search"),
             bool("SEARCH_QUERY_EMBED_CACHE_ENABLED", "search"),
             integer("SEARCH_QUERY_EMBED_CACHE_MAX_SIZE", "search", 1, 100_000),
             integer("SEARCH_QUERY_EMBED_CACHE_TTL_SECONDS", "search", 1, 86_400),
@@ -62,9 +63,9 @@ public final class BootSettingCatalog {
             text("IMAGE_OCR_TESSDATA_PATH", "conversion"),
             bool("DOCX_EMF_CONVERT", "conversion"),
             bool("DOCX_WMF_CONVERT", "conversion"),
-            // 운영 카드
-            cron("DB_BACKUP_CRON", "operations"),
-            zone("APP_TIME_ZONE", "operations"),
+            // 백업 카드 · 로그 카드(시간대는 백업 시각에도 쓰인다)
+            cron("DB_BACKUP_CRON", "backup"),
+            zone("APP_TIME_ZONE", "logging"),
             // 보안·접속 카드 — 보안 체인이 기동 때 굳힌다. 비밀 값(D1)은 암호화해 두고 화면에 다시 보이지 않는다
             bool("AUTH_ENABLED", "security"),
             bool("AUTH_MANAGEMENT_ONLY", "security"),
@@ -163,5 +164,5 @@ public final class BootSettingCatalog {
             Map.entry("MCP_ADMIN_API_KEY", "app.mcp.admin-api-key"));
 
     /** 화면 순서의 묶음 — 카드마다 {@code GET /admin/boot-settings?section=} 으로 하나씩 불러온다. */
-    public static final List<String> GROUPS = List.of("providers", "embedding", "vectorstore", "llm", "search", "conversion", "operations", "security");
+    public static final List<String> GROUPS = List.of("providers", "embedding", "vectorstore", "llm", "search", "rerank", "conversion", "backup", "logging", "security");
 }

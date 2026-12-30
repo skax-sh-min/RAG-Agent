@@ -541,19 +541,25 @@ class SettingsControllerRenderTest {
                 List.of(new SettingGroup("search_hot", "settings.group.search_hot", List.of(hot)),
                         new SettingGroup("indexing", "settings.group.indexing", List.of(hot)),
                         new SettingGroup("conversion", "settings.group.conversion", List.of(hot)),
-                        new SettingGroup("operations", "settings.group.operations", List.of(hot)),
-                        new SettingGroup("security", "settings.group.security", List.of(hot)))));
+                        new SettingGroup("rerank", "settings.group.rerank", List.of(hot)),
+                        new SettingGroup("backup", "settings.group.backup", List.of(hot)),
+                        new SettingGroup("logging", "settings.group.logging", List.of(hot)),
+                        new SettingGroup("launcher", "settings.group.launcher", List.of(hot)),
+                        new SettingGroup("security", "settings.group.security", List.of()),
+                        new SettingGroup("rate_limit", "settings.group.rate_limit", List.of(hot)))));
         // 그룹 제목 전문으로 본다 — 템플릿 주석에 "인덱싱/청킹" 같은 낱말이 있다
         List<String> adminOnly = List.of("인덱싱/청킹 (다음 인덱싱부터 적용)", "문서 변환 (다음 업로드부터 적용)",
-                "운영 (로그·백업·저장 공간)", "보안·접속 (요청 제한은 다음 요청부터)");
+                ">백업<", ">로그<", "app-launcher 연동 (조회 전용)", ">보안·접속<", "요청 제한 (핫 수정 — 다음 요청부터)");
 
         AppUserDetails admin = new AppUserDetails("id-1", "admin@local", "", "Admin", "ADMIN", true, false);
         String forAdmin = mvc.perform(get("/settings").locale(Locale.KOREAN).with(user(admin)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(forAdmin).contains(adminOnly).contains("검색 튜닝", "id=\"vector-db-card\"", "id=\"boot-restart\"");
-        for (String section : List.of("providers", "embedding", "vectorstore", "search", "conversion", "operations", "security")) {
+        for (String section : List.of("providers", "embedding", "vectorstore", "search", "rerank", "conversion", "backup", "logging", "security")) {
             assertThat(forAdmin).as(section).containsOnlyOnce("/admin/boot-settings?section=" + section + "\"");
         }
+        assertThat(forAdmin.indexOf(">보안·접속<")).as("요청 제한은 보안·접속 아래").isLessThan(forAdmin.indexOf("요청 제한 (핫 수정"));
+        assertThat(forAdmin.replaceAll("<[^>]+>", "").replaceAll("\\s+", " ")).as("임베딩 줄의 기타 칸 — 관리자에게도").contains("임베딩 차원: 1024");
         assertThat(menusOf(forAdmin)).startsWith("status", "llm", "vector", "search", "documents", "security", "operations", "screen");
         assertThat(forAdmin).contains("data-first=\"status\"");
         assertThat(forAdmin).as("프로바이더 표의 API 키 칸은 관리자에게 보인다").contains(">API 키<");

@@ -22,7 +22,7 @@ import java.util.List;
  * Injects an identity on every request:
  *   /admin/** → first ADMIN user in DB (requires /setup on first run)
  *   everything else → a guest principal, whose id comes from {@link GuestIdentityResolver}
- *   (one shared constant under the default {@code guest-identity=shared}, per-visitor otherwise)
+ *   (per-visitor by default, one shared constant under {@code guest-identity=shared})
  *
  * §6.17 B안 (app.auth.management-only=true) changes this: {@code /admin/**} and the document-
  * management write UI ({@link #GATED_UI_DOCUMENT_ROUTES}) are excluded from auto-injection —

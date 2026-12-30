@@ -121,8 +121,8 @@ class BootSettingsRenderTest {
         rows.put("APP_TIME_ZONE", row("APP_TIME_ZONE", "Asia/Seoul", Source.DEFAULT, "UTC"));
         String ok = html(post("/admin/boot-settings/save").param("name", "APP_TIME_ZONE").param("value", "UTC"));
         verify(repo).upsert(eq("APP_TIME_ZONE"), eq("UTC"), eq(false), any());
-        assertThat(ok).contains("id=\"boot-section-operations\"", "재시작 후 반영: UTC", "재시작하면 반영되는 변경 1개").containsPattern("id=\"boot-restart\" hx-swap-oob=\"true\"");
-        assertThat(section("operations")).as("묶음만 부를 때는 막대가 없다").doesNotContain("hx-swap-oob");
+        assertThat(ok).contains("id=\"boot-section-logging\"", "재시작 후 반영: UTC", "재시작하면 반영되는 변경 1개").containsPattern("id=\"boot-restart\" hx-swap-oob=\"true\"");
+        assertThat(section("logging")).as("묶음만 부를 때는 막대가 없다").doesNotContain("hx-swap-oob");
         assertThat(html(get("/admin/boot-settings/restart-bar"))).contains("재시작하면 반영되는 변경 1개");
     }
 }

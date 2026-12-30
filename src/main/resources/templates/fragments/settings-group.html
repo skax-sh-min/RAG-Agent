@@ -11,7 +11,8 @@
         <span th:if="${group.note != null}" class="badge bg-warning text-dark ms-2"
               th:text="#{__${group.note}__}">note</span>
     </div>
-    <div class="card-body py-2" style="font-size:.92rem;">
+    <!--/* 기동 설정만 있는 카드(보안·접속)는 줄이 없다 */-->
+    <div th:unless="${group.items.isEmpty()}" class="card-body py-2" style="font-size:.92rem;">
         <div class="row">
             <div class="col-12 col-md-6" th:each="item : ${group.items}">
                 <div th:replace="~{fragments/settings-item :: item}"></div>
@@ -19,7 +20,7 @@
         </div>
     </div>
     <!--/* 같은 주제의 기동 설정(다시 시작해야 반영) — 실제 관리자에게만 */-->
-    <div th:if="${viewerAdmin and group.bootSection() != null}" class="border-top px-3 pb-1"
+    <div th:if="${viewerAdmin and group.bootSection() != null}" class="px-3 pb-1" th:classappend="${group.items.isEmpty()} ? '' : 'border-top'"
          th:attr="hx-get=@{/admin/boot-settings(section=${group.bootSection()})}" hx-trigger="load" hx-swap="innerHTML"></div>
 </div>
 

@@ -316,7 +316,7 @@ public class QuestionReuseService {
     /**
      * 후보 턴이 지금 사용자·대화 기준으로 어디서 온 것인가.
      *
-     * <p>사용자 비교는 <b>구별이 가능할 때만</b> 한다. no-auth 의 기본 전략({@code guest-identity=shared})
+     * <p>사용자 비교는 <b>구별이 가능할 때만</b> 한다. no-auth 의 공유 전략({@code guest-identity=shared})
      * 에서는 모든 방문자가 {@link GuestIdentityResolver#SHARED_ID} 하나를 쓰므로 "내 것"과
      * "남의 것"이 같은 id 다 — 그대로 비교하면 남이 물은 질문까지 전부 "내 질문"으로 뜬다.
      * 그래서 그 경우는 {@link Origin#ELSEWHERE}(다른 대화, 누구 것인지는 모름)로 접는다.

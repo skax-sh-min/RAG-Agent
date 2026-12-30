@@ -154,8 +154,8 @@
                                 <span th:replace="~{fragments/settings-providers :: auxStatus('embed-status-' + ${iter.index}, ${e.connection}, false)}"></span>
                             </div>
                         </td>
-                        <td class="pe-3"><th:block th:unless="${viewerAdmin}"><span class="text-secondary" th:text="#{settings.item.embedding-dimensions}">Embedding dimensions</span>:
-                            <span th:text="${settings.embeddingDimensions}">1024</span></th:block></td>
+                        <td class="pe-3"><span class="text-secondary" th:text="#{settings.item.embedding-dimensions}">Embedding dimensions</span>:
+                            <span th:text="${settings.embeddingDimensions}">1024</span></td>
                     </tr>
                     <tr>
                         <td class="ps-3 text-center" th:text="#{settings.endpoint.type.reranker}">Reranker</td>

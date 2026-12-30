@@ -32,15 +32,15 @@ public record SettingsView(
     }
 
     /**
-     * 관리자에게만 보이는 그룹 — 인덱싱/청킹 · 문서 변환 · 운영(로그·백업·저장 공간) · 외부 서버 연결 · 보안·접속. {@code /settings} 는
-     * 게스트에게도 열리지만 이 다섯은 운영자의 관심사이고, 외부 서버 연결·보안·접속은 배포의 내부 주소·방어 설정을 드러낸다. 템플릿이 숨기는 것이 아니라 컨트롤러가
+     * 관리자에게만 보이는 그룹 — 문서 처리 · 접속·보안 · 운영 메뉴의 카드 전부. {@code /settings} 는
+     * 게스트에게도 열리지만 이들은 운영자의 관심사이고, 배포의 내부 주소·방어 설정을 드러낸다. 템플릿이 숨기는 것이 아니라 컨트롤러가
      * {@link #forViewer(boolean)} 로 <b>모델에서 뺀다</b> — 그래야 HTML 에도 실리지 않는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_GROUPS =
-            java.util.Set.of("indexing", "conversion", "operations", "security");
+            java.util.Set.of("indexing", "conversion", "backup", "logging", "storage", "launcher", "security", "rate_limit");
 
     /**
-     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(운영)에 있지만
+     * 관리자에게만 보이는 줄 — 키(가린 값이라도). 지금은 모두 관리자 전용 그룹(app-launcher)에 있지만
      * 그 그룹이 바뀌어도 새지 않게 줄 단위로도 적는다.
      */
     public static final java.util.Set<String> ADMIN_ONLY_ITEMS = java.util.Set.of(
@@ -308,9 +308,10 @@ public record SettingsView(
         public String menu() {
             return switch (id) {
                 case "llm_hot" -> "llm";
-                case "search_hot" -> "search";
+                case "search_hot", "rerank" -> "search";
                 case "indexing", "conversion" -> "documents";
-                case "security", "operations" -> id;
+                case "security", "rate_limit" -> "security";
+                case "backup", "logging", "storage", "launcher" -> "operations";
                 case "ui_hot" -> "screen";
                 default -> "";
             };
@@ -321,7 +322,7 @@ public record SettingsView(
             return switch (id) {
                 case "llm_hot" -> "llm";
                 case "search_hot" -> "search";
-                case "conversion", "operations", "security" -> id;
+                case "conversion", "security", "rerank", "backup", "logging" -> id;
                 default -> null;
             };
         }

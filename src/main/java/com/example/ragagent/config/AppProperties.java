@@ -571,7 +571,7 @@ public record AppProperties(
      * personalization needs no storage change. Document storage stays shared ({@code DocRegistry.SHARED}).
      */
     public static final class GuestIdentity {
-        /** One fixed guest for everyone — the pre-existing behavior, and the default. */
+        /** One fixed guest for everyone — also what an unknown or blank value falls back to. */
         public static final String SHARED = "shared";
         /** Derive from the client IP alone. No cookie needed, but NAT collapses visitors and a DHCP
          *  lease change orphans history. Requires {@code app.trust-forwarded-for} to be set correctly. */
@@ -580,7 +580,7 @@ public record AppProperties(
          *  blocks or clears cookies gets a brand-new identity every time. */
         public static final String COOKIE = "cookie";
         /** Cookie when present, otherwise derive from IP and persist that as the cookie. Survives both
-         *  an IP change (cookie wins) and a cookie wipe (same IP re-derives the same id). Recommended. */
+         *  an IP change (cookie wins) and a cookie wipe (same IP re-derives the same id). The shipped default. */
         public static final String HYBRID = "hybrid";
 
         static final java.util.Set<String> ALL = java.util.Set.of(SHARED, IP, COOKIE, HYBRID);

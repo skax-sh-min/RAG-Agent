@@ -49,7 +49,7 @@ import java.util.stream.Stream;
  * {@code images/} — 파일이다). 복구 절차와 함께 OPERATOR_MANUAL 에 적혀 있다.
  *
  * <p>설정은 기동 시 한 번 읽는다({@code app.backup.*} — 재기동 필요, {@code CircuitBreaker} 의 {@code @Value} 선례). 예외는
- * {@code enabled}·{@code keep} 둘이다: {@code /settings} 의 운영 카드에서 고친 값({@code SettingsKeys.BACKUP_ENABLED}·{@code BACKUP_KEEP})을
+ * {@code enabled}·{@code keep} 둘이다: {@code /settings} 의 백업 카드에서 고친 값({@code SettingsKeys.BACKUP_ENABLED}·{@code BACKUP_KEEP})을
  * 쓸 때마다 다시 읽는다({@link #enabled()}·{@link #keep()}) — 기동 때 받은 값은 오버라이드가 없을 때의 기본값이다. cron·폴더는
  * 스케줄러·경로가 기동 때 굳으므로 그대로 재기동이 필요하다.
  *

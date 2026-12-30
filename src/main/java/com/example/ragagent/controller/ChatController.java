@@ -471,7 +471,7 @@ public class ChatController {
      * <p>범위는 언제나 공유(모든 사용자의 턴)이고 <b>HTTP 로 받지 않는다</b>. 예전에는 {@code scope} 파라미터를
      * 선언해 놓고 값을 읽지 않았고(받되 읽지 않는 손잡이는 {@code ?scope=me} 가 동작한다고 믿게 만든다), 그 뒤에도
      * 서비스·저장소에 남아 있던 "내 질문만" 축은 도달할 수 없어 2026-10-12 에 걷어냈다. 되살리려면 화면 토글과 함께
-     * 기본 배포(no-auth {@code guest-identity=shared})의 공유 게스트 id 부터 풀어야 한다: 방문자 전원이 같은
+     * no-auth {@code guest-identity=shared} 배포의 공유 게스트 id 부터 풀어야 한다: 방문자 전원이 같은
      * {@code user_id} 라 그 필터가 아무것도 걸러내지 못하며, {@link QuestionReuseService#originOf} 가 같은 이유로
      * {@code elsewhere} 로 접는다. 출처 구분은 필터가 아니라 항목마다 붙는 {@code origin} 배지가 한다.
      */
