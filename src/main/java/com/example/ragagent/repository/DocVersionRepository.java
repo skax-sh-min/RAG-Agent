@@ -61,6 +61,19 @@ public class DocVersionRepository {
         }
     }
 
+    /** {@code from} 에 쓰는 큐레이션 항목과 제안을 {@code to} 에도 쓰게 한다 — 버전을 가려 적은 것만이다. 가리지 않은 것은 처음부터 모든 버전에 쓴다. */
+    public void widenCuratedScope(String from, String to) {
+        for (String table : List.of("curated_qa", "curated_submission")) {
+            jdbc.query("SELECT id, doc_versions FROM " + table + " WHERE doc_versions IS NOT NULL",
+                    (rs, n) -> new Object[] {rs.getLong("id"), rs.getString("doc_versions")}).forEach(row -> {
+                List<String> scope = new java.util.ArrayList<>(DocumentVersion.parseScope((String) row[1]));
+                if (!scope.contains(from) || scope.contains(to)) return;
+                scope.add(to);
+                jdbc.update("UPDATE " + table + " SET doc_versions = ? WHERE id = ?", String.join(DocumentVersion.SCOPE_SEPARATOR, scope), row[0]);
+            });
+        }
+    }
+
     /** 고른 문서만 다른 버전으로 — 대화·턴·작업은 그때의 버전 그대로 남는다. */
     public void moveDocuments(List<String> docIds, String to) {
         for (String docId : docIds) {

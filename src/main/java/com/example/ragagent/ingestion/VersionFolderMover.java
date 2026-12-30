@@ -42,23 +42,31 @@ public class VersionFolderMover {
     private static final Logger log = LoggerFactory.getLogger(VersionFolderMover.class);
     static final String STAGING = ".moving";
     static final String MANIFEST = "manifest.json";
+    private static final List<String> CONVERTED = List.of(".md", "_corrected.md", "_imported.md");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /**
      * @param whole     버전 전체의 이름 바꾸기인가 — DB 가 바뀌었는지를 문서가 아니라 버전 목록으로 가린다(문서 없이 파일만 있는 버전도 있다)
+     * @param copy      버전 복사인가 — 옛 파일을 지우지 않는다. 이 칸이 없던 때의 기록은 {@code null}. {@code docIds} 는 사본의 문서 id 다
      * @param rootFiles {@code files} 가운데 원본이 이 버전의 폴더가 아니라 문서 폴더 바로 아래에 있던 것({@link #sourceOf}) — 지울 옛 파일이 거기 있다
      */
-    public record Manifest(String from, String to, boolean whole, List<String> docIds, List<String> files, List<String> rootFiles) {}
+    public record Manifest(String from, String to, boolean whole, List<String> docIds, List<String> files, List<String> rootFiles, Boolean copy) {
+        boolean copies() {
+            return Boolean.TRUE.equals(copy);
+        }
+    }
 
     /** @param leftover 지우지 못한 옛 파일 — 다음 기동에 다시 시도한다 */
     public record Finished(int files, List<String> leftover) {}
 
     private final Path documents;
+    private final Path converted;
     private final DocRegistry docRegistry;
     private final DocVersionRepository versions;
 
     public VersionFolderMover(AppProperties props, DocRegistry docRegistry, DocVersionRepository versions) {
         this.documents = Path.of(props.dataDir()).resolve("documents");
+        this.converted = Path.of(props.dataDir()).resolve("converted");
         this.docRegistry = docRegistry;
         this.versions = versions;
     }
@@ -107,6 +115,43 @@ public class VersionFolderMover {
      * @param sources 파일 이름(NFC) → 지금 있는 곳
      */
     public Manifest stage(String from, String to, boolean whole, List<String> docIds, Map<String, Path> sources) throws IOException {
+        return stage(from, to, whole, docIds, sources, false);
+    }
+
+    /**
+     * 버전 복사 — 원본의 사본을 {@code .moving/} 에 두고, 변환 MD 는 사본의 문서 id 로 바로 제자리에 둔다. 링크를 쓰지 않는다: 폴더의 원본을 그 자리에서 고치면
+     * 두 버전이 함께 바뀐다.
+     *
+     * @param docIds 원래 문서 id → 사본의 문서 id
+     */
+    public Manifest stageCopy(String from, String to, Map<String, String> docIds, Map<String, Path> sources) throws IOException {
+        Manifest m = stage(from, to, false, List.copyOf(docIds.values()), sources, true);
+        for (Map.Entry<String, String> e : docIds.entrySet()) {
+            for (String suffix : CONVERTED) {
+                Path md = converted.resolve(e.getKey() + suffix);
+                if (Files.isRegularFile(md)) Files.copy(md, converted.resolve(e.getValue() + suffix), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        return m;
+    }
+
+    /** 복사하면 디스크에 더 드는 크기 — 원본과 변환 MD. 그림은 두 버전이 함께 쓴다. */
+    public long sizeOf(java.util.Collection<String> docIds, java.util.Collection<Path> sources) {
+        long sum = 0;
+        for (Path p : sources) sum += sizeOf(p);
+        for (String id : docIds) for (String suffix : CONVERTED) sum += sizeOf(converted.resolve(id + suffix));
+        return sum;
+    }
+
+    private static long sizeOf(Path p) {
+        try {
+            return Files.isRegularFile(p) ? Files.size(p) : 0;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private Manifest stage(String from, String to, boolean whole, List<String> docIds, Map<String, Path> sources, boolean copies) throws IOException {
         Path staging = folder(to).resolve(STAGING);
         if (Files.exists(staging)) {                      // 앞선 옮기기가 옛 파일을 지우지 못하고 남긴 것
             recover(staging);
@@ -115,11 +160,15 @@ public class VersionFolderMover {
         Files.createDirectories(staging);
         Path fromFolder = folder(from);
         Manifest m = new Manifest(from, to, whole, List.copyOf(docIds), List.copyOf(sources.keySet()),
-                sources.entrySet().stream().filter(e -> !e.getValue().getParent().equals(fromFolder)).map(Map.Entry::getKey).toList());
+                sources.entrySet().stream().filter(e -> !e.getValue().getParent().equals(fromFolder)).map(Map.Entry::getKey).toList(), copies);
         // 기록을 사본보다 먼저 쓴다 — 기록이 없는 .moving/ 은 DB 를 건드리기 전에 멈춘 것이다.
         Files.writeString(staging.resolve(MANIFEST), MAPPER.writeValueAsString(m));
         for (Map.Entry<String, Path> e : sources.entrySet()) {
             Path copy = staging.resolve(e.getKey());
+            if (copies) {
+                Files.copy(e.getValue(), copy, StandardCopyOption.COPY_ATTRIBUTES, StandardCopyOption.REPLACE_EXISTING);
+                continue;
+            }
             try {
                 Files.createLink(copy, e.getValue());    // 같은 디스크면 자리도 시간도 들지 않는다
             } catch (IOException | UnsupportedOperationException noLink) {
@@ -155,7 +204,7 @@ public class VersionFolderMover {
         for (String name : m.files()) {
             Path staged = staging.resolve(name), target = to.resolve(name);
             if (Files.exists(staged)) Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING);
-            if (!Files.exists(target)) continue;         // 사본도 제자리의 파일도 없다 — 옛 파일을 지우면 원본이 사라진다
+            if (m.copies() || !Files.exists(target)) continue;         // 사본도 제자리의 파일도 없다 — 옛 파일을 지우면 원본이 사라진다
             Path old = m.rootFiles().contains(name) ? documents : from;
             Path file = find(old, name).orElse(null);
             if (file == null || old.equals(to) || !sameContent(file, target) || isUsedBy(old, name)) continue;
@@ -208,9 +257,18 @@ public class VersionFolderMover {
             Finished f = finish(m);
             log.info("[VERSION] 멈췄던 옮기기를 마저 했다: '{}' → '{}' 파일 {}개, 남은 옛 파일 {}개", m.from(), m.to(), f.files(), f.leftover().size());
         } else {
+            if (m != null && m.copies()) deleteConverted(m.docIds());
             deleteTree(staging);
             deleteIfEmpty(staging.getParent());
             log.info("[VERSION] 시작만 하고 멈춘 옮기기의 사본을 지웠다: {}", staging);
+        }
+    }
+
+    /** 만들다 만 복사의 변환 MD — 등록된 문서의 것은 건드리지 않는다. */
+    private void deleteConverted(List<String> docIds) throws IOException {
+        for (String id : docIds) {
+            if (docRegistry.findByDocId(id, DocRegistry.SHARED).isPresent()) continue;
+            for (String suffix : CONVERTED) Files.deleteIfExists(converted.resolve(id + suffix));
         }
     }
 

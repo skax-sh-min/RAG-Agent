@@ -1,12 +1,12 @@
 /*
- * 문서 관리 화면의 「버전」 카드 — 이름 바꾸기 · 문서 옮기기 다이얼로그(fragments/doc-versions).
+ * 문서 관리 화면의 「버전」 카드 — 이름 바꾸기 · 문서 옮기기 · 버전 복사 다이얼로그(fragments/doc-versions).
  * 무엇이 바뀌는지와 할 수 없는 까닭은 서버가 정하고, 여기서는 열고 · 시작하고 · 진행을 따라간다(followTask — admin-task.js).
  * 문구는 documents.html 의 VERSION_I18N.
  */
 let versionTaskRunning = false;
 let versionTaskDone = false;
 
-/** @param action rename | move   @param to 새 이름을 이미 받았으면(첫 버전 나누기) — 서버가 미리보기까지 그려 준다 */
+/** @param action rename | move | copy   @param to 새 이름을 이미 받았으면(첫 버전 나누기) — 서버가 미리보기까지 그려 준다 */
 function openVersionDialog(action, from, to) {
     openVersionModal('/admin/versions/dialog?' + new URLSearchParams({ action, from, to: to || '' }));
 }

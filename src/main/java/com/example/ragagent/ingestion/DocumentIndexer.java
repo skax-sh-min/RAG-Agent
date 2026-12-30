@@ -1097,10 +1097,15 @@ public class DocumentIndexer {
         if (here.isPresent()) return here.get();
         String content = sha256.substring(0, 8);
         if (DocumentVersion.usesRootFolder(version) && isFree(filename + "_" + content)) return filename + "_" + content;
+        return versionedId(filename, sha256, version, this::isFree);
+    }
+
+    /** 기본 폴더({@code latest})가 아닌 버전에서 새로 만드는 문서 id — 다른 문서가 쓰는 id 는 건너뛴다. */
+    public static String versionedId(String filename, String sha256, String version, java.util.function.Predicate<String> free) {
         for (int n = 0; ; n++) {
             String key = versionKey(n == 0 ? version : version + "\n" + n).substring(0, 16);
-            String id = filename + "_" + key + "-" + content;
-            if (isFree(id)) return id;
+            String id = filename + "_" + key + "-" + sha256.substring(0, 8);
+            if (free.test(id)) return id;
         }
     }
 

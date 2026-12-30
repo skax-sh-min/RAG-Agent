@@ -6,6 +6,7 @@ import com.example.ragagent.model.DocumentInfo;
 import com.example.ragagent.model.DocumentVersion;
 import com.example.ragagent.model.IndexingProgressEvent;
 import com.example.ragagent.service.DocumentVersionService;
+import com.example.ragagent.service.DocumentVersionService.Action;
 import com.example.ragagent.service.DocumentVersionService.Plan;
 import com.example.ragagent.service.DocumentVersionService.RefusedException;
 import com.example.ragagent.service.DocumentVersionService.Result;
@@ -37,7 +38,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 문서 관리 화면의 「버전」 카드 (DOCUMENT_VERSION_DESIGN §4.5) — 이름 바꾸기 · 문서 옮기기 · 기본 버전 · 빈 버전 지우기. {@code /admin/**}
+ * 문서 관리 화면의 「버전」 카드 (DOCUMENT_VERSION_DESIGN §4.5) — 이름 바꾸기 · 문서 옮기기 · 복사 · 기본 버전 · 빈 버전 지우기. {@code /admin/**}
  * 아래라 모든 인증 모드에서 관리자 전용이다.
  *
  * <p>버전 이름에는 {@code #} · 공백 · {@code :} 이 들어갈 수 있어 경로가 아니라 폼 값으로 받는다. 이름 바꾸기와 옮기기는
@@ -80,13 +81,14 @@ public class DocumentVersionController {
     @GetMapping("/admin/versions/dialog")
     public String dialog(ThreadContext ctx, @RequestParam String action, @RequestParam String from,
                          @RequestParam(defaultValue = "") String to, Locale locale, Model model) {
-        boolean rename = isRename(action);
-        if (rename && !to.isBlank()) showPlan(service.planRename(from, to), locale, model);
-        model.addAttribute("rename", rename);
+        Action what = actionOf(action);
+        boolean move = what == Action.MOVE;
+        if (!move && !to.isBlank()) showPlan(what == Action.COPY ? service.planCopy(from, to) : service.planRename(from, to), locale, model);
+        model.addAttribute("action", action);
         model.addAttribute("from", from);
         model.addAttribute("to", to);
         model.addAttribute("targets", versions.names().stream().filter(v -> !v.equals(from)).toList());
-        model.addAttribute("documents", rename ? List.of() : ragService.listDocuments(ctx.userId()).stream()
+        model.addAttribute("documents", !move ? List.of() : ragService.listDocuments(ctx.userId()).stream()
                 .filter(d -> from.equals(d.version())).sorted(Comparator.comparing(DocumentInfo::filename)).toList());
         return "fragments/doc-versions :: dialog";
     }
@@ -95,7 +97,11 @@ public class DocumentVersionController {
     @PostMapping("/admin/versions/plan")
     public String plan(@RequestParam String action, @RequestParam String from, @RequestParam(defaultValue = "") String to,
                        @RequestParam MultiValueMap<String, String> form, Locale locale, Model model) {
-        showPlan(isRename(action) ? service.planRename(from, to) : service.planMove(docIds(form), to), locale, model);
+        showPlan(switch (actionOf(action)) {
+            case RENAME -> service.planRename(from, to);
+            case MOVE -> service.planMove(docIds(form), to);
+            case COPY -> service.planCopy(from, to);
+        }, locale, model);
         return "fragments/doc-versions :: plan";
     }
 
@@ -122,6 +128,11 @@ public class DocumentVersionController {
         return start(ctx, service.planMove(docIds(form), to), locale);
     }
 
+    @PostMapping("/admin/versions/copy")
+    public ResponseEntity<Map<String, Object>> copy(ThreadContext ctx, @RequestParam String from, @RequestParam String to, Locale locale) {
+        return start(ctx, service.planCopy(from, to), locale);
+    }
+
     private ResponseEntity<Map<String, Object>> start(ThreadContext ctx, Plan plan, Locale locale) {
         if (!plan.possible()) throw new RefusedException(plan.blockers());
         AuditLogger.Actor who = audit.actorOf(ctx.userId());     // 워커에는 로그인도 요청도 없다
@@ -129,8 +140,8 @@ public class DocumentVersionController {
         progress.startWorker(taskId, "doc-version-", () -> {
             try {
                 Result r = service.apply(plan, () -> progress.beginUploadCommit(taskId), step -> progress.publish(taskId,
-                        IndexingProgressEvent.of("version", step.ordinal() + 1, Step.values().length, null, text("version.step." + step.name(), locale))));
-                audit.log(who, plan.rename() ? "document.version.rename" : "document.version.move", r.plan().from(), Map.of(
+                        IndexingProgressEvent.of("version", plan.steps().indexOf(step) + 1, plan.steps().size(), null, text("version.step." + step.name(), locale))));
+                audit.log(who, "document.version." + nameOf(plan), r.plan().from(), Map.of(
                         "to", r.plan().to(), "documents", r.plan().documents(), "chunks", r.plan().chunks(), "files", r.files(),
                         "backup", String.valueOf(r.backup())));
                 progress.publish(taskId, IndexingProgressEvent.of("done", 0, 0, null, doneText(r, locale)));
@@ -149,7 +160,7 @@ public class DocumentVersionController {
 
     private String doneText(Result r, Locale locale) {
         Plan p = r.plan();
-        String done = text(p.rename() ? "version.done.rename" : "version.done.move", locale, p.from(), p.to(), p.documents());
+        String done = text("version.done." + nameOf(p), locale, p.from(), p.to(), p.documents());
         return r.leftover().isEmpty() ? done : done + "\n" + text("version.done.leftover", locale, String.join(", ", r.leftover()));
     }
 
@@ -185,12 +196,17 @@ public class DocumentVersionController {
                 .body(ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, String.join("\n", texts(e.reasons(), locale))));
     }
 
-    private static boolean isRename(String action) {
+    private static Action actionOf(String action) {
         return switch (action) {
-            case "rename" -> true;
-            case "move" -> false;
-            default -> throw new IllegalArgumentException("action 은 rename 또는 move 여야 합니다: " + action);
+            case "rename" -> Action.RENAME;
+            case "move" -> Action.MOVE;
+            case "copy" -> Action.COPY;
+            default -> throw new IllegalArgumentException("action 은 rename · move · copy 중 하나여야 합니다: " + action);
         };
+    }
+
+    private static String nameOf(Plan p) {
+        return p.action().name().toLowerCase(Locale.ROOT);
     }
 
     private List<String> texts(List<Why> reasons, Locale locale) {

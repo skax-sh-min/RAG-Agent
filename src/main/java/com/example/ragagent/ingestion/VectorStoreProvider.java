@@ -92,6 +92,17 @@ public interface VectorStoreProvider {
         throw new UnsupportedOperationException("이 벡터 저장소에서는 문서를 다른 버전으로 옮길 수 없습니다");
     }
 
+    /**
+     * 청크를 다른 버전에 하나 더 둔다 — 본문 · 메타데이터 · 임베딩을 그대로 베끼고 임베딩 서버를 부르지 않는다. 호출자의 트랜잭션 안에서 부른다.
+     *
+     * @param chunkIds 원래 청크 id → 사본의 id
+     * @param docIds   원래 문서 id → 사본의 문서 id
+     * @return 베낀 청크 수
+     */
+    default int copyToVersion(String to, Map<String, String> chunkIds, Map<String, String> docIds) {
+        throw new UnsupportedOperationException("이 벡터 저장소에서는 버전을 복사할 수 없습니다");
+    }
+
     /** 이 버전의 자리에 있는 청크 id 전부 — 레지스트리가 모르는 것까지. {@link #moveVersion} 과 짝이다. */
     default List<String> idsInVersion(String version) {
         return List.of();

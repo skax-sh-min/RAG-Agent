@@ -401,6 +401,30 @@ public class SqliteVecVectorStoreProvider implements VectorStoreProvider {
     }
 
     @Override
+    public int copyToVersion(String to, Map<String, String> chunkIds, Map<String, String> docIds) {
+        List<String> all = List.copyOf(chunkIds.keySet());
+        int copied = 0;
+        for (int i = 0; i < all.size(); i += MOVE_BATCH) {
+            List<String> ids = all.subList(i, Math.min(all.size(), i + MOVE_BATCH));
+            String in = " WHERE spring_doc_id IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")";
+            Object[] args = ids.toArray();
+            List<Object[]> embeddings = jdbc.query("SELECT spring_doc_id, embedding FROM vec_embeddings" + in,
+                    (rs, n) -> new Object[] {chunkIds.get(rs.getString(1)), to, rs.getBytes(2)}, args);
+            List<Object[]> chunks = jdbc.query("SELECT spring_doc_id, content, metadata, doc_id, created_at FROM vec_document_chunks" + in, (rs, n) -> {
+                String docId = docIds.get(rs.getString(4));
+                return new Object[] {chunkIds.get(rs.getString(1)), rs.getString(2), rs.getString(3), docId, to, to, docId, rs.getString(5)};
+            }, args);
+            if (!embeddings.isEmpty()) jdbc.batchUpdate(INSERT_EMBEDDING, embeddings);
+            if (!chunks.isEmpty()) {
+                jdbc.batchUpdate("INSERT INTO vec_document_chunks(spring_doc_id, content, metadata, version, doc_id, created_at) VALUES (?, ?, json_set(?, '$."
+                        + MetaKey.DOC_ID + "', ?, '$." + MetaKey.VERSION + "', ?), ?, ?, ?)", chunks);
+            }
+            copied += chunks.size();
+        }
+        return copied;
+    }
+
+    @Override
     public List<String> idsInVersion(String version) {
         return jdbc.queryForList("SELECT spring_doc_id FROM vec_document_chunks WHERE version = ?", String.class, version);
     }

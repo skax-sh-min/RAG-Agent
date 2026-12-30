@@ -233,7 +233,7 @@ class DocumentVersionServiceTest {
         List<DocumentVersionService.Step> steps = new ArrayList<>();
         DocumentVersionService.Result r = service.apply(plan, () -> {}, steps::add);
 
-        assertThat(steps).containsExactly(DocumentVersionService.Step.values());
+        assertThat(steps).containsExactlyElementsOf(plan.steps()).contains(DocumentVersionService.Step.WAIT);
         assertThat(r.files()).isEqualTo(2);
         assertThat(chunks()).isEqualTo(before);
         assertVersionsEverywhere("9.0", "10.0");
@@ -400,6 +400,121 @@ class DocumentVersionServiceTest {
             throw new IndexingCancelledException("취소");
         }, s -> {})).isInstanceOf(IndexingCancelledException.class);
         assertUntouched(before);
+    }
+
+    // ── 버전 복사 ─────────────────────────────────────────────────────────────
+
+    private DocumentVersionService.Result copy(String from, String to) throws IOException {
+        return service.apply(service.planCopy(from, to), () -> {}, s -> {});
+    }
+
+    private List<String> of(String version) {
+        return jdbc.queryForList("SELECT c.content || '|' || hex(e.embedding) || '|' || k.content_hash || '|' || f.content || '|' || f.keywords || '|' || f.doc_tags || '|' || "
+                + "json_remove(c.metadata, '$.version', '$.doc_id') FROM vec_document_chunks c JOIN vec_embeddings e ON e.spring_doc_id = c.spring_doc_id "
+                + "JOIN chunk_fts_key k ON k.spring_doc_id = c.spring_doc_id JOIN chunk_fts f ON f.rowid = k.fts_rowid AND f.spring_doc_id = c.spring_doc_id "
+                + "WHERE c.version = ? AND e.version = ? AND k.version = ? AND f.version = ? AND json_extract(c.metadata, '$.version') = ? "
+                + "AND json_extract(c.metadata, '$.doc_id') = c.doc_id AND k.doc_id = c.doc_id AND f.doc_id = c.doc_id ORDER BY 1", String.class, version, version, version, version, version);
+    }
+
+    @Test
+    @DisplayName("latest 를 두고 9.0 으로 복사 — 글 · 벡터 · 키워드 · 이름 · 태그 · 판이 같고, 그 뒤 latest 를 고치거나 지워도 9.0 은 그대로다")
+    void copiesAVersion() throws IOException {
+        DocumentInfo a = upload("latest", "a.md", "운영 포트는 8080");
+        upload("latest", "b.md", "개발 포트는 9090");
+        registry.updateDisplayName(a.docId(), DocRegistry.SHARED, "운영 안내");
+        registry.updateEdition(a.docId(), "v1.7");
+        rag.updateDocumentTags("u", a.docId(), List.of("운영"));
+        Path converted = Files.createDirectories(data.resolve("converted"));
+        Files.writeString(converted.resolve(a.docId() + "_corrected.md"), "앱에서 고친 글");
+        jdbc.update("INSERT INTO curated_qa(source_user_id, source_thread_id, question, answer, created_at, updated_at, doc_versions) VALUES ('u', 't', 'q', 'a', '2026-12-30', '2026-12-30', 'latest')");
+        List<String> before = chunks(), text = of("latest");
+        assertThat(text).hasSize(2);
+
+        DocumentVersionService.Plan plan = service.planCopy("latest", "9.0");
+        assertThat(plan.possible()).isTrue();
+        assertThat(plan.creates()).isTrue();
+        assertThat(plan.bytes()).isPositive();
+        List<DocumentVersionService.Step> steps = new ArrayList<>();
+        DocumentVersionService.Result r = service.apply(plan, () -> {}, steps::add);
+
+        assertThat(steps).containsExactlyElementsOf(plan.steps()).doesNotContain(DocumentVersionService.Step.WAIT);
+        assertThat(r.files()).isEqualTo(2);
+        assertThat(of("9.0")).isEqualTo(text);
+        assertThat(of("latest")).isEqualTo(text);
+        assertThat(chunks()).as("원래 청크").containsAll(before).hasSize(4);
+        assertThat(versions.names()).containsExactly("latest", "9.0");
+        assertThat(versions.defaultName()).isEqualTo("latest");
+        Map.Entry<String, DocRegistry.DocRegistryEntry> twin = registry.entries(DocRegistry.SHARED).stream()
+                .filter(e -> e.getValue().version().equals("9.0") && e.getKey().startsWith("a.md")).findFirst().orElseThrow();
+        assertThat(twin.getValue().displayName()).isEqualTo("운영 안내");
+        assertThat(registry.editions()).containsEntry(twin.getKey(), "v1.7");
+        assertThat(registry.tagsCsv(twin.getKey())).isEqualTo(registry.tagsCsv(a.docId())).contains("운영");
+        assertThat(registry.families().get(twin.getKey())).isNotNull().isEqualTo(registry.families().get(a.docId()));
+        assertThat(twin.getValue().springDocIds()).doesNotContainAnyElementsOf(registry.findByDocId(a.docId()).orElseThrow().springDocIds());
+        assertThat(converted.resolve(twin.getKey() + "_corrected.md")).hasContent("앱에서 고친 글");
+        assertThat(jdbc.queryForObject("SELECT doc_versions FROM curated_qa", String.class).lines()).containsExactly("latest", "9.0");
+        assertSyncDoesNothing("latest");
+        assertSyncDoesNothing("9.0");
+
+        // 폴더의 원본을 그 자리에서 고쳐도(링크가 아니다) 9.0 은 바뀌지 않는다
+        Path source = rag.userDocumentsDir("u", "latest").resolve("a.md");
+        try (var out = Files.newBufferedWriter(source)) {
+            out.write("운영 포트는 7070");
+        }
+        rag.syncDirectory("u", "latest");
+        assertThat(found("latest", "운영 포트는 7070")).contains("운영 포트는 7070").doesNotContain("운영 포트는 8080");
+        assertThat(of("9.0")).isEqualTo(text);
+        assertSyncDoesNothing("9.0");
+        rag.deleteDocument("u", registry.entries(DocRegistry.SHARED).stream().filter(e -> e.getValue().version().equals("latest") && e.getKey().startsWith("b.md")).findFirst().orElseThrow().getKey(), "latest");
+        assertThat(of("9.0")).isEqualTo(text);
+        assertThat(rag.userDocumentsDir("u", "9.0").resolve("b.md")).hasContent("개발 포트는 9090");
+    }
+
+    @Test
+    @DisplayName("복사할 수 없는 이름 — 이미 있는 버전 · latest · 파일이 남은 폴더, 그리고 문서가 없는 버전과 모자란 저장 공간")
+    void refusesToCopy() throws IOException {
+        upload("latest", "a.md", "운영 8080");
+        upload("10.0", "a.md", "새 운영 7070");
+        assertThat(keysOf(service.planCopy("latest", "10.0"))).containsExactly("copy-name-taken");
+        assertThat(keysOf(service.planCopy("10.0", "latest"))).containsExactly("latest-reserved");
+        assertThat(keysOf(service.planCopy("latest", ""))).containsExactly("name-empty");
+        assertThat(keysOf(service.planCopy("8.0", "9.0"))).containsExactly("gone");
+        Files.writeString(Files.createDirectories(rag.userDocumentsDir("u", "9.0")).resolve("left.md"), "남은 파일");
+        assertThat(keysOf(service.planCopy("latest", "9.0"))).containsExactly("folder-has-files");
+        StorageQuotaService quota = mock(StorageQuotaService.class);
+        org.mockito.Mockito.doThrow(new com.example.ragagent.exception.StorageQuotaExceededException("9.1", 1L, 1L, 1L)).when(quota).checkCanAccept(org.mockito.ArgumentMatchers.anyLong(), any());
+        service.setQuota(quota);
+        assertThat(keysOf(service.planCopy("latest", "9.1"))).containsExactly("storage-full");
+    }
+
+    @Test
+    @DisplayName("복사하다 실패하거나 취소하면 새 버전에 아무것도 남지 않는다 — 청크 · 버전 이름 · 파일 · 변환 MD")
+    void failedCopyLeavesNothing() throws IOException {
+        DocumentInfo a = upload("latest", "a.md", "운영 8080");
+        Path converted = Files.createDirectories(data.resolve("converted"));
+        Files.writeString(converted.resolve(a.docId() + "_corrected.md"), "글");
+        List<String> before = chunks(), mds = names(converted);
+        jdbc.execute("CREATE TRIGGER boom BEFORE INSERT ON doc_version BEGIN SELECT RAISE(ABORT, 'boom'); END");
+        assertThatThrownBy(() -> copy("latest", "9.0")).hasMessageContaining("boom");
+        jdbc.execute("DROP TRIGGER boom");
+        assertThatThrownBy(() -> service.apply(service.planCopy("latest", "9.0"), () -> {
+            throw new IndexingCancelledException("취소");
+        }, s -> {})).isInstanceOf(IndexingCancelledException.class);
+        // 레지스트리에는 있는데 저장소에 없는 청크
+        jdbc.update("UPDATE doc_registry SET spring_doc_ids = replace(spring_doc_ids, ']', ',\"ghost\"]')");
+        assertRefused(() -> copy("latest", "9.0"), "chunks-missing");
+
+        assertThat(chunks()).isEqualTo(before);
+        assertThat(versions.names()).containsExactly("latest");
+        assertThat(names(converted)).isEqualTo(mds);
+        assertThat(rag.userDocumentsDir("u", "9.0")).doesNotExist();
+        assertThat(rag.userDocumentsDir("u").resolve("a.md")).exists();
+    }
+
+    private static List<String> names(Path dir) throws IOException {
+        try (var s = Files.list(dir)) {
+            return s.map(p -> p.getFileName().toString()).sorted().toList();
+        }
     }
 
     // ── 겹치지 않는다 ───────────────────────────────────────────────────────────
