@@ -39,7 +39,7 @@ class LauncherRegistrationPropertiesTest {
         runner().run(ctx -> {
             RegistrationSettings s = ctx.getBean(RegistrationSettings.class);
             assertThat(s.appId()).isEqualTo("rag-agent");
-            assertThat(s.envNames()).containsExactly("SERVER_PORT", "DATA_DIR");
+            assertThat(s.envNames()).containsExactly("SERVER_PORT", "RAG_AGENT_HOME", "DATA_DIR");
             assertThat(ctx).hasSingleBean(LauncherConnection.class);
         });
     }

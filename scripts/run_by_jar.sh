@@ -75,6 +75,31 @@ else
   NO_ENV_FILE=1
 fi
 
+# 앱 홈을 절대 경로로 정해 넘긴다 — app-launcher 에 등록할 때 환경변수의 글자가 그대로 남으므로 상대 경로로는 어느 폴더인지 알 수 없다
+# (APP_HOME_DESIGN §6). 쓰던 ./data 를 여는 배포에서는 정하지 않는다: 정하면 빈 새 폴더가 열린다.
+absolute() {
+  case "$1" in
+    /*|"~"*|[A-Za-z]:*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$(pwd)" "${1#./}" ;;
+  esac
+}
+if [ -n "$DATA_DIR" ]; then
+  DATA_DIR=$(absolute "$DATA_DIR")
+  export DATA_DIR
+fi
+if [ -n "$RAG_AGENT_HOME" ]; then
+  RAG_AGENT_HOME=$(absolute "$RAG_AGENT_HOME")
+  export RAG_AGENT_HOME
+elif [ -z "$DATA_DIR" ] && [ ! -f data/memory.db ]; then
+  if [ -f data/MOVED-TO.txt ]; then
+    RAG_AGENT_HOME=$(cat data/MOVED-TO.txt)   # --move-home 이 남긴 새 위치
+    export RAG_AGENT_HOME
+  elif [ -n "$HOME" ] && [ ! -d data/documents ]; then
+    RAG_AGENT_HOME="$HOME/.rag-agent"
+    export RAG_AGENT_HOME
+  fi
+fi
+
 # .cmd 와 동일하게 .env 값을 덮어써서 8081 로 띄운다(다른 포트를 쓰려면 이 줄을 수정).
 SERVER_PORT=8081
 export SERVER_PORT

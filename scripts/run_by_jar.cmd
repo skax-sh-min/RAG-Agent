@@ -66,6 +66,16 @@ if exist "%ENV_FILE%" (
     set "NO_ENV_FILE=1"
 )
 
+REM Pass the folders as absolute paths: app-launcher stores the text of these
+REM variables when the app registers, and a relative path does not say which
+REM folder it is. A ./data folder in use is left alone - setting the home then
+REM would open an empty new folder (docs\design\APP_HOME_DESIGN.md).
+if defined DATA_DIR if not "!DATA_DIR:~0,1!"=="~" for %%I in ("!DATA_DIR!") do set "DATA_DIR=%%~fI"
+if defined RAG_AGENT_HOME if not "!RAG_AGENT_HOME:~0,1!"=="~" for %%I in ("!RAG_AGENT_HOME!") do set "RAG_AGENT_HOME=%%~fI"
+REM MOVED-TO.txt is left by --move-home and holds the new home.
+if not defined RAG_AGENT_HOME if not defined DATA_DIR if not exist "%CD%\data\memory.db" if exist "%CD%\data\MOVED-TO.txt" set /p RAG_AGENT_HOME=<"%CD%\data\MOVED-TO.txt"
+if not defined RAG_AGENT_HOME if not defined DATA_DIR if not exist "%CD%\data\memory.db" if not exist "%CD%\data\documents" set "RAG_AGENT_HOME=%USERPROFILE%\.rag-agent"
+
 set "SERVER_PORT=8081"
 
 if defined BUILD_MODE (

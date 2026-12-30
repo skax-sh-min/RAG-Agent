@@ -2253,13 +2253,14 @@ cp data/db-backups/memory-20261013-033000.db data/memory.db
 되돌립니다(새 버전이 남긴 데이터는 백업 폴더의 `rejected/` 에 남습니다). RAG Agent 의 권장 런처 설정:
 
 ```properties
-env.DATA_DIR=${home}/data                                   # 데이터 위치는 런처 설정이 출처 — .env 의 DATA_DIR 은 지운다
-backup.paths=${env.DATA_DIR}/memory.db, ${env.DATA_DIR}/converted
+env.RAG_AGENT_HOME=C:/Users/me/.rag-agent                   # 앱 홈의 절대 경로 — .env 의 DATA_DIR 은 지운다
+backup.paths=${env.RAG_AGENT_HOME}/data
 health.url=http://127.0.0.1:8080/api/v1/health
 ```
 
-`memory.db` 하나에 대화·설정·문서 레지스트리·키워드 색인·(sqlite-vec 이면) 벡터가 다 있고, `converted/` 는 재인덱싱이 읽는 변환 MD 라 DB 와 같은
-시점으로 되돌려야 합니다. 업로드 원본(`documents/`)·이미지는 크고 업데이트가 바꾸지 않으므로 넣지 않습니다. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
+`data/` 에는 DB · 문서 · 변환본 · 그림 · 문서 이력이 함께 있고 백업 사본과 로그는 들어 있지 않으므로(§3.1 `RAG_AGENT_HOME`), 전체를 적어도 중복되지
+않고 되돌릴 때 DB 와 파일이 같은 시점으로 돌아갑니다. 문서와 그림이 아주 크면 `${env.RAG_AGENT_HOME}/data/memory.db, ${env.RAG_AGENT_HOME}/data/converted`
+둘만 적어도 됩니다. **예전 배치**(`DATA_DIR` 안에 백업과 로그가 함께 있는)에서는 전체를 적지 말고 `env.DATA_DIR` 과 그 둘만 적으세요. 백업하는 동안 앱이 멈춰 있으므로 다운타임이
 데이터 크기만큼 늘어납니다. 이 백업은 롤백용이고, 정기 백업(§6.2.2)은 그대로 둡니다.
 
 ##### 자동 등록 — 런처 밖에서 `java -jar` 로 띄웠을 때
@@ -2276,7 +2277,7 @@ jar 로 직접 띄운 앱은 준비되면 런처(기본 `127.0.0.1:7070`)에 **�
 | Docker 이미지 | 하지 않습니다(`Dockerfile` 이 `APP_LAUNCHER_REGISTER=false`) |
 
 **등록할 때 보내는 정보**: 앱 id · 버전 · 작업 폴더 · 프로세스 번호(pid) · jar 경로 · java 실행 파일 경로 · **JVM 옵션과 실행 인자 전부** ·
-`SERVER_PORT`·`DATA_DIR` 의 값 · 상태 확인/정지 확인/종료 주소 · 라이브러리 버전(`APP_LAUNCHER_GITHUB_REPO` 를 적었으면 저장소도). `.env` 의 다른
+`SERVER_PORT`·`RAG_AGENT_HOME`·`DATA_DIR` 의 값(정한 것만) · 상태 확인/정지 확인/종료 주소 · 라이브러리 버전(`APP_LAUNCHER_GITHUB_REPO` 를 적었으면 저장소도). `.env` 의 다른
 값(LLM 주소·API 키 등), 대화, 문서는 보내지 않습니다. JVM 옵션과 실행 인자는 런처 설정 파일에 평문으로 남으므로 `-D…key=` 나 `--…key=` 처럼 명령줄에 비밀 값을
 적지 마세요. 다른 PC 의 런처에는 id · 버전 · 작업 폴더 · 상태 확인/종료 주소 · 라이브러리 버전만 보냅니다.
 
@@ -2295,9 +2296,12 @@ env-file=${home}/.env
 launcher --ctl approve rag-agent
 ```
 
-`SERVER_PORT` 와 `DATA_DIR` 은 등록할 때 값까지 함께 넘어가므로 따로 적지 않아도 됩니다. 업데이트나 [재시작] 버튼까지 쓰려면 같은 파일에
+`SERVER_PORT` · `RAG_AGENT_HOME` · `DATA_DIR` 은 **환경변수로 정해져 있으면** 등록할 때 값까지 함께 넘어갑니다. `run_by_jar` 는 앱 홈을 절대 경로로 정해 주므로 따로 적지 않아도 되고, `java -jar` 로 직접 띄웠으면 같은 파일에 `env.RAG_AGENT_HOME=<앱 홈의 절대 경로>` 를 적으세요 — 런처가 다른 계정으로 돌면 사용자 폴더가 달라 빈 앱이 뜹니다. 업데이트나 [재시작] 버튼까지 쓰려면 같은 파일에
 `update.source`·`app-api.*` 를 더합니다 — 둘 다 없으면 런처가 앱용 API 를 열지 않아, 감시는 되지만 「새 버전」 카드와 [업데이트 확인]·[재시작] 은
-꺼져 있습니다. 전체 설정은 app-launcher 의 `examples/apps/rag-agent.properties` 를 보세요.
+꺼져 있습니다. 전체 설정은 app-launcher 의 `examples/apps/rag-agent.properties` 를 보세요(데이터 위치는 위의 권장 설정이 이깁니다).
+
+> `run_by_jar` 가 실행용 jar 를 두는 자리가 `data/rag-agent.jar` 에서 `run/rag-agent.jar` 로 바뀌었습니다. 예전에 등록한 앱은 런처 설정의
+> `jar.path` 도 고치세요 — 그대로면 런처가 다른 jar 라며(`jar-mismatch`) 등록을 거절합니다.
 
 아래 변수는 앱의 실행 환경(또는 `.env`)에 적습니다. 보통은 하나도 적지 않아도 됩니다.
 
@@ -2306,7 +2310,7 @@ launcher --ctl approve rag-agent
 | `APP_LAUNCHER_REGISTER` | `true` | `false` 면 등록하지 않습니다. |
 | `APP_LAUNCHER_HOST` · `APP_LAUNCHER_PORT` | `127.0.0.1` · `7070` | 런처 주소. IP 주소만 되고 이 PC 나 같은 서브넷이어야 합니다. |
 | `APP_LAUNCHER_APP_ID` | `rag-agent` | 등록할 앱 id. 같은 런처에 이 앱을 둘 이상 띄우면 서로 다르게 적습니다. |
-| `APP_LAUNCHER_REGISTER_ENV` | `SERVER_PORT,DATA_DIR` | 런처가 다시 띄울 때 줄 환경변수의 **이름**. 값이 런처 설정 파일에 **평문으로** 남으므로 API 키는 넣지 마세요(위의 `env-file` 을 씁니다). |
+| `APP_LAUNCHER_REGISTER_ENV` | `SERVER_PORT,RAG_AGENT_HOME,DATA_DIR` | 런처가 다시 띄울 때 줄 환경변수의 **이름**. 값이 런처 설정 파일에 **평문으로** 남으므로 API 키는 넣지 마세요(위의 `env-file` 을 씁니다). |
 | `APP_LAUNCHER_GITHUB_REPO` | (없음) | `owner/name` 을 적으면 업데이트 설정까지 함께 등록합니다. 이때 런처가 실행 중인 jar 를 `versions/` 로 복사하므로, 그 뒤 원래 jar(`run_by_jar`)로 띄우면 `409 jar-mismatch` 로 거절됩니다. |
 | `APP_LAUNCHER_LIFECYCLE` | `true` | `false` 면 아래의 종료 예고와 생존 알림을 보내지 않습니다. |
 
